@@ -55,7 +55,7 @@ jobs:
       - name: Formatting
         run: |
           files=$(git ls-files 'lib/*.dart' 'test/*.dart' 'integration_test/*.dart' \
-            | grep -v -E '\.g\.dart$|\.freezed\.dart$|^test/generated_migrations/')
+            | grep -v -E '\.g\.dart$|\.freezed\.dart$|\.steps\.dart$|^test/generated_migrations/')
           dart format --output=none --set-exit-if-changed $files
 
       - name: Static analysis

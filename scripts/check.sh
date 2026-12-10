@@ -30,7 +30,7 @@ fi
 
 step "Formatting"
 files=$(git ls-files 'lib/*.dart' 'test/*.dart' 'integration_test/*.dart' \
-  | grep -v -E '\.g\.dart$|\.freezed\.dart$|^test/generated_migrations/' || true)
+  | grep -v -E '\.g\.dart$|\.freezed\.dart$|\.steps\.dart$|^test/generated_migrations/' || true)
 if [[ -n "$files" ]]; then
   "$DART" format --output=none --set-exit-if-changed $files \
     || fail "Run: dart format lib test"

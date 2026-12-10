@@ -2,7 +2,7 @@ import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 
-import '../generated_migrations/app_database/schema.dart';
+import '../generated_migrations/app_database/generated/schema.dart';
 import '../helpers/test_db.dart';
 
 /// Guards the "never lose user data" rule:

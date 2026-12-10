@@ -3,6 +3,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../domain/models/enums.dart';
+import 'app_database.steps.dart';
 import 'tables/tables.dart';
 
 export '../../domain/models/enums.dart';
@@ -53,7 +54,7 @@ class AppDatabase extends _$AppDatabase {
   /// Bump when the schema changes, then run
   /// `dart run drift_dev make-migrations` and add a step below.
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   /// Opens the on-disk database. [directory] overrides the default location
   /// (Settings → Database location).
@@ -74,12 +75,21 @@ class AppDatabase extends _$AppDatabase {
     onCreate: (m) async {
       await m.createAll();
     },
-    onUpgrade: (m, from, to) async {
-      // Step-by-step migrations are added here as the schema evolves, e.g.
-      // await m.runMigrationSteps(from: from, to: to, steps: migrationSteps(
-      //   from1To2: (m, schema) async { ... },
-      // ));
-    },
+    // One step per schema version (see DATABASE.md → Migrations). Steps are
+    // additive and keep every existing row.
+    onUpgrade: stepByStep(
+      from1To2: (m, schema) async {
+        // Recurring tasks remember their first occurrence so copies keep
+        // count limits and month-end days.
+        await m.addColumn(schema.tasks, schema.tasks.seriesStart);
+        // Existing recurring tasks: their current due date is the best known
+        // series start.
+        await customStatement(
+          'UPDATE tasks SET series_start = due_at '
+          'WHERE recurrence IS NOT NULL AND series_start IS NULL',
+        );
+      },
+    ),
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA journal_mode = WAL');
