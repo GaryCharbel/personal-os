@@ -191,4 +191,10 @@ void main() {
   test('empty title falls back to the raw text', () {
     expect(p('tomorrow').title, 'tomorrow');
   });
+
+  test('multi-line notes keep their line breaks', () {
+    final r = p('note: groceries\n- eggs\n- milk #home-list');
+    expect(r.title, 'groceries\n- eggs\n- milk');
+    expect(r.tags, ['home-list']);
+  });
 }

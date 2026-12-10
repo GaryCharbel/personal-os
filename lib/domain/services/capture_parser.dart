@@ -109,7 +109,7 @@ class CaptureParser {
       final tags = _takeTags(s, recognised);
       return ParsedCapture(
         raw: input,
-        title: s.remaining(),
+        title: s.remainingKeepingLines(),
         kind: kind,
         environment: tags.env ?? _inferEnvironment(input, null),
         tags: tags.tags,
@@ -680,6 +680,15 @@ class _Scanner {
       _lower[i] = ' ';
     }
   }
+
+  /// Like [remaining] but keeps line breaks (notes are kept verbatim):
+  /// only the gaps left by removed tokens are tidied.
+  String remainingKeepingLines() => _original
+      .join()
+      .split('\n')
+      .map((l) => l.replaceAll(RegExp(r'[ \t]+'), ' ').trimRight())
+      .join('\n')
+      .trim();
 
   String remaining() => _original.join().replaceAll(RegExp(r'\s+'), ' ').trim();
 }
