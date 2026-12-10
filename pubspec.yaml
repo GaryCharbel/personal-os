@@ -50,6 +50,7 @@ dependencies:
   url_launcher: ^6.3.3
   nativeapi: 0.5.10
   nativeapi_flutter: 0.5.10
+  material_ui: ^1.13.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

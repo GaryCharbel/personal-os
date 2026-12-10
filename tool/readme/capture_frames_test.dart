@@ -11,11 +11,11 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
@@ -40,7 +40,9 @@ Future<void> main() async {
   // resolvedExecutable = <flutter>/bin/cache/dart-sdk/bin/dart(.exe) or the
   // flutter_tester; walk up until we find bin/cache/artifacts.
   var root = Directory(flutterRoot);
-  while (!Directory(p.join(root.path, 'bin', 'cache', 'artifacts')).existsSync() &&
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
       root.parent.path != root.path) {
     root = root.parent;
   }
@@ -97,8 +99,9 @@ Future<void> main() async {
     Future<void> shot(String name) async {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.runAsync(() async {
-        final ro = boundary.currentContext!.findRenderObject()!
-            as RenderRepaintBoundary;
+        final ro =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
         final image = await ro.toImage(pixelRatio: 1);
         final png = await image.toByteData(format: ui.ImageByteFormat.png);
         final file = File(
