@@ -1,0 +1,196 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/tag_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late TaskRepository tasks;
+  late TagRepository tags;
+
+  setUp(() {
+    db = newTestDatabase();
+    tasks = TaskRepository(db, ActivityRepository(db));
+    tags = TagRepository(db);
+  });
+  tearDown(() => db.close());
+
+  test('create + query by environment and status', () async {
+    await tasks.create(title: 'Ship Acme', environment: LifeEnvironment.work);
+    await tasks.create(title: 'Gym', environment: LifeEnvironment.personal);
+    final work = await tasks.fetch(
+      const TaskQuery(environment: LifeEnvironment.work),
+    );
+    expect(work.map((t) => t.title), ['Ship Acme']);
+    final all = await tasks.fetch(const TaskQuery());
+    expect(all, hasLength(2));
+  });
+
+  test(
+    'completing sets completedAt; reopening clears it and logs activity',
+    () async {
+      final id = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.setStatus(id, TaskStatus.completed);
+      expect((await tasks.getTask(id))!.completedAt, isNotNull);
+      await tasks.setStatus(id, TaskStatus.todo);
+      expect((await tasks.getTask(id))!.completedAt, isNull);
+      final log = await db.select(db.activityLogs).get();
+      expect(
+        log.map((l) => l.action),
+        containsAll(['created', 'completed', 'reopened']),
+      );
+    },
+  );
+
+  test(
+    'completing a recurring task spawns the next occurrence with its checklist',
+    () async {
+      final due = DateTime.now().add(const Duration(hours: 2));
+      final id = await tasks.create(
+        title: 'Water plants',
+        environment: LifeEnvironment.personal,
+        dueAt: due,
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      await tasks.addSubtask(id, 'Balcony');
+      final spawned = await tasks.setStatus(id, TaskStatus.completed);
+      expect(spawned, isNotNull);
+      final next = (await tasks.getTask(spawned!))!;
+      expect(next.status, TaskStatus.todo);
+      expect(
+        next.dueAt!.toLocal(),
+        due
+            .add(const Duration(days: 1))
+            .copyWith(second: due.second, millisecond: 0, microsecond: 0),
+      );
+      expect(next.recurrenceParentId, id);
+      final subtasks = await tasks.watchSubtasks(spawned).first;
+      expect(subtasks.single.title, 'Balcony');
+      expect(subtasks.single.isDone, isFalse);
+    },
+  );
+
+  test(
+    'completing an overdue daily task schedules the next one in the future',
+    () async {
+      final overdue = DateTime.now().subtract(const Duration(days: 5));
+      final id = await tasks.create(
+        title: 'Journal',
+        environment: LifeEnvironment.personal,
+        dueAt: DateTime(overdue.year, overdue.month, overdue.day),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      final spawned = await tasks.setStatus(id, TaskStatus.completed);
+      final next = (await tasks.getTask(spawned!))!;
+      expect(next.dueAt!.toLocal().isAfter(DateTime.now()), isTrue);
+    },
+  );
+
+  test('soft delete hides, restore brings back, purge removes', () async {
+    final id = await tasks.create(
+      title: 'X',
+      environment: LifeEnvironment.work,
+    );
+    await tasks.softDelete([id]);
+    expect(await tasks.fetch(const TaskQuery()), isEmpty);
+    expect(await tasks.watchDeleted().first, hasLength(1));
+    await tasks.restore([id]);
+    expect(await tasks.fetch(const TaskQuery()), hasLength(1));
+    await tasks.purge([id]);
+    expect(await tasks.getTask(id), isNull);
+  });
+
+  test('archived tasks are excluded unless requested', () async {
+    final id = await tasks.create(
+      title: 'Old',
+      environment: LifeEnvironment.work,
+    );
+    await tasks.archive([id]);
+    expect(await tasks.fetch(const TaskQuery()), isEmpty);
+    expect(
+      await tasks.fetch(const TaskQuery(includeArchived: true)),
+      hasLength(1),
+    );
+  });
+
+  test(
+    'moving to another environment drops project, category and foreign tags',
+    () async {
+      final workTag = await tags.getOrCreate('sales', LifeEnvironment.work);
+      final id = await tasks.create(
+        title: 'Call client',
+        environment: LifeEnvironment.work,
+        category: 'Sales',
+        tagIds: [workTag.id],
+      );
+      await tasks.moveToEnvironment([id], LifeEnvironment.personal);
+      final t = (await tasks.getTask(id))!;
+      expect(t.environment, LifeEnvironment.personal);
+      expect(t.category, isNull);
+      expect(await tasks.watchTaskTags(id).first, isEmpty);
+    },
+  );
+
+  test('dependencies reject self-links and cycles', () async {
+    final a = await tasks.create(title: 'A', environment: LifeEnvironment.work);
+    final b = await tasks.create(title: 'B', environment: LifeEnvironment.work);
+    final c = await tasks.create(title: 'C', environment: LifeEnvironment.work);
+    await tasks.addDependency(a, b);
+    await tasks.addDependency(b, c);
+    expect(() => tasks.addDependency(a, a), throwsArgumentError);
+    expect(() => tasks.addDependency(c, a), throwsArgumentError);
+    expect((await tasks.watchDependencies(a).first).single.id, b);
+  });
+
+  test('duplicate copies subtasks and tags', () async {
+    final tag = await tags.getOrCreate('deep-work', LifeEnvironment.work);
+    final id = await tasks.create(
+      title: 'Plan',
+      environment: LifeEnvironment.work,
+      tagIds: [tag.id],
+    );
+    await tasks.addSubtask(id, 'Outline');
+    final copy = await tasks.duplicate(id);
+    expect((await tasks.getTask(copy))!.title, 'Plan (copy)');
+    expect(await tasks.watchSubtasks(copy).first, hasLength(1));
+    expect((await tasks.watchTaskTags(copy).first).single.name, 'deep-work');
+  });
+
+  test('search, priority sort and tag filter', () async {
+    await tasks.create(
+      title: 'low thing',
+      environment: LifeEnvironment.work,
+      priority: Priority.low,
+    );
+    final tag = await tags.getOrCreate('urgent', LifeEnvironment.work);
+    await tasks.create(
+      title: 'fire',
+      environment: LifeEnvironment.work,
+      priority: Priority.critical,
+      tagIds: [tag.id],
+    );
+    final sorted = await tasks.fetch(const TaskQuery(sort: TaskSort.priority));
+    expect(sorted.first.title, 'fire');
+    expect(
+      (await tasks.fetch(const TaskQuery(search: 'thing'))).single.title,
+      'low thing',
+    );
+    expect((await tasks.fetch(TaskQuery(tagId: tag.id))).single.title, 'fire');
+  });
+
+  test('tags are unique per environment, case-insensitively', () async {
+    final a = await tags.getOrCreate('Gym', LifeEnvironment.personal);
+    final b = await tags.getOrCreate('#gym', LifeEnvironment.personal);
+    final c = await tags.getOrCreate('gym', LifeEnvironment.work);
+    expect(b.id, a.id);
+    expect(c.id, isNot(a.id));
+  });
+}

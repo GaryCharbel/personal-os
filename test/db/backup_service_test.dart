@@ -1,0 +1,129 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/settings_repository.dart';
+import 'package:personal_os/data/repositories/tag_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/services/backup_service.dart';
+
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late Directory tmp;
+  late BackupService backup;
+
+  setUp(() async {
+    db = newTestDatabase();
+    tmp = await Directory.systemTemp.createTemp('pos_backup_test');
+    backup = BackupService(
+      db,
+      backupDir: () async => Directory(p.join(tmp.path, 'backups')),
+    );
+  });
+  tearDown(() async {
+    await db.close();
+    await tmp.delete(recursive: true);
+  });
+
+  Future<void> seed() async {
+    final activity = ActivityRepository(db);
+    final projectId = await ProjectRepository(
+      db,
+      activity,
+    ).create(name: 'Acme', environment: LifeEnvironment.work);
+    final tag = await TagRepository(
+      db,
+    ).getOrCreate('dev', LifeEnvironment.work);
+    final tasks = TaskRepository(db, activity);
+    final t = await tasks.create(
+      title: 'Ship landing page',
+      environment: LifeEnvironment.work,
+      projectId: projectId,
+      tagIds: [tag.id],
+      dueAt: DateTime(2026, 12, 11, 15),
+      hasDueTime: true,
+    );
+    await tasks.addSubtask(t, 'Hero section');
+    await SettingsRepository(
+      db,
+    ).save(const AppSettings(userName: 'the owner', use24h: true));
+  }
+
+  test('export → wipe → import restores every row exactly', () async {
+    await seed();
+    final before = await backup.exportData();
+    final file = await backup.exportToFile(p.join(tmp.path, 'export.json'));
+    await db.clearAll();
+    expect(await db.select(db.tasks).get(), isEmpty);
+
+    final count = await backup.importFromFile(file.path);
+    expect(count, greaterThan(5));
+    final after = await backup.exportData();
+    expect(after['tables'], before['tables']);
+    final task = (await db.select(db.tasks).get()).single;
+    expect(task.dueAt!.toLocal(), DateTime(2026, 12, 11, 15));
+    expect((await SettingsRepository(db).load()).use24h, isTrue);
+  });
+
+  test(
+    'rejects files that are not backups, newer schemas, and broken links',
+    () async {
+      await seed();
+      expect(
+        () => backup.importData({'format': 'other'}),
+        throwsA(isA<BackupException>()),
+      );
+      expect(
+        () => backup.importData({
+          'format': BackupService.format,
+          'schemaVersion': 999,
+          'tables': <String, Object?>{},
+        }),
+        throwsA(isA<BackupException>()),
+      );
+      final data = await backup.exportData();
+      final tables = Map<String, Object?>.from(data['tables']! as Map);
+      tables['projects'] = <Object?>[]; // task now points at a missing project
+      await expectLater(
+        backup.importData({...data, 'tables': tables}),
+        throwsA(isA<BackupException>()),
+      );
+      // Failed import is rolled back: original data still there.
+      expect(await db.select(db.tasks).get(), hasLength(1));
+      expect(await db.select(db.projects).get(), hasLength(1));
+    },
+  );
+
+  test('createBackup rotates old files', () async {
+    await seed();
+    for (var i = 0; i < 4; i++) {
+      await backup.createBackup(keep: 2, now: DateTime(2026, 12, 1 + i));
+    }
+    final files = await backup.listBackups();
+    expect(files, hasLength(2));
+    expect(p.basename(files.first.path), contains('2026-12-04'));
+  });
+
+  test('isDue respects the frequency', () {
+    final now = DateTime(2026, 12, 10);
+    expect(BackupService.isDue(null, 1, now), isTrue);
+    expect(
+      BackupService.isDue(now.subtract(const Duration(hours: 5)), 1, now),
+      isFalse,
+    );
+    expect(
+      BackupService.isDue(now.subtract(const Duration(days: 2)), 1, now),
+      isTrue,
+    );
+    expect(
+      BackupService.isDue(now.subtract(const Duration(days: 2)), 7, now),
+      isFalse,
+    );
+  });
+}
