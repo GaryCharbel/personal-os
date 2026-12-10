@@ -238,10 +238,13 @@ class _GlassCardState extends State<GlassCard> {
         onTap: widget.onTap,
         onSecondaryTapDown: widget.onSecondaryTapDown,
         behavior: HitTestBehavior.opaque,
-        child: AnimatedSlide(
+        child: TweenAnimationBuilder<double>(
+          // A fixed 2 px lift, whatever the card's height.
+          tween: Tween(end: lifted ? -2 : 0),
           duration: context.motion(Motion.fast),
           curve: Motion.curve,
-          offset: Offset(0, lifted ? -0.01 : 0),
+          builder: (context, dy, child) =>
+              Transform.translate(offset: Offset(0, dy), child: child),
           child: OuterShadow(
             borderRadius: shape,
             shadows: [
