@@ -1,0 +1,290 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../core/utils/dates.dart';
+import '../data/backup/backup_service.dart';
+import '../data/db/app_database.dart';
+import '../data/repositories/activity_repository.dart';
+import '../data/repositories/attachment_repository.dart';
+import '../data/repositories/event_repository.dart';
+import '../data/repositories/habit_repository.dart';
+import '../data/repositories/note_repository.dart';
+import '../data/repositories/project_repository.dart';
+import '../data/repositories/reminder_repository.dart';
+import '../data/repositories/settings_repository.dart';
+import '../data/repositories/tag_repository.dart';
+import '../data/repositories/task_repository.dart';
+import '../domain/models/app_settings.dart';
+import '../services/bootstrap_config.dart';
+import '../services/desktop/autostart_service.dart';
+import '../services/desktop/window_service.dart';
+import '../services/notification_service.dart';
+import '../services/reminder_scheduler.dart';
+
+// ======================================================== infrastructure
+
+/// Overridden in main() with the opened database (and in tests with an
+/// in-memory one).
+final databaseProvider = Provider<AppDatabase>(
+  (ref) => throw UnimplementedError('databaseProvider must be overridden'),
+);
+
+/// Root folder for app data (attachments, backups). Overridable in tests.
+final appDataDirProvider = Provider<Future<Directory> Function()>(
+  (ref) => getApplicationSupportDirectory,
+);
+
+final activityRepositoryProvider = Provider(
+  (ref) => ActivityRepository(ref.watch(databaseProvider)),
+);
+final taskRepositoryProvider = Provider(
+  (ref) => TaskRepository(
+    ref.watch(databaseProvider),
+    ref.watch(activityRepositoryProvider),
+  ),
+);
+final projectRepositoryProvider = Provider(
+  (ref) => ProjectRepository(
+    ref.watch(databaseProvider),
+    ref.watch(activityRepositoryProvider),
+  ),
+);
+final eventRepositoryProvider = Provider(
+  (ref) => EventRepository(
+    ref.watch(databaseProvider),
+    ref.watch(activityRepositoryProvider),
+  ),
+);
+final reminderRepositoryProvider = Provider(
+  (ref) => ReminderRepository(
+    ref.watch(databaseProvider),
+    ref.watch(activityRepositoryProvider),
+  ),
+);
+final noteRepositoryProvider = Provider(
+  (ref) => NoteRepository(
+    ref.watch(databaseProvider),
+    ref.watch(activityRepositoryProvider),
+  ),
+);
+final habitRepositoryProvider = Provider(
+  (ref) => HabitRepository(ref.watch(databaseProvider)),
+);
+final tagRepositoryProvider = Provider(
+  (ref) => TagRepository(ref.watch(databaseProvider)),
+);
+final settingsRepositoryProvider = Provider(
+  (ref) => SettingsRepository(ref.watch(databaseProvider)),
+);
+final attachmentRepositoryProvider = Provider((ref) {
+  final root = ref.watch(appDataDirProvider);
+  return AttachmentRepository(
+    ref.watch(databaseProvider),
+    () async => Directory(p.join((await root()).path, 'attachments')),
+  );
+});
+final backupServiceProvider = Provider((ref) {
+  final root = ref.watch(appDataDirProvider);
+  return BackupService(
+    ref.watch(databaseProvider),
+    backupDir: () async => Directory(p.join((await root()).path, 'backups')),
+  );
+});
+
+// ============================================================== settings
+
+/// Settings loaded before runApp; overridden in main() with the stored value.
+final initialSettingsProvider = Provider<AppSettings>(
+  (ref) => const AppSettings(),
+);
+
+class SettingsController extends Notifier<AppSettings> {
+  @override
+  AppSettings build() => ref.read(initialSettingsProvider);
+
+  /// Applies a change and persists it. The UI updates immediately; a failed
+  /// write is reported by the returned future.
+  Future<void> update(AppSettings Function(AppSettings s) change) async {
+    state = change(state);
+    await ref.read(settingsRepositoryProvider).save(state);
+  }
+}
+
+final settingsProvider = NotifierProvider<SettingsController, AppSettings>(
+  SettingsController.new,
+);
+
+final dateFormatsProvider = Provider<DateFormats>((ref) {
+  final s = ref.watch(settingsProvider);
+  return DateFormats(use24h: s.use24h, dayFirst: s.dayFirst);
+});
+
+// ===================================================== environment toggle
+
+/// The global ALL | WORK | PERSONAL filter (initialised from settings).
+class EnvironmentFilterController extends Notifier<EnvironmentFilter> {
+  @override
+  EnvironmentFilter build() => ref.read(settingsProvider).defaultEnvironment;
+
+  void set(EnvironmentFilter value) => state = value;
+}
+
+final environmentFilterProvider =
+    NotifierProvider<EnvironmentFilterController, EnvironmentFilter>(
+      EnvironmentFilterController.new,
+    );
+
+// ================================================================= clock
+
+/// "Now", refreshed every minute so greetings, overdue badges and the
+/// current-time line stay correct without per-widget timers.
+final clockProvider = StreamProvider<DateTime>((ref) async* {
+  yield DateTime.now();
+  final controller = StreamController<DateTime>();
+  Timer? timer;
+  void schedule() {
+    final now = DateTime.now();
+    final next = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      now.minute + 1,
+    );
+    timer = Timer(next.difference(now), () {
+      controller.add(DateTime.now());
+      schedule();
+    });
+  }
+
+  schedule();
+  ref.onDispose(() {
+    timer?.cancel();
+    controller.close();
+  });
+  yield* controller.stream;
+});
+
+/// Synchronous "now" for widgets: the clock value or DateTime.now().
+final nowProvider = Provider<DateTime>(
+  (ref) => ref.watch(clockProvider).value ?? DateTime.now(),
+);
+
+/// Today's local date, changes at midnight.
+final todayProvider = Provider<DateTime>((ref) {
+  final now = ref.watch(nowProvider);
+  return DateTime(now.year, now.month, now.day);
+});
+
+// ================================================================= shell
+
+/// Day selected in the mini calendar (modules such as Calendar follow it).
+class SelectedDayController extends Notifier<DateTime> {
+  @override
+  DateTime build() => ref.read(todayProvider);
+
+  void set(DateTime day) => state = DateTime(day.year, day.month, day.day);
+}
+
+final selectedDayProvider = NotifierProvider<SelectedDayController, DateTime>(
+  SelectedDayController.new,
+);
+
+/// Cards modules contribute to the right panel (agenda, reminders...).
+final rightPanelCardsProvider = Provider<List<WidgetBuilder>>(
+  (ref) => const [],
+);
+
+/// When set (e.g. a selected task's details), replaces the panel content.
+class RightPanelOverride extends Notifier<Widget?> {
+  @override
+  Widget? build() => null;
+
+  void show(Widget? widget) => state = widget;
+}
+
+final rightPanelOverrideProvider =
+    NotifierProvider<RightPanelOverride, Widget?>(RightPanelOverride.new);
+
+/// On narrow windows the right panel overlays the workspace; this tracks
+/// whether that overlay is open (the docked state is a saved setting).
+class PanelOverlayController extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
+  void close() => state = false;
+}
+
+final panelOverlayProvider = NotifierProvider<PanelOverlayController, bool>(
+  PanelOverlayController.new,
+);
+
+/// Width from which the right panel docks beside the workspace.
+const panelDockMinWidth = 1280.0;
+
+/// Toggles the right panel the right way for the current window width.
+void toggleRightPanel(WidgetRef ref, double windowWidth) {
+  if (windowWidth >= panelDockMinWidth) {
+    ref
+        .read(settingsProvider.notifier)
+        .update((s) => s.copyWith(rightPanelOpen: !s.rightPanelOpen));
+  } else {
+    ref.read(panelOverlayProvider.notifier).toggle();
+  }
+}
+
+// ============================================================= services
+
+final notificationServiceProvider = Provider<NotificationService>(
+  (ref) => NullNotificationService(),
+);
+final windowServiceProvider = Provider<WindowService?>((ref) => null);
+final autostartServiceProvider = Provider<AutostartService>(
+  (ref) => AutostartService(),
+);
+final bootstrapConfigProvider = Provider<BootstrapConfig>(
+  (ref) => throw UnimplementedError(),
+);
+
+final reminderSchedulerProvider = Provider<ReminderScheduler>((ref) {
+  final scheduler = ReminderScheduler(
+    reminders: ref.watch(reminderRepositoryProvider),
+    tasks: ref.watch(taskRepositoryProvider),
+    notifications: ref.watch(notificationServiceProvider),
+  );
+  ref.onDispose(scheduler.stop);
+  return scheduler;
+});
+
+/// Health summary for the sidebar status dot.
+class AppStatus {
+  const AppStatus({
+    required this.healthy,
+    required this.label,
+    required this.detail,
+  });
+  final bool healthy;
+  final String label;
+  final String detail;
+}
+
+class AppStatusController extends Notifier<AppStatus> {
+  @override
+  AppStatus build() => const AppStatus(
+    healthy: true,
+    label: 'All systems local',
+    detail: 'Database open · data stays on this computer',
+  );
+
+  void set(AppStatus status) => state = status;
+}
+
+final appStatusProvider = NotifierProvider<AppStatusController, AppStatus>(
+  AppStatusController.new,
+);

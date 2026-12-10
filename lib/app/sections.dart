@@ -1,0 +1,49 @@
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../features/settings/settings_screen.dart';
+
+/// A top-level destination in the sidebar. Modules are added here only once
+/// they are complete; the sidebar and router are generated from this list.
+class AppSection {
+  const AppSection({
+    required this.id,
+    required this.label,
+    required this.icon,
+    required this.path,
+    required this.builder,
+    this.group = SectionGroup.main,
+    this.usesEnvironment = false,
+    this.routes = const [],
+  });
+
+  final String id;
+  final String label;
+  final IconData icon;
+  final String path;
+  final Widget Function(BuildContext context, GoRouterState state) builder;
+  final SectionGroup group;
+
+  /// Shows the ALL | WORK | PERSONAL toggle in the top bar.
+  final bool usesEnvironment;
+
+  /// Nested routes (e.g. /projects/:id).
+  final List<RouteBase> routes;
+}
+
+enum SectionGroup { main, spaces, system }
+
+final List<AppSection> appSections = [
+  AppSection(
+    id: 'settings',
+    label: 'Settings',
+    icon: Icons.tune_rounded,
+    path: '/settings',
+    group: SectionGroup.system,
+    builder: (context, state) =>
+        SettingsScreen(initialTab: state.uri.queryParameters['tab']),
+  ),
+];
+
+/// Where the app opens.
+String get initialLocation => appSections.first.path;

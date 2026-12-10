@@ -1,0 +1,219 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_call: # reused by release.yml so releases run the exact same gates
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so an upstream Flutter release can never break CI without a code
+  # change. Bump deliberately (and locally verify) in its own PR.
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  # ---------------------------------------------------------------- quality
+  quality:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # gitleaks-action lists the PR's commits to scan them.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history for the secret scan
+
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Generated code is up to date
+        run: |
+          dart run build_runner build
+          dart run drift_dev make-migrations
+          if ! git diff --exit-code --stat -- lib test drift_schemas; then
+            echo "::error::Generated code or schema exports are stale. Run 'dart run build_runner build' and 'dart run drift_dev make-migrations', then commit the result."
+            exit 1
+          fi
+          untracked=$(git ls-files --others --exclude-standard -- lib test drift_schemas)
+          if [ -n "$untracked" ]; then
+            echo "::error::Generated files are missing from the commit:"; echo "$untracked"; exit 1
+          fi
+
+      - name: Formatting
+        run: |
+          files=$(git ls-files 'lib/*.dart' 'test/*.dart' 'integration_test/*.dart' \
+            | grep -v -E '\.g\.dart$|\.freezed\.dart$|\.steps\.dart$|^test/generated_migrations/')
+          dart format --output=none --set-exit-if-changed $files
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: No local databases or secrets files committed
+        run: |
+          bad=$(git ls-files | grep -E -i '\.(sqlite3?|db|db-wal|db-shm|sqlite-wal|sqlite-shm)$|(^|/)\.env(\.|$)|\.(pem|p12|pfx|keystore|jks)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These files must never be committed:"; echo "$bad"; exit 1
+          fi
+
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ------------------------------------------------------------------ tests
+  test:
+    name: Tests (${{ matrix.os }})
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Linux native dependencies
+        # Tests compile nativeapi's build hook too (GTK 3, X11, Xi).
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libx11-dev libxi-dev \
+            libayatana-appindicator3-dev libnotify-dev libsecret-1-dev
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Unit, widget, database and migration tests
+        shell: bash
+        run: flutter test --reporter expanded --file-reporter "json:test-results.json" ${{ matrix.os == 'ubuntu-latest' && '--coverage' || '' }}
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f test-results.json ]; then
+            pass=$(grep -c '"result":"success"' test-results.json || true)
+            fail=$(grep -c '"result":"failure"\|"result":"error"' test-results.json || true)
+            {
+              echo "### Tests on ${{ matrix.os }}"
+              echo "| Passed | Failed |"
+              echo "|---|---|"
+              echo "| $pass | $fail |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------------ build
+  build:
+    name: Build (${{ matrix.target }})
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows
+            os: windows-latest
+          - target: macos
+            os: macos-latest
+          - target: linux
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Linux build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libx11-dev libxi-dev \
+            libayatana-appindicator3-dev libnotify-dev libsecret-1-dev
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Release build
+        run: flutter build ${{ matrix.target }} --release
+
+      - name: Summary
+        shell: bash
+        run: echo "✅ ${{ matrix.target }} release build succeeded" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------- single gate
+  # The single check that must be green before merging (and the one a
+  # ruleset requires, see .github/rulesets/): it passes only when every
+  # quality, test and build job passed.
+  required:
+    name: CI passed
+    if: always()
+    needs: [quality, test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate
+        run: |
+          {
+            echo "## CI result"
+            echo "| Job | Result |"
+            echo "|---|---|"
+            echo "| Quality gates | ${{ needs.quality.result }} |"
+            echo "| Tests (3 OS) | ${{ needs.test.result }} |"
+            echo "| Builds (3 OS) | ${{ needs.build.result }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ needs.quality.result }}" != "success" ] || \
+             [ "${{ needs.test.result }}" != "success" ] || \
+             [ "${{ needs.build.result }}" != "success" ]; then
+            echo "❌ FAIL: one or more required checks did not pass" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "✅ PASS: all required checks passed" >> "$GITHUB_STEP_SUMMARY"
