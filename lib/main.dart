@@ -50,9 +50,13 @@ Future<void> main(List<String> args) async {
     runApp(RecoveryApp(error: e, appDataDir: appDir, bootstrap: bootstrap));
     // The runner leaves the window hidden for --autostart launches; the
     // recovery screen must always be visible.
-    WindowManager.instance.getCurrent()
-      ?..show()
-      ..focus();
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.show();
+      await windowManager.focus();
+    } on Object catch (windowError) {
+      log.warn('showing the recovery window', windowError);
+    }
     return;
   }
 
@@ -81,10 +85,11 @@ Future<void> main(List<String> args) async {
     log.info('quitting');
     container.read(reminderSchedulerProvider).stop();
     await window.save();
-    tray.dispose();
+    await tray.dispose();
     await db.close();
     await log.flush();
-    window.destroy();
+    log.close();
+    await window.destroy();
   }
 
   window

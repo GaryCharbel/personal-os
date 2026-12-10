@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:nativeapi/nativeapi.dart' as na;
 import 'package:path/path.dart' as p;
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../logger.dart';
@@ -56,14 +56,12 @@ WindowBounds? validateBounds(
 
 /// Window setup, geometry persistence (multi-monitor aware) and the
 /// close-to-tray behaviour.
-class WindowService {
+class WindowService with WindowListener {
   WindowService(this._stateFile);
 
   final File _stateFile;
   Timer? _saveDebounce;
-  Window? _window;
-  ListenerId? _listener;
-  bool _closing = false;
+  bool _ready = false;
 
   /// Decides what the close button does (true = hide to tray).
   bool Function() minimizeToTray = () => false;
@@ -76,53 +74,32 @@ class WindowService {
       WindowService(File(p.join(dataDir.path, 'window_state.json')));
 
   Future<void> initialize({required bool startHidden}) async {
-    final window = WindowManager.instance.getCurrent();
-    if (window == null) {
-      log.warn('no native window handle; window features disabled');
-      return;
+    try {
+      await windowManager.ensureInitialized();
+      final bounds = await _restorableBounds();
+      final options = WindowOptions(
+        size: bounds?.rect.size ?? defaultSize,
+        minimumSize: minSize,
+        center: bounds == null,
+        title: 'Personal OS',
+      );
+      await windowManager.waitUntilReadyToShow(options, () async {
+        if (bounds != null) {
+          await windowManager.setBounds(bounds.rect);
+          if (bounds.maximized) await windowManager.maximize();
+        }
+        if (!startHidden) {
+          await windowManager.show();
+          await windowManager.focus();
+        }
+      });
+      // We decide what closing means: hide to tray or quit cleanly.
+      await windowManager.setPreventClose(true);
+      windowManager.addListener(this);
+      _ready = true;
+    } on Object catch (e, st) {
+      log.error('window setup failed; continuing with defaults', e, st);
     }
-    _window = window;
-    window
-      ..title = 'Personal OS'
-      ..minimumSize = minSize.toNative();
-
-    final bounds = await _restorableBounds();
-    if (bounds != null) {
-      window.bounds = bounds.rect.toNative();
-      if (bounds.maximized) window.maximize();
-    } else {
-      window
-        ..setSize(defaultSize.toNative(), false)
-        ..center();
-    }
-    if (!startHidden) {
-      window
-        ..show()
-        ..focus();
-    }
-
-    _listener = window.addListener((event) async {
-      switch (event) {
-        case WindowMovedEvent() ||
-            WindowResizedEvent() ||
-            WindowMaximizedEvent() ||
-            WindowRestoredEvent():
-          _scheduleSave();
-        case WindowCloseRequestedEvent(:final request):
-          if (_closing) return; // our own destroy(): let it through
-          log.info('close requested', {'toTray': minimizeToTray()});
-          // We decide what closing means: hide to tray or quit cleanly.
-          request.cancel();
-          await save();
-          if (minimizeToTray()) {
-            window.hide();
-          } else {
-            await onQuitRequested?.call();
-          }
-        default:
-          break;
-      }
-    });
   }
 
   Future<WindowBounds?> _restorableBounds() async {
@@ -132,8 +109,13 @@ class WindowService {
         jsonDecode(await _stateFile.readAsString()),
       );
       final displays = [
-        for (final d in na.DisplayManager.instance.getAll())
-          d.workArea.toRect(),
+        for (final d in await screenRetriever.getAllDisplays())
+          Rect.fromLTWH(
+            d.visiblePosition?.dx ?? 0,
+            d.visiblePosition?.dy ?? 0,
+            d.visibleSize?.width ?? d.size.width,
+            d.visibleSize?.height ?? d.size.height,
+          ),
       ];
       return validateBounds(saved, displays);
     } on Object catch (e) {
@@ -148,10 +130,14 @@ class WindowService {
   }
 
   Future<void> save() async {
-    final w = _window;
-    if (w == null || w.isMinimized) return; // minimised geometry is meaningless
+    if (!_ready) return;
     try {
-      final state = WindowBounds(w.bounds.toRect(), maximized: w.isMaximized);
+      // Minimised geometry is meaningless.
+      if (await windowManager.isMinimized()) return;
+      final state = WindowBounds(
+        await windowManager.getBounds(),
+        maximized: await windowManager.isMaximized(),
+      );
       final tmp = File('${_stateFile.path}.tmp');
       await tmp.writeAsString(jsonEncode(state.toJson()));
       await tmp.rename(_stateFile.path);
@@ -160,25 +146,38 @@ class WindowService {
     }
   }
 
-  void showAndFocus() {
-    final w = _window;
-    if (w == null) return;
-    if (w.isMinimized) w.restore();
-    w
-      ..show()
-      ..focus();
+  Future<void> showAndFocus() async {
+    if (!_ready) return;
+    if (await windowManager.isMinimized()) await windowManager.restore();
+    await windowManager.show();
+    await windowManager.focus();
   }
 
-  /// Closes the native window for good (after cleanup).
-  void destroy() {
-    final w = _window;
-    if (w == null) return;
-    _closing = true;
-    w.close();
+  @override
+  void onWindowMoved() => _scheduleSave();
+  @override
+  void onWindowResized() => _scheduleSave();
+  @override
+  void onWindowMaximize() => _scheduleSave();
+  @override
+  void onWindowUnmaximize() => _scheduleSave();
+
+  @override
+  Future<void> onWindowClose() async {
+    log.info('close requested', {'toTray': minimizeToTray()});
+    await save();
+    if (minimizeToTray()) {
+      await windowManager.hide();
+    } else {
+      await onQuitRequested?.call();
+    }
   }
 
-  void dispose() {
+  /// Closes the native window for good (after cleanup). Bypasses the
+  /// prevent-close handling above.
+  Future<void> destroy() async {
     _saveDebounce?.cancel();
-    if (_listener != null) _window?.removeListener(_listener!);
+    windowManager.removeListener(this);
+    await windowManager.destroy();
   }
 }
