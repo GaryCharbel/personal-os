@@ -32,6 +32,9 @@ labels:
   - { name: "area: ci",         color: "1F2937", description: "Workflows, scripts, hooks" }
   - { name: "area: docs",       color: "0369A1", description: "README and docs" }
 
+  # --- ci ------------------------------------------------------------------
+  - { name: "ci: macos", color: "000000", description: "Also run macOS CI on this PR (applies from the next push)" }
+
   # --- priority ------------------------------------------------------------
   - { name: "priority: critical", color: "B91C1C", description: "Blocks use or risks data" }
   - { name: "priority: high",     color: "EA580C", description: "Important, do next" }
