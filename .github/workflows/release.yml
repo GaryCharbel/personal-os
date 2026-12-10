@@ -1,110 +1,104 @@
 name: Release
 
+# Publishes the installers that CI built and test-installed, after CI passes
+# on a push to develop or main. Nothing is rebuilt here.
+#
+#   main     → versioned release vX.Y.Z (version from pubspec.yaml, notes from
+#              the matching CHANGELOG.md section). A version that's already
+#              released is skipped, never overwritten.
+#   develop  → the rolling "develop-latest" pre-release, replaced on every
+#              push (not tagged "develop": that would clash with the branch).
+#
+# workflow_run always uses this file from the default branch (develop).
 on:
-  push:
-    tags: ['v*.*.*']
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, develop]
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
 
 permissions:
-  contents: read
-  # Required by the reused CI workflow's secret scan.
-  pull-requests: read
-
-env:
-  FLUTTER_VERSION: '3.50.2'
+  contents: write # create releases and tags
+  actions: read # download the CI run's artifacts
 
 jobs:
-  # Every CI gate must pass on the tagged commit before anything is built.
-  ci:
-    uses: ./.github/workflows/ci.yml
-
-  verify-version:
-    name: Tag matches pubspec version
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Compare
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag v$tag does not match pubspec version $version"; exit 1
-          fi
-          grep -q "## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no entry for $version"; exit 1; }
-
-  package:
-    name: Package (${{ matrix.target }})
-    needs: [ci, verify-version]
-    strategy:
-      matrix:
-        include:
-          - target: windows
-            os: windows-latest
-          - target: macos
-            os: macos-latest
-          - target: linux
-            os: ubuntu-latest
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - name: unzip for Flutter setup (Windows)
-        # subosito/flutter-action's setup script needs unzip, which the
-        # Windows image doesn't always provide.
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: choco install unzip -y --no-progress
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - name: Linux build dependencies
-        if: matrix.target == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libstdc++-12-dev \
-            libayatana-appindicator3-dev libnotify-dev libsecret-1-dev
-      - run: flutter pub get --enforce-lockfile
-      - run: flutter build ${{ matrix.target }} --release
-
-      - name: Archive (Windows)
-        if: matrix.target == 'windows'
-        shell: pwsh
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "PersonalOS-${{ github.ref_name }}-windows-x64.zip"
-      - name: Archive (macOS)
-        if: matrix.target == 'macos'
-        run: |
-          cd build/macos/Build/Products/Release
-          ditto -c -k --keepParent personal_os.app "$GITHUB_WORKSPACE/PersonalOS-${{ github.ref_name }}-macos.zip"
-      - name: Archive (Linux)
-        if: matrix.target == 'linux'
-        run: tar -czf "PersonalOS-${{ github.ref_name }}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-${{ matrix.target }}
-          path: PersonalOS-*
-          if-no-files-found: error
-
   publish:
-    name: Publish GitHub Release
-    needs: package
+    name: Publish (${{ github.event.workflow_run.head_branch }})
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
         with:
-          pattern: release-*
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Download the packages CI built
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: packages-*
           merge-multiple: true
-      - name: Release notes from CHANGELOG
+          path: dist
+
+      - name: Check every platform is there
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk "/^## \\[$version\\]/{flag=1;next}/^## \\[/{flag=0}flag" CHANGELOG.md > notes.md
-      - uses: softprops/action-gh-release@v3
-        with:
-          body_path: notes.md
-          files: PersonalOS-*
-          fail_on_unmatched_files: true
+          ls -la dist
+          for f in windows-x64-setup.exe windows-x64.zip macos.dmg macos.zip linux-x64.deb linux-x64.tar.gz; do
+            ls dist/*-"$f" >/dev/null 2>&1 || { echo "::error::Missing *-$f from the CI run"; exit 1; }
+          done
+
+      - name: Stable release (main)
+        if: env.BRANCH == 'main'
+        run: |
+          version=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version: *([0-9.]+).*/\1/')
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::$tag is already released; nothing to publish. Bump the version to release again."
+            echo "$tag already released: skipped" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The section's lines, up to the next "## [" heading; the link
+          # references at the end of the file are left out.
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && !/^\[[^]]*\]: / { print }' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no notes for $version"; exit 1; }
+          {
+            cat notes.md
+            echo
+            echo "### Install"
+            echo "- **Windows:** run \`PersonalOS-$version-windows-x64-setup.exe\` (no administrator rights needed), or unzip the portable \`.zip\`."
+            echo "- **macOS:** open the \`.dmg\` and drag *Personal OS* to Applications. The app isn't notarized yet: the first time, right-click it and choose *Open*."
+            echo "- **Linux:** \`sudo apt install ./PersonalOS-$version-linux-x64.deb\`, or extract the \`.tar.gz\` and run \`personal_os\`."
+            echo
+            echo "Your data stays on your computer and is kept when you update or uninstall."
+          } > body.md
+          gh release create "$tag" dist/* --target "$SHA" \
+            --title "Personal OS $version" --notes-file body.md --latest
+          echo "Published [$tag]($(gh release view "$tag" --json url --jq .url))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rolling pre-release (develop)
+        if: env.BRANCH == 'develop'
+        run: |
+          version=$(ls dist/*-linux-x64.tar.gz | sed -E 's|.*PersonalOS-(.*)-linux-x64.tar.gz|\1|')
+          short=${SHA:0:7}
+          gh release delete develop-latest --yes --cleanup-tag >/dev/null 2>&1 || true
+          {
+            echo "Latest build of the \`develop\` branch ($version, commit $short). It's untested by people: use the latest stable release for real data."
+            echo
+            echo "Replaced automatically on every merge into \`develop\`."
+          } > body.md
+          gh release create develop-latest dist/* --target "$SHA" --prerelease \
+            --title "Development build $version" --notes-file body.md
+          echo "Published the develop pre-release ($version)" >> "$GITHUB_STEP_SUMMARY"
