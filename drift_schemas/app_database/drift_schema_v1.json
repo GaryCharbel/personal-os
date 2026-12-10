@@ -535,6 +535,16 @@
             "dsl_features": []
           },
           {
+            "name": "series_start",
+            "getter_name": "seriesStart",
+            "moor_type": "dateTime",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
             "name": "recurrence_parent_id",
             "getter_name": "recurrenceParentId",
             "moor_type": "string",
@@ -4618,7 +4628,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"tasks\" (\"id\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL, \"updated_at\" INTEGER NOT NULL, \"deleted_at\" INTEGER NULL, \"title\" TEXT NOT NULL, \"description\" TEXT NOT NULL DEFAULT '', \"environment\" TEXT NOT NULL, \"category\" TEXT NULL, \"project_id\" TEXT NULL REFERENCES projects (id) ON DELETE SET NULL, \"priority\" TEXT NOT NULL DEFAULT 'none', \"status\" TEXT NOT NULL DEFAULT 'inbox', \"start_date\" INTEGER NULL, \"due_at\" INTEGER NULL, \"has_due_time\" INTEGER NOT NULL DEFAULT 0 CHECK (\"has_due_time\" IN (0, 1)), \"estimated_minutes\" INTEGER NULL, \"actual_minutes\" INTEGER NULL, \"notes\" TEXT NOT NULL DEFAULT '', \"recurrence\" TEXT NULL, \"recurrence_parent_id\" TEXT NULL, \"completed_at\" INTEGER NULL, \"archived_at\" INTEGER NULL, \"sort_order\" REAL NOT NULL DEFAULT 0.0, \"my_day_date\" TEXT NULL, PRIMARY KEY (\"id\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"tasks\" (\"id\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL, \"updated_at\" INTEGER NOT NULL, \"deleted_at\" INTEGER NULL, \"title\" TEXT NOT NULL, \"description\" TEXT NOT NULL DEFAULT '', \"environment\" TEXT NOT NULL, \"category\" TEXT NULL, \"project_id\" TEXT NULL REFERENCES projects (id) ON DELETE SET NULL, \"priority\" TEXT NOT NULL DEFAULT 'none', \"status\" TEXT NOT NULL DEFAULT 'inbox', \"start_date\" INTEGER NULL, \"due_at\" INTEGER NULL, \"has_due_time\" INTEGER NOT NULL DEFAULT 0 CHECK (\"has_due_time\" IN (0, 1)), \"estimated_minutes\" INTEGER NULL, \"actual_minutes\" INTEGER NULL, \"notes\" TEXT NOT NULL DEFAULT '', \"recurrence\" TEXT NULL, \"series_start\" INTEGER NULL, \"recurrence_parent_id\" TEXT NULL, \"completed_at\" INTEGER NULL, \"archived_at\" INTEGER NULL, \"sort_order\" REAL NOT NULL DEFAULT 0.0, \"my_day_date\" TEXT NULL, PRIMARY KEY (\"id\"));"
         }
       ]
     },

@@ -425,6 +425,14 @@ class Tasks extends Table with TableInfo {
     requiredDuringInsert: false,
     $customConstraints: 'NULL',
   );
+  late final GeneratedColumn<int> seriesStart = GeneratedColumn<int>(
+    'series_start',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NULL',
+  );
   late final GeneratedColumn<String> recurrenceParentId =
       GeneratedColumn<String>(
         'recurrence_parent_id',
@@ -487,6 +495,7 @@ class Tasks extends Table with TableInfo {
     actualMinutes,
     notes,
     recurrence,
+    seriesStart,
     recurrenceParentId,
     completedAt,
     archivedAt,

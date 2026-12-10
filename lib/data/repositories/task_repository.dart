@@ -301,6 +301,7 @@ class TaskRepository {
     int? estimatedMinutes,
     String? notes,
     RecurrenceRule? recurrence,
+    DateTime? seriesStart,
     String? myDayDate,
     List<String> tagIds = const [],
   }) async {
@@ -325,6 +326,9 @@ class TaskRepository {
               estimatedMinutes: Value(estimatedMinutes),
               notes: Value(notes ?? ''),
               recurrence: Value(recurrence?.encode()),
+              seriesStart: Value(
+                recurrence == null ? null : (seriesStart ?? dueAt ?? startDate),
+              ),
               myDayDate: Value(myDayDate),
               sortOrder: Value(minOrder - 1),
             ),
@@ -433,6 +437,9 @@ class TaskRepository {
     final rule = RecurrenceRule.decode(task.recurrence);
     if (rule == null) return null;
     final anchor = task.dueAt?.toLocal() ?? task.startDate?.toLocal() ?? now;
+    // Occurrences are always computed from the series start, never from the
+    // copy being completed: that keeps `count` and month-end days correct.
+    final seriesAnchor = task.seriesStart?.toLocal() ?? anchor;
     // The next copy must be due after both the completed one and "now", so
     // finishing an overdue daily task doesn't create another overdue copy.
     // Date-only tasks count today as used up.
@@ -440,7 +447,7 @@ class TaskRepository {
         ? now
         : now.endOfDay.subtract(const Duration(milliseconds: 1));
     final after = anchor.isAfter(reference) ? anchor : reference;
-    final next = rule.nextAfter(anchor, after);
+    final next = rule.nextAfter(seriesAnchor, after);
     if (next == null) return null;
     final shift = task.startDate != null && task.dueAt != null
         ? task.dueAt!.difference(task.startDate!)
@@ -459,6 +466,7 @@ class TaskRepository {
       estimatedMinutes: task.estimatedMinutes,
       notes: task.notes,
       recurrence: rule,
+      seriesStart: seriesAnchor,
       tagIds: (await _tagIdsFor(task.id)),
     );
     await update(
@@ -508,15 +516,25 @@ class TaskRepository {
         }
       });
 
-  Future<void> setDue(String id, DateTime? dueAt, {bool hasTime = false}) =>
-      update(
-        id,
-        TasksCompanion(
-          dueAt: Value(dueAt),
-          hasDueTime: Value(dueAt != null && hasTime),
-        ),
-        activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
-      );
+  /// Reschedules a task. For a recurring task the series restarts from the
+  /// new date (the user moved the pattern, not just this copy).
+  Future<void> setDue(
+    String id,
+    DateTime? dueAt, {
+    bool hasTime = false,
+  }) async {
+    final task = await getTask(id);
+    final recurring = task?.recurrence != null;
+    await update(
+      id,
+      TasksCompanion(
+        dueAt: Value(dueAt),
+        hasDueTime: Value(dueAt != null && hasTime),
+        seriesStart: recurring ? Value(dueAt) : const Value.absent(),
+      ),
+      activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
+    );
+  }
 
   /// Moves a task in the Kanban/list: new status + position between
   /// neighbours (fractional ordering, no renumbering needed).

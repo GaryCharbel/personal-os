@@ -69,6 +69,11 @@ class Tasks extends Table with EntityColumns, SoftDelete {
   /// JSON-encoded RecurrenceRule; completing spawns the next instance.
   TextColumn get recurrence => text().nullable()();
 
+  /// First occurrence of the recurring series. Every spawned copy computes
+  /// its next date from here, so `count` limits hold across copies and
+  /// month-end dates (the 31st) don't drift after short months.
+  DateTimeColumn get seriesStart => dateTime().nullable()();
+
   /// Set on the follow-up instance spawned from a recurring task.
   TextColumn get recurrenceParentId => text().nullable()();
   DateTimeColumn get completedAt => dateTime().nullable()();

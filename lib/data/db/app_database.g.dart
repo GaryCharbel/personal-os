@@ -1536,6 +1536,17 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _seriesStartMeta = const VerificationMeta(
+    'seriesStart',
+  );
+  @override
+  late final GeneratedColumn<DateTime> seriesStart = GeneratedColumn<DateTime>(
+    'series_start',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _recurrenceParentIdMeta =
       const VerificationMeta('recurrenceParentId');
   @override
@@ -1612,6 +1623,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     actualMinutes,
     notes,
     recurrence,
+    seriesStart,
     recurrenceParentId,
     completedAt,
     archivedAt,
@@ -1729,6 +1741,15 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       context.handle(
         _recurrenceMeta,
         recurrence.isAcceptableOrUnknown(data['recurrence']!, _recurrenceMeta),
+      );
+    }
+    if (data.containsKey('series_start')) {
+      context.handle(
+        _seriesStartMeta,
+        seriesStart.isAcceptableOrUnknown(
+          data['series_start']!,
+          _seriesStartMeta,
+        ),
       );
     }
     if (data.containsKey('recurrence_parent_id')) {
@@ -1854,6 +1875,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         DriftSqlType.string,
         data['${effectivePrefix}recurrence'],
       ),
+      seriesStart: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}series_start'],
+      ),
       recurrenceParentId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}recurrence_parent_id'],
@@ -1918,6 +1943,11 @@ class Task extends DataClass implements Insertable<Task> {
   /// JSON-encoded RecurrenceRule; completing spawns the next instance.
   final String? recurrence;
 
+  /// First occurrence of the recurring series. Every spawned copy computes
+  /// its next date from here, so `count` limits hold across copies and
+  /// month-end dates (the 31st) don't drift after short months.
+  final DateTime? seriesStart;
+
   /// Set on the follow-up instance spawned from a recurring task.
   final String? recurrenceParentId;
   final DateTime? completedAt;
@@ -1947,6 +1977,7 @@ class Task extends DataClass implements Insertable<Task> {
     this.actualMinutes,
     required this.notes,
     this.recurrence,
+    this.seriesStart,
     this.recurrenceParentId,
     this.completedAt,
     this.archivedAt,
@@ -2002,6 +2033,9 @@ class Task extends DataClass implements Insertable<Task> {
     if (!nullToAbsent || recurrence != null) {
       map['recurrence'] = Variable<String>(recurrence);
     }
+    if (!nullToAbsent || seriesStart != null) {
+      map['series_start'] = Variable<DateTime>(seriesStart);
+    }
     if (!nullToAbsent || recurrenceParentId != null) {
       map['recurrence_parent_id'] = Variable<String>(recurrenceParentId);
     }
@@ -2054,6 +2088,9 @@ class Task extends DataClass implements Insertable<Task> {
       recurrence: recurrence == null && nullToAbsent
           ? const Value.absent()
           : Value(recurrence),
+      seriesStart: seriesStart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(seriesStart),
       recurrenceParentId: recurrenceParentId == null && nullToAbsent
           ? const Value.absent()
           : Value(recurrenceParentId),
@@ -2100,6 +2137,7 @@ class Task extends DataClass implements Insertable<Task> {
       actualMinutes: serializer.fromJson<int?>(json['actualMinutes']),
       notes: serializer.fromJson<String>(json['notes']),
       recurrence: serializer.fromJson<String?>(json['recurrence']),
+      seriesStart: serializer.fromJson<DateTime?>(json['seriesStart']),
       recurrenceParentId: serializer.fromJson<String?>(
         json['recurrenceParentId'],
       ),
@@ -2137,6 +2175,7 @@ class Task extends DataClass implements Insertable<Task> {
       'actualMinutes': serializer.toJson<int?>(actualMinutes),
       'notes': serializer.toJson<String>(notes),
       'recurrence': serializer.toJson<String?>(recurrence),
+      'seriesStart': serializer.toJson<DateTime?>(seriesStart),
       'recurrenceParentId': serializer.toJson<String?>(recurrenceParentId),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
       'archivedAt': serializer.toJson<DateTime?>(archivedAt),
@@ -2164,6 +2203,7 @@ class Task extends DataClass implements Insertable<Task> {
     Value<int?> actualMinutes = const Value.absent(),
     String? notes,
     Value<String?> recurrence = const Value.absent(),
+    Value<DateTime?> seriesStart = const Value.absent(),
     Value<String?> recurrenceParentId = const Value.absent(),
     Value<DateTime?> completedAt = const Value.absent(),
     Value<DateTime?> archivedAt = const Value.absent(),
@@ -2192,6 +2232,7 @@ class Task extends DataClass implements Insertable<Task> {
         : this.actualMinutes,
     notes: notes ?? this.notes,
     recurrence: recurrence.present ? recurrence.value : this.recurrence,
+    seriesStart: seriesStart.present ? seriesStart.value : this.seriesStart,
     recurrenceParentId: recurrenceParentId.present
         ? recurrenceParentId.value
         : this.recurrenceParentId,
@@ -2232,6 +2273,9 @@ class Task extends DataClass implements Insertable<Task> {
       recurrence: data.recurrence.present
           ? data.recurrence.value
           : this.recurrence,
+      seriesStart: data.seriesStart.present
+          ? data.seriesStart.value
+          : this.seriesStart,
       recurrenceParentId: data.recurrenceParentId.present
           ? data.recurrenceParentId.value
           : this.recurrenceParentId,
@@ -2267,6 +2311,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('actualMinutes: $actualMinutes, ')
           ..write('notes: $notes, ')
           ..write('recurrence: $recurrence, ')
+          ..write('seriesStart: $seriesStart, ')
           ..write('recurrenceParentId: $recurrenceParentId, ')
           ..write('completedAt: $completedAt, ')
           ..write('archivedAt: $archivedAt, ')
@@ -2296,6 +2341,7 @@ class Task extends DataClass implements Insertable<Task> {
     actualMinutes,
     notes,
     recurrence,
+    seriesStart,
     recurrenceParentId,
     completedAt,
     archivedAt,
@@ -2324,6 +2370,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.actualMinutes == this.actualMinutes &&
           other.notes == this.notes &&
           other.recurrence == this.recurrence &&
+          other.seriesStart == this.seriesStart &&
           other.recurrenceParentId == this.recurrenceParentId &&
           other.completedAt == this.completedAt &&
           other.archivedAt == this.archivedAt &&
@@ -2350,6 +2397,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<int?> actualMinutes;
   final Value<String> notes;
   final Value<String?> recurrence;
+  final Value<DateTime?> seriesStart;
   final Value<String?> recurrenceParentId;
   final Value<DateTime?> completedAt;
   final Value<DateTime?> archivedAt;
@@ -2375,6 +2423,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.actualMinutes = const Value.absent(),
     this.notes = const Value.absent(),
     this.recurrence = const Value.absent(),
+    this.seriesStart = const Value.absent(),
     this.recurrenceParentId = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.archivedAt = const Value.absent(),
@@ -2401,6 +2450,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.actualMinutes = const Value.absent(),
     this.notes = const Value.absent(),
     this.recurrence = const Value.absent(),
+    this.seriesStart = const Value.absent(),
     this.recurrenceParentId = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.archivedAt = const Value.absent(),
@@ -2428,6 +2478,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<int>? actualMinutes,
     Expression<String>? notes,
     Expression<String>? recurrence,
+    Expression<DateTime>? seriesStart,
     Expression<String>? recurrenceParentId,
     Expression<DateTime>? completedAt,
     Expression<DateTime>? archivedAt,
@@ -2454,6 +2505,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (actualMinutes != null) 'actual_minutes': actualMinutes,
       if (notes != null) 'notes': notes,
       if (recurrence != null) 'recurrence': recurrence,
+      if (seriesStart != null) 'series_start': seriesStart,
       if (recurrenceParentId != null)
         'recurrence_parent_id': recurrenceParentId,
       if (completedAt != null) 'completed_at': completedAt,
@@ -2483,6 +2535,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Value<int?>? actualMinutes,
     Value<String>? notes,
     Value<String?>? recurrence,
+    Value<DateTime?>? seriesStart,
     Value<String?>? recurrenceParentId,
     Value<DateTime?>? completedAt,
     Value<DateTime?>? archivedAt,
@@ -2509,6 +2562,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       actualMinutes: actualMinutes ?? this.actualMinutes,
       notes: notes ?? this.notes,
       recurrence: recurrence ?? this.recurrence,
+      seriesStart: seriesStart ?? this.seriesStart,
       recurrenceParentId: recurrenceParentId ?? this.recurrenceParentId,
       completedAt: completedAt ?? this.completedAt,
       archivedAt: archivedAt ?? this.archivedAt,
@@ -2581,6 +2635,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (recurrence.present) {
       map['recurrence'] = Variable<String>(recurrence.value);
     }
+    if (seriesStart.present) {
+      map['series_start'] = Variable<DateTime>(seriesStart.value);
+    }
     if (recurrenceParentId.present) {
       map['recurrence_parent_id'] = Variable<String>(recurrenceParentId.value);
     }
@@ -2623,6 +2680,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('actualMinutes: $actualMinutes, ')
           ..write('notes: $notes, ')
           ..write('recurrence: $recurrence, ')
+          ..write('seriesStart: $seriesStart, ')
           ..write('recurrenceParentId: $recurrenceParentId, ')
           ..write('completedAt: $completedAt, ')
           ..write('archivedAt: $archivedAt, ')
@@ -19644,6 +19702,7 @@ typedef $$TasksTableCreateCompanionBuilder =
       Value<int?> actualMinutes,
       Value<String> notes,
       Value<String?> recurrence,
+      Value<DateTime?> seriesStart,
       Value<String?> recurrenceParentId,
       Value<DateTime?> completedAt,
       Value<DateTime?> archivedAt,
@@ -19671,6 +19730,7 @@ typedef $$TasksTableUpdateCompanionBuilder =
       Value<int?> actualMinutes,
       Value<String> notes,
       Value<String?> recurrence,
+      Value<DateTime?> seriesStart,
       Value<String?> recurrenceParentId,
       Value<DateTime?> completedAt,
       Value<DateTime?> archivedAt,
@@ -19942,6 +20002,11 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<String> get recurrence => $composableBuilder(
     column: $table.recurrence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get seriesStart => $composableBuilder(
+    column: $table.seriesStart,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -20288,6 +20353,11 @@ class $$TasksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<DateTime> get seriesStart => $composableBuilder(
+    column: $table.seriesStart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get recurrenceParentId => $composableBuilder(
     column: $table.recurrenceParentId,
     builder: (column) => ColumnOrderings(column),
@@ -20407,6 +20477,11 @@ class $$TasksTableAnnotationComposer
 
   GeneratedColumn<String> get recurrence => $composableBuilder(
     column: $table.recurrence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get seriesStart => $composableBuilder(
+    column: $table.seriesStart,
     builder: (column) => column,
   );
 
@@ -20711,6 +20786,7 @@ class $$TasksTableTableManager
                 Value<int?> actualMinutes = const Value.absent(),
                 Value<String> notes = const Value.absent(),
                 Value<String?> recurrence = const Value.absent(),
+                Value<DateTime?> seriesStart = const Value.absent(),
                 Value<String?> recurrenceParentId = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<DateTime?> archivedAt = const Value.absent(),
@@ -20736,6 +20812,7 @@ class $$TasksTableTableManager
                 actualMinutes: actualMinutes,
                 notes: notes,
                 recurrence: recurrence,
+                seriesStart: seriesStart,
                 recurrenceParentId: recurrenceParentId,
                 completedAt: completedAt,
                 archivedAt: archivedAt,
@@ -20763,6 +20840,7 @@ class $$TasksTableTableManager
                 Value<int?> actualMinutes = const Value.absent(),
                 Value<String> notes = const Value.absent(),
                 Value<String?> recurrence = const Value.absent(),
+                Value<DateTime?> seriesStart = const Value.absent(),
                 Value<String?> recurrenceParentId = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<DateTime?> archivedAt = const Value.absent(),
@@ -20788,6 +20866,7 @@ class $$TasksTableTableManager
                 actualMinutes: actualMinutes,
                 notes: notes,
                 recurrence: recurrence,
+                seriesStart: seriesStart,
                 recurrenceParentId: recurrenceParentId,
                 completedAt: completedAt,
                 archivedAt: archivedAt,

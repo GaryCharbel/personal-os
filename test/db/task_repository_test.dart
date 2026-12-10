@@ -193,4 +193,84 @@ void main() {
     expect(b.id, a.id);
     expect(c.id, isNot(a.id));
   });
+
+  group('recurring series (regression: review of PR #1)', () {
+    Future<List<Task>> completeChain(String firstId, int times) async {
+      final spawned = <Task>[];
+      var id = firstId;
+      for (var i = 0; i < times; i++) {
+        final next = await tasks.setStatus(id, TaskStatus.completed);
+        if (next == null) break;
+        final t = (await tasks.getTask(next))!;
+        spawned.add(t);
+        id = next;
+      }
+      return spawned;
+    }
+
+    test('a count-limited series ends after its last occurrence', () async {
+      final first = DateTime.now().add(const Duration(days: 1));
+      final day = DateTime(first.year, first.month, first.day, 9);
+      final id = await tasks.create(
+        title: 'Physio exercises',
+        environment: LifeEnvironment.personal,
+        dueAt: day,
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(
+          frequency: RecurrenceFrequency.daily,
+          count: 3,
+        ),
+      );
+      final spawned = await completeChain(id, 10);
+      // 3 occurrences total: the original + 2 spawned copies, then it stops.
+      expect(spawned, hasLength(2));
+      expect(spawned.map((t) => t.dueAt!.toLocal()), [
+        day.add(const Duration(days: 1)),
+        day.add(const Duration(days: 2)),
+      ]);
+    });
+
+    test(
+      'a monthly series on the 31st returns to the 31st after February',
+      () async {
+        final now = DateTime.now();
+        // A Jan 31 in the future so every copy is due after "now".
+        final jan31 = DateTime(now.year + 1, 1, 31, 10);
+        final id = await tasks.create(
+          title: 'Pay rent',
+          environment: LifeEnvironment.personal,
+          dueAt: jan31,
+          hasDueTime: true,
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.monthly,
+          ),
+        );
+        final spawned = await completeChain(id, 3);
+        expect(spawned.map((t) => t.dueAt!.toLocal()), [
+          DateTime(jan31.year, 3, 0, 10), // last day of February
+          DateTime(jan31.year, 3, 31, 10),
+          DateTime(jan31.year, 4, 30, 10),
+        ]);
+      },
+    );
+
+    test('rescheduling a recurring task restarts the series there', () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year + 1, 3, 10, 8);
+      final id = await tasks.create(
+        title: 'Review',
+        environment: LifeEnvironment.work,
+        dueAt: start,
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      final moved = DateTime(now.year + 1, 3, 12, 8);
+      await tasks.setDue(id, moved, hasTime: true);
+      final next = await tasks.setStatus(id, TaskStatus.completed);
+      expect(
+        (await tasks.getTask(next!))!.dueAt!.toLocal(),
+        DateTime(now.year + 1, 3, 19, 8),
+      );
+    });
+  });
 }
