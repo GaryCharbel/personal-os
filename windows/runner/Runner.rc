@@ -89,11 +89,14 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
+            // CompanyName and ProductName name the data folder
+            // (%APPDATA%\com.garycharbel\personal_os, via path_provider).
+            // Changing either one would hide existing data: never change them.
             VALUE "CompanyName", "com.garycharbel" "\0"
-            VALUE "FileDescription", "personal_os" "\0"
+            VALUE "FileDescription", "Personal OS" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "personal_os" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.garycharbel. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 GaryCharbel. All rights reserved." "\0"
             VALUE "OriginalFilename", "personal_os.exe" "\0"
             VALUE "ProductName", "personal_os" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
