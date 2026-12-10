@@ -1,0 +1,108 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'app/app.dart';
+import 'app/providers.dart';
+import 'app/startup/recovery_app.dart';
+import 'app/startup/startup_tasks.dart';
+import 'data/db/app_database.dart';
+import 'data/repositories/settings_repository.dart';
+import 'services/bootstrap_config.dart';
+import 'services/desktop/autostart_service.dart';
+import 'services/desktop/tray_service.dart';
+import 'services/desktop/window_service.dart';
+import 'services/logger.dart';
+import 'services/notification_service.dart';
+
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final appDir = await getApplicationSupportDirectory();
+  await log.init(Directory(p.join(appDir.path, 'logs')));
+  _installCrashHandlers();
+  log.info('starting', {'args': args.length});
+
+  final bootstrap = await BootstrapConfig.load(appDir);
+  final moveError = await bootstrap.applyPendingMove();
+
+  // Open and sanity-check the database before showing anything. A corrupt or
+  // unreadable file leads to the recovery screen instead of a crash.
+  final db = AppDatabase(
+    AppDatabase.openConnection(directory: bootstrap.databaseDirectory),
+  );
+  try {
+    await db.customSelect('SELECT 1').get();
+  } on Object catch (e, st) {
+    log.error('database failed to open', e, st);
+    runApp(RecoveryApp(error: e, appDataDir: appDir, bootstrap: bootstrap));
+    return;
+  }
+
+  final settings = await SettingsRepository(db).load();
+  final launchedAtLogin = args.contains(AutostartService.startupFlag);
+  final startHidden = launchedAtLogin && settings.startMinimized;
+
+  final window = await WindowService.create(appDir);
+  await window.initialize(startHidden: startHidden);
+
+  final notifications = LocalNotificationService();
+  await notifications.initialize();
+
+  final container = ProviderContainer(
+    overrides: [
+      databaseProvider.overrideWithValue(db),
+      initialSettingsProvider.overrideWithValue(settings),
+      bootstrapConfigProvider.overrideWithValue(bootstrap),
+      notificationServiceProvider.overrideWithValue(notifications),
+      windowServiceProvider.overrideWithValue(window),
+    ],
+  );
+
+  final tray = TrayService();
+  Future<void> quit() async {
+    log.info('quitting');
+    container.read(reminderSchedulerProvider).stop();
+    await window.save();
+    tray.dispose();
+    await db.close();
+    await log.flush();
+    window.destroy();
+  }
+
+  window
+    ..minimizeToTray = (() =>
+        tray.isAvailable && container.read(settingsProvider).minimizeToTray)
+    ..onQuitRequested = quit;
+  await tray.initialize(onOpen: window.showAndFocus, onQuit: quit);
+
+  runApp(
+    UncontrolledProviderScope(
+      container: container,
+      child: const PersonalOsApp(),
+    ),
+  );
+
+  // Everything below is non-blocking: the first frame is already on screen.
+  unawaited(runStartupTasks(container, moveError: moveError));
+}
+
+void _installCrashHandlers() {
+  FlutterError.onError = (details) {
+    // Keep the diagnostic header (it names the widget and source line) but
+    // not the full render tree dump.
+    final diagnostic = details.toString().split('\n').take(14).join('\n');
+    log.error('flutter error', details.exception, details.stack, {
+      'diagnostic': diagnostic,
+    });
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    log.error('uncaught error', error, stack);
+    return true; // handled: keep the app alive
+  };
+}
