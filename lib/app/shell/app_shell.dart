@@ -138,7 +138,7 @@ class AppShell extends ConsumerWidget {
                           ),
                           if (dockPanel)
                             AnimatedSize(
-                              duration: Motion.medium,
+                              duration: context.motion(Motion.medium),
                               curve: Motion.curve,
                               child: settings.rightPanelOpen
                                   ? const Padding(

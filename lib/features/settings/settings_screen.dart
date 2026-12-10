@@ -138,7 +138,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(width: Insets.xl),
                 Expanded(
                   child: AnimatedSwitcher(
-                    duration: Motion.fast,
+                    duration: context.motion(Motion.fast),
                     child: SingleChildScrollView(
                       key: ValueKey(_tab),
                       child: ConstrainedBox(

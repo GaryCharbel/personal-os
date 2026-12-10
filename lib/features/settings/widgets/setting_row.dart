@@ -200,7 +200,7 @@ class SwatchPicker extends StatelessWidget {
             customBorder: const CircleBorder(),
             onTap: () => onChanged(c.toARGB32()),
             child: AnimatedContainer(
-              duration: Motion.fast,
+              duration: context.motion(Motion.fast),
               width: 28,
               height: 28,
               decoration: BoxDecoration(

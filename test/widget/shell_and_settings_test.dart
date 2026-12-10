@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/sidebar.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -102,6 +103,19 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('All systems local'), findsOneWidget);
+  });
+
+  testWidgets('reduce motion makes layout changes instant', (tester) async {
+    await pumpApp(tester, settings: const AppSettings(reduceMotion: true));
+    expect(find.text('All systems local'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump(); // one frame, no animation time
+    await tester.pump();
+    expect(find.text('All systems local'), findsNothing);
+    // The sidebar is already at its final width: no width animation ran.
+    expect(tester.getSize(find.byType(Sidebar)).width, Sidebar.collapsedWidth);
   });
 
   testWidgets('works at the minimum window size (no overflow)', (tester) async {

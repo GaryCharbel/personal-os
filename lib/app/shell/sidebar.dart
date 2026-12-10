@@ -46,7 +46,7 @@ class Sidebar extends ConsumerWidget {
     }
 
     return AnimatedContainer(
-      duration: Motion.medium,
+      duration: context.motion(Motion.medium),
       curve: Motion.curve,
       width: collapsed ? collapsedWidth : expandedWidth,
       // Docked over the static ambient background: a backdrop blur would
@@ -210,7 +210,7 @@ class _NavTileState extends State<_NavTile> {
         : '${widget.section.label}  ·  ${widget.shortcut}';
 
     final content = AnimatedContainer(
-      duration: Motion.fast,
+      duration: context.motion(Motion.fast),
       curve: Motion.curve,
       height: 40,
       margin: const EdgeInsets.symmetric(vertical: 2),

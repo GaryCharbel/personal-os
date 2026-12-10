@@ -29,6 +29,15 @@ abstract final class Motion {
   static const emphasized = Curves.easeInOutCubicEmphasized;
 }
 
+/// Animation durations that honour "Reduce motion" (Settings) and the OS
+/// accessibility setting: both arrive as MediaQuery.disableAnimations.
+extension MotionContext on BuildContext {
+  Duration motion(Duration d) =>
+      (MediaQuery.maybeDisableAnimationsOf(this) ?? false) ? Duration.zero : d;
+
+  bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(this) ?? false;
+}
+
 abstract final class AppTheme {
   static ThemeData build({
     required bool dark,

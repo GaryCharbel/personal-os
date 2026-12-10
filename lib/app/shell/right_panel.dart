@@ -195,7 +195,7 @@ class _DayCell extends StatelessWidget {
         child: AspectRatio(
           aspectRatio: 1,
           child: AnimatedContainer(
-            duration: Motion.fast,
+            duration: context.motion(Motion.fast),
             margin: const EdgeInsets.all(2),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(Radii.sm),

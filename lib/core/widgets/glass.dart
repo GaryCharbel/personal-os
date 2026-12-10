@@ -118,7 +118,7 @@ class _GlassCardState extends State<GlassCard> {
         onSecondaryTapDown: widget.onSecondaryTapDown,
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
-          duration: Motion.fast,
+          duration: context.motion(Motion.fast),
           curve: Motion.curve,
           transform: Matrix4.translationValues(0, lifted ? -2 : 0, 0),
           padding: widget.padding,

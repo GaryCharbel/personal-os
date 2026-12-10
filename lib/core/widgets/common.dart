@@ -135,7 +135,7 @@ class _Segment extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(
-          duration: Motion.medium,
+          duration: context.motion(Motion.medium),
           curve: Motion.curve,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           decoration: BoxDecoration(
@@ -365,35 +365,46 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     return Center(
-      child: Padding(
-        padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconChip(icon: icon, color: g.accent, size: compact ? 36 : 52),
-            SizedBox(height: compact ? 10 : 16),
-            Text(
-              title,
-              style: compact
-                  ? context.text.titleSmall
-                  : context.text.titleMedium,
-              textAlign: TextAlign.center,
-            ),
-            if (message != null) ...[
-              const SizedBox(height: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: Text(
-                  message!,
-                  style: context.text.bodySmall,
-                  textAlign: TextAlign.center,
+      child:
+          Padding(
+                padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconChip(
+                      icon: icon,
+                      color: g.accent,
+                      size: compact ? 36 : 52,
+                    ),
+                    SizedBox(height: compact ? 10 : 16),
+                    Text(
+                      title,
+                      style: compact
+                          ? context.text.titleSmall
+                          : context.text.titleMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    if (message != null) ...[
+                      const SizedBox(height: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: Text(
+                          message!,
+                          style: context.text.bodySmall,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                    if (action != null) ...[
+                      const SizedBox(height: 16),
+                      action!,
+                    ],
+                  ],
                 ),
-              ),
-            ],
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ],
-        ),
-      ).animate().fadeIn(duration: Motion.medium).slideY(begin: 0.04, end: 0),
+              )
+              .animate(target: context.reduceMotion ? 1 : null)
+              .fadeIn(duration: context.motion(Motion.medium))
+              .slideY(begin: 0.04, end: 0),
     );
   }
 }
@@ -557,7 +568,7 @@ class AnimatedCheck extends StatelessWidget {
             onChanged(!checked);
           },
           child: AnimatedContainer(
-            duration: Motion.medium,
+            duration: context.motion(Motion.medium),
             curve: Curves.easeOutBack,
             width: size,
             height: size,
@@ -578,7 +589,7 @@ class AnimatedCheck extends StatelessWidget {
                   : null,
             ),
             child: AnimatedSwitcher(
-              duration: Motion.fast,
+              duration: context.motion(Motion.fast),
               transitionBuilder: (child, a) =>
                   ScaleTransition(scale: a, child: child),
               child: checked
