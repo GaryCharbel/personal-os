@@ -35,14 +35,25 @@ jobs:
             const m = /^(\w+)(\([^)]*\))?!?:/.exec(pr.title);
             const label = m && types[m[1]];
             if (label && !pr.labels.some(l => l.name === label)) {
-              await github.rest.issues.addLabels({
-                ...context.repo, issue_number: pr.number, labels: [label],
-              });
+              try {
+                await github.rest.issues.addLabels({
+                  ...context.repo, issue_number: pr.number, labels: [label],
+                });
+              } catch (e) {
+                core.warning(`Could not add ${label}: ${e.message}`);
+              }
             }
+            // The repository owner is the assignee (master-prompt §27). Bots
+            // such as Dependabot can't be assigned, so never use the author.
+            // Metadata niceties must never fail the check.
             if (!pr.assignees.length) {
-              await github.rest.issues.addAssignees({
-                ...context.repo, issue_number: pr.number, assignees: [pr.user.login],
-              });
+              try {
+                await github.rest.issues.addAssignees({
+                  ...context.repo, issue_number: pr.number, assignees: [context.repo.owner],
+                });
+              } catch (e) {
+                core.warning(`Could not assign ${context.repo.owner}: ${e.message}`);
+              }
             }
             const problems = [];
             if (!m) problems.push('Title is not a Conventional Commit (e.g. `feat(tasks): add kanban`).');
