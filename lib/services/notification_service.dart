@@ -243,6 +243,10 @@ class NullNotificationService implements NotificationService {
   final _actions = StreamController<NotificationAction>.broadcast();
   final shown = <String>[];
 
+  /// Titles whose delivery throws, to simulate OS notification failures.
+  @visibleForTesting
+  final failFor = <String>{};
+
   @override
   Stream<NotificationAction> get actions => _actions.stream;
   @override
@@ -255,7 +259,11 @@ class NullNotificationService implements NotificationService {
     required String reminderId,
     required String title,
     String? body,
-  }) async => shown.add(title);
+  }) async {
+    if (failFor.contains(title)) throw StateError('toast failed: $title');
+    shown.add(title);
+  }
+
   @override
   Future<void> showInfo({
     required int osId,

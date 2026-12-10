@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -197,5 +198,89 @@ void main() {
     );
     await reminders.softDelete(id);
     expect(await pending(), isEmpty);
+  });
+
+  group('regressions from PR #1 review', () {
+    test(
+      'notifications off keeps reminders queued; turning on delivers them',
+      () async {
+        await reminders.create(
+          title: 'Held',
+          environment: LifeEnvironment.work,
+          remindAt: now,
+        );
+        final s = scheduler();
+        s.enabled = false;
+        await s.start();
+        expect(notifications.shown, isEmpty);
+        expect(await pending(), hasLength(1), reason: 'nothing consumed');
+        s.enabled = true;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(notifications.shown, ['Held']);
+        expect(await pending(), isEmpty);
+        s.stop();
+      },
+    );
+
+    test('one failing notification does not block the others', () async {
+      await reminders.create(
+        title: 'Broken',
+        environment: LifeEnvironment.work,
+        remindAt: now.subtract(const Duration(minutes: 2)),
+      );
+      await reminders.create(
+        title: 'Fine',
+        environment: LifeEnvironment.work,
+        remindAt: now.subtract(const Duration(minutes: 1)),
+      );
+      notifications.failFor.add('Broken');
+      final s = scheduler();
+      await s.tick();
+      expect(notifications.shown, ['Fine']);
+      expect(await pending(), isEmpty, reason: 'queue not jammed');
+      s.stop();
+    });
+
+    test('deleting a task cancels its queued reminder', () async {
+      final taskId = await tasks.create(
+        title: 'Report',
+        environment: LifeEnvironment.work,
+      );
+      await reminders.create(
+        title: 'Report',
+        environment: LifeEnvironment.work,
+        remindAt: now,
+        taskId: taskId,
+      );
+      await tasks.softDelete([taskId]);
+      expect(await pending(), isEmpty);
+      final s = scheduler();
+      await s.tick();
+      expect(notifications.shown, isEmpty);
+      s.stop();
+    });
+
+    test(
+      'writing the same time does not re-arm a delivered reminder',
+      () async {
+        final id = await reminders.create(
+          title: 'Once',
+          environment: LifeEnvironment.work,
+          remindAt: now,
+        );
+        final s = scheduler();
+        await s.tick();
+        final r = (await reminders.getReminder(id))!;
+        await reminders.update(
+          id,
+          RemindersCompanion(
+            remindAt: Value(r.remindAt),
+            title: const Value('Renamed'),
+          ),
+        );
+        expect(await pending(), isEmpty);
+        s.stop();
+      },
+    );
   });
 }

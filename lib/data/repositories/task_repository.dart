@@ -651,15 +651,9 @@ class TaskRepository {
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(deletedAt: Value(now), updatedAt: Value(now)),
       );
-      // Cancel reminders attached to a deleted task.
-      await (_db.update(
-        _db.reminders,
-      )..where((r) => r.taskId.equals(id))).write(
-        RemindersCompanion(
-          status: const Value(ReminderStatus.dismissed),
-          updatedAt: Value(now),
-        ),
-      );
+      // Cancel reminders attached to a deleted task (and their queued
+      // notifications).
+      await _db.dismissRemindersWhere((r) => r.taskId.equals(id));
       await _activity.log(EntityType.task, id, 'deleted');
     }
   });

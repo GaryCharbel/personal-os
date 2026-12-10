@@ -87,6 +87,40 @@ class AppDatabase extends _$AppDatabase {
     },
   );
 
+  /// Dismisses the active reminders matching [where] and cancels their
+  /// pending deliveries, so nothing fires for a deleted task or event.
+  Future<void> dismissRemindersWhere(
+    Expression<bool> Function($RemindersTable r) where,
+  ) async {
+    final ids =
+        await (selectOnly(reminders)
+              ..addColumns([reminders.id])
+              ..where(where(reminders)))
+            .map((row) => row.read(reminders.id)!)
+            .get();
+    if (ids.isEmpty) return;
+    final now = DateTime.now();
+    await (update(reminders)..where((r) => r.id.isIn(ids))).write(
+      RemindersCompanion(
+        status: const Value(ReminderStatus.dismissed),
+        updatedAt: Value(now),
+      ),
+    );
+    await (update(notificationQueue)..where(
+          (q) =>
+              q.reminderId.isIn(ids) &
+              q.status.equalsValue(QueueStatus.pending),
+        ))
+        .write(
+          const NotificationQueueCompanion(
+            status: Value(QueueStatus.cancelled),
+          ),
+        );
+  }
+
+  /// Health check used at startup before showing the app.
+  Future<void> verifyReadable() => customSelect('SELECT 1').get();
+
   /// Wipes every table (used by "Restore from backup" before re-importing).
   ///
   /// The foreign_keys pragma is a no-op inside a transaction, so it's toggled

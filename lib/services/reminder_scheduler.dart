@@ -35,10 +35,20 @@ class ReminderScheduler {
   StreamSubscription<NotificationAction>? _actionSub;
   bool _running = false;
   bool _busy = false;
-  bool enabled = true;
+  bool _enabled = true;
+
+  bool get enabled => _enabled;
+
+  /// Turning notifications back on delivers what came due meanwhile.
+  set enabled(bool value) {
+    final resumed = value && !_enabled;
+    _enabled = value;
+    if (resumed && _running) unawaited(tick(startup: true));
+  }
 
   /// Longest sleep between checks; also covers system clock changes/sleep.
   static const _maxSleep = Duration(seconds: 30);
+  static const _retryBackoff = Duration(seconds: 2);
 
   Future<void> start() async {
     if (_running) return;
@@ -55,43 +65,68 @@ class ReminderScheduler {
   }
 
   /// Delivers everything that's due, then sleeps until the next due item.
+  ///
+  /// While notifications are switched off nothing is consumed: due reminders
+  /// stay queued and are delivered (collapsed if many) when they come back on.
   Future<void> tick({bool startup = false}) async {
     if (_busy) return;
     _busy = true;
     try {
+      if (!_enabled) return;
       final now = _clock();
       final due = await reminders.dueAt(now);
-      if (due.isNotEmpty) {
-        final missed = startup && due.length > maxIndividualMissed;
-        if (missed && enabled) {
-          await notifications.showInfo(
+      if (due.isEmpty) return;
+      final collapse = startup && due.length > maxIndividualMissed;
+      if (collapse) {
+        await _guard(
+          'missed summary',
+          () => notifications.showInfo(
             osId: 1,
             title: 'You missed ${due.length} reminders',
             body: due.take(4).map((d) => '• ${d.reminder.title}').join('\n'),
             payload: 'reminders',
-          );
-        }
-        for (final d in due) {
-          if (enabled && !missed) {
-            await notifications.showReminder(
+          ),
+        );
+      }
+      var failed = 0;
+      for (final d in due) {
+        // Each delivery is isolated: one failing notification must never
+        // block the reminders queued behind it.
+        if (!collapse) {
+          final ok = await _guard(
+            'show reminder',
+            () => notifications.showReminder(
               osId: d.queued.osId,
               reminderId: d.reminder.id,
               title: d.reminder.title,
               body: _body(d, now),
-            );
-          }
-          await reminders.markDelivered(d, now);
+            ),
+          );
+          if (!ok) failed++;
         }
-        log.info('reminders delivered', {
-          'count': due.length,
-          'startup': startup,
-        });
+        await _guard('mark delivered', () => reminders.markDelivered(d, now));
       }
+      log.info('reminders delivered', {
+        'count': due.length,
+        'failed': failed,
+        'startup': startup,
+      });
     } on Object catch (e, st) {
       log.error('reminder tick failed', e, st);
     } finally {
       _busy = false;
       await _scheduleNext();
+    }
+  }
+
+  /// Runs [op], logging instead of throwing. Returns false on failure.
+  Future<bool> _guard(String what, Future<void> Function() op) async {
+    try {
+      await op();
+      return true;
+    } on Object catch (e, st) {
+      log.error('reminder $what failed', e, st);
+      return false;
     }
   }
 
@@ -107,11 +142,13 @@ class ReminderScheduler {
   Future<void> _scheduleNext() async {
     _timer?.cancel();
     if (!_running) return;
-    final next = await reminders.nextPendingAt();
+    final next = _enabled ? await reminders.nextPendingAt() : null;
     var wait = _maxSleep;
     if (next != null) {
       final until = next.difference(_clock());
-      if (until < wait) wait = until.isNegative ? Duration.zero : until;
+      // Still past due after a tick means delivery failed: back off instead
+      // of spinning.
+      if (until < wait) wait = until.isNegative ? _retryBackoff : until;
     }
     _timer = Timer(wait + const Duration(milliseconds: 50), tick);
   }

@@ -205,12 +205,7 @@ class EventRepository {
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
       EventsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
     );
-    await (_db.update(_db.reminders)..where((r) => r.eventId.equals(id))).write(
-      RemindersCompanion(
-        status: const Value(ReminderStatus.dismissed),
-        updatedAt: Value(now),
-      ),
-    );
+    await _db.dismissRemindersWhere((r) => r.eventId.equals(id));
     await _activity.log(EntityType.event, id, 'deleted');
   }
 

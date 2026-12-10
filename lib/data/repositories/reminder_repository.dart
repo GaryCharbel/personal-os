@@ -132,15 +132,20 @@ class ReminderRepository {
 
   Future<void> update(String id, RemindersCompanion changes) =>
       _db.transaction(() async {
-        // Changing the time re-arms a reminder that already fired.
+        // Changing the time re-arms a reminder that already fired. Writing
+        // the same time (e.g. re-syncing an edited event) must not.
         var c = changes.copyWith(updatedAt: Value(DateTime.now()));
-        if (changes.remindAt.present) {
+        final current = await getReminder(id);
+        final timeChanged =
+            changes.remindAt.present &&
+            current != null &&
+            !current.remindAt.isAtSameMomentAs(changes.remindAt.value);
+        if (timeChanged) {
           c = c.copyWith(
             snoozedUntil: const Value(null),
             lastFiredAt: const Value(null),
           );
-          if (changes.recurrence.present ||
-              (await getReminder(id))?.recurrence != null) {
+          if (changes.recurrence.present || current.recurrence != null) {
             c = c.copyWith(seriesStart: Value(changes.remindAt.value));
           }
         }
@@ -148,7 +153,8 @@ class ReminderRepository {
         await syncQueue(id);
       });
 
-  /// Marks completed. Task reminders also complete their task.
+  /// Marks the reminder completed. Completing a linked task is the caller's
+  /// job (see ReminderScheduler.handleAction), so repositories stay decoupled.
   Future<void> complete(String id) => _db.transaction(() async {
     final r = await getReminder(id);
     if (r == null) return;
@@ -337,7 +343,11 @@ class ReminderRepository {
           ])
           ..where(
             _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
-                _db.notificationQueue.fireAt.isSmallerOrEqualValue(now),
+                _db.notificationQueue.fireAt.isSmallerOrEqualValue(now) &
+                // Defence in depth: never deliver for a reminder that is no
+                // longer active, even if a stale queue row survived.
+                _r.status.equalsValue(ReminderStatus.active) &
+                _r.deletedAt.isNull(),
           )
           ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)]);
     final rows = await q.get();
