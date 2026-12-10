@@ -89,6 +89,24 @@ void main() {
       expect(next, DateTime(2026, 12, 15, 7)); // following Tuesday
     });
 
+    test('occurrences keep their local time across daylight-saving changes', () {
+      // Mar 28 2027 and Oct 31 2027 are DST change days in the EU/EU zones.
+      // On machines in such a zone this crosses both transitions; elsewhere it
+      // still checks that wall-clock time is preserved day by day.
+      const rule = RecurrenceRule(frequency: RecurrenceFrequency.daily);
+      final occurrences = rule.between(
+        DateTime(2027, 3, 25, 9),
+        DateTime(2027, 3, 25),
+        DateTime(2027, 11, 3),
+      );
+      expect(occurrences, isNotEmpty);
+      expect(
+        occurrences.every((d) => d.hour == 9 && d.minute == 0),
+        isTrue,
+        reason: 'every occurrence stays at 9:00 local time',
+      );
+    });
+
     test('fast-forward keeps the implied weekday for plain weekly rules', () {
       const rule = RecurrenceRule(frequency: RecurrenceFrequency.weekly);
       final anchor = DateTime(2024, 1, 4, 10); // Thursday
