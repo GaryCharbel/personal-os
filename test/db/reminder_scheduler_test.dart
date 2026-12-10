@@ -237,10 +237,14 @@ void main() {
       final s = scheduler();
       await s.tick();
       expect(notifications.shown, ['Fine']);
-      expect(await pending(), isEmpty, reason: 'queue not jammed');
+      final left = await pending();
+      expect(left, hasLength(1), reason: 'only the failed one stays queued');
+      expect(
+        (await reminders.getReminder(left.single.reminderId))!.title,
+        'Broken',
+      );
       s.stop();
     });
-
     test('deleting a task cancels its queued reminder', () async {
       final taskId = await tasks.create(
         title: 'Report',
@@ -301,5 +305,45 @@ void main() {
         s.stop();
       },
     );
+  });
+
+  group('regressions from PR #9 review', () {
+    test('a failed notification is retried, not consumed', () async {
+      final id = await reminders.create(
+        title: 'Flaky',
+        environment: LifeEnvironment.work,
+        remindAt: now,
+      );
+      notifications.failFor.add('Flaky');
+      final s = scheduler();
+      await s.tick();
+      expect(notifications.shown, isEmpty);
+      expect(await pending(), hasLength(1), reason: 'still queued');
+      expect((await reminders.getReminder(id))!.lastFiredAt, isNull);
+
+      notifications.failFor.clear(); // the OS recovers
+      await s.tick();
+      expect(notifications.shown, ['Flaky']);
+      expect(await pending(), isEmpty);
+      expect((await reminders.getReminder(id))!.lastFiredAt, isNotNull);
+      s.stop();
+    });
+
+    test('a notification that keeps failing is given up on', () async {
+      await reminders.create(
+        title: 'Dead',
+        environment: LifeEnvironment.work,
+        remindAt: now,
+      );
+      notifications.failFor.add('Dead');
+      final s = scheduler();
+      for (var i = 1; i < ReminderScheduler.maxDeliveryAttempts; i++) {
+        await s.tick();
+        expect(await pending(), hasLength(1), reason: 'attempt $i retried');
+      }
+      await s.tick();
+      expect(await pending(), isEmpty, reason: 'queue never jams');
+      s.stop();
+    });
   });
 }
