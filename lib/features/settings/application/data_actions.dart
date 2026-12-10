@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../app/providers.dart';
-import '../../../services/backup_service.dart';
+import '../../../data/backup/backup_service.dart';
 import '../../../services/logger.dart';
 
 /// Outcome of a user-triggered action: a message to show, success or not.

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/utils/dates.dart';
+import '../data/backup/backup_service.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/attachment_repository.dart';
@@ -19,7 +20,6 @@ import '../data/repositories/settings_repository.dart';
 import '../data/repositories/tag_repository.dart';
 import '../data/repositories/task_repository.dart';
 import '../domain/models/app_settings.dart';
-import '../services/backup_service.dart';
 import '../services/bootstrap_config.dart';
 import '../services/desktop/autostart_service.dart';
 import '../services/desktop/window_service.dart';

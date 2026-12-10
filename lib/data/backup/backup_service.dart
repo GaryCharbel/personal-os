@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
-import '../data/db/app_database.dart';
+import '../db/app_database.dart';
 
 /// Thrown with a user-facing explanation when an import can't proceed.
 class BackupException implements Exception {

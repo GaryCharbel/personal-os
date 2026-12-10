@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:personal_os/data/backup/backup_service.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
@@ -9,7 +10,6 @@ import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
-import 'package:personal_os/services/backup_service.dart';
 
 import '../helpers/test_db.dart';
 
