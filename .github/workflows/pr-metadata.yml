@@ -1,0 +1,57 @@
+name: PR metadata
+
+# Keeps pull request metadata complete (master-prompt §27):
+# area: labels from changed paths, type: label from the Conventional Commit
+# title, and a reminder when the milestone or linked issue is missing.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  label:
+    name: Label and check metadata
+    runs-on: ubuntu-latest
+    steps:
+      - name: Area labels from changed files
+        uses: actions/labeler@v7
+        with:
+          sync-labels: false
+
+      - name: Type label from the title, metadata check
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const types = {
+              feat: 'type: feature', fix: 'type: fix', refactor: 'type: refactor',
+              perf: 'type: perf', test: 'type: test', docs: 'type: docs',
+              build: 'type: build', ci: 'type: ci', chore: 'type: chore',
+            };
+            const m = /^(\w+)(\([^)]*\))?!?:/.exec(pr.title);
+            const label = m && types[m[1]];
+            if (label && !pr.labels.some(l => l.name === label)) {
+              await github.rest.issues.addLabels({
+                ...context.repo, issue_number: pr.number, labels: [label],
+              });
+            }
+            if (!pr.assignees.length) {
+              await github.rest.issues.addAssignees({
+                ...context.repo, issue_number: pr.number, assignees: [pr.user.login],
+              });
+            }
+            const problems = [];
+            if (!m) problems.push('Title is not a Conventional Commit (e.g. `feat(tasks): add kanban`).');
+            if (!pr.milestone) problems.push('No milestone set.');
+            if (!/(close[sd]?|fix(e[sd])?|resolve[sd]?) #\d+/i.test(pr.body || '')) {
+              problems.push('No linked tracking issue (`Closes #N` in the description).');
+            }
+            const summary = problems.length
+              ? '### PR metadata\n' + problems.map(p => `- ${p}`).join('\n')
+              : '### PR metadata\nAll set: type, milestone and linked issue present.';
+            await core.summary.addRaw(summary).write();
+            if (problems.length) core.warning(problems.join(' '));

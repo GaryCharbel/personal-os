@@ -1,0 +1,48 @@
+# area: labels applied automatically from the files a PR changes
+# (actions/labeler). type: labels come from the PR title, see pr-metadata.yml.
+
+"area: foundation":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/app/**", "lib/main.dart"]
+"area: ui":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/core/theme/**", "lib/core/widgets/**", "assets/**"]
+"area: database":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/data/**", "drift_schemas/**", "test/db/**", "test/generated_migrations/**"]
+"area: reminders":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/services/reminder_scheduler.dart", "lib/services/notification_service.dart", "lib/data/repositories/reminder_repository.dart", "lib/features/reminders/**"]
+"area: tasks":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/tasks/**", "lib/features/overview/**", "lib/features/my_day/**", "lib/data/repositories/task_repository.dart"]
+"area: calendar":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/calendar/**", "lib/data/repositories/event_repository.dart"]
+"area: projects":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/projects/**", "lib/data/repositories/project_repository.dart"]
+"area: notes":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/notes/**", "lib/data/repositories/note_repository.dart"]
+"area: habits":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/habits/**", "lib/data/repositories/habit_repository.dart"]
+"area: analytics":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/analytics/**"]
+"area: settings":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/settings/**", "lib/data/backup/**"]
+"area: desktop":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/services/desktop/**", "windows/**", "macos/**", "linux/**"]
+"area: jarvis":
+  - changed-files:
+      - any-glob-to-any-file: ["lib/features/assistant/**", "lib/services/ai/**"]
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file: [".github/**", "scripts/**", ".githooks/**"]
+"area: docs":
+  - changed-files:
+      - any-glob-to-any-file: ["*.md", "docs/**"]
