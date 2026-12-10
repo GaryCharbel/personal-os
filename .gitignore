@@ -1,0 +1,114 @@
+# =============================================================================
+# Personal OS .gitignore
+# Generated Dart sources (*.g.dart, *.freezed.dart) ARE committed: they are
+# required to build. CI regenerates them and fails if they are stale.
+# =============================================================================
+
+# ---- Flutter / Dart ---------------------------------------------------------
+.dart_tool/
+.packages
+.pub/
+.pub-cache/
+.flutter-plugins
+.flutter-plugins-dependencies
+/build/
+/coverage/
+**/doc/api/
+.widget_preview/
+migrate_working_dir/
+*.symbols
+app.*.symbols
+app.*.map.json
+
+# ---- Windows ----------------------------------------------------------------
+windows/flutter/ephemeral/
+windows/**/*.user
+*.exe
+*.msix
+*.pdb
+*.obj
+*.ilk
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ---- macOS ------------------------------------------------------------------
+.DS_Store
+macos/Flutter/ephemeral/
+macos/Pods/
+macos/**/xcuserdata/
+macos/**/DerivedData/
+*.dmg
+.AppleDouble
+.LSOverride
+
+# ---- Linux ------------------------------------------------------------------
+linux/flutter/ephemeral/
+*.AppImage
+*.deb
+*.rpm
+.directory
+.Trash-*
+
+# ---- Android / iOS (not targeted, ignored in case they are generated) ------
+/android/
+/ios/
+*.apk
+*.aab
+*.keystore
+*.jks
+local.properties
+
+# ---- IDEs & editors ---------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+*.swp
+*.swo
+*~
+.history/
+.atom/
+.buildlog/
+.svn/
+.swiftpm/
+
+# ---- Local data: never commit databases, backups or logs --------------------
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+*.damaged-*
+backups/
+logs/
+*.log
+window_state.json
+bootstrap.json
+
+# ---- Secrets & environment --------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+secrets.json
+credentials.json
+.claude/settings.local.json
+
+# ---- Temporary files --------------------------------------------------------
+*.tmp
+*.temp
+*.bak
+*.orig
+*.class
+*.pyc
+tmp/
