@@ -161,7 +161,8 @@ jobs:
         run: echo "✅ ${{ matrix.target }} release build succeeded" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------- single gate
-  # Branch protection requires only this job: it passes only when every
+  # The single check that must be green before merging (and the one a
+  # ruleset requires, see .github/rulesets/): it passes only when every
   # quality, test and build job passed.
   required:
     name: CI passed
