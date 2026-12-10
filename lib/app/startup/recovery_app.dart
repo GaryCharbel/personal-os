@@ -114,7 +114,7 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
           backupDir: () async => _backupDir,
         ).importFromFile(backup.path);
       } else {
-        await db.customSelect('SELECT 1').get();
+        await db.verifyReadable();
       }
       await db.close();
       setState(

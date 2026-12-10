@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'app/app.dart';
 import 'app/providers.dart';
@@ -36,10 +37,22 @@ Future<void> main(List<String> args) async {
     AppDatabase.openConnection(directory: bootstrap.databaseDirectory),
   );
   try {
-    await db.customSelect('SELECT 1').get();
+    await db.verifyReadable();
   } on Object catch (e, st) {
     log.error('database failed to open', e, st);
+    // Release the file handles so recovery can rename the damaged files
+    // (Windows refuses to rename files that are still open).
+    try {
+      await db.close();
+    } on Object catch (closeError) {
+      log.warn('closing the failed database', closeError);
+    }
     runApp(RecoveryApp(error: e, appDataDir: appDir, bootstrap: bootstrap));
+    // The runner leaves the window hidden for --autostart launches; the
+    // recovery screen must always be visible.
+    WindowManager.instance.getCurrent()
+      ?..show()
+      ..focus();
     return;
   }
 
