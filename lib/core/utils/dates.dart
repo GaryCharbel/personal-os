@@ -54,7 +54,13 @@ class DateFormats {
   String relativeDay(DateTime d, {DateTime? now}) {
     final today = (now ?? DateTime.now()).startOfDay;
     final day = d.toLocal().startOfDay;
-    final diff = day.difference(today).inDays;
+    // Compare calendar dates in UTC: local midnights can be 23 or 25 hours
+    // apart across a daylight-saving change.
+    final diff = DateTime.utc(
+      day.year,
+      day.month,
+      day.day,
+    ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
     if (diff == 0) return 'Today';
     if (diff == 1) return 'Tomorrow';
     if (diff == -1) return 'Yesterday';
