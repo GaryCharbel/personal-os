@@ -273,4 +273,43 @@ void main() {
       );
     });
   });
+
+  group('regressions from PR #9 review', () {
+    test('complete, reopen, complete again spawns only one copy', () async {
+      final now = DateTime.now();
+      final id = await tasks.create(
+        title: 'Water plants',
+        environment: LifeEnvironment.personal,
+        dueAt: DateTime(now.year + 1, 5, 4, 9),
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      final first = await tasks.setStatus(id, TaskStatus.completed);
+      expect(first, isNotNull);
+      await tasks.setStatus(id, TaskStatus.todo); // mis-click: reopen
+      final second = await tasks.setStatus(id, TaskStatus.completed);
+      expect(second, isNull, reason: 'the next occurrence already exists');
+      final copies = (await db.select(db.tasks).get())
+          .where((t) => t.id != id)
+          .toList();
+      expect(copies, hasLength(1));
+      expect(copies.single.dueAt!.toLocal(), DateTime(now.year + 1, 5, 5, 9));
+    });
+
+    test('archiving a completed task keeps its completion time', () async {
+      final id = await tasks.create(
+        title: 'Ship report',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.setStatus(id, TaskStatus.completed);
+      final done = (await tasks.getTask(id))!.completedAt;
+      expect(done, isNotNull);
+      await tasks.setStatus(id, TaskStatus.archived);
+      final archived = (await tasks.getTask(id))!;
+      expect(archived.completedAt, done);
+      expect(archived.archivedAt, isNotNull);
+      await tasks.setStatus(id, TaskStatus.todo); // reopening clears it
+      expect((await tasks.getTask(id))!.completedAt, isNull);
+    });
+  });
 }

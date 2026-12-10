@@ -188,7 +188,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
         SettingsGroup(
           title: 'Export & import',
           info:
-              'JSON contains everything: tasks, projects, events, reminders, notes, habits and settings. API keys are never exported.',
+              'JSON contains all your data: tasks, projects, events, reminders, notes, habits and settings. Attached files themselves are not included (only links to them), and API keys are never exported.',
           children: [
             SettingRow(
               label: 'Export all data',

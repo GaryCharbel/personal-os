@@ -84,10 +84,7 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(schema.tasks, schema.tasks.seriesStart);
         // Existing recurring tasks: their current due date is the best known
         // series start.
-        await customStatement(
-          'UPDATE tasks SET series_start = due_at '
-          'WHERE recurrence IS NOT NULL AND series_start IS NULL',
-        );
+        await customStatement(backfillSeriesStartSql);
       },
     ),
     beforeOpen: (details) async {
@@ -128,8 +125,29 @@ class AppDatabase extends _$AppDatabase {
         );
   }
 
-  /// Health check used at startup before showing the app.
-  Future<void> verifyReadable() => customSelect('SELECT 1').get();
+  /// Health check used at startup before showing the app: opens the file
+  /// (running any migration) and checks every page of it, so a damaged table
+  /// leads to the recovery screen instead of failing later in use.
+  Future<void> verifyReadable() async {
+    final rows = await customSelect('PRAGMA quick_check').get();
+    final problems = [
+      for (final r in rows)
+        if (r.data.values.first != 'ok') '${r.data.values.first}',
+    ];
+    if (problems.isNotEmpty) {
+      throw StateError(
+        'The database file is damaged: ${problems.take(3).join('; ')}',
+      );
+    }
+  }
+
+  /// v1 → v2 data step: recurring tasks without a series start take their
+  /// current due date (or start date when they have no due date), the same
+  /// anchor the next copy is computed from. Shared by the migration and by
+  /// importing v1 backups.
+  static const backfillSeriesStartSql =
+      'UPDATE tasks SET series_start = COALESCE(due_at, start_date) '
+      'WHERE recurrence IS NOT NULL AND series_start IS NULL';
 
   /// Wipes every table (used by "Restore from backup" before re-importing).
   ///

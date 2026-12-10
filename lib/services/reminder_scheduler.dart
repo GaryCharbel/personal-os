@@ -37,6 +37,12 @@ class ReminderScheduler {
   bool _busy = false;
   bool _enabled = true;
 
+  /// Failed delivery attempts per queued notification. A reminder whose
+  /// notification fails stays queued and is retried with a growing pause;
+  /// after [maxDeliveryAttempts] it's consumed so it can't block the queue.
+  final _failures = <String, int>{};
+  static const maxDeliveryAttempts = 5;
+
   bool get enabled => _enabled;
 
   /// Turning notifications back on delivers what came due meanwhile.
@@ -102,8 +108,21 @@ class ReminderScheduler {
               body: _body(d, now),
             ),
           );
-          if (!ok) failed++;
+          if (!ok) {
+            failed++;
+            final attempts = (_failures[d.queued.id] ?? 0) + 1;
+            if (attempts < maxDeliveryAttempts) {
+              // Not shown: keep it queued and try again shortly.
+              _failures[d.queued.id] = attempts;
+              continue;
+            }
+            log.warn('reminder notification gave up', null, {
+              'reminder': d.reminder.id,
+              'attempts': attempts,
+            });
+          }
         }
+        _failures.remove(d.queued.id);
         await _guard('mark delivered', () => reminders.markDelivered(d, now));
       }
       log.info('reminders delivered', {
@@ -142,15 +161,31 @@ class ReminderScheduler {
   Future<void> _scheduleNext() async {
     _timer?.cancel();
     if (!_running) return;
-    final next = _enabled ? await reminders.nextPendingAt() : null;
     var wait = _maxSleep;
-    if (next != null) {
-      final until = next.difference(_clock());
-      // Still past due after a tick means delivery failed: back off instead
-      // of spinning.
-      if (until < wait) wait = until.isNegative ? _retryBackoff : until;
+    try {
+      final next = _enabled ? await reminders.nextPendingAt() : null;
+      if (next != null) {
+        final until = next.difference(_clock());
+        // Still past due after a tick means delivery failed: back off
+        // (longer after each failure) instead of spinning.
+        if (until < wait) wait = until.isNegative ? _backoff() : until;
+      }
+    } on Object catch (e, st) {
+      // Never leave the scheduler without a timer: try again shortly.
+      log.error('reminder scheduling failed', e, st);
+      wait = _retryBackoff;
     }
+    // Re-check after the await: stop() may have run, and a concurrent call
+    // may already have armed a timer.
+    _timer?.cancel();
+    if (!_running) return;
     _timer = Timer(wait + const Duration(milliseconds: 50), tick);
+  }
+
+  Duration _backoff() {
+    final worst = _failures.values.fold(1, (a, b) => b > a ? b : a);
+    final pause = _retryBackoff * (1 << (worst - 1));
+    return pause < _maxSleep ? pause : _maxSleep;
   }
 
   /// Call after anything that may change the next due time.

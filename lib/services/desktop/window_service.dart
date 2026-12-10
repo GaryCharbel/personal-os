@@ -99,6 +99,16 @@ class WindowService with WindowListener {
       _ready = true;
     } on Object catch (e, st) {
       log.error('window setup failed; continuing with defaults', e, st);
+      // The window may not have been shown yet: never leave it hidden
+      // unless hiding was the intent.
+      if (!startHidden) {
+        try {
+          await windowManager.show();
+          await windowManager.focus();
+        } on Object catch (showError) {
+          log.warn('showing the window after setup failed', showError);
+        }
+      }
     }
   }
 

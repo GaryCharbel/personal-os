@@ -289,7 +289,7 @@ class _GlassCardState extends State<GlassCard> {
   }
 }
 
-/// Static ambient lighting behind the whole app: two soft colour fields on
+/// Static ambient lighting behind the whole app: three soft colour fields on
 /// the base background. Painted once; no continuous animation.
 class AmbientBackground extends StatelessWidget {
   const AmbientBackground({super.key, required this.child});

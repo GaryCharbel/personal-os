@@ -1,7 +1,8 @@
 /// Core enumerations shared across the app.
 ///
-/// Every enum is persisted by its [Enum.index]-independent `code` so that
-/// reordering values never corrupts stored data.
+/// Enums are stored by their Dart *name* (drift `textEnum`), never by index:
+/// reordering values is safe, but renaming one needs a data migration. The
+/// `code` fields are not used for storage.
 library;
 
 /// Work vs personal separation. [all] is a *view* filter, never stored.

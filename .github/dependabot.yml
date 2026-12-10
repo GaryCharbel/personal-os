@@ -11,6 +11,16 @@ updates:
     commit-message:
       prefix: build
       include: scope
+    ignore:
+      # These versions are built on nativeapi, which calls Isolate.create, an
+      # API missing from the stable Dart that CI pins (Flutter 3.50.2): every
+      # build fails. Revisit when a stable Flutter ships that API.
+      - dependency-name: window_manager
+        versions: [">=0.6.0"]
+      - dependency-name: tray_manager
+        versions: [">=0.6.0"]
+      - dependency-name: screen_retriever
+        versions: [">=0.3.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

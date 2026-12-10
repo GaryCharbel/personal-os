@@ -395,7 +395,12 @@ class TaskRepository {
         id,
         TasksCompanion(
           status: Value(status),
-          completedAt: Value(status == TaskStatus.completed ? now : null),
+          // Archiving keeps when a task was finished; reopening clears it.
+          completedAt: Value(switch (status) {
+            TaskStatus.completed => now,
+            TaskStatus.archived => task.completedAt,
+            _ => null,
+          }),
           archivedAt: Value(
             status == TaskStatus.archived ? now : task.archivedAt,
           ),
@@ -449,6 +454,22 @@ class TaskRepository {
     final after = anchor.isAfter(reference) ? anchor : reference;
     final next = rule.nextAfter(seriesAnchor, after);
     if (next == null) return null;
+    // Completing, reopening and completing again must not create a second
+    // copy of the same occurrence.
+    final rootId = task.recurrenceParentId ?? task.id;
+    final existing =
+        await (_db.select(_db.tasks)
+              ..where(
+                (t) =>
+                    t.deletedAt.isNull() &
+                    t.id.isNotValue(task.id) &
+                    (t.recurrenceParentId.equals(rootId) |
+                        t.id.equals(rootId)) &
+                    t.dueAt.equals(next),
+              )
+              ..limit(1))
+            .get();
+    if (existing.isNotEmpty) return null;
     final shift = task.startDate != null && task.dueAt != null
         ? task.dueAt!.difference(task.startDate!)
         : null;

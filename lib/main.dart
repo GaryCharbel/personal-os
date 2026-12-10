@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 import 'app/app.dart';
 import 'app/providers.dart';
 import 'app/startup/recovery_app.dart';
+import 'app/startup/startup_failed_app.dart';
 import 'app/startup/startup_tasks.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
@@ -27,7 +28,19 @@ Future<void> main(List<String> args) async {
   await log.init(Directory(p.join(appDir.path, 'logs')));
   _installCrashHandlers();
   log.info('starting', {'args': args.length});
+  try {
+    await _start(args, appDir);
+  } on Object catch (e, st) {
+    // Anything that stops startup must end on a visible window, never a
+    // hidden process (a sign-in launch keeps the window hidden until Dart
+    // shows it).
+    log.error('startup failed', e, st);
+    runApp(StartupFailedApp(error: e));
+    await _revealWindow();
+  }
+}
 
+Future<void> _start(List<String> args, Directory appDir) async {
   final bootstrap = await BootstrapConfig.load(appDir);
   final moveError = await bootstrap.applyPendingMove();
 
@@ -50,13 +63,7 @@ Future<void> main(List<String> args) async {
     runApp(RecoveryApp(error: e, appDataDir: appDir, bootstrap: bootstrap));
     // The runner leaves the window hidden for --autostart launches; the
     // recovery screen must always be visible.
-    try {
-      await windowManager.ensureInitialized();
-      await windowManager.show();
-      await windowManager.focus();
-    } on Object catch (windowError) {
-      log.warn('showing the recovery window', windowError);
-    }
+    await _revealWindow();
     return;
   }
 
@@ -97,6 +104,11 @@ Future<void> main(List<String> args) async {
         tray.isAvailable && container.read(settingsProvider).minimizeToTray)
     ..onQuitRequested = quit;
   await tray.initialize(onOpen: window.showAndFocus, onQuit: quit);
+  // Starting hidden only makes sense with a tray icon to open the app from.
+  if (startHidden && !tray.isAvailable) {
+    log.warn('no tray icon; showing the window despite start minimised');
+    await window.showAndFocus();
+  }
 
   runApp(
     UncontrolledProviderScope(
@@ -107,6 +119,16 @@ Future<void> main(List<String> args) async {
 
   // Everything below is non-blocking: the first frame is already on screen.
   unawaited(runStartupTasks(container, moveError: moveError));
+}
+
+Future<void> _revealWindow() async {
+  try {
+    await windowManager.ensureInitialized();
+    await windowManager.show();
+    await windowManager.focus();
+  } on Object catch (e) {
+    log.warn('showing the window', e);
+  }
 }
 
 void _installCrashHandlers() {
