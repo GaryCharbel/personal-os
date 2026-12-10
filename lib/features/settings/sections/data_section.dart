@@ -121,6 +121,19 @@ class _DataSectionState extends ConsumerState<DataSection> {
             FutureBuilder<List<File>>(
               future: _backups,
               builder: (context, snap) {
+                if (snap.hasError) {
+                  return EmptyState(
+                    compact: true,
+                    icon: Icons.folder_off_rounded,
+                    title: 'Could not read the backups folder',
+                    message:
+                        '${snap.error}. Check that the data folder still exists and that you can write to it, then try again.',
+                    action: OutlinedButton(
+                      onPressed: _refresh,
+                      child: const Text('Try again'),
+                    ),
+                  );
+                }
                 if (!snap.hasData) {
                   return const SizedBox(height: 40, child: LoadingState());
                 }
