@@ -94,6 +94,14 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - name: Linux native dependencies
+        # Tests compile nativeapi's build hook too (GTK 3, X11, Xi).
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libx11-dev libxi-dev \
+            libayatana-appindicator3-dev libnotify-dev libsecret-1-dev
       - run: flutter pub get --enforce-lockfile
 
       - name: Unit, widget, database and migration tests
