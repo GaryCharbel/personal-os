@@ -34,6 +34,12 @@ jobs:
         with:
           fetch-depth: 0 # full history for the secret scan
 
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -89,6 +95,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -149,6 +161,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
