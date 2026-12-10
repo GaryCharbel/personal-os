@@ -261,6 +261,25 @@ void main() {
     });
 
     test(
+      'a stale queue row for an inactive reminder never wakes the scheduler',
+      () async {
+        final id = await reminders.create(
+          title: 'Done already',
+          environment: LifeEnvironment.work,
+          remindAt: now.subtract(const Duration(hours: 1)),
+        );
+        // Simulate a leftover pending row (e.g. from an old import): mark
+        // the reminder completed without cancelling its queue row.
+        await (db.update(db.reminders)..where((r) => r.id.equals(id))).write(
+          const RemindersCompanion(status: Value(ReminderStatus.completed)),
+        );
+        expect(await pending(), hasLength(1));
+        expect(await reminders.nextPendingAt(), isNull);
+        expect(await reminders.dueAt(now), isEmpty);
+      },
+    );
+
+    test(
       'writing the same time does not re-arm a delivered reminder',
       () async {
         final id = await reminders.create(

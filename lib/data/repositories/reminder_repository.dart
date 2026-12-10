@@ -363,11 +363,21 @@ class ReminderRepository {
   /// Earliest pending delivery (lets the scheduler sleep precisely).
   Future<DateTime?> nextPendingAt() async {
     final min = _db.notificationQueue.fireAt.min();
+    // Same eligibility as [dueAt]: a stale row for an inactive reminder must
+    // not keep the scheduler waking up for something it will never deliver.
     final row =
-        await (_db.selectOnly(_db.notificationQueue)
+        await (_db.selectOnly(_db.notificationQueue).join([
+                innerJoin(
+                  _r,
+                  _r.id.equalsExp(_db.notificationQueue.reminderId),
+                  useColumns: false,
+                ),
+              ])
               ..addColumns([min])
               ..where(
-                _db.notificationQueue.status.equalsValue(QueueStatus.pending),
+                _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
+                    _r.status.equalsValue(ReminderStatus.active) &
+                    _r.deletedAt.isNull(),
               ))
             .getSingle();
     return row.read(min);
