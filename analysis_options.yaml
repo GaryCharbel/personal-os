@@ -5,6 +5,7 @@ analyzer:
     - build/**
     - "**/*.g.dart"
     - "**/*.freezed.dart"
+    - "**/*.steps.dart"
     - test/generated_migrations/**
     - windows/**
     - macos/**

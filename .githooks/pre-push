@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Local guard (the private repo can't use GitHub branch protection on the
+# free plan): blocks direct pushes to main/develop and runs the CI gates
+# before branch pushes. Changes reach main/develop only via reviewed PRs.
+set -euo pipefail
+
+zero='0000000000000000000000000000000000000000'
+protected='^refs/heads/(main|develop)$'
+needs_checks=false
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" =~ $protected ]]; then
+    echo "✖ Direct pushes to ${remote_ref#refs/heads/} are blocked. Push a feature/* or fix/* branch and open a PR." >&2
+    exit 1
+  fi
+  # Deleting a branch or pushing a tag has nothing new to check (tags point
+  # at commits CI already verified; release.yml re-runs CI on the tag).
+  if [[ "$local_sha" == "$zero" || "$remote_ref" == refs/tags/* ]]; then
+    continue
+  fi
+  needs_checks=true
+done
+
+if [[ "$needs_checks" != true ]]; then
+  exit 0
+fi
+if [[ "${SKIP_CHECKS:-}" == "1" ]]; then
+  echo "⚠ SKIP_CHECKS=1: pushing without running the local gates." >&2
+  exit 0
+fi
+# Gates run on the working tree; it must match what is being pushed.
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "✖ Uncommitted changes: the checks would not test what you are pushing. Commit or stash them first." >&2
+  exit 1
+fi
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --fast

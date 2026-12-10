@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  # Required by the reused CI workflow's secret scan.
+  pull-requests: read
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  # Every CI gate must pass on the tagged commit before anything is built.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  verify-version:
+    name: Tag matches pubspec version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag v$tag does not match pubspec version $version"; exit 1
+          fi
+          grep -q "## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no entry for $version"; exit 1; }
+
+  package:
+    name: Package (${{ matrix.target }})
+    needs: [ci, verify-version]
+    strategy:
+      matrix:
+        include:
+          - target: windows
+            os: windows-latest
+          - target: macos
+            os: macos-latest
+          - target: linux
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Linux build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libayatana-appindicator3-dev libnotify-dev libsecret-1-dev
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ${{ matrix.target }} --release
+
+      - name: Archive (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "PersonalOS-${{ github.ref_name }}-windows-x64.zip"
+      - name: Archive (macOS)
+        if: matrix.target == 'macos'
+        run: |
+          cd build/macos/Build/Products/Release
+          ditto -c -k --keepParent personal_os.app "$GITHUB_WORKSPACE/PersonalOS-${{ github.ref_name }}-macos.zip"
+      - name: Archive (Linux)
+        if: matrix.target == 'linux'
+        run: tar -czf "PersonalOS-${{ github.ref_name }}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: PersonalOS-*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+      - name: Release notes from CHANGELOG
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk "/^## \\[$version\\]/{flag=1;next}/^## \\[/{flag=0}flag" CHANGELOG.md > notes.md
+      - uses: softprops/action-gh-release@v3
+        with:
+          body_path: notes.md
+          files: PersonalOS-*
+          fail_on_unmatched_files: true

@@ -1,0 +1,67 @@
+import 'package:freezed_annotation/freezed_annotation.dart';
+
+import 'enums.dart';
+
+part 'app_settings.freezed.dart';
+part 'app_settings.g.dart';
+
+enum AppThemeMode { dark, light, system }
+
+/// User preferences, persisted as one JSON document in the settings table.
+@freezed
+abstract class AppSettings with _$AppSettings {
+  const AppSettings._();
+
+  const factory AppSettings({
+    // Profile
+    @Default('the owner') String userName,
+
+    // Appearance
+    @Default(AppThemeMode.dark) AppThemeMode themeMode,
+    @Default(0xFF4D8DFF) int accentColor,
+
+    /// 0 = most transparent, 1 = most opaque glass.
+    @Default(0.5) double glassIntensity,
+
+    /// 0 disables backdrop blur (fastest), 1 = full blur.
+    @Default(0.8) double blurIntensity,
+    @Default(false) bool reduceMotion,
+
+    // Layout
+    @Default(false) bool sidebarCollapsed,
+    @Default(true) bool rightPanelOpen,
+
+    // Behaviour
+    @Default(EnvironmentFilter.all) EnvironmentFilter defaultEnvironment,
+
+    /// Where new items go when nothing else decides.
+    @Default(LifeEnvironment.work) LifeEnvironment defaultCaptureEnvironment,
+
+    // Date & time
+    @Default(1) int weekStart,
+    @Default(false) bool use24h,
+    @Default(true) bool dayFirst,
+
+    // Notifications
+    @Default(true) bool notificationsEnabled,
+    @Default(true) bool notificationSound,
+
+    /// Default minutes-before for new event reminders (null = none).
+    @Default(10) int? defaultEventReminder,
+
+    // Startup & system
+    @Default(false) bool launchAtStartup,
+    @Default(false) bool startMinimized,
+    @Default(true) bool minimizeToTray,
+    @Default(true) bool globalHotkeyEnabled,
+
+    // Backups
+    @Default(true) bool autoBackup,
+    @Default(1) int backupEveryDays,
+    @Default(10) int backupsToKeep,
+    DateTime? lastBackupAt,
+  }) = _AppSettings;
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) =>
+      _$AppSettingsFromJson(json);
+}

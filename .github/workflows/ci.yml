@@ -1,0 +1,226 @@
+name: CI
+
+# One quality job (cheap, fails fast), then ONE job per platform that tests
+# and builds (setup is paid once per OS, not twice).
+#
+# macOS minutes cost 10x on private repos, so macOS runs only where it matters:
+# pushes to develop/main, PRs into main (releases), release tags, a manual run
+# with "macos" ticked, or a PR that carries the `ci: macos` label when it is
+# pushed. Feature PRs into develop run Linux + Windows (Windows is the primary
+# platform). Labels don't trigger runs: the PR metadata workflow adds labels
+# automatically and would otherwise restart CI.
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_call: # reused by release.yml so releases run the exact same gates
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Include macOS
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so an upstream Flutter release can never break CI without a code
+  # change. Bump deliberately (and locally verify) in its own PR.
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  # ------------------------------------------------------------------- plan
+  plan:
+    name: Plan platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      macos: ${{ steps.plan.outputs.macos }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          MACOS_LABEL: "${{ contains(github.event.pull_request.labels.*.name, 'ci: macos') }}"
+          MACOS_INPUT: ${{ inputs.macos }}
+        run: |
+          macos=true
+          if [ "$EVENT" = "pull_request" ] && [ "$BASE_REF" != "main" ] && [ "$MACOS_LABEL" != "true" ]; then
+            macos=false
+          fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$MACOS_INPUT" = "false" ]; then
+            macos=false
+          fi
+          targets='{"target":"linux","os":"ubuntu-latest"},{"target":"windows","os":"windows-latest"}'
+          if [ "$macos" = "true" ]; then
+            targets="$targets"',{"target":"macos","os":"macos-latest"}'
+          fi
+          echo "matrix={\"include\":[$targets]}" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "Platforms: linux, windows$([ "$macos" = true ] && echo ', macos')" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- quality
+  quality:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # gitleaks-action lists the PR's commits to scan them.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history for the secret scan
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true # caches the SDK and the pub cache
+
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Generated code is up to date
+        run: |
+          dart run build_runner build
+          dart run drift_dev make-migrations
+          if ! git diff --exit-code --stat -- lib test drift_schemas; then
+            echo "::error::Generated code or schema exports are stale. Run 'dart run build_runner build' and 'dart run drift_dev make-migrations', then commit the result."
+            exit 1
+          fi
+          untracked=$(git ls-files --others --exclude-standard -- lib test drift_schemas)
+          if [ -n "$untracked" ]; then
+            echo "::error::Generated files are missing from the commit:"; echo "$untracked"; exit 1
+          fi
+
+      - name: Formatting
+        run: |
+          files=$(git ls-files 'lib/*.dart' 'test/*.dart' 'integration_test/*.dart' \
+            | grep -v -E '\.g\.dart$|\.freezed\.dart$|\.steps\.dart$|^test/generated_migrations/')
+          dart format --output=none --set-exit-if-changed $files
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: No local databases or secrets files committed
+        run: |
+          bad=$(git ls-files | grep -E -i '\.(sqlite3?|db|db-wal|db-shm|sqlite-wal|sqlite-shm)$|(^|/)\.env(\.|$)|\.(pem|p12|pfx|keystore|jks)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These files must never be committed:"; echo "$bad"; exit 1
+          fi
+
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # --------------------------------------------------------------- platform
+  platform:
+    name: ${{ matrix.target }} · test + build
+    needs: [plan, quality]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: unzip for Flutter setup (Windows)
+        # subosito/flutter-action's setup script needs unzip, which the
+        # Windows image doesn't always provide.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Linux native dependencies
+        # Tests and builds compile plugin native code (GTK 3, tray app indicator,
+        # notifications, secure storage).
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libayatana-appindicator3-dev libnotify-dev libsecret-1-dev
+
+      - name: Cache compiled native assets
+        # Build hooks (e.g. the bundled SQLite) recompile from scratch
+        # otherwise. Keyed on the lockfile, so dependency changes rebuild.
+        uses: actions/cache@v6
+        with:
+          path: .dart_tool/hooks_runner
+          key: hooks-${{ matrix.target }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Tests (unit, widget, database, migration)
+        shell: bash
+        run: flutter test --reporter expanded --file-reporter "json:test-results.json" ${{ matrix.target == 'linux' && '--coverage' || '' }}
+
+      - name: Release build
+        run: flutter build ${{ matrix.target }} --release
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          pass=0; fail=0
+          if [ -f test-results.json ]; then
+            pass=$(grep -c '"result":"success"' test-results.json || true)
+            fail=$(grep -c '"result":"failure"\|"result":"error"' test-results.json || true)
+          fi
+          {
+            echo "### ${{ matrix.target }}"
+            echo "| Tests passed | Tests failed |"
+            echo "|---|---|"
+            echo "| $pass | $fail |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage
+        if: matrix.target == 'linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------- single gate
+  # The single check that must be green before merging (and the one a
+  # ruleset requires, see .github/rulesets/).
+  required:
+    name: CI passed
+    if: always()
+    needs: [plan, quality, platform]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate
+        run: |
+          {
+            echo "## CI result"
+            echo "| Job | Result |"
+            echo "|---|---|"
+            echo "| Quality gates | ${{ needs.quality.result }} |"
+            echo "| Platforms (test + build) | ${{ needs.platform.result }} |"
+            echo "| macOS included | ${{ needs.plan.outputs.macos }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ needs.plan.result }}" != "success" ] || \
+             [ "${{ needs.quality.result }}" != "success" ] || \
+             [ "${{ needs.platform.result }}" != "success" ]; then
+            echo "❌ FAIL: one or more required checks did not pass" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "✅ PASS: all required checks passed" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,719 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../domain/models/enums.dart';
+import '../theme/app_theme.dart';
+import 'glass.dart';
+
+/// Page title row. Explanatory copy goes in a hover tooltip, never in a
+/// subtitle paragraph under the title.
+class PageHeader extends StatelessWidget {
+  const PageHeader({
+    super.key,
+    required this.title,
+    this.info,
+    this.leading,
+    this.actions = const [],
+    this.bottom,
+  });
+
+  final String title;
+
+  /// Shown as an ⓘ tooltip next to the title.
+  final String? info;
+  final Widget? leading;
+  final List<Widget> actions;
+  final Widget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Insets.xxl,
+        Insets.xl,
+        Insets.xxl,
+        Insets.lg,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 12)],
+              Flexible(
+                child: Text(
+                  title,
+                  style: context.text.headlineMedium,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (info != null) ...[
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: info!,
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    size: 18,
+                    color: context.glass.textSecondary,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              ...actions.expand((a) => [const SizedBox(width: 8), a]),
+            ],
+          ),
+          if (bottom != null) ...[const SizedBox(height: Insets.lg), bottom!],
+        ],
+      ),
+    );
+  }
+}
+
+/// ALL | WORK | PERSONAL segmented toggle.
+class EnvironmentToggle extends StatelessWidget {
+  const EnvironmentToggle({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.includeAll = true,
+  });
+
+  final EnvironmentFilter value;
+  final ValueChanged<EnvironmentFilter> onChanged;
+  final bool includeAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final options = includeAll
+        ? EnvironmentFilter.values
+        : const [EnvironmentFilter.work, EnvironmentFilter.personal];
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: g.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final o in options)
+            _Segment(
+              label: o.label.toUpperCase(),
+              selected: o == value,
+              color: switch (o) {
+                EnvironmentFilter.all => g.accent,
+                EnvironmentFilter.work => AppPalette.blue,
+                EnvironmentFilter.personal => AppPalette.violet,
+              },
+              onTap: () => onChanged(o),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Segment extends StatelessWidget {
+  const _Segment({
+    required this.label,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: context.motion(Motion.medium),
+          curve: Motion.curve,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? color.withValues(alpha: 0.2) : Colors.transparent,
+            borderRadius: BorderRadius.circular(Radii.sm),
+            border: Border.all(
+              color: selected
+                  ? color.withValues(alpha: 0.5)
+                  : Colors.transparent,
+            ),
+          ),
+          child: Text(
+            label,
+            style: context.text.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: selected ? g.textPrimary : g.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// KPI tile: label left, icon chip right, bold figure below.
+class StatTile extends StatelessWidget {
+  const StatTile({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.icon,
+    this.color,
+    this.footnote,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color? color;
+  final String? footnote;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final c = color ?? g.accent;
+    return Semantics(
+      label: '$label: $value',
+      button: onTap != null,
+      child: MouseRegion(
+        cursor: onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
+        child: GestureDetector(
+          onTap: onTap,
+          child: GlassSurface(
+            padding: const EdgeInsets.all(Insets.lg),
+            tint: c.withValues(alpha: 0.12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: context.text.labelLarge?.copyWith(
+                          color: g.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconChip(icon: icon, color: c),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  value,
+                  style: context.text.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: g.textPrimary,
+                  ),
+                ),
+                if (footnote != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    footnote!,
+                    style: context.text.bodySmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class IconChip extends StatelessWidget {
+  const IconChip({
+    super.key,
+    required this.icon,
+    required this.color,
+    this.size = 32,
+  });
+  final IconData icon;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.16),
+      borderRadius: BorderRadius.circular(size * 0.3),
+    ),
+    child: Icon(icon, size: size * 0.55, color: color),
+  );
+}
+
+/// Section card with a title row and content.
+class SectionCard extends StatelessWidget {
+  const SectionCard({
+    super.key,
+    required this.title,
+    required this.child,
+    this.trailing,
+    this.info,
+    this.padding = const EdgeInsets.all(Insets.lg),
+  });
+
+  final String title;
+  final Widget child;
+  final Widget? trailing;
+  final String? info;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return GlassSurface(
+      shadowStrength: 0.5,
+      padding: padding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(title, style: context.text.titleMedium),
+              if (info != null) ...[
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: info!,
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    size: 15,
+                    color: g.textSecondary,
+                  ),
+                ),
+              ],
+              const Spacer(),
+              ?trailing,
+            ],
+          ),
+          const SizedBox(height: Insets.md),
+          // Ink (ListTile hover, InkWell) must paint above the card fill.
+          Material(type: MaterialType.transparency, child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.action,
+    this.compact = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? message;
+  final Widget? action;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Center(
+      child:
+          Padding(
+                padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconChip(
+                      icon: icon,
+                      color: g.accent,
+                      size: compact ? 36 : 52,
+                    ),
+                    SizedBox(height: compact ? 10 : 16),
+                    Text(
+                      title,
+                      style: compact
+                          ? context.text.titleSmall
+                          : context.text.titleMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    if (message != null) ...[
+                      const SizedBox(height: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: Text(
+                          message!,
+                          style: context.text.bodySmall,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                    if (action != null) ...[
+                      const SizedBox(height: 16),
+                      action!,
+                    ],
+                  ],
+                ),
+              )
+              .animate(target: context.reduceMotion ? 1 : null)
+              .fadeIn(duration: context.motion(Motion.medium))
+              .slideY(begin: 0.04, end: 0),
+    );
+  }
+}
+
+/// Actionable error block: what happened + what to do + retry.
+class ErrorState extends StatelessWidget {
+  const ErrorState({
+    super.key,
+    required this.error,
+    this.onRetry,
+    this.what = 'Something went wrong loading this view.',
+  });
+
+  final Object error;
+  final VoidCallback? onRetry;
+  final String what;
+
+  @override
+  Widget build(BuildContext context) {
+    return EmptyState(
+      icon: Icons.error_outline_rounded,
+      title: what,
+      message:
+          '$error\n\nYour data is stored locally and is safe. Try again; if it '
+          'keeps failing, restore the latest backup from Settings → Data.',
+      action: onRetry == null
+          ? null
+          : OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Try again'),
+            ),
+    );
+  }
+}
+
+class LoadingState extends StatelessWidget {
+  const LoadingState({super.key});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SizedBox(
+      width: 26,
+      height: 26,
+      child: CircularProgressIndicator(
+        strokeWidth: 2.4,
+        color: context.glass.accent,
+      ),
+    ),
+  );
+}
+
+/// Small priority flag/dot.
+class PriorityDot extends StatelessWidget {
+  const PriorityDot({super.key, required this.priority, this.size = 10});
+  final Priority priority;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    if (priority == Priority.none) return SizedBox(width: size, height: size);
+    return Tooltip(
+      message: priority.label,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: AppPalette.priority(priority),
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: AppPalette.priority(priority).withValues(alpha: 0.5),
+              blurRadius: 6,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact pill label.
+class Pill extends StatelessWidget {
+  const Pill({
+    super.key,
+    required this.label,
+    this.color,
+    this.icon,
+    this.onTap,
+  });
+  final String label;
+  final Color? color;
+  final IconData? icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final c = color ?? g.textSecondary;
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: c),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: context.text.labelSmall?.copyWith(
+              color: g.isDark ? Color.lerp(c, Colors.white, 0.35) : c,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return pill;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(onTap: onTap, child: pill),
+    );
+  }
+}
+
+/// Round animated checkbox with a pop + checkmark draw.
+class AnimatedCheck extends StatelessWidget {
+  const AnimatedCheck({
+    super.key,
+    required this.checked,
+    required this.onChanged,
+    this.color,
+    this.size = 22,
+    this.semanticLabel,
+  });
+
+  final bool checked;
+  final ValueChanged<bool> onChanged;
+  final Color? color;
+  final double size;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final c = color ?? g.accent;
+    return Semantics(
+      checked: checked,
+      label: semanticLabel,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onChanged(!checked);
+          },
+          child: AnimatedContainer(
+            duration: context.motion(Motion.medium),
+            curve: Curves.easeOutBack,
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: checked ? c : Colors.transparent,
+              border: Border.all(
+                color: checked ? c : c.withValues(alpha: 0.7),
+                width: 1.8,
+              ),
+              boxShadow: checked
+                  ? [
+                      BoxShadow(
+                        color: c.withValues(alpha: 0.45),
+                        blurRadius: 10,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: AnimatedSwitcher(
+              duration: context.motion(Motion.fast),
+              transitionBuilder: (child, a) =>
+                  ScaleTransition(scale: a, child: child),
+              child: checked
+                  ? Icon(
+                      Icons.check_rounded,
+                      key: const ValueKey(true),
+                      size: size * 0.7,
+                      color: Colors.white,
+                    )
+                  : SizedBox(
+                      key: const ValueKey(false),
+                      width: size,
+                      height: size,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Success / error toasts with actionable copy.
+abstract final class Toast {
+  static void success(
+    BuildContext context,
+    String message, {
+    SnackBarAction? action,
+  }) => _show(
+    context,
+    message,
+    Icons.check_circle_rounded,
+    AppPalette.success,
+    action,
+  );
+
+  static void error(BuildContext context, String message) => _show(
+    context,
+    message,
+    Icons.error_rounded,
+    AppPalette.danger,
+    null,
+    duration: const Duration(seconds: 6),
+  );
+
+  static void info(BuildContext context, String message) =>
+      _show(context, message, Icons.info_rounded, context.glass.accent, null);
+
+  static void _show(
+    BuildContext context,
+    String message,
+    IconData icon,
+    Color color,
+    SnackBarAction? action, {
+    Duration duration = const Duration(seconds: 3),
+  }) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: duration,
+          action: action,
+          content: Row(
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: 10),
+              Expanded(child: Text(message)),
+            ],
+          ),
+        ),
+      );
+  }
+}
+
+/// Confirmation dialog for destructive actions. Returns true when confirmed.
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Delete',
+  bool destructive = true,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Text(message),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: destructive
+              ? FilledButton.styleFrom(backgroundColor: AppPalette.danger)
+              : null,
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return result ?? false;
+}
+
+/// Glass icon button with tooltip (all icon-only buttons need a label).
+class GlassIconButton extends StatelessWidget {
+  const GlassIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.selected = false,
+    this.size = 36,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool selected;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: selected ? g.accent.withValues(alpha: 0.18) : g.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.md),
+          side: BorderSide(
+            color: selected ? g.accent.withValues(alpha: 0.45) : g.border,
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Radii.md),
+          onTap: onPressed,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(
+              icon,
+              size: size * 0.5,
+              color: selected ? g.textPrimary : g.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

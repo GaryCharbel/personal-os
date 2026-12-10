@@ -1,0 +1,58 @@
+# GitHub labels and milestones for this repository (master-prompt §27).
+# Sync to GitHub with: python scripts/sync_github_meta.py
+# The sync is idempotent: it creates missing items and updates changed ones.
+# It never deletes anything.
+
+labels:
+  # --- type (matches Conventional Commits) ---------------------------------
+  - { name: "type: feature",  color: "4D8DFF", description: "New functionality (feat)" }
+  - { name: "type: fix",      color: "F43F5E", description: "Bug fix (fix)" }
+  - { name: "type: refactor", color: "8B5CF6", description: "Internal improvement, no behaviour change" }
+  - { name: "type: perf",     color: "F59E0B", description: "Performance improvement" }
+  - { name: "type: test",     color: "10B981", description: "Tests only" }
+  - { name: "type: docs",     color: "22D3EE", description: "Documentation" }
+  - { name: "type: build",    color: "64748B", description: "Build system and dependencies" }
+  - { name: "type: ci",       color: "334155", description: "CI/CD configuration" }
+  - { name: "type: chore",    color: "94A3B8", description: "Maintenance" }
+
+  # --- area (module / layer) -----------------------------------------------
+  - { name: "area: foundation", color: "1E3A8A", description: "Shell, theme, app structure" }
+  - { name: "area: ui",         color: "312E81", description: "Design system, widgets, screens" }
+  - { name: "area: database",   color: "0F766E", description: "Schema, migrations, repositories" }
+  - { name: "area: reminders",  color: "9A3412", description: "Reminder engine and notifications" }
+  - { name: "area: tasks",      color: "1D4ED8", description: "Tasks, My Day, Overview" }
+  - { name: "area: calendar",   color: "0E7490", description: "Calendar and events" }
+  - { name: "area: projects",   color: "6D28D9", description: "Projects and milestones" }
+  - { name: "area: notes",      color: "A16207", description: "Notes" }
+  - { name: "area: habits",     color: "15803D", description: "Habits and routines" }
+  - { name: "area: analytics",  color: "B45309", description: "Productivity analytics" }
+  - { name: "area: settings",   color: "475569", description: "Settings, backups, data" }
+  - { name: "area: desktop",    color: "374151", description: "Tray, window, autostart, OS integration" }
+  - { name: "area: jarvis",     color: "7C3AED", description: "AI assistant (Claude), voice" }
+  - { name: "area: ci",         color: "1F2937", description: "Workflows, scripts, hooks" }
+  - { name: "area: docs",       color: "0369A1", description: "README and docs" }
+
+  # --- ci ------------------------------------------------------------------
+  - { name: "ci: macos", color: "000000", description: "Also run macOS CI on this PR (applies from the next push)" }
+
+  # --- priority ------------------------------------------------------------
+  - { name: "priority: critical", color: "B91C1C", description: "Blocks use or risks data" }
+  - { name: "priority: high",     color: "EA580C", description: "Important, do next" }
+  - { name: "priority: normal",   color: "CA8A04", description: "Planned work" }
+  - { name: "priority: low",      color: "65A30D", description: "Nice to have" }
+
+milestones:
+  - title: "M0 · Foundation"
+    description: "Design system, shell, database v1/v2, reminder engine, backups, desktop integration, settings, CI."
+  - title: "M1 · Tasks & Overview"
+    description: "Task management (list, Kanban, timeline), subtasks, dependencies, quick capture, My Day, Overview dashboard, Work/Personal views."
+  - title: "M2 · Calendar, Reminders & Projects"
+    description: "Day/week/month/agenda calendar, event editing, reminders UI, projects and milestones."
+  - title: "M3 · Notes, Habits, Analytics & Palette"
+    description: "Markdown notes, habits with streaks and heatmaps, productivity analytics, Ctrl+K command palette."
+  - title: "M4 · Focus, Inbox, Planner & Finance"
+    description: "Focus sessions and time tracking, universal inbox, daily planner and reviews, weekly review, finance."
+  - title: "M5 · JARVIS"
+    description: "Claude-powered assistant: validated tools, budget guard, voice (STT/TTS), conversations."
+  - title: "M6 · Releases & Packages"
+    description: "Versioned GitHub Releases and installable packages for Windows, macOS and Linux (scheduled last)."
