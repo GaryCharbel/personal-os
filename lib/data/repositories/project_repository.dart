@@ -161,6 +161,32 @@ class ProjectRepository {
     await (_db.delete(
       _db.projectTags,
     )..where((pt) => pt.projectId.equals(id))).go();
+    // Environments never share tags or categories (same rule as
+    // TaskRepository.moveToEnvironment): drop the old environment's ones.
+    final foreignTags = _db.selectOnly(_db.tags)
+      ..addColumns([_db.tags.id])
+      ..where(_db.tags.environment.equalsValue(env).not());
+    final projectTasks = _db.selectOnly(_db.tasks)
+      ..addColumns([_db.tasks.id])
+      ..where(_db.tasks.projectId.equals(id));
+    final projectNotes = _db.selectOnly(_db.notes)
+      ..addColumns([_db.notes.id])
+      ..where(_db.notes.projectId.equals(id));
+    await (_db.delete(_db.taskTags)..where(
+          (tt) =>
+              tt.taskId.isInQuery(projectTasks) &
+              tt.tagId.isInQuery(foreignTags),
+        ))
+        .go();
+    await (_db.delete(_db.noteTags)..where(
+          (nt) =>
+              nt.noteId.isInQuery(projectNotes) &
+              nt.tagId.isInQuery(foreignTags),
+        ))
+        .go();
+    await (_db.update(_db.tasks)..where((t) => t.projectId.equals(id))).write(
+      const TasksCompanion(category: Value(null)),
+    );
   });
 
   Future<void> softDelete(String id) async {
