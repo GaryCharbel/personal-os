@@ -25,6 +25,10 @@ jobs:
     name: Quality gates
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      # gitleaks-action lists the PR's commits to scan them.
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:

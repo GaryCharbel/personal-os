@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: read
+  # Required by the reused CI workflow's secret scan.
+  pull-requests: read
 
 env:
   FLUTTER_VERSION: '3.50.2'
