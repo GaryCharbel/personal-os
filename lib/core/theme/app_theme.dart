@@ -1,0 +1,243 @@
+import 'package:flutter/material.dart';
+
+import 'app_colors.dart';
+
+export 'app_colors.dart';
+
+/// Spacing, radii and motion constants.
+abstract final class Insets {
+  static const xs = 4.0;
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 16.0;
+  static const xl = 24.0;
+  static const xxl = 32.0;
+}
+
+abstract final class Radii {
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 18.0;
+  static const xl = 24.0;
+}
+
+abstract final class Motion {
+  static const fast = Duration(milliseconds: 140);
+  static const medium = Duration(milliseconds: 240);
+  static const slow = Duration(milliseconds: 380);
+  static const curve = Curves.easeOutCubic;
+  static const emphasized = Curves.easeInOutCubicEmphasized;
+}
+
+abstract final class AppTheme {
+  static ThemeData build({
+    required bool dark,
+    required Color accent,
+    required double glassIntensity,
+    required double blurIntensity,
+  }) {
+    final tokens = GlassTokens.build(
+      dark: dark,
+      accent: accent,
+      glassIntensity: glassIntensity,
+      blurIntensity: blurIntensity,
+    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: accent,
+          brightness: dark ? Brightness.dark : Brightness.light,
+        ).copyWith(
+          primary: accent,
+          secondary: AppPalette.violet,
+          tertiary: AppPalette.cyan,
+          surface: tokens.backgroundAlt,
+          onSurface: tokens.textPrimary,
+          onSurfaceVariant: tokens.textSecondary,
+          error: AppPalette.danger,
+          outline: tokens.border,
+          outlineVariant: tokens.border,
+        );
+
+    final base = ThemeData(
+      useMaterial3: true,
+      brightness: dark ? Brightness.dark : Brightness.light,
+      colorScheme: scheme,
+      fontFamily: 'Inter',
+      scaffoldBackgroundColor: tokens.background,
+      canvasColor: tokens.background,
+      splashFactory: InkSparkle.splashFactory,
+      visualDensity: VisualDensity.compact,
+      extensions: [tokens],
+    );
+
+    final t = base.textTheme.apply(
+      bodyColor: tokens.textPrimary,
+      displayColor: tokens.textPrimary,
+      fontFamily: 'Inter',
+    );
+    final textTheme = t.copyWith(
+      displaySmall: t.displaySmall?.copyWith(
+        fontWeight: FontWeight.w800,
+        letterSpacing: -1.2,
+      ),
+      headlineMedium: t.headlineMedium?.copyWith(
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.8,
+      ),
+      headlineSmall: t.headlineSmall?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+      ),
+      titleLarge: t.titleLarge?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.3,
+      ),
+      titleMedium: t.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+      titleSmall: t.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+      bodyMedium: t.bodyMedium?.copyWith(height: 1.4),
+      bodySmall: t.bodySmall?.copyWith(color: tokens.textSecondary),
+      labelSmall: t.labelSmall?.copyWith(
+        color: tokens.textSecondary,
+        letterSpacing: 0.6,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+
+    final inputBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Radii.md),
+      borderSide: BorderSide(color: tokens.border),
+    );
+
+    return base.copyWith(
+      textTheme: textTheme,
+      iconTheme: IconThemeData(color: tokens.textSecondary, size: 20),
+      dividerTheme: DividerThemeData(color: tokens.border, thickness: 1),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 450),
+        decoration: BoxDecoration(
+          color: tokens.surfaceStrong,
+          borderRadius: BorderRadius.circular(Radii.sm),
+          border: Border.all(color: tokens.border),
+        ),
+        textStyle: textTheme.bodySmall?.copyWith(color: tokens.textPrimary),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: tokens.isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : Colors.white.withValues(alpha: 0.7),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: Insets.md,
+          vertical: Insets.md,
+        ),
+        hintStyle: TextStyle(color: tokens.textSecondary),
+        border: inputBorder,
+        enabledBorder: inputBorder,
+        focusedBorder: inputBorder.copyWith(
+          borderSide: BorderSide(color: accent, width: 1.4),
+        ),
+        errorBorder: inputBorder.copyWith(
+          borderSide: const BorderSide(color: AppPalette.danger),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: accent,
+          foregroundColor: Colors.white,
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Radii.md),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: tokens.textPrimary,
+          side: BorderSide(color: tokens.border),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Radii.md),
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: accent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Radii.sm),
+          ),
+        ),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+        side: BorderSide(color: tokens.textSecondary, width: 1.4),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: tokens.surfaceStrong,
+        elevation: 12,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.md),
+          side: BorderSide(color: tokens.border),
+        ),
+        textStyle: textTheme.bodyMedium,
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(tokens.surfaceStrong),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+              side: BorderSide(color: tokens.border),
+            ),
+          ),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: tokens.surfaceStrong,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.xl),
+          side: BorderSide(color: tokens.border),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: tokens.surfaceStrong,
+        contentTextStyle: textTheme.bodyMedium,
+        width: 420,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.md),
+          side: BorderSide(color: tokens.border),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: accent.withValues(alpha: 0.18),
+          selectedForegroundColor: tokens.textPrimary,
+          foregroundColor: tokens.textSecondary,
+          side: BorderSide(color: tokens.border),
+        ),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(6),
+        radius: const Radius.circular(6),
+        thumbColor: WidgetStatePropertyAll(
+          tokens.textSecondary.withValues(alpha: 0.35),
+        ),
+      ),
+      datePickerTheme: DatePickerThemeData(
+        backgroundColor: tokens.surfaceStrong,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.xl),
+        ),
+      ),
+      timePickerTheme: TimePickerThemeData(
+        backgroundColor: tokens.surfaceStrong,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.xl),
+        ),
+      ),
+    );
+  }
+}
