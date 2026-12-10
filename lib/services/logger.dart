@@ -13,24 +13,54 @@ class AppLogger {
   AppLogger._();
 
   IOSink? _sink;
+  Directory? _dir;
+  int _bytesSinceCheck = 0;
+  bool _rotating = false;
   String? _path;
   static const _maxBytes = 2 * 1024 * 1024;
 
   String? get path => _path;
 
   Future<void> init(Directory dir) async {
+    _dir = dir;
     try {
       await dir.create(recursive: true);
-      final file = File(p.join(dir.path, 'personal_os.log'));
-      if (await file.exists() && await file.length() > _maxBytes) {
-        final old = File(p.join(dir.path, 'personal_os.1.log'));
-        if (await old.exists()) await old.delete();
-        await file.rename(old.path);
-      }
-      _path = file.path;
-      _sink = File(file.path).openWrite(mode: FileMode.append);
+      await _open(rotateIfLarge: true);
     } on Object catch (e) {
       debugPrint('Logger init failed: $e');
+    }
+  }
+
+  Future<void> _open({required bool rotateIfLarge}) async {
+    final dir = _dir!;
+    final file = File(p.join(dir.path, 'personal_os.log'));
+    if (rotateIfLarge &&
+        await file.exists() &&
+        await file.length() > _maxBytes) {
+      final old = File(p.join(dir.path, 'personal_os.1.log'));
+      if (await old.exists()) await old.delete();
+      await file.rename(old.path);
+    }
+    _path = file.path;
+    _sink = File(file.path).openWrite(mode: FileMode.append);
+  }
+
+  /// Rotation while running (the app can live in the tray for weeks): every
+  /// ~64 KB written, check the size and roll over past [_maxBytes].
+  Future<void> _maybeRotate() async {
+    if (_rotating || _dir == null || _path == null) return;
+    _rotating = true;
+    try {
+      if (await File(_path!).length() <= _maxBytes) return;
+      final sink = _sink;
+      _sink = null;
+      await sink?.flush();
+      await sink?.close();
+      await _open(rotateIfLarge: true);
+    } on Object catch (e) {
+      debugPrint('Log rotation failed: $e');
+    } finally {
+      _rotating = false;
     }
   }
 
@@ -53,6 +83,11 @@ class AppLogger {
     final line = jsonEncode(entry);
     if (kDebugMode) debugPrint(line);
     _sink?.writeln(line);
+    _bytesSinceCheck += line.length;
+    if (_bytesSinceCheck > 64 * 1024) {
+      _bytesSinceCheck = 0;
+      unawaited(_maybeRotate());
+    }
   }
 
   void debug(String m, [Map<String, Object?>? data]) =>
