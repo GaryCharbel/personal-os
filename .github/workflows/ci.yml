@@ -148,7 +148,8 @@ jobs:
           cache: true
 
       - name: Linux native dependencies
-        # Tests and builds compile plugin native code (GTK 3, X11, Xi, tray).
+        # Tests and builds compile plugin native code (GTK 3, tray app indicator,
+        # notifications, secure storage).
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
