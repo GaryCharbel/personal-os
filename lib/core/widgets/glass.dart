@@ -4,8 +4,128 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// A floating frosted-glass panel. Uses a real backdrop blur, so reserve it
-/// for a handful of large surfaces (sidebar, side panel, dialogs, palette).
+/// Paints [shadows] only OUTSIDE a rounded rectangle.
+///
+/// Regular BoxShadows are drawn underneath the box, so with translucent
+/// glass they show through as a muddy inner rectangle. This clips the shadow
+/// to the area outside the shape, keeping the glass clean.
+class OuterShadow extends StatelessWidget {
+  const OuterShadow({
+    super.key,
+    required this.shadows,
+    required this.borderRadius,
+    required this.child,
+  });
+
+  final List<BoxShadow> shadows;
+  final BorderRadius borderRadius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _OuterShadowPainter(shadows, borderRadius),
+    child: child,
+  );
+}
+
+class _OuterShadowPainter extends CustomPainter {
+  _OuterShadowPainter(this.shadows, this.borderRadius);
+
+  final List<BoxShadow> shadows;
+  final BorderRadius borderRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (shadows.isEmpty) return;
+    final rect = Offset.zero & size;
+    final shape = borderRadius.toRRect(rect);
+    canvas
+      ..save()
+      ..clipPath(
+        Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(rect.inflate(160))
+          ..addRRect(shape),
+      );
+    for (final s in shadows) {
+      canvas.drawRRect(
+        shape.shift(s.offset).inflate(s.spreadRadius),
+        s.toPaint(),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OuterShadowPainter old) =>
+      old.shadows != shadows || old.borderRadius != borderRadius;
+}
+
+/// Translucent rounded surface: fill, optional tint sheen, border and an
+/// outside-only shadow. The building block for cards and tiles.
+class GlassSurface extends StatelessWidget {
+  const GlassSurface({
+    super.key,
+    required this.child,
+    this.padding = EdgeInsets.zero,
+    this.radius = Radii.lg,
+    this.tint,
+    this.shadowStrength = 0.6,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+
+  /// Top-left sheen colour (already with its alpha), e.g. a KPI's colour.
+  final Color? tint;
+
+  /// Multiplier on the theme shadow opacity (0 = no shadow).
+  final double shadowStrength;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final shape = BorderRadius.circular(radius);
+    Widget body = Padding(padding: padding, child: child);
+    if (tint != null) {
+      body = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: shape,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [tint!, tint!.withValues(alpha: 0)],
+          ),
+        ),
+        child: body,
+      );
+    }
+    return OuterShadow(
+      borderRadius: shape,
+      shadows: [
+        if (shadowStrength > 0)
+          BoxShadow(
+            color: g.shadow.withValues(alpha: g.shadow.a * shadowStrength),
+            blurRadius: 20,
+            spreadRadius: -7,
+            offset: const Offset(0, 9),
+          ),
+      ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: g.surface,
+          borderRadius: shape,
+          border: Border.all(color: g.border),
+        ),
+        child: body,
+      ),
+    );
+  }
+}
+
+/// A floating frosted-glass panel. With [blur] it applies a real backdrop
+/// blur, so reserve that for surfaces floating over changing content.
 class GlassPanel extends StatelessWidget {
   const GlassPanel({
     super.key,
@@ -28,21 +148,23 @@ class GlassPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final shape = BorderRadius.circular(radius);
+    final fill = strong ? g.surfaceStrong : g.surface;
+    // Fill and sheen are separate layers: a BoxDecoration ignores its color
+    // when a gradient is set.
     Widget content = DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: shape,
-        color: strong ? g.surfaceStrong : g.surface,
-        border: Border.all(color: g.border),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.center,
-          colors: [
-            g.highlight,
-            (strong ? g.surfaceStrong : g.surface).withValues(alpha: 0),
-          ],
+      decoration: BoxDecoration(color: fill),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: shape,
+          border: Border.all(color: g.border),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.center,
+            colors: [g.highlight, g.highlight.withValues(alpha: 0)],
+          ),
         ),
+        child: Padding(padding: padding, child: child),
       ),
-      child: Padding(padding: padding, child: child),
     );
     if (blur && g.blur > 0.5) {
       content = BackdropFilter(
@@ -50,18 +172,16 @@ class GlassPanel extends StatelessWidget {
         child: content,
       );
     }
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: shape,
-        boxShadow: [
-          BoxShadow(
-            color: g.shadow,
-            blurRadius: 40,
-            spreadRadius: -8,
-            offset: const Offset(0, 18),
-          ),
-        ],
-      ),
+    return OuterShadow(
+      borderRadius: shape,
+      shadows: [
+        BoxShadow(
+          color: g.shadow,
+          blurRadius: 40,
+          spreadRadius: -8,
+          offset: const Offset(0, 18),
+        ),
+      ],
       child: ClipRRect(borderRadius: shape, child: content),
     );
   }
@@ -103,6 +223,7 @@ class _GlassCardState extends State<GlassCard> {
     final g = context.glass;
     final interactive = widget.onTap != null;
     final lifted = interactive && _hover;
+    final shape = BorderRadius.circular(widget.radius);
     final borderColor = widget.selected
         ? g.accent.withValues(alpha: 0.7)
         : lifted
@@ -117,26 +238,13 @@ class _GlassCardState extends State<GlassCard> {
         onTap: widget.onTap,
         onSecondaryTapDown: widget.onSecondaryTapDown,
         behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
+        child: AnimatedSlide(
           duration: context.motion(Motion.fast),
           curve: Motion.curve,
-          transform: Matrix4.translationValues(0, lifted ? -2 : 0, 0),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.radius),
-            color: lifted || widget.selected ? g.surfaceStrong : g.surface,
-            border: Border.all(color: borderColor),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                (widget.accent ?? g.highlight).withValues(
-                  alpha: widget.accent != null ? 0.10 : g.highlight.a,
-                ),
-                g.surface.withValues(alpha: 0),
-              ],
-            ),
-            boxShadow: [
+          offset: Offset(0, lifted ? -0.01 : 0),
+          child: OuterShadow(
+            borderRadius: shape,
+            shadows: [
               BoxShadow(
                 color: g.shadow.withValues(
                   alpha: g.shadow.a * (lifted ? 1 : 0.6),
@@ -146,8 +254,32 @@ class _GlassCardState extends State<GlassCard> {
                 offset: Offset(0, lifted ? 14 : 8),
               ),
             ],
+            child: AnimatedContainer(
+              duration: context.motion(Motion.fast),
+              curve: Motion.curve,
+              decoration: BoxDecoration(
+                borderRadius: shape,
+                color: lifted || widget.selected ? g.surfaceStrong : g.surface,
+                border: Border.all(color: borderColor),
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: shape,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      (widget.accent ?? g.highlight).withValues(
+                        alpha: widget.accent != null ? 0.10 : g.highlight.a,
+                      ),
+                      g.highlight.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+                child: Padding(padding: widget.padding, child: widget.child),
+              ),
+            ),
           ),
-          child: widget.child,
         ),
       ),
     );

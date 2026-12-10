@@ -4,6 +4,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 
 import '../../domain/models/enums.dart';
 import '../theme/app_theme.dart';
+import 'glass.dart';
 
 /// Page title row. Explanatory copy goes in a hover tooltip, never in a
 /// subtitle paragraph under the title.
@@ -191,29 +192,9 @@ class StatTile extends StatelessWidget {
         cursor: onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
         child: GestureDetector(
           onTap: onTap,
-          child: Container(
+          child: GlassSurface(
             padding: const EdgeInsets.all(Insets.lg),
-            decoration: BoxDecoration(
-              color: g.surface,
-              borderRadius: BorderRadius.circular(Radii.lg),
-              border: Border.all(color: g.border),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  c.withValues(alpha: 0.12),
-                  g.surface.withValues(alpha: 0),
-                ],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: g.shadow.withValues(alpha: g.shadow.a * 0.6),
-                  blurRadius: 18,
-                  spreadRadius: -6,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
+            tint: c.withValues(alpha: 0.12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -300,20 +281,8 @@ class SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    return Container(
-      decoration: BoxDecoration(
-        color: g.surface,
-        borderRadius: BorderRadius.circular(Radii.lg),
-        border: Border.all(color: g.border),
-        boxShadow: [
-          BoxShadow(
-            color: g.shadow.withValues(alpha: g.shadow.a * 0.5),
-            blurRadius: 24,
-            spreadRadius: -8,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
+    return GlassSurface(
+      shadowStrength: 0.5,
       padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
