@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Personal OS
+GenericName=Life and work command center
+Comment=Tasks, calendar, reminders, projects, notes and habits in one place
+Exec=/opt/personal-os/personal_os
+Icon=personal-os
+Terminal=false
+Categories=Office;ProjectManagement;Calendar;
+StartupWMClass=com.garycharbel.personal_os

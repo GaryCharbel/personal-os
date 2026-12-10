@@ -11,4 +11,4 @@ PRODUCT_NAME = personal_os
 PRODUCT_BUNDLE_IDENTIFIER = com.garycharbel.personalOs
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.garycharbel. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 GaryCharbel. All rights reserved.

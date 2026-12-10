@@ -9,11 +9,15 @@ name: CI
 # pushed. Feature PRs into develop run Linux + Windows (Windows is the primary
 # platform). Labels don't trigger runs: the PR metadata workflow adds labels
 # automatically and would otherwise restart CI.
+#
+# Every platform job also packages the installers and test-installs them.
+# Pushes to develop/main keep them as artifacts that release.yml publishes
+# (a rolling pre-release for develop, a versioned release for main), so what
+# gets published is exactly what CI built and tested.
 on:
   push:
     branches: [main, develop]
   pull_request:
-  workflow_call: # reused by release.yml so releases run the exact same gates
   workflow_dispatch:
     inputs:
       macos:
@@ -42,7 +46,40 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       macos: ${{ steps.plan.outputs.macos }}
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(grep -E "^version:" pubspec.yaml | sed -E "s/^version: *([0-9.]+).*/\1/")
+          [ -n "$base" ] || { echo "::error::No x.y.z version in pubspec.yaml"; exit 1; }
+          case "$EVENT:$REF" in
+            push:refs/heads/main) version=$base ;;
+            push:refs/heads/develop) version="$base-dev.$RUN" ;;
+            pull_request:*) version="$base-pr.$PR.$RUN" ;;
+            *) version="$base-build.$RUN" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: \`$version\`" >> "$GITHUB_STEP_SUMMARY"
+          # A PR into main is a release: it must carry a new version with
+          # release notes, or merging it would publish nothing.
+          if [ "$EVENT" = "pull_request" ] && [ "$BASE_REF" = "main" ]; then
+            grep -qE "^## \[$base\]" CHANGELOG.md || {
+              echo "::error::CHANGELOG.md has no '## [$base]' section. Move the Unreleased notes under it."; exit 1; }
+            if git ls-remote --exit-code --tags origin "refs/tags/v$base" >/dev/null; then
+              echo "::error::v$base is already released. Bump the version in pubspec.yaml."; exit 1
+            fi
+          fi
+
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -173,6 +210,60 @@ jobs:
 
       - name: Release build
         run: flutter build ${{ matrix.target }} --release
+
+      - name: Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Package installers
+        shell: bash
+        run: scripts/package.sh ${{ matrix.target }} "${{ needs.plan.outputs.version }}" dist
+
+      - name: Test-install the packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            linux)
+              sudo apt-get install -y ./dist/*.deb xvfb
+              test -x /usr/bin/personal-os
+              test -f /usr/share/applications/com.garycharbel.personal_os.desktop
+              # Every shared library resolves, and the app starts and keeps
+              # running (timeout's 124 = still alive after 15 s).
+              ! ldd /opt/personal-os/personal_os | grep "not found"
+              set +e; timeout 15 xvfb-run -a personal-os; code=$?; set -e
+              [ "$code" = 124 ] || { echo "::error::The installed app exited early (code $code)"; exit 1; }
+              sudo apt-get remove -y personal-os
+              test ! -e /opt/personal-os/personal_os ;;
+            windows)
+              dir="$RUNNER_TEMP/pos-install"
+              MSYS2_ARG_CONV_EXCL="*" ./dist/*-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$dir")"
+              test -f "$dir/personal_os.exe"
+              MSYS2_ARG_CONV_EXCL="*" "$dir/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+              for i in $(seq 1 30); do [ ! -f "$dir/personal_os.exe" ] && break; sleep 1; done
+              test ! -f "$dir/personal_os.exe" ;;
+            macos)
+              hdiutil verify dist/*.dmg
+              mnt=$(hdiutil attach -nobrowse -readonly dist/*.dmg | tail -1 | cut -f3)
+              test -x "$mnt/Personal OS.app/Contents/MacOS/personal_os"
+              test -L "$mnt/Applications"
+              hdiutil detach "$mnt" || hdiutil detach -force "$mnt" ;;
+          esac
+          echo "✅ ${{ matrix.target }} packages install cleanly" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          # Releases are published from push runs within minutes; PR builds
+          # are only for trying a change.
+          retention-days: ${{ github.event_name == 'push' && 30 || 7 }}
 
       - name: Summary
         if: always()

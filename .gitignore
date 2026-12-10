@@ -112,3 +112,6 @@ credentials.json
 *.class
 *.pyc
 tmp/
+
+# Packaged installers (scripts/package.sh)
+/dist/
