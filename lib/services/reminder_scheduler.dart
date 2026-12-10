@@ -116,7 +116,7 @@ class ReminderScheduler {
               _failures[d.queued.id] = attempts;
               continue;
             }
-            log.warn('reminder notification gave up', {
+            log.warn('reminder notification gave up', null, {
               'reminder': d.reminder.id,
               'attempts': attempts,
             });
