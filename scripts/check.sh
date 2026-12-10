@@ -3,7 +3,8 @@
 #   --fast  skips regenerating code (used by the pre-push hook; CI still
 #           checks generated code on every PR)
 # Differences from CI: the secret scan runs only if `gitleaks` is installed,
-# and tests/builds run on this machine's OS only.
+# tests run on this machine's OS only, and no release build is made (use
+# `flutter build <platform> --release` for that).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
