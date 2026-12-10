@@ -10,6 +10,7 @@ import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/test_db.dart';
 
@@ -99,6 +100,61 @@ void main() {
       expect(await db.select(db.projects).get(), hasLength(1));
     },
   );
+
+  group('regressions from PR #9 review', () {
+    test('restoring refreshes open lists', () async {
+      await seed();
+      final data = await backup.exportData();
+      await db.clearAll();
+      final seen = <int>[];
+      final sub = db.select(db.tasks).watch().listen((r) => seen.add(r.length));
+      await pumpEventQueue();
+      expect(seen.last, 0);
+      await backup.importData(data);
+      await pumpEventQueue();
+      expect(seen.last, 1, reason: 'watchers see the restored rows');
+      await sub.cancel();
+    });
+
+    test('a schema v1 backup gets the v2 series start backfill', () async {
+      await seed();
+      final due = DateTime(2027, 1, 31, 10);
+      await TaskRepository(db, ActivityRepository(db)).create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.personal,
+        dueAt: due,
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(
+          frequency: RecurrenceFrequency.monthly,
+        ),
+      );
+      final data = await backup.exportData();
+      // Make it look like a v1 file: no series_start column at all.
+      final tables = Map<String, Object?>.from(data['tables']! as Map);
+      tables['tasks'] = [
+        for (final row in tables['tasks']! as List)
+          Map<String, Object?>.from(row as Map)..remove('series_start'),
+      ];
+      await backup.importData({...data, 'schemaVersion': 1, 'tables': tables});
+      final rent = (await db.select(db.tasks).get()).singleWhere(
+        (t) => t.title == 'Pay rent',
+      );
+      expect(rent.seriesStart!.toLocal(), due);
+      final plain = (await db.select(db.tasks).get()).singleWhere(
+        (t) => t.title != 'Pay rent',
+      );
+      expect(plain.seriesStart, isNull, reason: 'only recurring tasks');
+    });
+
+    test('exporting over an existing file replaces it', () async {
+      final path = p.join(tmp.path, 'export.json');
+      await File(path).writeAsString('old');
+      await seed();
+      final file = await backup.exportToFile(path);
+      expect(await file.readAsString(), contains(BackupService.format));
+      expect(File('$path.tmp').existsSync(), isFalse);
+    });
+  });
 
   test('createBackup rotates old files', () async {
     await seed();

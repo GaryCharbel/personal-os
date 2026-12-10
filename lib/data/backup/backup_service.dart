@@ -54,7 +54,8 @@ class BackupService {
       const JsonEncoder.withIndent('  ').convert(data),
       flush: true,
     );
-    if (await file.exists()) await file.delete();
+    // rename replaces an existing file in one step on every platform, so the
+    // old export stays intact until the new one is complete.
     return tmp.rename(path);
   }
 
@@ -117,10 +118,17 @@ class BackupService {
             'The backup has ${violations.length} broken links between items, so it was not imported. Your current data is unchanged.',
           );
         }
+        // Older backups get the same data steps as a database migration.
+        if (version < 2) {
+          await _db.customStatement(AppDatabase.backfillSeriesStartSql);
+        }
       });
     } finally {
       await _db.customStatement('PRAGMA foreign_keys = ON');
     }
+    // The raw statements above don't tell drift what changed: tell every
+    // open list and view to re-read, so nothing keeps showing old rows.
+    _db.notifyUpdates({for (final t in _db.allTables) TableUpdate.onTable(t)});
     return count;
   }
 
