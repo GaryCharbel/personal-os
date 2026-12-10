@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Local guard (the private repo can't use GitHub branch protection on the
+# free plan): blocks direct pushes to main/develop and runs the CI gates
+# before anything is pushed. Changes reach main/develop only via reviewed PRs.
+set -euo pipefail
+
+protected='^refs/heads/(main|develop)$'
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" =~ $protected ]]; then
+    echo "✖ Direct pushes to ${remote_ref#refs/heads/} are blocked. Push a feature/* or fix/* branch and open a PR." >&2
+    exit 1
+  fi
+done
+
+if [[ "${SKIP_CHECKS:-}" == "1" ]]; then
+  echo "⚠ SKIP_CHECKS=1: pushing without running the local gates." >&2
+  exit 0
+fi
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --fast
