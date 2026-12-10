@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,58 +8,83 @@ enum LogLevel { debug, info, warn, error }
 
 /// Structured JSON-lines logger writing to a rotating local file. Nothing
 /// leaves the machine (no telemetry).
+///
+/// Writes are synchronous appends to a [RandomAccessFile]: each line is a
+/// few hundred bytes that the OS caches, so this costs microseconds, and it
+/// means rotation is a simple close → rename → reopen with no async window in
+/// which lines could be buffered, reordered or lost.
 class AppLogger {
   AppLogger._();
 
-  IOSink? _sink;
+  RandomAccessFile? _file;
   Directory? _dir;
-  int _bytesSinceCheck = 0;
-  bool _rotating = false;
   String? _path;
+
+  /// Size of the current file, tracked as we write.
+  int _size = 0;
+
+  /// After a failed rename (e.g. a scanner holds the file), the size at which
+  /// to try again, so a failure isn't retried on every line.
+  int? _retryAt;
   static const _maxBytes = 2 * 1024 * 1024;
+  static const _fileName = 'personal_os.log';
+  static const _rotatedName = 'personal_os.1.log';
 
   String? get path => _path;
 
   Future<void> init(Directory dir) async {
+    close();
     _dir = dir;
     try {
       await dir.create(recursive: true);
-      await _open(rotateIfLarge: true);
+      _openCurrent();
+      if (_size > _maxBytes) _rotate();
     } on Object catch (e) {
       debugPrint('Logger init failed: $e');
     }
   }
 
-  Future<void> _open({required bool rotateIfLarge}) async {
-    final dir = _dir!;
-    final file = File(p.join(dir.path, 'personal_os.log'));
-    if (rotateIfLarge &&
-        await file.exists() &&
-        await file.length() > _maxBytes) {
-      final old = File(p.join(dir.path, 'personal_os.1.log'));
-      if (await old.exists()) await old.delete();
-      await file.rename(old.path);
-    }
+  void _openCurrent() {
+    final file = File(p.join(_dir!.path, _fileName));
     _path = file.path;
-    _sink = File(file.path).openWrite(mode: FileMode.append);
+    _file = file.openSync(mode: FileMode.append);
+    _size = _file!.lengthSync();
   }
 
-  /// Rotation while running (the app can live in the tray for weeks): every
-  /// ~64 KB written, check the size and roll over past [_maxBytes].
-  Future<void> _maybeRotate() async {
-    if (_rotating || _dir == null || _path == null) return;
-    _rotating = true;
+  /// Rolls the log over. If the rename fails, logging continues in the
+  /// current file and the rotation is retried after another [_maxBytes].
+  void _rotate() {
+    final dir = _dir;
+    if (dir == null) return;
     try {
-      if (await File(_path!).length() <= _maxBytes) return;
-      final sink = _sink;
-      _sink = null;
-      await sink?.flush();
-      await sink?.close();
-      await _open(rotateIfLarge: true);
+      _file?.closeSync();
+      _file = null;
+      final current = File(p.join(dir.path, _fileName));
+      final rotated = File(p.join(dir.path, _rotatedName));
+      if (rotated.existsSync()) rotated.deleteSync();
+      current.renameSync(rotated.path);
+      _retryAt = null;
     } on Object catch (e) {
-      debugPrint('Log rotation failed: $e');
-    } finally {
-      _rotating = false;
+      debugPrint('Log rotation failed, continuing in place: $e');
+      _retryAt = _size + _maxBytes;
+    }
+    try {
+      _openCurrent();
+    } on Object catch (e) {
+      debugPrint('Log file could not be reopened: $e');
+    }
+  }
+
+  void _append(String line) {
+    final file = _file;
+    if (file == null) return;
+    try {
+      final bytes = utf8.encode('$line\n');
+      file.writeFromSync(bytes);
+      _size += bytes.length;
+      if (_size > (_retryAt ?? _maxBytes)) _rotate();
+    } on Object catch (e) {
+      debugPrint('Log write failed: $e');
     }
   }
 
@@ -82,12 +106,7 @@ class AppLogger {
     };
     final line = jsonEncode(entry);
     if (kDebugMode) debugPrint(line);
-    _sink?.writeln(line);
-    _bytesSinceCheck += line.length;
-    if (_bytesSinceCheck > 64 * 1024) {
-      _bytesSinceCheck = 0;
-      unawaited(_maybeRotate());
-    }
+    _append(line);
   }
 
   void debug(String m, [Map<String, Object?>? data]) =>
@@ -120,7 +139,24 @@ class AppLogger {
     }
   }
 
-  Future<void> flush() async => _sink?.flush();
+  /// Pushes buffered bytes to disk (e.g. before the app quits).
+  Future<void> flush() async {
+    try {
+      _file?.flushSync();
+    } on Object catch (e) {
+      debugPrint('Log flush failed: $e');
+    }
+  }
+
+  /// Closes the file (app shutdown, tests).
+  void close() {
+    try {
+      _file?.closeSync();
+    } on Object {
+      // Already closed or never opened.
+    }
+    _file = null;
+  }
 }
 
 final log = AppLogger._();
