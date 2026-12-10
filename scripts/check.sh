@@ -8,16 +8,34 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Use Flutter's bundled Dart (a different standalone Dart SDK may be on PATH).
-FLUTTER_BIN="$(dirname "$(command -v flutter)")"
+# Use the Flutter version CI pins. Order: $FLUTTER_BIN, then a matching SDK in
+# a sdks folder (e.g. C:/flutter-sdks/3.50.2/flutter or ~/flutter-sdks/...),
+# then the flutter on PATH (with a warning if its version differs).
+PINNED=$(sed -n "s/^  FLUTTER_VERSION: '\(.*\)'/\1/p" .github/workflows/ci.yml | head -1)
+if [[ -z "${FLUTTER_BIN:-}" ]]; then
+  for root in "/c/flutter-sdks" "$HOME/flutter-sdks"; do
+    if [[ -x "$root/$PINNED/flutter/bin/flutter" ]]; then
+      FLUTTER_BIN="$root/$PINNED/flutter/bin"
+      break
+    fi
+  done
+fi
+FLUTTER_BIN="${FLUTTER_BIN:-$(dirname "$(command -v flutter)")}"
+export PATH="$FLUTTER_BIN:$PATH"
 DART="$FLUTTER_BIN/dart"
 
 step() { printf '\n\033[1;34m▶ %s\033[0m\n' "$1"; }
+warn() { printf '\033[1;33m⚠ %s\033[0m\n' "$1"; }
 fail() { printf '\033[1;31m✖ %s\033[0m\n' "$1"; exit 1; }
 
-step "Dependencies (lockfile enforced)"
+ACTIVE=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)
+if [[ "$ACTIVE" != "$PINNED" ]]; then
+  warn "Flutter $ACTIVE is active but CI pins $PINNED. Install it under C:/flutter-sdks/$PINNED/flutter (or set FLUTTER_BIN) for identical results."
+fi
+
+step "Dependencies (lockfile enforced, Flutter $ACTIVE)"
 flutter pub get --enforce-lockfile >/dev/null \
-  || fail "pubspec.lock doesn't match this Flutter version. Use the Flutter version pinned in .github/workflows/ci.yml."
+  || fail "pubspec.lock doesn't match Flutter $ACTIVE. Use Flutter $PINNED (pinned in .github/workflows/ci.yml)."
 
 if [[ "${1:-}" != "--fast" ]]; then
   step "Generated code up to date"
