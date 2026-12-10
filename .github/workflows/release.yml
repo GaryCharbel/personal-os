@@ -37,11 +37,25 @@ jobs:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
+      - name: Only the branch's latest commit is published
+        id: tip
+        run: |
+          # Re-running an older CI run must not publish old code over newer.
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha)
+          if [ "$tip" != "$SHA" ]; then
+            echo "::notice::$BRANCH has moved on (${tip:0:7}); not publishing ${SHA:0:7}."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.tip.outputs.skip == 'false'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Download the packages CI built
+        if: steps.tip.outputs.skip == 'false'
         uses: actions/download-artifact@v8
         with:
           run-id: ${{ github.event.workflow_run.id }}
@@ -51,6 +65,7 @@ jobs:
           path: dist
 
       - name: Check every platform is there
+        if: steps.tip.outputs.skip == 'false'
         run: |
           ls -la dist
           for f in windows-x64-setup.exe windows-x64.zip macos.dmg macos.zip linux-x64.deb linux-x64.tar.gz; do
@@ -58,7 +73,7 @@ jobs:
           done
 
       - name: Stable release (main)
-        if: env.BRANCH == 'main'
+        if: steps.tip.outputs.skip == 'false' && env.BRANCH == 'main'
         run: |
           version=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version: *([0-9.]+).*/\1/')
           tag="v$version"
@@ -89,11 +104,18 @@ jobs:
           echo "Published [$tag]($(gh release view "$tag" --json url --jq .url))" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rolling pre-release (develop)
-        if: env.BRANCH == 'develop'
+        if: steps.tip.outputs.skip == 'false' && env.BRANCH == 'develop'
         run: |
           version=$(ls dist/*-linux-x64.tar.gz | sed -E 's|.*PersonalOS-(.*)-linux-x64.tar.gz|\1|')
           short=${SHA:0:7}
-          gh release delete develop-latest --yes --cleanup-tag >/dev/null 2>&1 || true
+          # Replace the previous build. Failures here must stop the job: a tag
+          # left behind would pin the new release to the old commit.
+          if gh release view develop-latest >/dev/null 2>&1; then
+            gh release delete develop-latest --yes --cleanup-tag
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/develop-latest" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/develop-latest"
+          fi
           {
             echo "Latest build of the \`develop\` branch ($version, commit $short). It's untested by people: use the latest stable release for real data."
             echo

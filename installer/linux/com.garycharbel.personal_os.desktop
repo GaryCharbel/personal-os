@@ -7,4 +7,4 @@ Exec=/opt/personal-os/personal_os
 Icon=personal-os
 Terminal=false
 Categories=Office;ProjectManagement;Calendar;
-StartupWMClass=personal_os
+StartupWMClass=com.garycharbel.personal_os

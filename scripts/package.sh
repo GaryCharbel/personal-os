@@ -47,8 +47,14 @@ case "$target" in
     ditto "$app" "$stage/Personal OS.app"
     ditto -c -k --keepParent "$stage/Personal OS.app" "$out/$base-macos.zip"
     ln -s /Applications "$stage/Applications"
-    hdiutil create -volname "Personal OS" -srcfolder "$stage" -ov -format UDZO \
-      "$out/$base-macos.dmg" >/dev/null
+    # hdiutil sometimes fails with "Resource busy" on CI machines: retry.
+    for attempt in 1 2 3 4 5; do
+      hdiutil create -volname "Personal OS" -srcfolder "$stage" -ov -format UDZO \
+        "$out/$base-macos.dmg" >/dev/null && break
+      [[ $attempt == 5 ]] && { echo "hdiutil create failed 5 times" >&2; exit 1; }
+      echo "hdiutil create failed (attempt $attempt), retrying" >&2
+      sleep $((attempt * 3))
+    done
     rm -rf "$stage"
     ;;
 
@@ -64,9 +70,29 @@ case "$target" in
       "$root/usr/share/applications" "$root/usr/share/pixmaps"
     cp -a "$bundle/." "$root/opt/personal-os/"
     ln -s /opt/personal-os/personal_os "$root/usr/bin/personal-os"
-    install -m 644 installer/linux/personal-os.desktop "$root/usr/share/applications/"
+    # Named after the GTK application id, so the running window is matched to
+    # its menu entry (icon and dock grouping).
+    install -m 644 installer/linux/com.garycharbel.personal_os.desktop \
+      "$root/usr/share/applications/"
     install -m 644 assets/brand/icon_1024.png "$root/usr/share/pixmaps/personal-os.png"
     size=$(du -sk "$root/opt" | cut -f1)
+
+    # Shared-library dependencies (with minimum versions, e.g. glibc) come from
+    # the binaries themselves, so apt refuses a system too old to run them
+    # instead of installing something that crashes at launch. The bundle's own
+    # libraries (lib/) are private to it.
+    shl=$(mktemp -d)
+    mkdir -p "$shl/debian"
+    printf 'Source: personal-os\n\nPackage: personal-os\nArchitecture: amd64\n' > "$shl/debian/control"
+    libdeps=$(cd "$shl" && dpkg-shlibdeps -O --ignore-missing-info \
+      -l"$root/opt/personal-os/lib" \
+      "$root/opt/personal-os/personal_os" "$root/opt/personal-os/lib/"*.so \
+      2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+    rm -rf "$shl"
+    [[ -n "$libdeps" ]] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
+    # Desktop integration libraries, listed explicitly as well in case a
+    # plugin loads one at runtime instead of linking it (duplicates are fine).
+    depends="$libdeps, libayatana-appindicator3-1, libnotify4, libsecret-1-0"
     cat > "$root/DEBIAN/control" <<CONTROL
 Package: personal-os
 Version: $debver
@@ -74,7 +100,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Installed-Size: $size
-Depends: libgtk-3-0, libayatana-appindicator3-1, libnotify4, libsecret-1-0
+Depends: $depends
 Maintainer: GaryCharbel <GaryCharbel@users.noreply.github.com>
 Homepage: https://github.com/GaryCharbel/personal-management
 Description: Personal OS, a local-first command center for work and life
