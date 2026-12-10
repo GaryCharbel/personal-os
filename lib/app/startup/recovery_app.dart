@@ -30,7 +30,7 @@ class RecoveryApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: AppTheme.build(
       dark: true,
-      accent: const Color(0xFF4D8DFF),
+      accent: AppPalette.blue,
       glassIntensity: 0.6,
       blurIntensity: 0.6,
     ),
@@ -60,6 +60,7 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
   List<File> _backups = [];
   bool _busy = false;
   String? _result;
+  String? _error;
 
   Directory get _backupDir =>
       Directory(p.join(widget.appDataDir.path, 'backups'));
@@ -88,7 +89,11 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
   /// Moves the damaged database aside, then creates a fresh one and
   /// optionally imports [backup] into it.
   Future<void> _recover(File? backup) async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    AppDatabase? db;
     try {
       final dbPath = widget.bootstrap.databasePathIn(
         widget.bootstrap.databaseDirectory,
@@ -102,7 +107,7 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
         final f = File('$dbPath$suffix');
         if (await f.exists()) await f.rename('$dbPath.damaged-$stamp$suffix');
       }
-      final db = AppDatabase(
+      db = AppDatabase(
         AppDatabase.openConnection(
           directory: widget.bootstrap.databaseDirectory,
         ),
@@ -116,7 +121,6 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
       } else {
         await db.verifyReadable();
       }
-      await db.close();
       setState(
         () => _result = backup == null
             ? 'A new empty database was created. The damaged file was kept as "${p.basename(dbPath)}.damaged-$stamp". Restart Personal OS.'
@@ -124,12 +128,20 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
       );
     } on Object catch (e, st) {
       log.error('recovery failed', e, st);
+      // Keep the choices on screen so another backup can be tried now.
       setState(
-        () => _result =
-            'Recovery failed: $e. Your files were not deleted. Try another backup.',
+        () => _error =
+            'Recovery failed: $e. Your files were not deleted. Try another backup, or start with an empty database.',
       );
     } finally {
-      setState(() => _busy = false);
+      // Always release the file, so a second attempt can rename it
+      // (Windows refuses to rename open files).
+      try {
+        await db?.close();
+      } on Object catch (e) {
+        log.warn('closing the recovery database', e);
+      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -164,6 +176,15 @@ class _RecoveryScreenState extends State<_RecoveryScreen> {
                   ] else if (_busy)
                     const LoadingState()
                   else ...[
+                    if (_error != null) ...[
+                      Text(
+                        _error!,
+                        style: context.text.titleSmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                      const SizedBox(height: Insets.lg),
+                    ],
                     if (_backups.isEmpty)
                       Text(
                         'No backups found in ${_backupDir.path}.',
