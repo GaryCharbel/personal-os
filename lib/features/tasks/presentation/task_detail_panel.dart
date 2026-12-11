@@ -119,233 +119,287 @@ class _Editor extends ConsumerWidget {
     final formats = ref.watch(dateFormatsProvider);
     final archived = task.status == TaskStatus.archived;
 
-    return ListView(
-      padding: const EdgeInsets.all(Insets.lg),
-      children: [
-        Row(
-          children: [
-            Pill(
-              label: task.environment.label,
-              color: AppPalette.environment(task.environment),
-            ),
-            const Spacer(),
-            GlassIconButton(
-              icon: Icons.copy_rounded,
-              tooltip: 'Duplicate',
-              size: 32,
-              onPressed: () => actions.duplicate(context, task),
-            ),
-            const SizedBox(width: 4),
-            GlassIconButton(
-              icon: archived ? Icons.unarchive_rounded : Icons.archive_rounded,
-              tooltip: archived ? 'Unarchive' : 'Archive',
-              size: 32,
-              onPressed: () =>
-                  actions.setArchived(context, task, archived: !archived),
-            ),
-            const SizedBox(width: 4),
-            GlassIconButton(
-              icon: Icons.delete_outline_rounded,
-              tooltip: 'Delete…',
-              size: 32,
-              onPressed: () => actions.delete(context, task),
-            ),
-            const SizedBox(width: 4),
-            GlassIconButton(
-              icon: Icons.close_rounded,
-              tooltip: 'Close details',
-              size: 32,
-              onPressed: () =>
-                  ref.read(selectedTaskProvider.notifier).select(null),
-            ),
-          ],
-        ),
-        const SizedBox(height: Insets.md),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: AnimatedCheck(
-                checked: !task.status.isOpen,
-                onChanged: (_) => actions.toggleComplete(context, task),
-                semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
+    return Theme(
+      data: _quietTheme(context),
+      child: ListView(
+        padding: const EdgeInsets.all(Insets.lg),
+        children: [
+          Row(
+            children: [
+              Pill(
+                label: task.environment.label,
+                color: AppPalette.environment(task.environment),
               ),
-            ),
-            const SizedBox(width: Insets.sm),
-            Expanded(
-              child: InlineText(
-                key: const Key('detail-title'),
-                value: task.title,
-                hint: 'Task title',
-                style: context.text.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
+              const Spacer(),
+              GlassIconButton(
+                icon: Icons.copy_rounded,
+                tooltip: 'Duplicate',
+                size: 32,
+                onPressed: () => actions.duplicate(context, task),
+              ),
+              const SizedBox(width: 4),
+              GlassIconButton(
+                icon: archived
+                    ? Icons.unarchive_rounded
+                    : Icons.archive_rounded,
+                tooltip: archived ? 'Unarchive' : 'Archive',
+                size: 32,
+                onPressed: () =>
+                    actions.setArchived(context, task, archived: !archived),
+              ),
+              const SizedBox(width: 4),
+              GlassIconButton(
+                icon: Icons.delete_outline_rounded,
+                tooltip: 'Delete…',
+                size: 32,
+                onPressed: () => actions.delete(context, task),
+              ),
+              const SizedBox(width: 4),
+              GlassIconButton(
+                icon: Icons.close_rounded,
+                tooltip: 'Close details',
+                size: 32,
+                onPressed: () =>
+                    ref.read(selectedTaskProvider.notifier).select(null),
+              ),
+            ],
+          ),
+          const SizedBox(height: Insets.md),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: AnimatedCheck(
+                  checked: !task.status.isOpen,
+                  onChanged: (_) => actions.toggleComplete(context, task),
+                  semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
                 ),
-                maxLength: 500,
-                onCommit: (v) {
-                  if (v.trim().isEmpty) {
-                    save.invalid(
-                      'A task needs a title, so the old one was kept. '
-                      'Type a new title to rename it.',
+              ),
+              const SizedBox(width: Insets.sm),
+              Expanded(
+                child: InlineText(
+                  key: const Key('detail-title'),
+                  value: task.title,
+                  hint: 'Task title',
+                  style: context.text.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                  maxLength: 500,
+                  onCommit: (v) {
+                    if (v.trim().isEmpty) {
+                      save.invalid(
+                        'A task needs a title, so the old one was kept. '
+                        'Type a new title to rename it.',
+                      );
+                      return false;
+                    }
+                    save(
+                      TasksCompanion(title: Value(v.trim())),
+                      activity: 'renamed',
                     );
-                    return false;
-                  }
-                  save(
-                    TasksCompanion(title: Value(v.trim())),
-                    activity: 'renamed',
-                  );
-                  return true;
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: Insets.lg),
-        _Field(
-          label: 'Status',
-          child: _Dropdown<TaskStatus>(
-            value: task.status == TaskStatus.archived
-                ? TaskStatus.completed
-                : task.status,
-            items: {
-              for (final s in TaskStatus.values)
-                if (s != TaskStatus.archived)
-                  s: Text(s.label, overflow: TextOverflow.ellipsis),
-            },
-            onChanged: (s) => save.status(s),
-          ),
-        ),
-        _Field(
-          label: 'Priority',
-          child: _Dropdown<Priority>(
-            value: task.priority,
-            items: {
-              for (final p in Priority.values)
-                p: Row(
-                  children: [
-                    PriorityDot(priority: p),
-                    const SizedBox(width: Insets.sm),
-                    Flexible(
-                      child: Text(p.label, overflow: TextOverflow.ellipsis),
-                    ),
-                  ],
+                    return true;
+                  },
                 ),
-            },
-            onChanged: (p) => save(
-              TasksCompanion(priority: Value(p)),
-              activity: 'priority → ${p.label}',
+              ),
+            ],
+          ),
+          const SizedBox(height: Insets.lg),
+          _Field(
+            label: 'Status',
+            child: _Dropdown<TaskStatus>(
+              value: task.status == TaskStatus.archived
+                  ? TaskStatus.completed
+                  : task.status,
+              items: {
+                for (final s in TaskStatus.values)
+                  if (s != TaskStatus.archived)
+                    s: Text(s.label, overflow: TextOverflow.ellipsis),
+              },
+              onChanged: (s) => save.status(s),
             ),
           ),
-        ),
-        _Field(
-          label: 'Due',
-          child: _DueEditor(task: task),
-        ),
-        _Field(
-          label: 'Start',
-          child: _DateButton(
-            value: task.startDate,
-            emptyLabel: 'Add start date',
-            format: (d) => formats.relativeDay(d),
-            onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
-          ),
-        ),
-        _Field(
-          label: 'Estimate',
-          child: _MinutesField(
-            key: const Key('estimate'),
-            saver: save,
-            value: task.estimatedMinutes,
-            onCommit: (m) => save(TasksCompanion(estimatedMinutes: Value(m))),
-          ),
-        ),
-        _Field(
-          label: 'Actual',
-          child: _MinutesField(
-            key: const Key('actual'),
-            saver: save,
-            value: task.actualMinutes,
-            onCommit: (m) => save(TasksCompanion(actualMinutes: Value(m))),
-          ),
-        ),
-        _Field(
-          label: 'Project',
-          child: _ProjectPicker(task: task, onSave: save),
-        ),
-        _Field(
-          label: 'Category',
-          child: _CategoryField(task: task, onSave: save),
-        ),
-        _Field(
-          label: 'Tags',
-          alignTop: true,
-          child: _TagsEditor(task: task),
-        ),
-        const SizedBox(height: Insets.md),
-        _ItemsEditor(task: task, kind: SubtaskKind.subtask),
-        const SizedBox(height: Insets.md),
-        _ItemsEditor(task: task, kind: SubtaskKind.checklist),
-        const SizedBox(height: Insets.md),
-        _Section(
-          title: 'Description',
-          child: InlineText(
-            key: const Key('description'),
-            value: task.description,
-            hint: 'What does done look like?',
-            multiline: true,
-            onCommit: (v) {
-              save(TasksCompanion(description: Value(v)));
-              return true;
-            },
-          ),
-        ),
-        const SizedBox(height: Insets.md),
-        _Section(
-          title: 'Notes',
-          child: InlineText(
-            key: const Key('notes'),
-            value: task.notes,
-            hint: 'Links, context, anything useful',
-            multiline: true,
-            onCommit: (v) {
-              save(TasksCompanion(notes: Value(v)));
-              return true;
-            },
-          ),
-        ),
-        const SizedBox(height: Insets.lg),
-        Wrap(
-          spacing: Insets.sm,
-          runSpacing: Insets.sm,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => actions.moveTo(
-                context,
-                task,
-                task.environment == LifeEnvironment.work
-                    ? LifeEnvironment.personal
-                    : LifeEnvironment.work,
-              ),
-              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-              label: Text(
-                'Move to ${task.environment == LifeEnvironment.work ? 'Personal' : 'Work'}',
+          _Field(
+            label: 'Priority',
+            child: _Dropdown<Priority>(
+              value: task.priority,
+              items: {
+                for (final p in Priority.values)
+                  p: Row(
+                    children: [
+                      PriorityDot(priority: p),
+                      const SizedBox(width: Insets.sm),
+                      Flexible(
+                        child: Text(p.label, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ),
+              },
+              onChanged: (p) => save(
+                TasksCompanion(priority: Value(p)),
+                activity: 'priority → ${p.label}',
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: Insets.md),
-        Text(
-          [
-            'Created ${formats.relativeDay(task.createdAt)}',
-            if (task.completedAt != null)
-              'completed ${formats.relativeDay(task.completedAt!)} '
-                  '${formats.time(task.completedAt!)}',
-          ].join(' · '),
-          style: context.text.bodySmall?.copyWith(color: g.textSecondary),
-        ),
-      ],
+          ),
+          _Field(
+            label: 'Due',
+            child: _DueEditor(task: task),
+          ),
+          _Field(
+            label: 'Start',
+            child: _DateButton(
+              value: task.startDate,
+              emptyLabel: 'Add start date',
+              format: (d) => formats.relativeDay(d),
+              onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
+            ),
+          ),
+          _Field(
+            label: 'Estimate',
+            child: _MinutesField(
+              key: const Key('estimate'),
+              saver: save,
+              value: task.estimatedMinutes,
+              onCommit: (m) => save(TasksCompanion(estimatedMinutes: Value(m))),
+            ),
+          ),
+          _Field(
+            label: 'Actual',
+            child: _MinutesField(
+              key: const Key('actual'),
+              saver: save,
+              value: task.actualMinutes,
+              onCommit: (m) => save(TasksCompanion(actualMinutes: Value(m))),
+            ),
+          ),
+          _Field(
+            label: 'Project',
+            child: _ProjectPicker(task: task, onSave: save),
+          ),
+          _Field(
+            label: 'Category',
+            child: _CategoryField(task: task, onSave: save),
+          ),
+          _Field(
+            label: 'Tags',
+            alignTop: true,
+            child: _TagsEditor(task: task),
+          ),
+          const SizedBox(height: Insets.md),
+          _ItemsEditor(task: task, kind: SubtaskKind.subtask),
+          const SizedBox(height: Insets.md),
+          _ItemsEditor(task: task, kind: SubtaskKind.checklist),
+          const SizedBox(height: Insets.md),
+          _Section(
+            title: 'Description',
+            child: InlineText(
+              key: const Key('description'),
+              value: task.description,
+              hint: 'What does done look like?',
+              multiline: true,
+              style: context.text.bodyMedium,
+              onCommit: (v) {
+                save(TasksCompanion(description: Value(v)));
+                return true;
+              },
+            ),
+          ),
+          const SizedBox(height: Insets.md),
+          _Section(
+            title: 'Notes',
+            child: InlineText(
+              key: const Key('notes'),
+              value: task.notes,
+              hint: 'Links, context, anything useful',
+              multiline: true,
+              style: context.text.bodyMedium,
+              onCommit: (v) {
+                save(TasksCompanion(notes: Value(v)));
+                return true;
+              },
+            ),
+          ),
+          const SizedBox(height: Insets.lg),
+          Wrap(
+            spacing: Insets.sm,
+            runSpacing: Insets.sm,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => actions.moveTo(
+                  context,
+                  task,
+                  task.environment == LifeEnvironment.work
+                      ? LifeEnvironment.personal
+                      : LifeEnvironment.work,
+                ),
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: Text(
+                  'Move to ${task.environment == LifeEnvironment.work ? 'Personal' : 'Work'}',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Insets.md),
+          Text(
+            [
+              'Created ${formats.relativeDay(task.createdAt)}',
+              if (task.completedAt != null)
+                'completed ${formats.relativeDay(task.completedAt!)} '
+                    '${formats.time(task.completedAt!)}',
+            ].join(' · '),
+            style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+          ),
+        ],
+      ),
     );
   }
+}
+
+/// The details panel's look: values read as text, not as form boxes. Fields
+/// show a soft fill on hover and an accent edge while editing; date and time
+/// buttons look like the values they hold.
+ThemeData _quietTheme(BuildContext context) {
+  final base = Theme.of(context);
+  final g = context.glass;
+  final shape = BorderRadius.circular(Radii.sm);
+  final none = OutlineInputBorder(
+    borderRadius: shape,
+    borderSide: BorderSide.none,
+  );
+  // Typed values match the dropdown values beside them (same size and
+  // weight); long text (description, notes) sets its own normal weight.
+  final value = base.textTheme.bodyMedium?.copyWith(
+    fontWeight: FontWeight.w600,
+    color: g.textPrimary,
+  );
+  return base.copyWith(
+    textTheme: base.textTheme.copyWith(bodyLarge: value),
+    inputDecorationTheme: base.inputDecorationTheme.copyWith(
+      hintStyle: base.textTheme.bodyMedium?.copyWith(color: g.textSecondary),
+      filled: true,
+      fillColor: Colors.transparent,
+      hoverColor: g.surfaceStrong,
+      border: none,
+      enabledBorder: none,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: shape,
+        borderSide: BorderSide(color: g.accent, width: 1.2),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: g.textPrimary,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 36),
+        shape: RoundedRectangleBorder(borderRadius: shape),
+        textStyle: base.textTheme.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+  );
 }
 
 // ------------------------------------------------------------------ fields
@@ -362,26 +416,30 @@ class _Field extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(
-      crossAxisAlignment: alignTop
-          ? CrossAxisAlignment.start
-          : CrossAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: 76,
-          child: Padding(
-            padding: EdgeInsets.only(top: alignTop ? 8 : 0),
-            child: Text(
-              label,
-              style: context.text.labelMedium?.copyWith(
-                color: context.glass.textSecondary,
+    padding: const EdgeInsets.symmetric(vertical: 1),
+    child: ConstrainedBox(
+      // Every property row the same height, whatever its control.
+      constraints: const BoxConstraints(minHeight: 36),
+      child: Row(
+        crossAxisAlignment: alignTop
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 76,
+            child: Padding(
+              padding: EdgeInsets.only(top: alignTop ? 10 : 0),
+              child: Text(
+                label,
+                style: context.text.labelMedium?.copyWith(
+                  color: context.glass.textSecondary,
+                ),
               ),
             ),
           ),
-        ),
-        Expanded(child: child),
-      ],
+          Expanded(child: child),
+        ],
+      ),
     ),
   );
 }
@@ -431,6 +489,11 @@ class _Dropdown<T> extends StatelessWidget {
       value: value,
       isExpanded: true,
       isDense: true,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      style: context.text.bodyMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+        color: context.glass.textPrimary,
+      ),
       borderRadius: BorderRadius.circular(Radii.md),
       items: [
         for (final e in items.entries)
@@ -523,7 +586,13 @@ class _InlineTextState extends State<InlineText> {
       hintText: widget.hint,
       isDense: true,
       counterText: '',
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      // Long text areas keep a soft background so they read as a place to
+      // write; single values look like plain text until edited.
+      fillColor: widget.multiline ? context.glass.surface : null,
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: widget.multiline ? 10 : 8,
+      ),
     ),
   );
 }
@@ -557,6 +626,9 @@ class _DateButton extends StatelessWidget {
           child: Text(
             value == null ? emptyLabel : format(value!),
             overflow: TextOverflow.ellipsis,
+            style: value == null
+                ? TextStyle(color: context.glass.textSecondary)
+                : null,
           ),
         ),
       ),
@@ -626,6 +698,9 @@ class _DueEditor extends ConsumerWidget {
             child: Text(
               due == null ? 'Add due date' : formats.relativeDay(due),
               overflow: TextOverflow.ellipsis,
+              style: due == null
+                  ? TextStyle(color: context.glass.textSecondary)
+                  : null,
             ),
           ),
         ),
@@ -652,7 +727,12 @@ class _DueEditor extends ConsumerWidget {
                 true,
               );
             },
-            child: Text(task.hasDueTime ? formats.time(due) : 'Add time'),
+            child: Text(
+              task.hasDueTime ? formats.time(due) : 'Add time',
+              style: task.hasDueTime
+                  ? null
+                  : TextStyle(color: context.glass.textSecondary),
+            ),
           ),
         if (due != null)
           IconButton(
@@ -736,6 +816,11 @@ class _ProjectPicker extends ConsumerWidget {
         value: current,
         isExpanded: true,
         isDense: true,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        style: context.text.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: context.glass.textPrimary,
+        ),
         hint: const Text('No project'),
         items: [
           const DropdownMenuItem(value: null, child: Text('No project')),
