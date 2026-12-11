@@ -11,12 +11,27 @@ import '../../../domain/models/parsed_capture.dart';
 import '../../tasks/application/task_list.dart';
 import '../application/capture.dart';
 
-/// Opens the quick capture box (Ctrl+Space anywhere in the app).
-Future<void> showQuickCapture(BuildContext context) => showDialog<void>(
-  context: context,
-  barrierColor: Colors.black.withValues(alpha: 0.35),
-  builder: (_) => const QuickCaptureDialog(),
-);
+/// Navigators currently showing the box: a second request (key held down,
+/// the global shortcut while it's open) doesn't stack another one. Tied to
+/// the navigator, so a torn-down app can't leave it stuck "open".
+final _openIn = Expando<bool>('quick capture open');
+
+/// Opens the quick capture box (Ctrl+Space in the app, Ctrl+Shift+Space
+/// anywhere, the tray menu). Does nothing if it's already open.
+Future<void> showQuickCapture(BuildContext context) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  if (_openIn[navigator] == true) return;
+  _openIn[navigator] = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.35),
+      builder: (_) => const QuickCaptureDialog(),
+    );
+  } finally {
+    _openIn[navigator] = null;
+  }
+}
 
 /// Type a thought; see what it was understood as; Enter adds it. Nothing is
 /// saved before that confirmation.

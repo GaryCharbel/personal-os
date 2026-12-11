@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi'
+    show DynamicLibrary, DynamicLibraryExtension, IntPtr, Uint32, Uint8, Void;
 import 'dart:io';
 import 'dart:ui';
 
@@ -156,11 +158,34 @@ class WindowService with WindowListener {
     }
   }
 
+  /// Brings the window back and gives it the keyboard (tray, global
+  /// shortcut).
   Future<void> showAndFocus() async {
     if (!_ready) return;
     if (await windowManager.isMinimized()) await windowManager.restore();
     await windowManager.show();
+    _allowForegroundOnWindows();
     await windowManager.focus();
+  }
+
+  /// Windows only lets the app that received the last input take the
+  /// foreground; otherwise the window comes up without the keyboard (title
+  /// bar dimmed, typing still goes to the previous app). A tap of Alt counts
+  /// as that input. The usual workaround for launchers; Windows only.
+  static void _allowForegroundOnWindows() {
+    if (!Platform.isWindows) return;
+    try {
+      final keybdEvent = DynamicLibrary.open('user32.dll')
+          .lookupFunction<
+            Void Function(Uint8, Uint8, Uint32, IntPtr),
+            void Function(int, int, int, int)
+          >('keybd_event');
+      const vkMenu = 0x12, keyUp = 0x0002;
+      keybdEvent(vkMenu, 0, 0, 0);
+      keybdEvent(vkMenu, 0, keyUp, 0);
+    } on Object catch (e) {
+      log.warn('could not allow the window to take focus', e);
+    }
   }
 
   @override

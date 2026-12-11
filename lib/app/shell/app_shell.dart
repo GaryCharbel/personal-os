@@ -68,6 +68,12 @@ class AppShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Keeps the global shortcut registered while the app runs.
+    ref.listen(globalHotkeyProvider, (_, _) {});
+    // The global shortcut and the tray menu ask for quick capture here.
+    ref.listen(quickCaptureRequestsProvider, (_, _) {
+      showQuickCapture(context);
+    });
     final settings = ref.watch(settingsProvider);
     final ctrl = ref.read(settingsProvider.notifier);
     final width = MediaQuery.sizeOf(context).width;

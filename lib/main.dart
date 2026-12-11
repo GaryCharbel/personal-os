@@ -17,6 +17,7 @@ import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
 import 'services/bootstrap_config.dart';
 import 'services/desktop/autostart_service.dart';
+import 'services/desktop/hotkey_service.dart';
 import 'services/desktop/tray_service.dart';
 import 'services/desktop/window_service.dart';
 import 'services/logger.dart';
@@ -84,6 +85,7 @@ Future<void> _start(List<String> args, Directory appDir) async {
       bootstrapConfigProvider.overrideWithValue(bootstrap),
       notificationServiceProvider.overrideWithValue(notifications),
       windowServiceProvider.overrideWithValue(window),
+      globalHotkeysProvider.overrideWithValue(SystemGlobalHotkeys()),
     ],
   );
 
@@ -91,6 +93,7 @@ Future<void> _start(List<String> args, Directory appDir) async {
   Future<void> quit() async {
     log.info('quitting');
     container.read(reminderSchedulerProvider).stop();
+    await container.read(globalHotkeysProvider)?.disable();
     await window.save();
     await tray.dispose();
     await db.close();
@@ -103,7 +106,13 @@ Future<void> _start(List<String> args, Directory appDir) async {
     ..minimizeToTray = (() =>
         tray.isAvailable && container.read(settingsProvider).minimizeToTray)
     ..onQuitRequested = quit;
-  await tray.initialize(onOpen: window.showAndFocus, onQuit: quit);
+  await tray.initialize(
+    onOpen: window.showAndFocus,
+    onQuit: quit,
+    onQuickCapture: () => container
+        .read(quickCaptureRequestsProvider.notifier)
+        .requestFromOutside(),
+  );
   // Starting hidden only makes sense with a tray icon to open the app from.
   if (startHidden && !tray.isAvailable) {
     log.warn('no tray icon; showing the window despite start minimised');
