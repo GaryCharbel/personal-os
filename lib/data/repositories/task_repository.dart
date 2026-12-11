@@ -398,22 +398,34 @@ class TaskRepository {
       final task = await getTask(id);
       if (task == null || task.status == status) return;
       final now = DateTime.now();
+      final archiving = status == TaskStatus.archived;
+      final leavingArchive = task.status == TaskStatus.archived;
+      // Unarchiving a finished task brings it back finished, as it was: same
+      // completion date, and no new copy of a recurring task (that was made
+      // when it was first completed).
+      final restoringDone =
+          leavingArchive &&
+          status == TaskStatus.completed &&
+          task.completedAt != null &&
+          task.archivedFrom != null &&
+          task.archivedFrom == TaskStatus.completed;
       await update(
         id,
         TasksCompanion(
           status: Value(status),
           // Archiving keeps when a task was finished; reopening clears it.
           completedAt: Value(switch (status) {
-            TaskStatus.completed => now,
+            TaskStatus.completed => restoringDone ? task.completedAt : now,
             TaskStatus.archived => task.completedAt,
             _ => null,
           }),
-          archivedAt: Value(
-            status == TaskStatus.archived ? now : task.archivedAt,
-          ),
+          archivedAt: Value(archiving ? now : null),
+          // Remembered so unarchiving can restore it.
+          archivedFrom: Value(archiving ? task.status : null),
         ),
       );
       final verb = switch (status) {
+        _ when leavingArchive => 'unarchived',
         TaskStatus.completed => 'completed',
         TaskStatus.archived => 'archived',
         _ when task.status == TaskStatus.completed => 'reopened',
@@ -427,7 +439,8 @@ class TaskRepository {
         projectId: task.projectId,
       );
       if (status == TaskStatus.completed &&
-          task.status != TaskStatus.completed) {
+          task.status != TaskStatus.completed &&
+          !restoringDone) {
         spawned = await _spawnNextOccurrence(task, now);
       }
     });
@@ -731,8 +744,19 @@ class TaskRepository {
   Future<void> archive(Iterable<String> ids) =>
       setStatusMany(ids, TaskStatus.archived);
 
-  Future<void> unarchive(Iterable<String> ids) =>
-      setStatusMany(ids, TaskStatus.todo);
+  /// Brings tasks back with the status they had when archived (a finished
+  /// task stays finished). Tasks archived before that was recorded come back
+  /// finished if they have a completion date, otherwise To Do.
+  Future<void> unarchive(Iterable<String> ids) => _db.transaction(() async {
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null || task.status != TaskStatus.archived) continue;
+      final back =
+          task.archivedFrom ??
+          (task.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
+      await setStatus(id, back == TaskStatus.archived ? TaskStatus.todo : back);
+    }
+  });
 
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {

@@ -64,4 +64,37 @@ void main() {
     );
     await db.close();
   });
+
+  test('v2 → v3 remembers what archived tasks were', () async {
+    final schema = await verifier.schemaAt(2);
+    final at = DateTime.utc(2026, 12, 1, 9).millisecondsSinceEpoch ~/ 1000;
+    for (final (id, status, completed) in [
+      ('done', 'archived', true),
+      ('open', 'archived', false),
+      ('live', 'todo', false),
+    ]) {
+      schema.rawDatabase.execute(
+        "INSERT INTO tasks (id, title, environment, status, priority, "
+        "has_due_time, completed_at, archived_at, created_at, updated_at) "
+        "VALUES ('$id', '$id', 'work', '$status', 'none', 0, "
+        "${completed ? at : 'NULL'}, ${status == 'archived' ? at : 'NULL'}, "
+        "$at, $at)",
+      );
+    }
+
+    final db = AppDatabase(schema.newConnection());
+    await verifier.migrateAndValidate(db, 3);
+
+    Future<Task> task(String id) =>
+        (db.select(db.tasks)..where((t) => t.id.equals(id))).getSingle();
+    expect((await task('done')).archivedFrom, TaskStatus.completed);
+    expect((await task('open')).archivedFrom, TaskStatus.todo);
+    expect((await task('live')).archivedFrom, equals(null));
+    expect(
+      (await task('done')).completedAt!.toUtc(),
+      DateTime.utc(2026, 12, 1, 9),
+      reason: 'existing data is untouched',
+    );
+    await db.close();
+  });
 }

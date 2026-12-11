@@ -183,6 +183,90 @@ void main() {
     expect(await names(), ['beta']);
   });
 
+  group('archive', () {
+    test('unarchiving a finished task brings it back finished', () async {
+      final id = await tasks.create(
+        title: 'Report',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.setStatus(id, TaskStatus.completed);
+      final doneAt = (await tasks.getTask(id))!.completedAt;
+      await tasks.archive([id]);
+      expect((await tasks.getTask(id))!.status, TaskStatus.archived);
+      await tasks.unarchive([id]);
+      final back = (await tasks.getTask(id))!;
+      expect(back.status, TaskStatus.completed);
+      expect(back.completedAt, doneAt, reason: 'same completion date');
+      expect(back.archivedAt, isNull);
+      expect(back.archivedFrom, isNull);
+    });
+
+    test('other statuses come back as they were', () async {
+      for (final s in [
+        TaskStatus.inProgress,
+        TaskStatus.waiting,
+        TaskStatus.inbox,
+      ]) {
+        final id = await tasks.create(
+          title: s.name,
+          environment: LifeEnvironment.work,
+        );
+        await tasks.setStatus(id, s);
+        await tasks.archive([id]);
+        await tasks.unarchive([id]);
+        expect((await tasks.getTask(id))!.status, s, reason: s.name);
+      }
+    });
+
+    test('unarchiving a finished recurring task makes no extra copy', () async {
+      final id = await tasks.create(
+        title: 'Weekly review',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      await tasks.setStatus(id, TaskStatus.completed); // spawns the next one
+      final before = (await tasks.fetch(
+        const TaskQuery(includeArchived: true),
+      )).length;
+      await tasks.archive([id]);
+      await tasks.unarchive([id]);
+      final after = (await tasks.fetch(
+        const TaskQuery(includeArchived: true),
+      )).length;
+      expect(after, before);
+    });
+
+    test(
+      'tasks archived before v3 come back by their completion date',
+      () async {
+        final done = await tasks.create(
+          title: 'old done',
+          environment: LifeEnvironment.work,
+        );
+        final open = await tasks.create(
+          title: 'old open',
+          environment: LifeEnvironment.work,
+        );
+        // As the v3 migration leaves them when nothing was recorded.
+        await tasks.update(
+          done,
+          TasksCompanion(
+            status: const Value(TaskStatus.archived),
+            completedAt: Value(DateTime(2026, 12, 1)),
+          ),
+        );
+        await tasks.update(
+          open,
+          const TasksCompanion(status: Value(TaskStatus.archived)),
+        );
+        await tasks.unarchive([done, open]);
+        expect((await tasks.getTask(done))!.status, TaskStatus.completed);
+        expect((await tasks.getTask(open))!.status, TaskStatus.todo);
+      },
+    );
+  });
+
   group('board moves', () {
     Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
       TaskQuery(statuses: {s}),

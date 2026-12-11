@@ -79,6 +79,10 @@ class Tasks extends Table with EntityColumns, SoftDelete {
   DateTimeColumn get completedAt => dateTime().nullable()();
   DateTimeColumn get archivedAt => dateTime().nullable()();
 
+  /// The status a task had when it was archived; unarchiving restores it
+  /// (a finished task comes back finished). Null when not archived.
+  TextColumn get archivedFrom => textEnum<TaskStatus>().nullable()();
+
   /// Manual ordering within a status column / list.
   RealColumn get sortOrder => real().withDefault(const Constant(0))();
 
