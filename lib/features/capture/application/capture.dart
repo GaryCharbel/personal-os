@@ -1,0 +1,120 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
+import '../../../domain/models/parsed_capture.dart';
+import '../../../domain/services/capture_parser.dart';
+import '../../../services/logger.dart';
+import '../../tasks/application/task_list.dart';
+
+/// The environment new captures go to when the text doesn't say: the
+/// current view, else the default from Settings.
+final captureEnvironmentProvider = Provider<LifeEnvironment>(
+  (ref) =>
+      ref.watch(environmentFilterProvider).environment ??
+      ref.watch(settingsProvider.select((s) => s.defaultCaptureEnvironment)),
+);
+
+/// The offline interpreter, knowing the user's projects (so "Acme" in the
+/// text links the project) and date format.
+final captureParserProvider = Provider<CaptureParser>((ref) {
+  final projects = ref.watch(projectsByIdProvider).value?.values ?? const [];
+  return CaptureParser(
+    projects: [
+      for (final p in projects)
+        ProjectHint(id: p.id, name: p.name, environment: p.environment),
+    ],
+    monthFirst: !ref.watch(settingsProvider.select((s) => s.dayFirst)),
+    defaultEnvironment: ref.watch(captureEnvironmentProvider),
+  );
+});
+
+/// The task's title, or '' when the text was only details. (The parser
+/// falls back to the whole text when nothing is left, e.g. "tomorrow 3pm".)
+String captureTitle(ParsedCapture c) {
+  final title = c.title.trim();
+  final onlyDetails =
+      title == c.raw.trim() &&
+      (c.recognised.isNotEmpty ||
+          c.tags.isNotEmpty ||
+          c.date != null ||
+          c.minuteOfDay != null ||
+          c.priority != null ||
+          c.recurrence != null ||
+          c.durationMinutes != null);
+  return onlyDetails ? '' : title;
+}
+
+/// Saves a confirmed capture. Like TaskActions, it reports through the
+/// app-level messenger (the dialog closes right after).
+class CaptureActions {
+  CaptureActions._(this._container, this._messenger, this._router);
+
+  factory CaptureActions.of(BuildContext context) => CaptureActions._(
+    ProviderScope.containerOf(context, listen: false),
+    ScaffoldMessenger.of(context),
+    GoRouter.of(context),
+  );
+
+  final ProviderContainer _container;
+  final ScaffoldMessengerState _messenger;
+  final GoRouter _router;
+
+  /// Creates the task the capture describes. Returns its id, or null (with
+  /// an actionable message) if it couldn't be saved.
+  Future<String?> saveAsTask(ParsedCapture c) async {
+    final title = captureTitle(c);
+    if (title.isEmpty) return null;
+    final LifeEnvironment env =
+        c.environment ?? _container.read(captureEnvironmentProvider);
+    final now = DateTime.now();
+    var due = c.dateTime(now);
+    // A repeat needs a first date: without one, it starts today.
+    if (c.recurrence != null && due == null) due = now.startOfDay;
+    try {
+      final tags = _container.read(tagRepositoryProvider);
+      final tagIds = [
+        for (final name in c.tags) (await tags.getOrCreate(name, env)).id,
+      ];
+      // A project from the other environment can't hold this task.
+      final projects = _container.read(projectsByIdProvider).value ?? const {};
+      final project = c.projectId == null ? null : projects[c.projectId];
+      final id = await _container
+          .read(taskRepositoryProvider)
+          .create(
+            title: title.length > 500 ? title.substring(0, 500) : title,
+            environment: env,
+            priority: c.priority ?? Priority.none,
+            dueAt: due,
+            hasDueTime: c.hasTime,
+            estimatedMinutes: c.durationMinutes,
+            recurrence: c.recurrence,
+            projectId: project?.environment == env ? project!.id : null,
+            tagIds: tagIds,
+          );
+      Toast.successOn(
+        _messenger,
+        'Added “$title”.',
+        action: SnackBarAction(
+          label: 'Open',
+          onPressed: () {
+            _container.read(selectedTaskProvider.notifier).select(id);
+            _router.go('/tasks');
+          },
+        ),
+      );
+      return id;
+    } on Object catch (e, st) {
+      log.error('saving capture failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't add “$title”: $e. Nothing was saved; try again.",
+      );
+      return null;
+    }
+  }
+}
