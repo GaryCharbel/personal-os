@@ -190,8 +190,14 @@ Future<void> main() async {
       }
 
       await shot('list');
-      await tester.tap(find.text('Finish Acme landing page'));
+      await tester.tap(find.text('Finish Acme landing page').first);
       await shot('details');
+      // The board, with the details closed (at narrow sizes the floating
+      // panel covers the view switch).
+      await tester.tap(find.byTooltip('Close details'));
+      await shot('details_closed');
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await shot('board');
       expect(tester.takeException(), isNull);
     });
   }

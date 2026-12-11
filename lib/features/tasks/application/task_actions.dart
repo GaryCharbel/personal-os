@@ -51,8 +51,9 @@ class TaskActions {
   Future<String?> create(
     BuildContext context,
     String title,
-    LifeEnvironment environment,
-  ) {
+    LifeEnvironment environment, {
+    TaskStatus status = TaskStatus.todo,
+  }) {
     final clean = title.trim();
     if (clean.isEmpty) return Future.value();
     if (clean.length > 500) {
@@ -65,7 +66,31 @@ class TaskActions {
     }
     return _guard(
       'add the task',
-      () => _repo.create(title: clean, environment: environment),
+      () =>
+          _repo.create(title: clean, environment: environment, status: status),
+    ).then((id) async {
+      if (id != null) await _noticeIfHidden(id, clean);
+      return id;
+    });
+  }
+
+  /// A new task that the current filters hide would seem to vanish: say so.
+  Future<void> _noticeIfHidden(String id, String title) async {
+    final filters = _container.read(taskFiltersProvider);
+    if (!filters.isNarrowed) return;
+    final env = _container.read(environmentFilterProvider).environment;
+    final matching = await _repo.fetch(
+      queryFor(filters.copyWith(showCompleted: true), env),
+    );
+    final now = DateTime.now();
+    final shown = matching.any(
+      (t) => t.id == id && matchesDue(t, filters.due, now),
+    );
+    if (shown || !_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      'Added “$title”. It’s hidden by the current filters; clear them to '
+      'see it.',
     );
   }
 
@@ -75,8 +100,13 @@ class TaskActions {
       completing ? 'complete the task' : 'reopen the task',
       () => _repo.toggleComplete(task.id),
     );
-    if (!_messenger.mounted || spawned == null) return;
-    final next = await _repo.getTask(spawned);
+    if (spawned != null) await _reportNext(spawned);
+  }
+
+  /// Completing a recurring task created its next copy: say when it's due.
+  Future<void> _reportNext(String spawnedId) async {
+    if (!_messenger.mounted) return;
+    final next = await _repo.getTask(spawnedId);
     if (!_messenger.mounted || next?.dueAt == null) return;
     final formats = _container.read(dateFormatsProvider);
     Toast.successOn(
@@ -84,6 +114,31 @@ class TaskActions {
       'Done. Next “${next!.title}”: '
       '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
     );
+  }
+
+  /// A board drop: new column (status) and position between neighbours.
+  /// Dropping into Completed behaves like ticking the task.
+  Future<void> moveOnBoard(
+    Task task,
+    TaskStatus to, {
+    double? after,
+    double? before,
+  }) async {
+    // One transaction in the repository: either the task moves (status and
+    // position) or nothing changes.
+    final result = await _guard(
+      'move the task',
+      () async => (
+        spawned: await _repo.move(
+          task.id,
+          status: to,
+          after: after,
+          before: before,
+        ),
+      ),
+    );
+    final spawned = result?.spawned;
+    if (spawned != null) await _reportNext(spawned);
   }
 
   Future<void> duplicate(BuildContext context, Task task) async {

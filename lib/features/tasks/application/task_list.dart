@@ -226,6 +226,107 @@ final tagsInProvider = StreamProvider.family<List<Tag>, LifeEnvironment?>(
   (ref, env) => ref.watch(tagRepositoryProvider).watchAll(environment: env),
 );
 
+// ------------------------------------------------------------------ views
+
+enum TaskView {
+  list('List'),
+  board('Board');
+
+  const TaskView(this.label);
+  final String label;
+}
+
+class TaskViewController extends Notifier<TaskView> {
+  @override
+  TaskView build() => TaskView.list;
+
+  void set(TaskView view) => state = view;
+}
+
+final taskViewProvider = NotifierProvider<TaskViewController, TaskView>(
+  TaskViewController.new,
+);
+
+// ------------------------------------------------------------------ board
+
+/// Completed tasks stay on the board this many days, so the column doesn't
+/// grow forever (the list's "Completed" filter shows all of them).
+const boardCompletedDays = 14;
+
+/// Tasks split into board columns ([TaskStatus.board] order), each in its
+/// manual order. Completed tasks older than [boardCompletedDays] are left
+/// out.
+Map<TaskStatus, List<Task>> boardColumns(List<Task> tasks, DateTime now) {
+  final since = now.startOfDay.addDays(-boardCompletedDays);
+  final columns = {for (final s in TaskStatus.board) s: <Task>[]};
+  for (final t in tasks) {
+    final column = columns[t.status];
+    if (column == null) continue; // archived
+    if (t.status == TaskStatus.completed &&
+        (t.completedAt == null || t.completedAt!.toLocal().isBefore(since))) {
+      continue;
+    }
+    column.add(t);
+  }
+  for (final c in columns.values) {
+    c.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+  }
+  return columns;
+}
+
+/// The board: every status, the same filters as the list (its sort and
+/// "show completed" don't apply: the board is in manual order).
+final boardTasksProvider = StreamProvider<Map<TaskStatus, List<Task>>>((ref) {
+  final env = ref.watch(environmentFilterProvider).environment;
+  final filters = ref.watch(taskFiltersProvider);
+  final repo = ref.watch(taskRepositoryProvider);
+  // Rebuilding this provider restarts the query and the board's columns
+  // (losing a half-typed quick add or a drag), so depend on time only as
+  // much as needed: the day for the Completed window, the minute only when a
+  // date filter is on.
+  final today = ref.watch(todayProvider);
+  final now = filters.due == DuePreset.any ? null : ref.watch(nowProvider);
+  final query = queryFor(
+    filters.copyWith(showCompleted: true, sort: TaskSort.manual),
+    env,
+  );
+  return repo.watch(query).map((tasks) {
+    final visible = now == null
+        ? tasks
+        : [
+            for (final t in tasks)
+              if (matchesDue(t, filters.due, now)) t,
+          ];
+    return boardColumns(visible, today);
+  });
+});
+
+/// Sort orders for dropping [movingId] at [index] of [column] (the slot
+/// before the card currently at [index]; `column.length` = the end). Index is
+/// counted with the moving card still in the column, as the user sees it.
+/// Returns the card that will be above (`after`) and below (`before`), the
+/// values [TaskRepository.move] expects.
+({double? after, double? before}) neighboursAt(
+  List<Task> column,
+  int index,
+  String movingId,
+) {
+  final from = column.indexWhere((t) => t.id == movingId);
+  final others = [
+    for (final t in column)
+      if (t.id != movingId) t,
+  ];
+  // Taking the card out shifts every slot below it up by one.
+  final i = (from != -1 && from < index ? index - 1 : index).clamp(
+    0,
+    others.length,
+  );
+  return (
+    after: i > 0 ? others[i - 1].sortOrder : null,
+    before: i < others.length ? others[i].sortOrder : null,
+  );
+}
+
 /// The task open in the details panel.
 class SelectedTaskController extends Notifier<String?> {
   @override

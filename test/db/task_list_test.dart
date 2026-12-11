@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -145,5 +146,69 @@ void main() {
     expect(const TaskFilters().isNarrowed, isFalse);
     expect(const TaskFilters(sort: TaskSort.priority).isNarrowed, isFalse);
     expect(const TaskFilters(due: DuePreset.today).isNarrowed, isTrue);
+  });
+
+  group('board', () {
+    test(
+      'columns follow status order; old completed and archived drop out',
+      () async {
+        final a = await make('a');
+        final b = await make('b', status: TaskStatus.inProgress);
+        final c = await make('c', status: TaskStatus.archived);
+        final recentId = await tasks.create(
+          title: 'recent',
+          environment: LifeEnvironment.work,
+        );
+        await tasks.setStatus(recentId, TaskStatus.completed);
+        final recent = (await tasks.getTask(recentId))!;
+        final old = recent.copyWith(
+          id: 'old',
+          title: 'old',
+          completedAt: Value(DateTime.now().subtract(const Duration(days: 30))),
+        );
+        final cols = boardColumns([a, b, c, recent, old], DateTime.now());
+        expect(cols.keys, TaskStatus.board);
+        expect(cols[TaskStatus.todo]!.map((t) => t.title), ['a']);
+        expect(cols[TaskStatus.inProgress]!.map((t) => t.title), ['b']);
+        expect(cols[TaskStatus.completed]!.map((t) => t.title), ['recent']);
+        expect(
+          cols.values.expand((c) => c).map((t) => t.title),
+          isNot(contains('c')),
+        );
+      },
+    );
+
+    test(
+      'neighbours for a drop, counted as the user sees the column',
+      () async {
+        Task at(String id, double order) => Task(
+          id: id,
+          title: id,
+          description: '',
+          environment: LifeEnvironment.work,
+          priority: Priority.none,
+          status: TaskStatus.todo,
+          hasDueTime: false,
+          notes: '',
+          sortOrder: order,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final col = [at('a', 1), at('b', 2), at('c', 3)];
+        // From another column: between a and b.
+        expect(neighboursAt(col, 1, 'x'), (after: 1.0, before: 2.0));
+        // Top and end.
+        expect(neighboursAt(col, 0, 'x'), (after: null, before: 1.0));
+        expect(neighboursAt(col, 3, 'x'), (after: 3.0, before: null));
+        // a moved down below c: slot 3 with a still counted.
+        expect(neighboursAt(col, 3, 'a'), (after: 3.0, before: null));
+        // a moved between b and c: slot 2.
+        expect(neighboursAt(col, 2, 'a'), (after: 2.0, before: 3.0));
+        // c moved to the top.
+        expect(neighboursAt(col, 0, 'c'), (after: null, before: 1.0));
+        // Empty column.
+        expect(neighboursAt(const [], 0, 'x'), (after: null, before: null));
+      },
+    );
   });
 }

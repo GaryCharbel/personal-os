@@ -54,7 +54,7 @@ class AppDatabase extends _$AppDatabase {
   /// Bump when the schema changes, then run
   /// `dart run drift_dev make-migrations` and add a step below.
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   /// Opens the on-disk database. [directory] overrides the default location
   /// (Settings → Database location).
@@ -85,6 +85,11 @@ class AppDatabase extends _$AppDatabase {
         // Existing recurring tasks: their current due date is the best known
         // series start.
         await customStatement(backfillSeriesStartSql);
+      },
+      from2To3: (m, schema) async {
+        // Archived tasks remember their status so unarchiving restores it.
+        await m.addColumn(schema.tasks, schema.tasks.archivedFrom);
+        await customStatement(backfillArchivedFromSql);
       },
     ),
     beforeOpen: (details) async {
@@ -140,6 +145,14 @@ class AppDatabase extends _$AppDatabase {
       );
     }
   }
+
+  /// v2 → v3 data step: already archived tasks get the best known previous
+  /// status (finished if they have a completion date, else To Do). Shared by
+  /// the migration and by importing older backups.
+  static const backfillArchivedFromSql =
+      'UPDATE tasks SET archived_from = CASE WHEN completed_at IS NOT NULL '
+      "THEN 'completed' ELSE 'todo' END "
+      "WHERE status = 'archived' AND archived_from IS NULL";
 
   /// v1 → v2 data step: recurring tasks without a series start take their
   /// current due date (or start date when they have no due date), the same

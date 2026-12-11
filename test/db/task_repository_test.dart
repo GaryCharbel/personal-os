@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -180,6 +181,204 @@ void main() {
     expect(await names(), ['alpha', 'beta']);
     await tasks.removeTag(id, a.id);
     expect(await names(), ['beta']);
+  });
+
+  group('archive', () {
+    test('unarchiving a finished task brings it back finished', () async {
+      final id = await tasks.create(
+        title: 'Report',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.setStatus(id, TaskStatus.completed);
+      final doneAt = (await tasks.getTask(id))!.completedAt;
+      await tasks.archive([id]);
+      expect((await tasks.getTask(id))!.status, TaskStatus.archived);
+      await tasks.unarchive([id]);
+      final back = (await tasks.getTask(id))!;
+      expect(back.status, TaskStatus.completed);
+      expect(back.completedAt, doneAt, reason: 'same completion date');
+      expect(back.archivedAt, isNull);
+      expect(back.archivedFrom, isNull);
+    });
+
+    test('other statuses come back as they were', () async {
+      for (final s in [
+        TaskStatus.inProgress,
+        TaskStatus.waiting,
+        TaskStatus.inbox,
+      ]) {
+        final id = await tasks.create(
+          title: s.name,
+          environment: LifeEnvironment.work,
+        );
+        await tasks.setStatus(id, s);
+        await tasks.archive([id]);
+        await tasks.unarchive([id]);
+        expect((await tasks.getTask(id))!.status, s, reason: s.name);
+      }
+    });
+
+    test('unarchiving a finished recurring task makes no extra copy', () async {
+      final id = await tasks.create(
+        title: 'Weekly review',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      await tasks.setStatus(id, TaskStatus.completed); // spawns the next one
+      final before = (await tasks.fetch(
+        const TaskQuery(includeArchived: true),
+      )).length;
+      await tasks.archive([id]);
+      await tasks.unarchive([id]);
+      final after = (await tasks.fetch(
+        const TaskQuery(includeArchived: true),
+      )).length;
+      expect(after, before);
+    });
+
+    test(
+      'a pre-v3 archived finished task keeps its date, no new copy',
+      () async {
+        final id = await tasks.create(
+          title: 'Old weekly',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(days: 1)),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        final done = DateTime(2026, 12, 1, 9);
+        await tasks.update(
+          id,
+          TasksCompanion(
+            status: const Value(TaskStatus.archived),
+            completedAt: Value(done),
+          ),
+        );
+        final before = (await tasks.fetch(
+          const TaskQuery(includeArchived: true),
+        )).length;
+        await tasks.unarchive([id]);
+        final back = (await tasks.getTask(id))!;
+        expect(back.status, TaskStatus.completed);
+        expect(back.completedAt, done);
+        expect(
+          (await tasks.fetch(const TaskQuery(includeArchived: true))).length,
+          before,
+        );
+      },
+    );
+
+    test(
+      'tasks archived before v3 come back by their completion date',
+      () async {
+        final done = await tasks.create(
+          title: 'old done',
+          environment: LifeEnvironment.work,
+        );
+        final open = await tasks.create(
+          title: 'old open',
+          environment: LifeEnvironment.work,
+        );
+        // As the v3 migration leaves them when nothing was recorded.
+        await tasks.update(
+          done,
+          TasksCompanion(
+            status: const Value(TaskStatus.archived),
+            completedAt: Value(DateTime(2026, 12, 1)),
+          ),
+        );
+        await tasks.update(
+          open,
+          const TasksCompanion(status: Value(TaskStatus.archived)),
+        );
+        await tasks.unarchive([done, open]);
+        expect((await tasks.getTask(done))!.status, TaskStatus.completed);
+        expect((await tasks.getTask(open))!.status, TaskStatus.todo);
+      },
+    );
+  });
+
+  group('board moves', () {
+    Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
+      TaskQuery(statuses: {s}),
+    )).map((t) => t.title).toList();
+
+    test(
+      'dropping into the same gap again and again keeps a strict order',
+      () async {
+        final top = await tasks.create(
+          title: 'top',
+          environment: LifeEnvironment.work,
+        );
+        final bottom = await tasks.create(
+          title: 'bottom',
+          environment: LifeEnvironment.work,
+        );
+        await tasks.move(top, after: null, before: null);
+        final topOrder = (await tasks.getTask(top))!.sortOrder;
+        await tasks.move(bottom, after: topOrder, before: null);
+        // Each new card goes right under "top": the gap halves every time,
+        // until there's no number left and the column is renumbered.
+        var lastTitle = 'bottom';
+        for (var i = 0; i < 70; i++) {
+          final id = await tasks.create(
+            title: 'n$i',
+            environment: LifeEnvironment.work,
+          );
+          final above = (await tasks.getTask(top))!.sortOrder;
+          final below = (await tasks.fetch(
+            const TaskQuery(statuses: {TaskStatus.todo}),
+          )).firstWhere((t) => t.sortOrder > above && t.id != id).sortOrder;
+          await tasks.move(id, after: above, before: below);
+          lastTitle = 'n$i';
+        }
+        final titles = await column(TaskStatus.todo);
+        expect(titles.first, 'top');
+        expect(
+          titles[1],
+          lastTitle,
+          reason: 'the newest drop sits right under top',
+        );
+        expect(titles.last, 'bottom');
+        final orders = (await tasks.fetch(
+          const TaskQuery(statuses: {TaskStatus.todo}),
+        )).map((t) => t.sortOrder).toList();
+        expect(orders.toSet(), hasLength(orders.length), reason: 'no ties');
+      },
+    );
+
+    test('a drop with no visible neighbours goes above hidden cards', () async {
+      final hidden = await tasks.create(
+        title: 'hidden',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.update(hidden, const TasksCompanion(sortOrder: Value(0)));
+      final moved = await tasks.create(
+        title: 'moved',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.move(moved);
+      expect(await column(TaskStatus.todo), ['moved', 'hidden']);
+    });
+
+    test(
+      'moving a recurring task to Completed returns its next copy',
+      () async {
+        final id = await tasks.create(
+          title: 'weekly',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(days: 1)),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        final spawned = await tasks.move(id, status: TaskStatus.completed);
+        expect(spawned, isNotNull);
+        expect((await tasks.getTask(id))!.status, TaskStatus.completed);
+      },
+    );
   });
 
   test('search treats %, _ and backslash literally', () async {

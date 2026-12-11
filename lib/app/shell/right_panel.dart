@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/dates.dart';
 import '../../core/widgets/glass.dart';
+import '../../domain/models/enums.dart';
 import '../providers.dart';
 
 /// Contextual side panel. Modules contribute cards through
@@ -93,6 +94,7 @@ class _MiniCalendarState extends ConsumerState<MiniCalendar> {
     final selected = ref.watch(selectedDayProvider);
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final gridStart = _month.startOfWeek(weekStart);
+    final markers = ref.watch(dayMarkersProvider(gridStart)).value ?? const {};
     final labels = [
       for (var i = 0; i < 7; i++)
         DateFormat('E').format(gridStart.addDays(i)).substring(0, 2),
@@ -156,6 +158,9 @@ class _MiniCalendarState extends ConsumerState<MiniCalendar> {
                       }
                     },
                     accent: g.accent,
+                    load:
+                        markers[dayKey(gridStart.addDays(week * 7 + d))] ??
+                        const {},
                   ),
                 ),
             ],
@@ -173,8 +178,12 @@ class _DayCell extends StatelessWidget {
     required this.isSelected,
     required this.onTap,
     required this.accent,
+    this.load = const {},
   });
 
+  /// What's due that day per environment: one dot each, dimmed when it's
+  /// all done.
+  final Map<LifeEnvironment, DayLoad> load;
   final DateTime day;
   final bool inMonth;
   final bool isToday;
@@ -188,7 +197,12 @@ class _DayCell extends StatelessWidget {
     return Semantics(
       button: true,
       selected: isSelected,
-      label: DateFormat.yMMMMd().format(day),
+      label: [
+        DateFormat.yMMMMd().format(day),
+        for (final MapEntry(key: env, value: l) in load.entries)
+          '${env.label}: ${l.open} open'
+              '${l.done > 0 ? ', ${l.done} done' : ''}',
+      ].join('; '),
       child: InkWell(
         borderRadius: BorderRadius.circular(Radii.sm),
         onTap: () => onTap(day),
@@ -207,18 +221,51 @@ class _DayCell extends StatelessWidget {
                   : null,
             ),
             alignment: Alignment.center,
-            child: Text(
-              '${day.day}',
-              style: context.text.bodySmall?.copyWith(
-                color: isToday
-                    ? Colors.white
-                    : (inMonth
-                          ? g.textPrimary
-                          : g.textSecondary.withValues(alpha: 0.5)),
-                fontWeight: isToday || isSelected
-                    ? FontWeight.w800
-                    : FontWeight.w500,
-              ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Text(
+                  '${day.day}',
+                  style: context.text.bodySmall?.copyWith(
+                    color: isToday
+                        ? Colors.white
+                        : (inMonth
+                              ? g.textPrimary
+                              : g.textSecondary.withValues(alpha: 0.5)),
+                    fontWeight: isToday || isSelected
+                        ? FontWeight.w800
+                        : FontWeight.w500,
+                  ),
+                ),
+                if (load.isNotEmpty)
+                  Positioned(
+                    bottom: 3,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final e in LifeEnvironment.values)
+                          if (load[e] case final l?)
+                            Container(
+                              width: 4,
+                              height: 4,
+                              margin: const EdgeInsets.symmetric(horizontal: 1),
+                              decoration: BoxDecoration(
+                                // White on today's filled square; dimmed
+                                // when everything that day is done.
+                                color:
+                                    (isToday
+                                            ? Colors.white
+                                            : AppPalette.environment(e))
+                                        .withValues(
+                                          alpha: l.open > 0 ? 1 : 0.35,
+                                        ),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

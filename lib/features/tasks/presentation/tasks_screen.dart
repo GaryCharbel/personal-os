@@ -12,6 +12,7 @@ import '../../../data/db/app_database.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
 import 'task_detail_panel.dart';
+import 'widgets/task_board.dart';
 import 'widgets/task_filter_bar.dart';
 import 'widgets/task_row.dart';
 
@@ -56,10 +57,20 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     super.dispose();
   }
 
+  /// True when opening a task's details is what opened the floating panel
+  /// (narrow windows): closing the details closes it again.
+  bool _openedOverlay = false;
+
   void _showDetails(String? id) {
     _shown = id == null ? null : TaskDetailPanel(taskId: id);
     _panel.show(_shown);
-    if (id == null) return;
+    if (id == null) {
+      if (_openedOverlay) {
+        _openedOverlay = false;
+        ref.read(panelOverlayProvider.notifier).close();
+      }
+      return;
+    }
     // Make sure the panel is visible.
     final width = MediaQuery.sizeOf(context).width;
     if (width >= panelDockMinWidth) {
@@ -70,12 +81,19 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       }
     } else if (!ref.read(panelOverlayProvider)) {
       ref.read(panelOverlayProvider.notifier).toggle();
+      _openedOverlay = true;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen(selectedTaskProvider, (_, id) => _showDetails(id));
+    // Closed by hand (its own button, or the window got wide): it's no
+    // longer ours to close.
+    ref.listen(panelOverlayProvider, (_, open) {
+      if (!open) _openedOverlay = false;
+    });
+    final view = ref.watch(taskViewProvider);
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.keyN, control: true):
@@ -92,11 +110,32 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const PageHeader(
+              PageHeader(
                 title: 'Tasks',
                 info:
                     'Add with Ctrl+N and Enter. Click a task to edit it; '
-                    'right-click for more.',
+                    'right-click for more. On the board, drag cards between '
+                    'columns.',
+                actions: [
+                  SegmentToggle<TaskView>(
+                    value: view,
+                    onChanged: ref.read(taskViewProvider.notifier).set,
+                    options: const [
+                      SegmentOption(
+                        TaskView.list,
+                        'List',
+                        icon: Icons.view_list_rounded,
+                        tooltip: 'List grouped by due date',
+                      ),
+                      SegmentOption(
+                        TaskView.board,
+                        'Board',
+                        icon: Icons.view_kanban_rounded,
+                        tooltip: 'Board with a column per status',
+                      ),
+                    ],
+                  ),
+                ],
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Insets.xxl),
@@ -110,7 +149,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 ),
               ),
               const SizedBox(height: Insets.md),
-              const Expanded(child: _TaskList()),
+              Expanded(
+                child: view == TaskView.board
+                    ? const TaskBoard()
+                    : const _TaskList(),
+              ),
             ],
           ),
         ),
@@ -217,6 +260,8 @@ class _TaskList extends ConsumerWidget {
     final tasks = ref.watch(visibleTasksProvider);
     final filters = ref.watch(taskFiltersProvider);
     return tasks.when(
+      // Keep the list on screen while a filter change reloads it.
+      skipLoadingOnReload: true,
       loading: () => const LoadingState(),
       error: (e, _) => ErrorState(
         error: e,

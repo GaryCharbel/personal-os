@@ -174,6 +174,14 @@ Future<void> showTaskMenu(
         value: 'complete',
         child: Text(task.status.isOpen ? 'Complete' : 'Reopen'),
       ),
+      // Change status without dragging (keyboard: Shift+F10 on a card).
+      for (final s in TaskStatus.board)
+        if (s != task.status)
+          PopupMenuItem(
+            value: 'status:${s.name}',
+            child: Text('Move to ${s.label}'),
+          ),
+      const PopupMenuDivider(),
       const PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
       PopupMenuItem(value: 'move', child: Text('Move to ${other.label}')),
       PopupMenuItem(
@@ -188,6 +196,11 @@ Future<void> showTaskMenu(
     ],
   );
   if (choice == null || !context.mounted) return;
+  if (choice.startsWith('status:')) {
+    final to = TaskStatus.values.byName(choice.substring('status:'.length));
+    await actions.moveOnBoard(task, to);
+    return;
+  }
   switch (choice) {
     case 'open':
       container.read(selectedTaskProvider.notifier).select(task.id);

@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
@@ -345,5 +347,284 @@ void main() {
       expect(task.environment, LifeEnvironment.personal);
       expect(task.category, isNull);
     });
+  });
+
+  group('board', () {
+    Future<void> openBoard(WidgetTester tester) async {
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await settle(tester);
+    }
+
+    /// Drags [card] onto [target] the way a mouse would.
+    Future<void> drag(WidgetTester tester, Finder card, Offset target) async {
+      final gesture = await tester.startGesture(tester.getCenter(card));
+      await gesture.moveBy(const Offset(0, 12));
+      await tester.pump();
+      await gesture.moveTo(target);
+      await tester.pump();
+      await gesture.up();
+      await settle(tester);
+    }
+
+    testWidgets('shows a column per status with counts', (tester) async {
+      await seed(tester, 'Plan sprint');
+      await pumpApp(tester);
+      await openBoard(tester);
+      for (final label in [
+        'INBOX',
+        'TO DO',
+        'IN PROGRESS',
+        'WAITING',
+        'COMPLETED',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(find.text('Plan sprint'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dragging a card to another column changes its status', (
+      tester,
+    ) async {
+      await seed(tester, 'Write tests');
+      await pumpApp(tester);
+      await openBoard(tester);
+      final column = tester.getCenter(find.text('IN PROGRESS'));
+      await drag(
+        tester,
+        find.text('Write tests'),
+        column + const Offset(0, 120),
+      );
+      expect((await allTasks(tester)).single.status, TaskStatus.inProgress);
+    });
+
+    testWidgets('dropping on Completed completes the task', (tester) async {
+      await seed(tester, 'Ship it');
+      await pumpApp(tester);
+      await openBoard(tester);
+      final column = tester.getCenter(find.text('COMPLETED'));
+      await drag(tester, find.text('Ship it'), column + const Offset(0, 120));
+      final t = (await allTasks(tester)).single;
+      expect(t.status, TaskStatus.completed);
+      expect(t.completedAt, isNotNull);
+    });
+
+    testWidgets('dragging within a column reorders it', (tester) async {
+      // Newest on top: C, B, A.
+      await seed(tester, 'Card A');
+      await seed(tester, 'Card B');
+      await seed(tester, 'Card C');
+      await pumpApp(tester);
+      await openBoard(tester);
+      double y(String t) => tester.getCenter(find.text(t)).dy;
+      expect(y('Card C') < y('Card B') && y('Card B') < y('Card A'), isTrue);
+
+      // C below A.
+      final below =
+          tester.getBottomLeft(find.text('Card A')) + const Offset(0, 40);
+      await drag(
+        tester,
+        find.text('Card C'),
+        Offset(tester.getCenter(find.text('Card A')).dx, below.dy),
+      );
+      expect(y('Card B') < y('Card A') && y('Card A') < y('Card C'), isTrue);
+    });
+
+    testWidgets('quick add puts a task straight into a column', (tester) async {
+      await pumpApp(tester);
+      await openBoard(tester);
+      await tester.tap(find.byTooltip('Add to Waiting'));
+      await settle(tester);
+      await tester.enterText(
+        find.byKey(const Key('quick-add-waiting')),
+        'Reply from supplier',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      final t = (await allTasks(tester)).single;
+      expect(t.title, 'Reply from supplier');
+      expect(t.status, TaskStatus.waiting);
+    });
+
+    testWidgets('fits the minimum window size with the sidebar open', (
+      tester,
+    ) async {
+      for (final s in TaskStatus.board.take(4)) {
+        final id = await seed(
+          tester,
+          'A long task title for the ${s.label} column that wraps',
+          due: DateTime.now(),
+        );
+        await tester.runAsync(() => repo.setStatus(id, s));
+      }
+      await pumpApp(tester, size: const Size(1100, 700));
+      await openBoard(tester);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('on a narrow window, closing the details closes the panel', (
+    tester,
+  ) async {
+    await seed(tester, 'Narrow task');
+    await pumpApp(tester, size: const Size(1100, 700));
+    expect(find.byType(MiniCalendar), findsNothing, reason: 'starts closed');
+    await tester.tap(find.text('Narrow task'));
+    await settle(tester);
+    expect(find.byTooltip('Close details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close details'));
+    await settle(tester);
+    expect(find.byTooltip('Close details'), findsNothing);
+    expect(
+      find.byType(MiniCalendar),
+      findsNothing,
+      reason: 'the floating panel closed instead of showing the calendar',
+    );
+  });
+
+  group('regressions from PR #23 review', () {
+    testWidgets('a card can be moved with the keyboard', (tester) async {
+      await seed(tester, 'Keyboard card');
+      await pumpApp(tester);
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await settle(tester);
+      // Tab to the card, then Shift+F10 for its menu.
+      for (var i = 0; i < 40; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final focused = FocusManager.instance.primaryFocus?.context;
+        if (focused != null &&
+            find
+                .descendant(
+                  of: find.byWidget(focused.widget),
+                  matching: find.text('Keyboard card'),
+                )
+                .evaluate()
+                .isNotEmpty) {
+          break;
+        }
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await settle(tester);
+      await tester.tap(find.text('Move to In Progress'));
+      await settle(tester);
+      expect((await allTasks(tester)).single.status, TaskStatus.inProgress);
+    });
+
+    testWidgets('quick add: Enter twice quickly adds one task', (tester) async {
+      await pumpApp(tester);
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await settle(tester);
+      await tester.tap(find.byTooltip('Add to To Do'));
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('quick-add-todo')), 'Once');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect((await allTasks(tester)).map((t) => t.title), ['Once']);
+    });
+
+    testWidgets('a new task hidden by the filters says so', (tester) async {
+      await seed(tester, 'Existing');
+      await pumpApp(tester);
+      await tester.enterText(find.byKey(const Key('task-search')), 'Existing');
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      await tester.enterText(
+        find.byKey(const Key('add-task-field')),
+        'Brand new',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect(
+        find.textContaining('hidden by the current filters'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('calendar day card', () {
+    Finder inCard(Finder f) =>
+        find.descendant(of: find.byKey(const Key('day-tasks')), matching: f);
+
+    testWidgets('shows today split into Work and Personal', (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      await seed(tester, 'Client call', due: today);
+      await seed(tester, 'Gym', env: LifeEnvironment.personal, due: today);
+      await seed(
+        tester,
+        'Later thing',
+        due: today.add(const Duration(days: 3)),
+      );
+      await pumpApp(tester);
+      expect(inCard(find.text('Client call')), findsOneWidget);
+      expect(inCard(find.text('Gym')), findsOneWidget);
+      expect(inCard(find.text('Later thing')), findsNothing);
+      expect(inCard(find.text('WORK')), findsOneWidget);
+      expect(inCard(find.text('PERSONAL')), findsOneWidget);
+      expect(inCard(find.text('2 open')), findsOneWidget);
+    });
+
+    testWidgets('picking a day in the calendar shows that day', (tester) async {
+      final now = DateTime.now();
+      // A day in the current month that isn't today.
+      final other = DateTime(now.year, now.month, now.day == 15 ? 16 : 15);
+      await seed(tester, 'Dentist', due: other);
+      await pumpApp(tester);
+      expect(inCard(find.text('Dentist')), findsNothing);
+      // That day is marked as having something due.
+      final label = DateFormat.yMMMMd().format(other);
+      // The day number's own text joins the label, so match its start.
+      final cell = find.bySemanticsLabel(
+        RegExp('^${RegExp.escape('$label; Work: 1 open')}'),
+      );
+      expect(cell, findsOneWidget);
+      await tester.tap(cell);
+      await settle(tester);
+      expect(inCard(find.text('Dentist')), findsOneWidget);
+    });
+
+    testWidgets('a task in the card opens its details', (tester) async {
+      final now = DateTime.now();
+      await seed(
+        tester,
+        'Pay invoice',
+        due: DateTime(now.year, now.month, now.day),
+      );
+      await pumpApp(tester);
+      await tester.tap(inCard(find.text('Pay invoice')));
+      await settle(tester);
+      expect(find.byKey(const Key('detail-title')), findsOneWidget);
+    });
+  });
+
+  testWidgets('dialogs opened from the details keep the normal field style', (
+    tester,
+  ) async {
+    await seed(tester, 'Theme check');
+    await pumpApp(tester);
+    await tester.tap(find.text('Theme check').first);
+    await settle(tester);
+    // Project: "No project" → "New project…" opens a dialog with a field.
+    await tester.tap(find.text('No project').first);
+    await settle(tester);
+    await tester.tap(find.text('New project…').last);
+    await settle(tester);
+    final field = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    expect(field, findsOneWidget);
+    final theme = Theme.of(tester.element(field));
+    expect(
+      theme.inputDecorationTheme.enabledBorder?.borderSide.style,
+      isNot(BorderStyle.none),
+      reason: 'the dialog field keeps its normal outline',
+    );
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
   });
 }

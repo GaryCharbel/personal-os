@@ -122,6 +122,9 @@ class BackupService {
         if (version < 2) {
           await _db.customStatement(AppDatabase.backfillSeriesStartSql);
         }
+        if (version < 3) {
+          await _db.customStatement(AppDatabase.backfillArchivedFromSql);
+        }
       });
     } finally {
       await _db.customStatement('PRAGMA foreign_keys = ON');

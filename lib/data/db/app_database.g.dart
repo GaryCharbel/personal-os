@@ -1580,6 +1580,15 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     type: DriftSqlType.dateTime,
     requiredDuringInsert: false,
   );
+  @override
+  late final GeneratedColumnWithTypeConverter<TaskStatus?, String>
+  archivedFrom = GeneratedColumn<String>(
+    'archived_from',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<TaskStatus?>($TasksTable.$converterarchivedFromn);
   static const VerificationMeta _sortOrderMeta = const VerificationMeta(
     'sortOrder',
   );
@@ -1627,6 +1636,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     recurrenceParentId,
     completedAt,
     archivedAt,
+    archivedFrom,
     sortOrder,
     myDayDate,
   ];
@@ -1891,6 +1901,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}archived_at'],
       ),
+      archivedFrom: $TasksTable.$converterarchivedFromn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}archived_from'],
+        ),
+      ),
       sortOrder: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}sort_order'],
@@ -1915,6 +1931,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       const EnumNameConverter<Priority>(Priority.values);
   static JsonTypeConverter2<TaskStatus, String, String> $converterstatus =
       const EnumNameConverter<TaskStatus>(TaskStatus.values);
+  static JsonTypeConverter2<TaskStatus, String, String> $converterarchivedFrom =
+      const EnumNameConverter<TaskStatus>(TaskStatus.values);
+  static JsonTypeConverter2<TaskStatus?, String?, String?>
+  $converterarchivedFromn = JsonTypeConverter2.asNullable(
+    $converterarchivedFrom,
+  );
 }
 
 class Task extends DataClass implements Insertable<Task> {
@@ -1953,6 +1975,10 @@ class Task extends DataClass implements Insertable<Task> {
   final DateTime? completedAt;
   final DateTime? archivedAt;
 
+  /// The status a task had when it was archived; unarchiving restores it
+  /// (a finished task comes back finished). Null when not archived.
+  final TaskStatus? archivedFrom;
+
   /// Manual ordering within a status column / list.
   final double sortOrder;
 
@@ -1981,6 +2007,7 @@ class Task extends DataClass implements Insertable<Task> {
     this.recurrenceParentId,
     this.completedAt,
     this.archivedAt,
+    this.archivedFrom,
     required this.sortOrder,
     this.myDayDate,
   });
@@ -2045,6 +2072,11 @@ class Task extends DataClass implements Insertable<Task> {
     if (!nullToAbsent || archivedAt != null) {
       map['archived_at'] = Variable<DateTime>(archivedAt);
     }
+    if (!nullToAbsent || archivedFrom != null) {
+      map['archived_from'] = Variable<String>(
+        $TasksTable.$converterarchivedFromn.toSql(archivedFrom),
+      );
+    }
     map['sort_order'] = Variable<double>(sortOrder);
     if (!nullToAbsent || myDayDate != null) {
       map['my_day_date'] = Variable<String>(myDayDate);
@@ -2100,6 +2132,9 @@ class Task extends DataClass implements Insertable<Task> {
       archivedAt: archivedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(archivedAt),
+      archivedFrom: archivedFrom == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedFrom),
       sortOrder: Value(sortOrder),
       myDayDate: myDayDate == null && nullToAbsent
           ? const Value.absent()
@@ -2143,6 +2178,9 @@ class Task extends DataClass implements Insertable<Task> {
       ),
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
       archivedAt: serializer.fromJson<DateTime?>(json['archivedAt']),
+      archivedFrom: $TasksTable.$converterarchivedFromn.fromJson(
+        serializer.fromJson<String?>(json['archivedFrom']),
+      ),
       sortOrder: serializer.fromJson<double>(json['sortOrder']),
       myDayDate: serializer.fromJson<String?>(json['myDayDate']),
     );
@@ -2179,6 +2217,9 @@ class Task extends DataClass implements Insertable<Task> {
       'recurrenceParentId': serializer.toJson<String?>(recurrenceParentId),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
       'archivedAt': serializer.toJson<DateTime?>(archivedAt),
+      'archivedFrom': serializer.toJson<String?>(
+        $TasksTable.$converterarchivedFromn.toJson(archivedFrom),
+      ),
       'sortOrder': serializer.toJson<double>(sortOrder),
       'myDayDate': serializer.toJson<String?>(myDayDate),
     };
@@ -2207,6 +2248,7 @@ class Task extends DataClass implements Insertable<Task> {
     Value<String?> recurrenceParentId = const Value.absent(),
     Value<DateTime?> completedAt = const Value.absent(),
     Value<DateTime?> archivedAt = const Value.absent(),
+    Value<TaskStatus?> archivedFrom = const Value.absent(),
     double? sortOrder,
     Value<String?> myDayDate = const Value.absent(),
   }) => Task(
@@ -2238,6 +2280,7 @@ class Task extends DataClass implements Insertable<Task> {
         : this.recurrenceParentId,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
+    archivedFrom: archivedFrom.present ? archivedFrom.value : this.archivedFrom,
     sortOrder: sortOrder ?? this.sortOrder,
     myDayDate: myDayDate.present ? myDayDate.value : this.myDayDate,
   );
@@ -2285,6 +2328,9 @@ class Task extends DataClass implements Insertable<Task> {
       archivedAt: data.archivedAt.present
           ? data.archivedAt.value
           : this.archivedAt,
+      archivedFrom: data.archivedFrom.present
+          ? data.archivedFrom.value
+          : this.archivedFrom,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       myDayDate: data.myDayDate.present ? data.myDayDate.value : this.myDayDate,
     );
@@ -2315,6 +2361,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('recurrenceParentId: $recurrenceParentId, ')
           ..write('completedAt: $completedAt, ')
           ..write('archivedAt: $archivedAt, ')
+          ..write('archivedFrom: $archivedFrom, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('myDayDate: $myDayDate')
           ..write(')'))
@@ -2345,6 +2392,7 @@ class Task extends DataClass implements Insertable<Task> {
     recurrenceParentId,
     completedAt,
     archivedAt,
+    archivedFrom,
     sortOrder,
     myDayDate,
   ]);
@@ -2374,6 +2422,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.recurrenceParentId == this.recurrenceParentId &&
           other.completedAt == this.completedAt &&
           other.archivedAt == this.archivedAt &&
+          other.archivedFrom == this.archivedFrom &&
           other.sortOrder == this.sortOrder &&
           other.myDayDate == this.myDayDate);
 }
@@ -2401,6 +2450,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<String?> recurrenceParentId;
   final Value<DateTime?> completedAt;
   final Value<DateTime?> archivedAt;
+  final Value<TaskStatus?> archivedFrom;
   final Value<double> sortOrder;
   final Value<String?> myDayDate;
   final Value<int> rowid;
@@ -2427,6 +2477,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.recurrenceParentId = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.archivedAt = const Value.absent(),
+    this.archivedFrom = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.myDayDate = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -2454,6 +2505,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.recurrenceParentId = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.archivedAt = const Value.absent(),
+    this.archivedFrom = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.myDayDate = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -2482,6 +2534,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<String>? recurrenceParentId,
     Expression<DateTime>? completedAt,
     Expression<DateTime>? archivedAt,
+    Expression<String>? archivedFrom,
     Expression<double>? sortOrder,
     Expression<String>? myDayDate,
     Expression<int>? rowid,
@@ -2510,6 +2563,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
         'recurrence_parent_id': recurrenceParentId,
       if (completedAt != null) 'completed_at': completedAt,
       if (archivedAt != null) 'archived_at': archivedAt,
+      if (archivedFrom != null) 'archived_from': archivedFrom,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (myDayDate != null) 'my_day_date': myDayDate,
       if (rowid != null) 'rowid': rowid,
@@ -2539,6 +2593,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Value<String?>? recurrenceParentId,
     Value<DateTime?>? completedAt,
     Value<DateTime?>? archivedAt,
+    Value<TaskStatus?>? archivedFrom,
     Value<double>? sortOrder,
     Value<String?>? myDayDate,
     Value<int>? rowid,
@@ -2566,6 +2621,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       recurrenceParentId: recurrenceParentId ?? this.recurrenceParentId,
       completedAt: completedAt ?? this.completedAt,
       archivedAt: archivedAt ?? this.archivedAt,
+      archivedFrom: archivedFrom ?? this.archivedFrom,
       sortOrder: sortOrder ?? this.sortOrder,
       myDayDate: myDayDate ?? this.myDayDate,
       rowid: rowid ?? this.rowid,
@@ -2647,6 +2703,11 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (archivedAt.present) {
       map['archived_at'] = Variable<DateTime>(archivedAt.value);
     }
+    if (archivedFrom.present) {
+      map['archived_from'] = Variable<String>(
+        $TasksTable.$converterarchivedFromn.toSql(archivedFrom.value),
+      );
+    }
     if (sortOrder.present) {
       map['sort_order'] = Variable<double>(sortOrder.value);
     }
@@ -2684,6 +2745,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('recurrenceParentId: $recurrenceParentId, ')
           ..write('completedAt: $completedAt, ')
           ..write('archivedAt: $archivedAt, ')
+          ..write('archivedFrom: $archivedFrom, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('myDayDate: $myDayDate, ')
           ..write('rowid: $rowid')
@@ -19706,6 +19768,7 @@ typedef $$TasksTableCreateCompanionBuilder =
       Value<String?> recurrenceParentId,
       Value<DateTime?> completedAt,
       Value<DateTime?> archivedAt,
+      Value<TaskStatus?> archivedFrom,
       Value<double> sortOrder,
       Value<String?> myDayDate,
       Value<int> rowid,
@@ -19734,6 +19797,7 @@ typedef $$TasksTableUpdateCompanionBuilder =
       Value<String?> recurrenceParentId,
       Value<DateTime?> completedAt,
       Value<DateTime?> archivedAt,
+      Value<TaskStatus?> archivedFrom,
       Value<double> sortOrder,
       Value<String?> myDayDate,
       Value<int> rowid,
@@ -20023,6 +20087,12 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
   ColumnFilters<DateTime> get archivedAt => $composableBuilder(
     column: $table.archivedAt,
     builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<TaskStatus?, TaskStatus, String>
+  get archivedFrom => $composableBuilder(
+    column: $table.archivedFrom,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<double> get sortOrder => $composableBuilder(
@@ -20373,6 +20443,11 @@ class $$TasksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get archivedFrom => $composableBuilder(
+    column: $table.archivedFrom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<double> get sortOrder => $composableBuilder(
     column: $table.sortOrder,
     builder: (column) => ColumnOrderings(column),
@@ -20499,6 +20574,12 @@ class $$TasksTableAnnotationComposer
     column: $table.archivedAt,
     builder: (column) => column,
   );
+
+  GeneratedColumnWithTypeConverter<TaskStatus?, String> get archivedFrom =>
+      $composableBuilder(
+        column: $table.archivedFrom,
+        builder: (column) => column,
+      );
 
   GeneratedColumn<double> get sortOrder =>
       $composableBuilder(column: $table.sortOrder, builder: (column) => column);
@@ -20790,6 +20871,7 @@ class $$TasksTableTableManager
                 Value<String?> recurrenceParentId = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<DateTime?> archivedAt = const Value.absent(),
+                Value<TaskStatus?> archivedFrom = const Value.absent(),
                 Value<double> sortOrder = const Value.absent(),
                 Value<String?> myDayDate = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -20816,6 +20898,7 @@ class $$TasksTableTableManager
                 recurrenceParentId: recurrenceParentId,
                 completedAt: completedAt,
                 archivedAt: archivedAt,
+                archivedFrom: archivedFrom,
                 sortOrder: sortOrder,
                 myDayDate: myDayDate,
                 rowid: rowid,
@@ -20844,6 +20927,7 @@ class $$TasksTableTableManager
                 Value<String?> recurrenceParentId = const Value.absent(),
                 Value<DateTime?> completedAt = const Value.absent(),
                 Value<DateTime?> archivedAt = const Value.absent(),
+                Value<TaskStatus?> archivedFrom = const Value.absent(),
                 Value<double> sortOrder = const Value.absent(),
                 Value<String?> myDayDate = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -20870,6 +20954,7 @@ class $$TasksTableTableManager
                 recurrenceParentId: recurrenceParentId,
                 completedAt: completedAt,
                 archivedAt: archivedAt,
+                archivedFrom: archivedFrom,
                 sortOrder: sortOrder,
                 myDayDate: myDayDate,
                 rowid: rowid,

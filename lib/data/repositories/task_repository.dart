@@ -398,22 +398,34 @@ class TaskRepository {
       final task = await getTask(id);
       if (task == null || task.status == status) return;
       final now = DateTime.now();
+      final archiving = status == TaskStatus.archived;
+      final leavingArchive = task.status == TaskStatus.archived;
+      // Unarchiving a finished task brings it back finished, as it was: same
+      // completion date, and no new copy of a recurring task (that was made
+      // when it was first completed).
+      final restoringDone =
+          leavingArchive &&
+          status == TaskStatus.completed &&
+          task.completedAt != null &&
+          // Archived before v3 recorded it: finished if it has a date.
+          (task.archivedFrom ?? TaskStatus.completed) == TaskStatus.completed;
       await update(
         id,
         TasksCompanion(
           status: Value(status),
           // Archiving keeps when a task was finished; reopening clears it.
           completedAt: Value(switch (status) {
-            TaskStatus.completed => now,
+            TaskStatus.completed => restoringDone ? task.completedAt : now,
             TaskStatus.archived => task.completedAt,
             _ => null,
           }),
-          archivedAt: Value(
-            status == TaskStatus.archived ? now : task.archivedAt,
-          ),
+          archivedAt: Value(archiving ? now : null),
+          // Remembered so unarchiving can restore it.
+          archivedFrom: Value(archiving ? task.status : null),
         ),
       );
       final verb = switch (status) {
+        _ when leavingArchive => 'unarchived',
         TaskStatus.completed => 'completed',
         TaskStatus.archived => 'archived',
         _ when task.status == TaskStatus.completed => 'reopened',
@@ -427,7 +439,8 @@ class TaskRepository {
         projectId: task.projectId,
       );
       if (status == TaskStatus.completed &&
-          task.status != TaskStatus.completed) {
+          task.status != TaskStatus.completed &&
+          !restoringDone) {
         spawned = await _spawnNextOccurrence(task, now);
       }
     });
@@ -564,31 +577,93 @@ class TaskRepository {
     );
   }
 
-  /// Moves a task in the Kanban/list: new status + position between
-  /// neighbours (fractional ordering, no renumbering needed).
-  Future<void> move(
+  /// Moves a task in the Kanban/list: new status + position between the
+  /// cards that will be above it ([after]) and below it ([before]).
+  ///
+  /// One transaction: the task never ends up with the new status at its old
+  /// position. Returns the id of the next copy when this completes a
+  /// recurring task.
+  Future<String?> move(
     String id, {
     TaskStatus? status,
     double? before,
     double? after,
+  }) => _db.transaction(() async {
+    String? spawned;
+    final task = await getTask(id);
+    if (task == null) return null;
+    if (status != null && task.status != status) {
+      spawned = await setStatus(id, status);
+    }
+    var order = await _orderBetween(after: after, before: before);
+    if (order == null) {
+      // Repeated drops into the same gap ran out of precision: space the
+      // column out again (1, 2, 3…), then place the card between the same
+      // two neighbours.
+      final column = status ?? task.status;
+      final aboveId = await _idWithOrder(column, after, except: id);
+      final belowId = await _idWithOrder(column, before, except: id);
+      await _renumber(column, keep: id);
+      order = await _orderBetween(
+        after: aboveId == null ? null : (await getTask(aboveId))?.sortOrder,
+        before: belowId == null ? null : (await getTask(belowId))?.sortOrder,
+      );
+    }
+    await update(id, TasksCompanion(sortOrder: Value(order!)));
+    return spawned;
+  });
+
+  /// The order between two neighbours, or null when there's no number left
+  /// strictly between them.
+  Future<double?> _orderBetween({double? after, double? before}) async {
+    if (after != null && before != null) {
+      final mid = (after + before) / 2;
+      return mid > after && mid < before ? mid : null;
+    }
+    if (before != null) return before - 1;
+    if (after != null) return after + 1;
+    // Nothing visible around it (empty column, or the rest hidden by
+    // filters): go above everything, so it can't tie with a hidden card.
+    final min = _t.sortOrder.min();
+    final row = await (_db.selectOnly(_t)..addColumns([min])).getSingle();
+    return (row.read(min) ?? 0) - 1;
+  }
+
+  /// Renumbers a status column 1, 2, 3… in its current order, except [keep]
+  /// (the card being placed).
+  Future<void> _renumber(TaskStatus status, {required String keep}) async {
+    final column =
+        await (_db.select(_t)
+              ..where(
+                (t) => t.status.equalsValue(status) & t.id.equals(keep).not(),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+            .get();
+    for (final (i, t) in column.indexed) {
+      await (_db.update(_t)..where((x) => x.id.equals(t.id))).write(
+        TasksCompanion(sortOrder: Value((i + 1).toDouble())),
+      );
+    }
+  }
+
+  /// The task in [status] whose order is [order] (a drop's neighbour).
+  Future<String?> _idWithOrder(
+    TaskStatus status,
+    double? order, {
+    required String except,
   }) async {
-    final double order;
-    if (before != null && after != null) {
-      order = (before + after) / 2;
-    } else if (before != null) {
-      order = before - 1;
-    } else if (after != null) {
-      order = after + 1;
-    } else {
-      order = 0;
-    }
-    if (status != null) {
-      final task = await getTask(id);
-      if (task != null && task.status != status) {
-        await setStatus(id, status);
-      }
-    }
-    await update(id, TasksCompanion(sortOrder: Value(order)));
+    if (order == null) return null;
+    final row =
+        await (_db.select(_t)
+              ..where(
+                (t) =>
+                    t.status.equalsValue(status) &
+                    t.sortOrder.equals(order) &
+                    t.id.equals(except).not(),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    return row?.id;
   }
 
   /// Moves tasks to the other environment. Project links and tags that belong
@@ -669,8 +744,19 @@ class TaskRepository {
   Future<void> archive(Iterable<String> ids) =>
       setStatusMany(ids, TaskStatus.archived);
 
-  Future<void> unarchive(Iterable<String> ids) =>
-      setStatusMany(ids, TaskStatus.todo);
+  /// Brings tasks back with the status they had when archived (a finished
+  /// task stays finished). Tasks archived before that was recorded come back
+  /// finished if they have a completion date, otherwise To Do.
+  Future<void> unarchive(Iterable<String> ids) => _db.transaction(() async {
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null || task.status != TaskStatus.archived) continue;
+      final back =
+          task.archivedFrom ??
+          (task.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
+      await setStatus(id, back == TaskStatus.archived ? TaskStatus.todo : back);
+    }
+  });
 
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
