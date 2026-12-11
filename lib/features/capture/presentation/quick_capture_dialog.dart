@@ -303,10 +303,16 @@ class _Interpretation extends ConsumerWidget {
                   key: const Key('capture-reminder'),
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.notifications_active_rounded,
-                      size: 16,
-                      color: g.accent,
+                    Tooltip(
+                      message: capture.recurrence == null
+                          ? 'You’ll get a notification at this time'
+                          : 'Reminds you for this occurrence; the next one '
+                                'gets its reminder when you complete this one',
+                      child: Icon(
+                        Icons.notifications_active_rounded,
+                        size: 16,
+                        color: g.accent,
+                      ),
                     ),
                     const SizedBox(width: 6),
                     Flexible(

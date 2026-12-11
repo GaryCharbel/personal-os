@@ -48,11 +48,17 @@ const reminderDefaultMinute = 9 * 60;
 
 /// When a reminder capture ("remind me to … at 10am") will notify, or why it
 /// won't (then it's added as a task without a reminder). Shown in the
-/// preview before saving, and used to save, so the two always agree.
+/// preview before saving, and used to save, so the two agree.
+///
+/// Times are wall-clock (9:00 stays 9:00 on a clock-change day). A
+/// repeating reminder whose first time has passed moves to the next
+/// occurrence. [grace]: on save, a time that passed moments ago (shown as
+/// upcoming in the preview) still counts; it fires right away.
 ({DateTime? at, String? problem}) reminderTimeFor(
   ParsedCapture c,
-  DateTime now,
-) {
+  DateTime now, {
+  Duration grace = Duration.zero,
+}) {
   if (c.kind != CaptureKind.reminder) return (at: null, problem: null);
   final date = c.date;
   if (date == null && c.minuteOfDay == null) {
@@ -63,16 +69,26 @@ const reminderDefaultMinute = 9 * 60;
           'one, e.g. “at 5pm”, “tomorrow 9am” or “in 1 hour”.',
     );
   }
-  final at = date != null && c.minuteOfDay == null
-      ? date.add(const Duration(minutes: reminderDefaultMinute))
+  var at = date != null && c.minuteOfDay == null
+      ? DateTime(
+          date.year,
+          date.month,
+          date.day,
+          reminderDefaultMinute ~/ 60,
+          reminderDefaultMinute % 60,
+        )
       : c.dateTime(now)!;
-  if (!at.isAfter(now)) {
-    return (
-      at: null,
-      problem:
-          'That time has already passed, so it’s added without a reminder. '
-          'Give a later time to be reminded.',
-    );
+  if (!at.isAfter(now.subtract(grace))) {
+    final next = c.recurrence?.nextAfter(at, now);
+    if (next == null) {
+      return (
+        at: null,
+        problem:
+            'That time has already passed, so it’s added without a reminder. '
+            'Give a later time to be reminded.',
+      );
+    }
+    at = next;
   }
   return (at: at, problem: null);
 }
@@ -100,7 +116,9 @@ class CaptureActions {
     final LifeEnvironment env =
         c.environment ?? _container.read(captureEnvironmentProvider);
     final now = DateTime.now();
-    final reminder = reminderTimeFor(c, now);
+    // The preview showed this a moment ago: a time that just passed still
+    // counts (it fires right away) rather than being dropped.
+    final reminder = reminderTimeFor(c, now, grace: const Duration(minutes: 2));
     // A reminder for a day without a time is due when it goes off.
     final due = reminder.at ?? c.dateTime(now);
     try {
@@ -126,7 +144,12 @@ class CaptureActions {
             tagIds: tagIds,
           );
       final remindAt = reminder.at;
-      String? reminderNote;
+      // What the toast adds about the reminder: when, or why there's none.
+      var reminderNote = switch (reminder.problem) {
+        null => '',
+        final p when p.startsWith('No time') => ' No reminder: no time given.',
+        _ => ' No reminder: that time has passed.',
+      };
       if (remindAt != null) {
         try {
           await _container
@@ -160,13 +183,14 @@ class CaptureActions {
       if (!_messenger.mounted) return id;
       Toast.successOn(
         _messenger,
-        otherEnv
-            ? 'Added “$title” to ${env.label}. You’re viewing '
-                  '${view.label}; Open switches to it.'
-            : filtered
-            ? 'Added “$title”. It’s hidden by the current filters; clear '
-                  'them to see it.'
-            : 'Added “$title”.${reminderNote ?? ''}',
+        (otherEnv
+                ? 'Added “$title” to ${env.label}. You’re viewing '
+                      '${view.label}; Open switches to it.'
+                : filtered
+                ? 'Added “$title”. It’s hidden by the current filters; clear '
+                      'them to see it.'
+                : 'Added “$title”.') +
+            reminderNote,
         action: SnackBarAction(
           label: 'Open',
           onPressed: () {
