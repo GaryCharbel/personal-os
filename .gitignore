@@ -115,3 +115,8 @@ tmp/
 
 # Packaged installers (scripts/package.sh)
 /dist/
+
+# Project docs, the spec and agent instructions are kept locally, not
+# published (README.md is the exception).
+*.md
+!README.md

@@ -7,7 +7,7 @@ part of 'app_settings.dart';
 // **************************************************************************
 
 _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
-  userName: json['userName'] as String? ?? 'the owner',
+  userName: json['userName'] as String? ?? 'You',
   themeMode:
       $enumDecodeNullable(_$AppThemeModeEnumMap, json['themeMode']) ??
       AppThemeMode.dark,
