@@ -494,9 +494,11 @@ class MultiSelection extends Notifier<Set<String>> {
     _anchor = null;
   }
 
-  void clear() {
+  /// Clears the selection. [anchor] is where a following Shift-click range
+  /// starts (the task that was just clicked).
+  void clear({String? anchor}) {
     state = const {};
-    _anchor = null;
+    _anchor = anchor;
   }
 }
 

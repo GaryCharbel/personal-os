@@ -972,4 +972,66 @@ void main() {
       expect(find.textContaining('already waits'), findsOneWidget);
     });
   });
+
+  group('regressions from the bulk review', () {
+    testWidgets('Ctrl+A in the search box selects its text, not tasks', (
+      tester,
+    ) async {
+      await seed(tester, 'P');
+      await seed(tester, 'Q');
+      await pumpApp(tester);
+      await tester.enterText(find.byKey(const Key('task-search')), 'abc');
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+      expect(find.byKey(const Key('bulk-bar')), findsNothing);
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('task-search')),
+      );
+      expect(field.controller!.selection.textInside('abc'), 'abc');
+    });
+
+    testWidgets('click then Shift-click selects the range', (tester) async {
+      for (final t in ['A', 'B', 'C']) {
+        await seed(tester, 'Row $t');
+      }
+      await pumpApp(tester);
+      await tester.tap(find.text('Row C')); // newest first: C, B, A
+      await settle(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(find.text('Row A').first);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await settle(tester);
+      expect(find.text('3 selected'), findsOneWidget);
+    });
+
+    testWidgets('Ctrl+Space selects the focused task', (tester) async {
+      await seed(tester, 'Pick me');
+      await pumpApp(tester);
+      var reached = false;
+      for (var i = 0; i < 40 && !reached; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final focus = FocusManager.instance.primaryFocus?.context;
+        reached =
+            focus != null &&
+            find
+                .descendant(
+                  of: find.byWidget(focus.widget),
+                  matching: find.text('Pick me'),
+                )
+                .evaluate()
+                .isNotEmpty;
+      }
+      expect(reached, isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+      expect(find.text('1 selected'), findsOneWidget);
+    });
+  });
 }

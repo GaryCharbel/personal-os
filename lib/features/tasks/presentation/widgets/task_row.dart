@@ -101,76 +101,87 @@ class TaskRow extends ConsumerWidget {
         ),
     ];
 
-    return Semantics(
-      selected: selected || picked,
-      label: task.title,
-      child: GlassCard(
+    // Keyboard selection on a focused row: Ctrl+Space adds or removes it,
+    // Shift+Space extends a range to it.
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
+            ref.read(multiSelectionProvider.notifier).toggle(task.id),
+        const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+            ref.read(multiSelectionProvider.notifier).range(task.id, order),
+      },
+      child: Semantics(
         selected: selected || picked,
-        padding: const EdgeInsets.symmetric(
-          horizontal: Insets.lg,
-          vertical: Insets.md,
-        ),
-        // Click opens the details; Ctrl-click / Shift-click select several
-        // for bulk actions.
-        onTap: () {
-          final keys = HardwareKeyboard.instance;
-          final selection = ref.read(multiSelectionProvider.notifier);
-          if (keys.isControlPressed || keys.isMetaPressed) {
-            selection.toggle(task.id);
-          } else if (keys.isShiftPressed) {
-            selection.range(task.id, order);
-          } else {
-            selection.clear();
-            ref.read(selectedTaskProvider.notifier).select(task.id);
-          }
-        },
-        onSecondaryTapDown: (d) =>
-            showTaskMenu(context, task, d.globalPosition),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AnimatedCheck(
-              checked: done,
-              onChanged: (_) => actions.toggleComplete(context, task),
-              semanticLabel: done
-                  ? 'Reopen ${task.title}'
-                  : 'Complete ${task.title}',
-            ),
-            const SizedBox(width: Insets.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      // Always the same width, so titles line up whether
-                      // or not a task has a priority.
-                      PriorityDot(priority: task.priority),
-                      const SizedBox(width: Insets.sm),
-                      Expanded(
-                        child: Text(
-                          task.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.text.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: done ? g.textSecondary : g.textPrimary,
-                            decoration: done
-                                ? TextDecoration.lineThrough
-                                : null,
+        label: task.title,
+        child: GlassCard(
+          selected: selected || picked,
+          padding: const EdgeInsets.symmetric(
+            horizontal: Insets.lg,
+            vertical: Insets.md,
+          ),
+          // Click opens the details; Ctrl-click / Shift-click select several
+          // for bulk actions.
+          onTap: () {
+            final keys = HardwareKeyboard.instance;
+            final selection = ref.read(multiSelectionProvider.notifier);
+            if (keys.isControlPressed || keys.isMetaPressed) {
+              selection.toggle(task.id);
+            } else if (keys.isShiftPressed) {
+              selection.range(task.id, order);
+            } else {
+              // This task becomes the start of a Shift-click range.
+              selection.clear(anchor: task.id);
+              ref.read(selectedTaskProvider.notifier).select(task.id);
+            }
+          },
+          onSecondaryTapDown: (d) =>
+              showTaskMenu(context, task, d.globalPosition),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedCheck(
+                checked: done,
+                onChanged: (_) => actions.toggleComplete(context, task),
+                semanticLabel: done
+                    ? 'Reopen ${task.title}'
+                    : 'Complete ${task.title}',
+              ),
+              const SizedBox(width: Insets.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        // Always the same width, so titles line up whether
+                        // or not a task has a priority.
+                        PriorityDot(priority: task.priority),
+                        const SizedBox(width: Insets.sm),
+                        Expanded(
+                          child: Text(
+                            task.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: done ? g.textSecondary : g.textPrimary,
+                              decoration: done
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
+                    ),
+                    if (meta.isNotEmpty) ...[
+                      const SizedBox(height: Insets.xs + 2),
+                      Wrap(spacing: 6, runSpacing: 6, children: meta),
                     ],
-                  ),
-                  if (meta.isNotEmpty) ...[
-                    const SizedBox(height: Insets.xs + 2),
-                    Wrap(spacing: 6, runSpacing: 6, children: meta),
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

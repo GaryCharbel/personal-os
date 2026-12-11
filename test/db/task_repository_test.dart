@@ -389,6 +389,63 @@ void main() {
       );
     });
 
+    test('moving a task drops blocked-by links across environments', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+      );
+      final c = await tasks.create(
+        title: 'C',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(a, b); // A waits for B
+      await tasks.addDependency(c, a); // C waits for A
+      await tasks.moveToEnvironment([a], LifeEnvironment.personal);
+      expect(await tasks.watchDependencies(a).first, isEmpty);
+      expect(await tasks.watchDependencies(c).first, isEmpty);
+      expect(await tasks.watchBlockedIds().first, isEmpty);
+    });
+
+    test('bulk completion reports the recurring copies it made', () async {
+      final once = await tasks.create(
+        title: 'Once',
+        environment: LifeEnvironment.work,
+      );
+      final weekly = await tasks.create(
+        title: 'Weekly',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      final spawned = await tasks.setStatusMany([
+        once,
+        weekly,
+      ], TaskStatus.completed);
+      expect(spawned, hasLength(1));
+      expect((await tasks.getTask(spawned.single))!.title, 'Weekly');
+    });
+
+    test('setPriorities restores each task its own priority', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        priority: Priority.low,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        priority: Priority.critical,
+      );
+      await tasks.setPriority([a, b], Priority.medium);
+      await tasks.setPriorities({a: Priority.low, b: Priority.critical});
+      expect((await tasks.getTask(a))!.priority, Priority.low);
+      expect((await tasks.getTask(b))!.priority, Priority.critical);
+    });
+
     test('setDueMany is undone exactly by restoreDatesMany', () async {
       final a = await tasks.create(
         title: 'A',

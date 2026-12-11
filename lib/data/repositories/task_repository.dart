@@ -539,10 +539,23 @@ class TaskRepository {
     _db.taskTags,
   )..where((t) => t.taskId.equals(taskId))).get()).map((e) => e.tagId).toList();
 
-  Future<void> setStatusMany(Iterable<String> ids, TaskStatus status) =>
+  /// Sets [status] on many tasks in one transaction. Returns the ids of the
+  /// next copies created by completing recurring tasks.
+  Future<List<String>> setStatusMany(Iterable<String> ids, TaskStatus status) =>
       _db.transaction(() async {
+        final spawned = <String>[];
         for (final id in ids) {
-          await setStatus(id, status);
+          if (await setStatus(id, status) case final copy?) spawned.add(copy);
+        }
+        return spawned;
+      });
+
+  /// Gives each task its own priority, in one transaction (undoing a bulk
+  /// priority change).
+  Future<void> setPriorities(Map<String, Priority> priorities) =>
+      _db.transaction(() async {
+        for (final MapEntry(key: id, value: p) in priorities.entries) {
+          await update(id, TasksCompanion(priority: Value(p)));
         }
       });
 
@@ -736,6 +749,17 @@ class TaskRepository {
                         ..addColumns([_db.tags.id])
                         ..where(_db.tags.environment.equalsValue(env).not()),
                     ),
+              ))
+              .go();
+          // Blocked-by links only ever join tasks of one environment: drop
+          // links (either way) to tasks that stay on the other side.
+          final otherSide = _db.selectOnly(_t)
+            ..addColumns([_t.id])
+            ..where(_t.environment.equalsValue(env).not());
+          await (_db.delete(_db.taskDependencies)..where(
+                (d) =>
+                    (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
+                    (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
               ))
               .go();
           await _activity.log(

@@ -34,6 +34,27 @@ class ClearSelectionIntent extends Intent {
   const ClearSelectionIntent();
 }
 
+/// True while the user is typing in a text field: then Ctrl+A and Escape
+/// belong to the field (select its text, dismiss), not to the task list.
+bool _editingText() {
+  final context = FocusManager.instance.primaryFocus?.context;
+  return context != null &&
+      (context.widget is EditableText ||
+          context.findAncestorWidgetOfExactType<EditableText>() != null);
+}
+
+/// A shortcut action that steps aside (lets the key through) while a text
+/// field has focus.
+class _ListAction<T extends Intent> extends CallbackAction<T> {
+  _ListAction({required super.onInvoke});
+
+  @override
+  bool isEnabled(T intent) => !_editingText();
+
+  @override
+  bool consumesKey(T intent) => !_editingText();
+}
+
 class TasksScreen extends ConsumerStatefulWidget {
   const TasksScreen({super.key});
 
@@ -115,11 +136,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     ref.listen(environmentFilterProvider, (_, _) {
       ref.read(multiSelectionProvider.notifier).clear();
     });
+    // Also when the filters change: tasks hidden by a filter shouldn't stay
+    // selected and pop back up later.
+    ref.listen(taskFiltersProvider, (_, _) {
+      ref.read(multiSelectionProvider.notifier).clear();
+    });
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.keyN, control: true):
             NewTaskIntent(),
         SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            SelectAllTasksIntent(),
+        SingleActivator(LogicalKeyboardKey.keyA, meta: true):
             SelectAllTasksIntent(),
         SingleActivator(LogicalKeyboardKey.escape): ClearSelectionIntent(),
       },
@@ -129,7 +157,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             onInvoke: (_) => _addFocus.requestFocus(),
           ),
           // Text fields handle Ctrl+A / Escape themselves when focused.
-          SelectAllTasksIntent: CallbackAction<SelectAllTasksIntent>(
+          SelectAllTasksIntent: _ListAction<SelectAllTasksIntent>(
             onInvoke: (_) {
               if (ref.read(taskViewProvider) != TaskView.list) return null;
               final shown = ref.read(visibleTasksProvider).value ?? const [];
@@ -139,7 +167,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               return null;
             },
           ),
-          ClearSelectionIntent: CallbackAction<ClearSelectionIntent>(
+          ClearSelectionIntent: _ListAction<ClearSelectionIntent>(
             onInvoke: (_) {
               ref.read(multiSelectionProvider.notifier).clear();
               return null;

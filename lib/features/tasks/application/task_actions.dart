@@ -165,23 +165,27 @@ class TaskActions {
         if (t.status.isOpen == done) t.id,
     ];
     if (ids.isEmpty) return;
-    final ok = await _guard(
+    final spawned = await _guard(
       done ? 'complete the tasks' : 'reopen the tasks',
-      () async {
-        await _repo.setStatusMany(
-          ids,
-          done ? TaskStatus.completed : TaskStatus.todo,
-        );
-        return true;
-      },
+      () => _repo.setStatusMany(
+        ids,
+        done ? TaskStatus.completed : TaskStatus.todo,
+      ),
     );
-    if (ok == null) return;
+    if (spawned == null) return;
     _container.read(multiSelectionProvider.notifier).clear();
     Toast.successOn(
       _messenger,
-      done
-          ? 'Completed ${_count(ids.length)}.'
-          : 'Reopened ${_count(ids.length)}.',
+      [
+        done
+            ? 'Completed ${_count(ids.length)}.'
+            : 'Reopened ${_count(ids.length)}.',
+        // Recurring ones made their next copy, as when ticking one by one.
+        if (spawned.isNotEmpty)
+          spawned.length == 1
+              ? 'Its next occurrence was added.'
+              : '${spawned.length} next occurrences were added.',
+      ].join(' '),
     );
   }
 
@@ -198,9 +202,7 @@ class TaskActions {
       action: SnackBarAction(
         label: 'Undo',
         onPressed: () => _guard('undo the priority change', () async {
-          for (final MapEntry(key: id, value: p) in before.entries) {
-            await _repo.setPriority([id], p);
-          }
+          await _repo.setPriorities(before);
           return true;
         }),
       ),
@@ -247,7 +249,8 @@ class TaskActions {
     Toast.successOn(
       _messenger,
       'Moved ${_count(ids.length)} to ${env.label}. Their projects, '
-      'categories and tags from the other side were removed.',
+      'categories, tags and blocked-by links from the other side were '
+      'removed.',
     );
   }
 
@@ -407,8 +410,9 @@ class TaskActions {
     if (ok == null || !_messenger.mounted) return;
     Toast.successOn(
       _messenger,
-      'Moved to ${env.label}. Its project, category and '
-      '${task.environment.label.toLowerCase()} tags were removed.',
+      'Moved to ${env.label}. Its project, category, '
+      '${task.environment.label.toLowerCase()} tags and blocked-by links '
+      'were removed.',
     );
   }
 
