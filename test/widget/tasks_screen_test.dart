@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
@@ -1168,6 +1169,62 @@ void main() {
       );
       expect(save.onPressed, isNull);
       expect(find.text('1–99'), findsOneWidget);
+    });
+  });
+
+  group('attachments', () {
+    testWidgets('listed with size, counted on the row, removed after asking', (
+      tester,
+    ) async {
+      final id = await seed(tester, 'With file');
+      final attachments = AttachmentRepository(
+        db,
+        () async => Directory('${tmp.path}/attachments'),
+      );
+      await tester.runAsync(() async {
+        final f = File('${tmp.path}/spec.pdf')..writeAsStringSync('x' * 2048);
+        await attachments.add(EntityType.task, id, f);
+      });
+      await pumpApp(tester);
+      expect(
+        find.text('1'),
+        findsWidgets,
+        reason: 'paperclip count on the row',
+      );
+      await tester.tap(find.text('With file').first);
+      await settle(tester);
+      await reveal(tester, find.byKey(const Key('attach-files')));
+      expect(find.textContaining('spec.pdf'), findsOneWidget);
+      expect(find.textContaining('2 KB'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove spec.pdf'));
+      await settle(tester);
+      expect(find.text('Remove “spec.pdf”?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await settle(tester);
+      expect(find.textContaining('spec.pdf'), findsNothing);
+    });
+
+    testWidgets('a file missing from this computer says so', (tester) async {
+      final id = await seed(tester, 'Restored elsewhere');
+      final attachments = AttachmentRepository(
+        db,
+        () async => Directory('${tmp.path}/attachments'),
+      );
+      await tester.runAsync(() async {
+        final f = File('${tmp.path}/notes.txt')..writeAsStringSync('n');
+        final a = await attachments.add(EntityType.task, id, f);
+        // As after restoring a backup on another computer.
+        await (await attachments.fileOf(a)).delete();
+      });
+      await pumpApp(tester);
+      await tester.tap(find.text('Restored elsewhere').first);
+      await settle(tester);
+      await reveal(tester, find.byKey(const Key('attach-files')));
+      expect(find.textContaining('missing'), findsOneWidget);
     });
   });
 }
