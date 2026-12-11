@@ -7,6 +7,7 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/services/desktop/hotkey_service.dart';
 
@@ -179,6 +180,76 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
+  });
+
+  group('category', () {
+    Future<void> seed() async {
+      final repo = TaskRepository(db, ActivityRepository(db));
+      for (var i = 0; i < 2; i++) {
+        await repo.create(
+          title: 'Old bill $i',
+          environment: LifeEnvironment.work,
+          category: 'Bills',
+        );
+      }
+      await repo.create(
+        title: 'Old errand',
+        environment: LifeEnvironment.work,
+        category: 'Errands',
+      );
+    }
+
+    Future<Task> newest() async =>
+        (await tasks()).firstWhere((t) => !t.title.startsWith('Old'));
+
+    testWidgets('one of your categories named in the text is suggested and '
+        'saved', (tester) async {
+      await seed();
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'Pay water bill friday',
+      );
+      await settleApp(tester);
+      final chip = find.byKey(const Key('capture-category'));
+      expect(
+        find.descendant(of: chip, matching: find.text('Bills')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: chip, matching: find.text('suggested')),
+        findsOneWidget,
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect((await newest()).category, 'Bills');
+    });
+
+    testWidgets('the suggestion can be changed or cleared before adding', (
+      tester,
+    ) async {
+      await seed();
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'Pay water bill',
+      );
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('capture-category')));
+      await settleApp(tester);
+      await tester.tap(find.text('No category').last);
+      await settleApp(tester);
+      final chip = find.byKey(const Key('capture-category'));
+      expect(
+        find.descendant(of: chip, matching: find.text('None')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      expect((await newest()).category, isNull);
+    });
   });
 
   group('global shortcut', () {
