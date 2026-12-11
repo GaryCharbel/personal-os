@@ -13,8 +13,10 @@ import '../application/task_actions.dart';
 import '../application/task_list.dart';
 import 'task_detail_panel.dart';
 import 'widgets/task_board.dart';
+import 'widgets/task_calendar.dart';
 import 'widgets/task_filter_bar.dart';
 import 'widgets/task_row.dart';
+import 'widgets/task_timeline.dart';
 
 /// Ctrl+N: focus the add bar.
 class NewTaskIntent extends Intent {
@@ -133,6 +135,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         icon: Icons.view_kanban_rounded,
                         tooltip: 'Board with a column per status',
                       ),
+                      SegmentOption(
+                        TaskView.calendar,
+                        'Calendar',
+                        icon: Icons.calendar_month_rounded,
+                        tooltip: 'Month calendar; drag a task to another day',
+                      ),
+                      SegmentOption(
+                        TaskView.timeline,
+                        'Timeline',
+                        icon: Icons.view_timeline_rounded,
+                        tooltip: 'Two weeks of start-to-due bars',
+                      ),
                     ],
                   ),
                 ],
@@ -150,9 +164,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ),
               const SizedBox(height: Insets.md),
               Expanded(
-                child: view == TaskView.board
-                    ? const TaskBoard()
-                    : const _TaskList(),
+                child: switch (view) {
+                  TaskView.list => const _TaskList(),
+                  TaskView.board => const TaskBoard(),
+                  TaskView.calendar => const TaskCalendar(),
+                  TaskView.timeline => const TaskTimeline(),
+                },
               ),
             ],
           ),

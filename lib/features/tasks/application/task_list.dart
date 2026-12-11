@@ -230,7 +230,9 @@ final tagsInProvider = StreamProvider.family<List<Tag>, LifeEnvironment?>(
 
 enum TaskView {
   list('List'),
-  board('Board');
+  board('Board'),
+  calendar('Calendar'),
+  timeline('Timeline');
 
   const TaskView(this.label);
   final String label;
@@ -326,6 +328,137 @@ final boardTasksProvider = StreamProvider<Map<TaskStatus, List<Task>>>((ref) {
     before: i < others.length ? others[i].sortOrder : null,
   );
 }
+
+// --------------------------------------------------------------- calendar
+
+/// First day of the month the task calendar shows.
+class TaskCalendarMonthController extends Notifier<DateTime> {
+  @override
+  DateTime build() => ref.read(todayProvider).startOfMonth;
+
+  void set(DateTime month) => state = month.startOfMonth;
+  void shift(int months) => state = DateTime(state.year, state.month + months);
+}
+
+final taskCalendarMonthProvider =
+    NotifierProvider<TaskCalendarMonthController, DateTime>(
+      TaskCalendarMonthController.new,
+    );
+
+/// The calendar grid: six weeks from the week containing the 1st.
+DateTime calendarGridStart(DateTime month, int weekStart) =>
+    month.startOfMonth.startOfWeek(weekStart);
+
+/// Tasks due in the six-week grid, by local day key, earliest first. Same
+/// filters as the list (date windows don't apply: the calendar is one).
+final calendarTasksProvider = StreamProvider<Map<String, List<Task>>>((ref) {
+  final env = ref.watch(environmentFilterProvider).environment;
+  final filters = ref.watch(taskFiltersProvider);
+  final month = ref.watch(taskCalendarMonthProvider);
+  final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
+  final start = calendarGridStart(month, weekStart);
+  final query = queryFor(filters.copyWith(sort: TaskSort.deadline), env);
+  return ref
+      .watch(taskRepositoryProvider)
+      .watch(
+        TaskQuery(
+          environment: query.environment,
+          statuses: query.statuses,
+          priorities: query.priorities,
+          category: query.category,
+          projectId: query.projectId,
+          search: query.search,
+          dueFrom: start,
+          dueBefore: start.addDays(42),
+          sort: TaskSort.deadline,
+        ),
+      )
+      .map(tasksByDay);
+});
+
+/// [tasks] keyed by their local due day, keeping their order.
+Map<String, List<Task>> tasksByDay(List<Task> tasks) {
+  final days = <String, List<Task>>{};
+  for (final t in tasks) {
+    final due = t.dueAt;
+    if (due == null) continue;
+    days.putIfAbsent(dayKey(due.toLocal()), () => []).add(t);
+  }
+  return days;
+}
+
+// --------------------------------------------------------------- timeline
+
+/// Days the timeline shows at once (fits the minimum window size).
+const timelineDays = 14;
+
+/// First day the timeline shows.
+class TimelineStartController extends Notifier<DateTime> {
+  @override
+  DateTime build() =>
+      ref.read(todayProvider).startOfWeek(ref.read(settingsProvider).weekStart);
+
+  void shiftWeeks(int weeks) => state = state.addDays(7 * weeks);
+  void toToday() => state = ref
+      .read(todayProvider)
+      .startOfWeek(ref.read(settingsProvider).weekStart);
+}
+
+final timelineStartProvider =
+    NotifierProvider<TimelineStartController, DateTime>(
+      TimelineStartController.new,
+    );
+
+/// Where a task's bar sits in a [days]-day window from [windowStart]: first
+/// and last column (inclusive), and whether it runs past either edge. Null
+/// when the task has no dates or lies outside the window. A task with only
+/// one of start/due is a one-day bar on that day.
+({int first, int last, bool clippedStart, bool clippedEnd})? timelineSpan(
+  Task t,
+  DateTime windowStart,
+  int days,
+) {
+  final from = (t.startDate ?? t.dueAt)?.toLocal().startOfDay;
+  final to = (t.dueAt ?? t.startDate)?.toLocal().startOfDay;
+  if (from == null || to == null) return null;
+  final a = from.isAfter(to) ? to : from;
+  final b = from.isAfter(to) ? from : to;
+  int index(DateTime d) => DateTime.utc(d.year, d.month, d.day)
+      .difference(
+        DateTime.utc(windowStart.year, windowStart.month, windowStart.day),
+      )
+      .inDays;
+  final first = index(a);
+  final last = index(b);
+  if (last < 0 || first >= days) return null;
+  return (
+    first: first.clamp(0, days - 1),
+    last: last.clamp(0, days - 1),
+    clippedStart: first < 0,
+    clippedEnd: last >= days,
+  );
+}
+
+/// Tasks with a bar in the timeline window, ordered by where they start.
+final timelineTasksProvider = StreamProvider<List<Task>>((ref) {
+  final env = ref.watch(environmentFilterProvider).environment;
+  final filters = ref.watch(taskFiltersProvider);
+  final start = ref.watch(timelineStartProvider);
+  final query = queryFor(filters.copyWith(sort: TaskSort.deadline), env);
+  return ref.watch(taskRepositoryProvider).watch(query).map((tasks) {
+    final inWindow = [
+      for (final t in tasks)
+        if (timelineSpan(t, start, timelineDays) != null) t,
+    ];
+    inWindow.sort((a, b) {
+      final sa = timelineSpan(a, start, timelineDays)!;
+      final sb = timelineSpan(b, start, timelineDays)!;
+      final c = sa.first.compareTo(sb.first);
+      return c != 0 ? c : sa.last.compareTo(sb.last);
+    });
+    return inWindow;
+  });
+});
 
 /// The task open in the details panel.
 class SelectedTaskController extends Notifier<String?> {

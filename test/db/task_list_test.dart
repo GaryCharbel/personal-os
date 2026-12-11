@@ -211,4 +211,91 @@ void main() {
       },
     );
   });
+
+  group('timeline and calendar helpers', () {
+    Task t({DateTime? start, DateTime? due}) => Task(
+      id: 'x',
+      title: 'x',
+      description: '',
+      environment: LifeEnvironment.work,
+      priority: Priority.none,
+      status: TaskStatus.todo,
+      hasDueTime: false,
+      notes: '',
+      sortOrder: 0,
+      startDate: start,
+      dueAt: due,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final window = DateTime(2026, 12, 7); // a Monday
+
+    test('a task with one date is a one-day bar', () {
+      expect(timelineSpan(t(due: DateTime(2026, 12, 9, 15)), window, 14), (
+        first: 2,
+        last: 2,
+        clippedStart: false,
+        clippedEnd: false,
+      ));
+      expect(
+        timelineSpan(t(start: DateTime(2026, 12, 8)), window, 14)?.first,
+        1,
+      );
+    });
+
+    test('start to due spans the days between, clipped at the edges', () {
+      expect(
+        timelineSpan(
+          t(start: DateTime(2026, 12, 8), due: DateTime(2026, 12, 11)),
+          window,
+          14,
+        ),
+        (first: 1, last: 4, clippedStart: false, clippedEnd: false),
+      );
+      expect(
+        timelineSpan(
+          t(start: DateTime(2026, 12, 1), due: DateTime(2026, 12, 30)),
+          window,
+          14,
+        ),
+        (first: 0, last: 13, clippedStart: true, clippedEnd: true),
+      );
+    });
+
+    test('outside the window, no dates, or dates in the wrong order', () {
+      expect(timelineSpan(t(due: DateTime(2026, 12, 6)), window, 14), isNull);
+      expect(timelineSpan(t(due: DateTime(2026, 12, 21)), window, 14), isNull);
+      expect(timelineSpan(t(), window, 14), isNull);
+      expect(
+        timelineSpan(
+          t(start: DateTime(2026, 12, 12), due: DateTime(2026, 12, 9)),
+          window,
+          14,
+        ),
+        (first: 2, last: 5, clippedStart: false, clippedEnd: false),
+      );
+    });
+
+    test('tasks are grouped by local due day, undated ones left out', () {
+      final byDay = tasksByDay([
+        t(due: DateTime(2026, 12, 9, 8)),
+        t(due: DateTime(2026, 12, 9, 23, 30)),
+        t(due: DateTime(2026, 12, 10)),
+        t(),
+      ]);
+      expect(byDay.keys, ['2026-12-09', '2026-12-10']);
+      expect(byDay['2026-12-09'], hasLength(2));
+    });
+
+    test('the calendar grid starts on the week of the 1st', () {
+      expect(
+        calendarGridStart(DateTime(2026, 12, 15), DateTime.monday),
+        DateTime(2026, 11, 30),
+      );
+      expect(
+        calendarGridStart(DateTime(2026, 12, 15), DateTime.sunday),
+        DateTime(2026, 11, 29),
+      );
+    });
+  });
 }

@@ -11,6 +11,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/tasks/presentation/widgets/task_calendar.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -626,5 +627,133 @@ void main() {
     );
     await tester.tap(find.text('Cancel'));
     await settle(tester);
+  });
+
+  group('calendar and timeline views', () {
+    Future<void> openView(WidgetTester tester, String name) async {
+      await tester.tap(find.bySemanticsLabel(name));
+      await settle(tester);
+    }
+
+    Finder dayNumber(DateTime d) => find.bySemanticsLabel(
+      RegExp('^${RegExp.escape(DateFormat.yMMMMd().format(d))}, '),
+    );
+
+    testWidgets('a task shows on its day and can be dragged to another', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      // Two days in the current month, away from the edges.
+      final from = DateTime(now.year, now.month, 10, 14, 30);
+      final to = DateTime(now.year, now.month, 12);
+      await seed(tester, 'Move me', due: from);
+      await tester.runAsync(() async {
+        final id = (await repo.fetch(const TaskQuery())).single.id;
+        await repo.update(id, const TasksCompanion(hasDueTime: Value(true)));
+      });
+      await pumpApp(tester);
+      await openView(tester, 'Calendar');
+      final chip = find.bySemanticsLabel('Move me').first;
+      expect(chip, findsOneWidget);
+
+      final target =
+          tester.getCenter(dayNumber(to).first) + const Offset(20, 30);
+      final gesture = await tester.startGesture(tester.getCenter(chip));
+      await gesture.moveBy(const Offset(0, 12));
+      await tester.pump();
+      await gesture.moveTo(target);
+      await tester.pump();
+      await gesture.up();
+      await settle(tester);
+
+      var task = (await allTasks(tester)).single;
+      expect(
+        task.dueAt!.toLocal(),
+        DateTime(now.year, now.month, 12, 14, 30),
+        reason: 'moved to the 12th, time kept',
+      );
+
+      await tester.tap(find.text('Undo'));
+      await settle(tester);
+      task = (await allTasks(tester)).single;
+      expect(task.dueAt!.toLocal(), from, reason: 'Undo puts it back');
+    });
+
+    testWidgets('month navigation', (tester) async {
+      await pumpApp(tester);
+      await openView(tester, 'Calendar');
+      final now = DateTime.now();
+      expect(find.text(DateFormat('MMMM yyyy').format(now)), findsWidgets);
+      // The view's own button (the side panel's calendar has one too).
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TaskCalendar),
+          matching: find.byTooltip('Next month'),
+        ),
+      );
+      await settle(tester);
+      expect(
+        find.text(
+          DateFormat('MMMM yyyy').format(DateTime(now.year, now.month + 1)),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the timeline draws a bar per dated task', (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      await seed(tester, 'Spec work', due: today.add(const Duration(days: 2)));
+      await seed(tester, 'No date at all');
+      await pumpApp(tester);
+      await openView(tester, 'Timeline');
+      expect(find.bySemanticsLabel(RegExp('^Spec work, ')), findsOneWidget);
+      expect(find.text('No date at all'), findsNothing);
+    });
+
+    testWidgets('both views fit the minimum window size', (tester) async {
+      final now = DateTime.now();
+      for (var i = 0; i < 8; i++) {
+        await seed(
+          tester,
+          'A fairly long task title number $i',
+          due: DateTime(now.year, now.month, now.day + (i % 3)),
+        );
+      }
+      await pumpApp(tester, size: const Size(1100, 700));
+      await openView(tester, 'Calendar');
+      expect(tester.takeException(), isNull, reason: 'calendar');
+      await openView(tester, 'Timeline');
+      expect(tester.takeException(), isNull, reason: 'timeline');
+    });
+  });
+
+  testWidgets('on a narrow window, picking a calendar day opens the panel', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, 10);
+    for (var i = 0; i < 4; i++) {
+      await seed(tester, 'Busy $i', due: day);
+    }
+    await pumpApp(tester, size: const Size(1100, 700));
+    await tester.tap(find.bySemanticsLabel('Calendar'));
+    await settle(tester);
+    expect(find.byType(MiniCalendar), findsNothing, reason: 'panel closed');
+    // The day's number (or its "+N more" / count, which do the same).
+    await tester.tap(
+      find.bySemanticsLabel(
+        RegExp('^${RegExp.escape(DateFormat.yMMMMd().format(day))}, 4 tasks'),
+      ),
+    );
+    await settle(tester);
+    final card = find.byKey(const Key('day-tasks'));
+    expect(card, findsOneWidget, reason: 'the panel opened on that day');
+    for (var i = 0; i < 4; i++) {
+      expect(
+        find.descendant(of: card, matching: find.text('Busy $i')),
+        findsOneWidget,
+      );
+    }
   });
 }

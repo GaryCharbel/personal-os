@@ -75,6 +75,13 @@ Future<void> _seed(AppDatabase db) async {
     tagIds: [client.id],
   );
   await tasks.create(
+    title: 'Rosea proposal v2',
+    environment: LifeEnvironment.work,
+    priority: Priority.medium,
+    startDate: today.subtract(const Duration(days: 1)),
+    dueAt: today.add(const Duration(days: 4)),
+  );
+  await tasks.create(
     title: 'Client follow-up: Rosea demo',
     environment: LifeEnvironment.work,
     status: TaskStatus.waiting,
@@ -198,6 +205,10 @@ Future<void> main() async {
       await shot('details_closed');
       await tester.tap(find.bySemanticsLabel('Board'));
       await shot('board');
+      await tester.tap(find.bySemanticsLabel('Calendar'));
+      await shot('calendar');
+      await tester.tap(find.bySemanticsLabel('Timeline'));
+      await shot('timeline');
       expect(tester.takeException(), isNull);
     });
   }

@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -113,6 +114,41 @@ class TaskActions {
       _messenger,
       'Done. Next “${next!.title}”: '
       '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
+    );
+  }
+
+  /// A calendar drop: moves the task to [day], keeping its time of day and
+  /// shifting its start date by the same number of days. Offers Undo.
+  Future<void> reschedule(Task task, DateTime day) async {
+    final due = task.dueAt?.toLocal();
+    if (due == null) return;
+    final days = DateTime.utc(
+      day.year,
+      day.month,
+      day.day,
+    ).difference(DateTime.utc(due.year, due.month, due.day)).inDays;
+    if (days == 0) return;
+    final ok = await _guard('reschedule the task', () async {
+      await _repo.shiftDays(task.id, days);
+      return true;
+    });
+    if (ok == null || !_messenger.mounted) return;
+    final formats = _container.read(dateFormatsProvider);
+    Toast.successOn(
+      _messenger,
+      '“${task.title}” moved to ${formats.relativeDay(day)}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        // Exactly as before, including a recurring series' first date.
+        onPressed: () => _guard('undo the move', () async {
+          await _repo.shiftDays(task.id, -days);
+          await _repo.update(
+            task.id,
+            TasksCompanion(seriesStart: Value(task.seriesStart)),
+          );
+          return true;
+        }),
+      ),
     );
   }
 
