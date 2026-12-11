@@ -1,17 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:personal_os/app/app.dart';
-import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/sidebar.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
-import 'package:personal_os/services/bootstrap_config.dart';
 
+import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -27,26 +24,20 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
+  /// The app, opened on Settings (it starts on Tasks).
   Future<void> pumpApp(
     WidgetTester tester, {
     AppSettings settings = const AppSettings(),
+    Size size = const Size(1440, 900),
   }) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-          initialSettingsProvider.overrideWithValue(settings),
-          bootstrapConfigProvider.overrideWithValue(bootstrap!),
-          appDataDirProvider.overrideWithValue(() async => tmp),
-        ],
-        child: const PersonalOsApp(),
-      ),
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: settings,
+      size: size,
     );
-    await tester.pumpAndSettle();
+    await openSettings(tester);
   }
 
   testWidgets('shell renders sidebar, settings and profile without overflow', (
@@ -119,21 +110,7 @@ void main() {
   });
 
   testWidgets('works at the minimum window size (no overflow)', (tester) async {
-    tester.view.physicalSize = const Size(1100, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-          bootstrapConfigProvider.overrideWithValue(bootstrap!),
-          appDataDirProvider.overrideWithValue(() async => tmp),
-        ],
-        child: const PersonalOsApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await pumpApp(tester, size: const Size(1100, 700));
     for (final tab in [
       'General',
       'Appearance',

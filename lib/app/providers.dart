@@ -205,7 +205,20 @@ class RightPanelOverride extends Notifier<Widget?> {
   @override
   Widget? build() => null;
 
-  void show(Widget? widget) => state = widget;
+  /// Screens clear their override when they're disposed, which can be after
+  /// the whole app (and this provider) has shut down: then there's nothing
+  /// to update.
+  void show(Widget? widget) {
+    if (!ref.mounted) return;
+    state = widget;
+  }
+
+  /// Clears the panel only if it still shows [widget]: a screen leaving
+  /// must not wipe what the next screen just put there.
+  void clearIf(Widget? widget) {
+    if (!ref.mounted || widget == null || !identical(state, widget)) return;
+    state = null;
+  }
 }
 
 final rightPanelOverrideProvider =

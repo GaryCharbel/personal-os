@@ -161,10 +161,17 @@ class TaskRepository {
     }
     final search = q.search?.trim();
     if (search != null && search.isNotEmpty) {
-      final like = '%${search.replaceAll('%', r'\%')}%';
+      // %, _ and \ in the search are literal characters, not wildcards.
+      final escaped = search
+          .replaceAll(r'\', r'\\')
+          .replaceAll('%', r'\%')
+          .replaceAll('_', r'\_');
+      final like = '%$escaped%';
       s.where(
         (t) =>
-            t.title.like(like) | t.description.like(like) | t.notes.like(like),
+            t.title.like(like, escapeChar: r'\') |
+            t.description.like(like, escapeChar: r'\') |
+            t.notes.like(like, escapeChar: r'\'),
       );
     }
     if (q.tagId != null) {
@@ -818,6 +825,27 @@ class TaskRepository {
                 mode: InsertMode.insertOrIgnore,
               );
         }
+        await _touch(taskId);
+      });
+
+  /// Adds one tag, leaving the task's other tags as they are (safe even when
+  /// the caller's view of the tag list is out of date).
+  Future<void> addTag(String taskId, String tagId) => _db.transaction(() async {
+    await _db
+        .into(_db.taskTags)
+        .insert(
+          TaskTagsCompanion.insert(taskId: taskId, tagId: tagId),
+          mode: InsertMode.insertOrIgnore,
+        );
+    await _touch(taskId);
+  });
+
+  /// Removes one tag from the task (the tag itself is kept).
+  Future<void> removeTag(String taskId, String tagId) =>
+      _db.transaction(() async {
+        await (_db.delete(
+          _db.taskTags,
+        )..where((t) => t.taskId.equals(taskId) & t.tagId.equals(tagId))).go();
         await _touch(taskId);
       });
 

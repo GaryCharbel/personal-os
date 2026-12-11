@@ -607,6 +607,37 @@ abstract final class Toast {
   static void info(BuildContext context, String message) =>
       _show(context, message, Icons.info_rounded, context.glass.accent, null);
 
+  /// For code that outlives the widget that started it (an action that
+  /// closes its own panel): capture `ScaffoldMessenger.of(context)` first,
+  /// then report through it after any await.
+  static void successOn(
+    ScaffoldMessengerState messenger,
+    String message, {
+    SnackBarAction? action,
+  }) {
+    if (!messenger.mounted) return;
+    _present(
+      messenger,
+      message,
+      Icons.check_circle_rounded,
+      AppPalette.success,
+      action,
+      const Duration(seconds: 3),
+    );
+  }
+
+  static void errorOn(ScaffoldMessengerState messenger, String message) {
+    if (!messenger.mounted) return;
+    _present(
+      messenger,
+      message,
+      Icons.error_rounded,
+      AppPalette.danger,
+      null,
+      const Duration(seconds: 6),
+    );
+  }
+
   static void _show(
     BuildContext context,
     String message,
@@ -617,6 +648,17 @@ abstract final class Toast {
   }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
+    _present(messenger, message, icon, color, action, duration);
+  }
+
+  static void _present(
+    ScaffoldMessengerState messenger,
+    String message,
+    IconData icon,
+    Color color,
+    SnackBarAction? action,
+    Duration duration,
+  ) {
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(

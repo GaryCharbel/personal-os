@@ -1,0 +1,332 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
+import '../../../core/widgets/glass.dart';
+import '../../../data/db/app_database.dart';
+import '../application/task_actions.dart';
+import '../application/task_list.dart';
+import 'task_detail_panel.dart';
+import 'widgets/task_filter_bar.dart';
+import 'widgets/task_row.dart';
+
+/// Ctrl+N: focus the add bar.
+class NewTaskIntent extends Intent {
+  const NewTaskIntent();
+}
+
+class TasksScreen extends ConsumerStatefulWidget {
+  const TasksScreen({super.key});
+
+  @override
+  ConsumerState<TasksScreen> createState() => _TasksScreenState();
+}
+
+class _TasksScreenState extends ConsumerState<TasksScreen> {
+  final _addFocus = FocusNode(debugLabel: 'add task');
+  late final RightPanelOverride _panel;
+
+  /// What this screen put in the side panel (cleared only by this screen).
+  Widget? _shown;
+
+  @override
+  void initState() {
+    super.initState();
+    _panel = ref.read(rightPanelOverrideProvider.notifier);
+    // Reopening the screen keeps the task that was open.
+    final open = ref.read(selectedTaskProvider);
+    if (open != null) {
+      _shown = TaskDetailPanel(taskId: open);
+      scheduleMicrotask(() => _panel.show(_shown));
+    }
+  }
+
+  @override
+  void dispose() {
+    _addFocus.dispose();
+    // The details belong to this screen: leaving it restores the normal
+    // panel. Providers can't change while the tree is being torn down.
+    final shown = _shown;
+    scheduleMicrotask(() => _panel.clearIf(shown));
+    super.dispose();
+  }
+
+  void _showDetails(String? id) {
+    _shown = id == null ? null : TaskDetailPanel(taskId: id);
+    _panel.show(_shown);
+    if (id == null) return;
+    // Make sure the panel is visible.
+    final width = MediaQuery.sizeOf(context).width;
+    if (width >= panelDockMinWidth) {
+      if (!ref.read(settingsProvider).rightPanelOpen) {
+        ref
+            .read(settingsProvider.notifier)
+            .update((s) => s.copyWith(rightPanelOpen: true));
+      }
+    } else if (!ref.read(panelOverlayProvider)) {
+      ref.read(panelOverlayProvider.notifier).toggle();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(selectedTaskProvider, (_, id) => _showDetails(id));
+    return Shortcuts(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.keyN, control: true):
+            NewTaskIntent(),
+      },
+      child: Actions(
+        actions: {
+          NewTaskIntent: CallbackAction<NewTaskIntent>(
+            onInvoke: (_) => _addFocus.requestFocus(),
+          ),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const PageHeader(
+                title: 'Tasks',
+                info:
+                    'Add with Ctrl+N and Enter. Click a task to edit it; '
+                    'right-click for more.',
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xxl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AddTaskBar(focusNode: _addFocus),
+                    const SizedBox(height: Insets.md),
+                    const TaskFilterBar(),
+                  ],
+                ),
+              ),
+              const SizedBox(height: Insets.md),
+              const Expanded(child: _TaskList()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The always-visible "type a task, press Enter" field.
+class AddTaskBar extends ConsumerStatefulWidget {
+  const AddTaskBar({super.key, required this.focusNode});
+  final FocusNode focusNode;
+
+  @override
+  ConsumerState<AddTaskBar> createState() => _AddTaskBarState();
+}
+
+class _AddTaskBarState extends ConsumerState<AddTaskBar> {
+  final _controller = TextEditingController();
+
+  /// Chosen environment when the view shows ALL (otherwise the view's).
+  LifeEnvironment? _chosen;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  LifeEnvironment get _environment =>
+      ref.read(environmentFilterProvider).environment ??
+      _chosen ??
+      ref.read(settingsProvider).defaultCaptureEnvironment;
+
+  Future<void> _submit() async {
+    if (_busy || _controller.text.trim().isEmpty) return;
+    setState(() => _busy = true);
+    final id = await TaskActions.of(
+      context,
+    ).create(context, _controller.text, _environment);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (id != null) {
+      _controller.clear();
+      widget.focusNode.requestFocus();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewEnv = ref.watch(environmentFilterProvider).environment;
+    final env =
+        viewEnv ??
+        _chosen ??
+        ref.watch(settingsProvider).defaultCaptureEnvironment;
+    return GlassSurface(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+      radius: Radii.md,
+      child: Row(
+        children: [
+          Icon(Icons.add_rounded, color: context.glass.accent),
+          const SizedBox(width: Insets.sm),
+          Expanded(
+            child: TextField(
+              key: const Key('add-task-field'),
+              controller: _controller,
+              focusNode: widget.focusNode,
+              enabled: !_busy,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText:
+                    'Add a ${env.label.toLowerCase()} task and press Enter',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ),
+          if (viewEnv == null)
+            Tooltip(
+              message: 'Which environment new tasks go to',
+              child: EnvironmentToggle(
+                value: env == LifeEnvironment.work
+                    ? EnvironmentFilter.work
+                    : EnvironmentFilter.personal,
+                includeAll: false,
+                onChanged: (f) => setState(() => _chosen = f.environment),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TaskList extends ConsumerWidget {
+  const _TaskList();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tasks = ref.watch(visibleTasksProvider);
+    final filters = ref.watch(taskFiltersProvider);
+    return tasks.when(
+      loading: () => const LoadingState(),
+      error: (e, _) => ErrorState(
+        error: e,
+        what: "Your tasks couldn't be loaded.",
+        onRetry: () => ref.invalidate(visibleTasksProvider),
+      ),
+      data: (list) {
+        if (list.isEmpty) {
+          return filters.isNarrowed
+              ? EmptyState(
+                  icon: Icons.filter_alt_off_rounded,
+                  title: 'No tasks match these filters',
+                  action: TextButton.icon(
+                    onPressed: () =>
+                        ref.read(taskFiltersProvider.notifier).clear(),
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    label: const Text('Clear filters'),
+                  ),
+                )
+              : const EmptyState(
+                  icon: Icons.task_alt_rounded,
+                  title: 'Nothing to do yet',
+                  message:
+                      'Type a task in the bar above and press Enter. '
+                      'Ctrl+N jumps there from anywhere on this page.',
+                );
+        }
+        final groups = groupTasks(list, ref.watch(nowProvider));
+        final tags = ref.watch(taskTagsProvider).value ?? const {};
+        final progress = ref.watch(subtaskProgressProvider).value ?? const {};
+        final projects = ref.watch(projectsByIdProvider).value ?? const {};
+        final selected = ref.watch(selectedTaskProvider);
+        final showEnv =
+            ref.watch(environmentFilterProvider).environment == null;
+        return CustomScrollView(
+          slivers: [
+            for (final (group, items) in groups) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  Insets.xxl,
+                  Insets.md,
+                  Insets.xxl,
+                  Insets.sm,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: _GroupHeader(group: group, count: items.length),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xxl),
+                sliver: SliverList.separated(
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: Insets.sm),
+                  itemBuilder: (context, i) {
+                    final t = items[i];
+                    return TaskRow(
+                      key: ValueKey(t.id),
+                      task: t,
+                      group: group,
+                      tags: tags[t.id] ?? const [],
+                      progress: progress[t.id],
+                      project: t.projectId == null
+                          ? null
+                          : projects[t.projectId],
+                      selected: t.id == selected,
+                      showEnvironment: showEnv,
+                    );
+                  },
+                ),
+              ),
+            ],
+            const SliverToBoxAdapter(child: SizedBox(height: Insets.xxl)),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({required this.group, required this.count});
+  final TaskGroup group;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (group) {
+      TaskGroup.overdue => AppPalette.danger,
+      TaskGroup.today => context.glass.accent,
+      _ => context.glass.textSecondary,
+    };
+    return Row(
+      children: [
+        Text(
+          group.label.toUpperCase(),
+          style: context.text.labelMedium?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+          ),
+        ),
+        const SizedBox(width: Insets.sm),
+        Text(
+          '$count',
+          style: context.text.labelMedium?.copyWith(
+            color: context.glass.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+}

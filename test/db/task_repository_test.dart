@@ -164,6 +164,43 @@ void main() {
     expect((await tasks.watchTaskTags(copy).first).single.name, 'deep-work');
   });
 
+  test('tags are added and removed one at a time', () async {
+    final id = await tasks.create(
+      title: 'Tagged',
+      environment: LifeEnvironment.work,
+    );
+    final a = await tags.getOrCreate('alpha', LifeEnvironment.work);
+    final b = await tags.getOrCreate('beta', LifeEnvironment.work);
+    // Two adds that don't know about each other keep both tags.
+    await Future.wait([tasks.addTag(id, a.id), tasks.addTag(id, b.id)]);
+    await tasks.addTag(id, a.id); // adding twice is harmless
+    Future<List<String>> names() async =>
+        (await tasks.watchTaskTags(id).first).map((t) => t.name).toList()
+          ..sort();
+    expect(await names(), ['alpha', 'beta']);
+    await tasks.removeTag(id, a.id);
+    expect(await names(), ['beta']);
+  });
+
+  test('search treats %, _ and backslash literally', () async {
+    for (final title in [
+      'Raise price 50%',
+      'Raise price 500',
+      r'Path C:\temp',
+      'snake_case rename',
+      'snakeXcase rename',
+    ]) {
+      await tasks.create(title: title, environment: LifeEnvironment.work);
+    }
+    Future<List<String>> find(String q) async =>
+        (await tasks.fetch(TaskQuery(search: q))).map((t) => t.title).toList();
+
+    expect(await find('50%'), ['Raise price 50%']);
+    expect(await find('snake_case'), ['snake_case rename']);
+    expect(await find(r'C:\temp'), [r'Path C:\temp']);
+    expect(await find('raise'), hasLength(2), reason: 'case-insensitive');
+  });
+
   test('search, priority sort and tag filter', () async {
     await tasks.create(
       title: 'low thing',
