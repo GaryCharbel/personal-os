@@ -300,6 +300,72 @@ void main() {
     );
   });
 
+  group('shiftDays', () {
+    test('moves due and start by whole days, keeping the time', () async {
+      final id = await tasks.create(
+        title: 'Workshop',
+        environment: LifeEnvironment.work,
+        startDate: DateTime(2027, 3, 26, 9),
+        dueAt: DateTime(2027, 3, 27, 14, 30),
+        hasDueTime: true,
+      );
+      // Across the late-March daylight-saving change in many timezones.
+      expect(await tasks.shiftDays(id, 3), isTrue);
+      final t = (await tasks.getTask(id))!;
+      expect(t.dueAt!.toLocal(), DateTime(2027, 3, 30, 14, 30));
+      expect(t.startDate!.toLocal(), DateTime(2027, 3, 29, 9));
+    });
+
+    test('a recurring series restarts from the new date', () async {
+      final id = await tasks.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2027, 1, 4, 9),
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      await tasks.shiftDays(id, 2);
+      expect(
+        (await tasks.getTask(id))!.seriesStart!.toLocal(),
+        DateTime(2027, 1, 6, 9),
+      );
+    });
+
+    test('restoreDates puts back the exact original dates', () async {
+      final due = DateTime(2027, 3, 27, 2, 30);
+      final start = DateTime(2027, 3, 25, 8);
+      final id = await tasks.create(
+        title: 'Night job',
+        environment: LifeEnvironment.work,
+        startDate: start,
+        dueAt: due,
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      final before = (await tasks.getTask(id))!;
+      await tasks.shiftDays(id, 1); // may land on a daylight-saving day
+      await tasks.restoreDates(
+        id,
+        dueAt: before.dueAt,
+        startDate: before.startDate,
+        seriesStart: before.seriesStart,
+      );
+      final after = (await tasks.getTask(id))!;
+      expect(after.dueAt, before.dueAt);
+      expect(after.startDate, before.startDate);
+      expect(after.seriesStart, before.seriesStart);
+    });
+
+    test('a task without a due date is left alone', () async {
+      final id = await tasks.create(
+        title: 'Someday',
+        environment: LifeEnvironment.work,
+      );
+      expect(await tasks.shiftDays(id, 1), isFalse);
+      expect((await tasks.getTask(id))!.dueAt, isNull);
+    });
+  });
+
   group('board moves', () {
     Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
       TaskQuery(statuses: {s}),

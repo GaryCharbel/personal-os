@@ -65,8 +65,20 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
       if (_search.text != next) _search.text = next;
     });
     final f = ref.watch(taskFiltersProvider);
-    // The board has its own order and a Completed column.
-    final board = ref.watch(taskViewProvider) == TaskView.board;
+    // Only the list has a sort order of its own choosing; the calendar and
+    // timeline are date windows already; the board has a Completed column.
+    final view = ref.watch(taskViewProvider);
+    final board = view == TaskView.board;
+    final showSort = view == TaskView.list;
+    final showDateWindow = view == TaskView.list || view == TaskView.board;
+    // Only filters visible in this view count (the date window stays set but
+    // hidden on the calendar and timeline, which are date windows already).
+    final narrowed =
+        f.search.trim().isNotEmpty ||
+        f.priorities.isNotEmpty ||
+        f.category != null ||
+        f.projectId != null ||
+        (showDateWindow && f.due != DuePreset.any);
     final ctrl = ref.read(taskFiltersProvider.notifier);
     final env = ref.watch(environmentFilterProvider).environment;
     final projectsAsync = ref.watch(projectsInProvider(env));
@@ -157,21 +169,22 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
             return x.copyWith(priorities: next);
           }),
         ),
-        _MenuFilter<DuePreset>(
-          icon: Icons.event_rounded,
-          label: f.due == DuePreset.any ? 'Date' : f.due.label,
-          active: f.due != DuePreset.any,
-          tooltip: 'Show tasks due in a window',
-          items: [
-            for (final d in DuePreset.values)
-              CheckedPopupMenuItem(
-                value: d,
-                checked: f.due == d,
-                child: Text(d.label),
-              ),
-          ],
-          onSelected: (d) => ctrl.update((x) => x.copyWith(due: d)),
-        ),
+        if (showDateWindow)
+          _MenuFilter<DuePreset>(
+            icon: Icons.event_rounded,
+            label: f.due == DuePreset.any ? 'Date' : f.due.label,
+            active: f.due != DuePreset.any,
+            tooltip: 'Show tasks due in a window',
+            items: [
+              for (final d in DuePreset.values)
+                CheckedPopupMenuItem(
+                  value: d,
+                  checked: f.due == d,
+                  child: Text(d.label),
+                ),
+            ],
+            onSelected: (d) => ctrl.update((x) => x.copyWith(due: d)),
+          ),
         _MenuFilter<String>(
           icon: Icons.folder_rounded,
           label: f.projectId == null
@@ -220,7 +233,7 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
             (x) => x.copyWith(category: () => c == _all ? null : c),
           ),
         ),
-        if (!board)
+        if (showSort)
           _MenuFilter<TaskSort>(
             icon: Icons.sort_rounded,
             label: 'Sort: ${f.sort.label}',
@@ -244,12 +257,17 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
             selected: f.showCompleted,
             onSelected: (v) => ctrl.update((x) => x.copyWith(showCompleted: v)),
           ),
-        if (f.isNarrowed)
+        if (narrowed)
           TextButton.icon(
             onPressed: () {
               _debounce?.cancel();
               _search.clear();
+              // Leave a hidden date window as it was.
+              final keepDue = showDateWindow ? DuePreset.any : f.due;
               ctrl.clear();
+              if (keepDue != DuePreset.any) {
+                ctrl.update((x) => x.copyWith(due: keepDue));
+              }
             },
             icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
             label: const Text('Clear filters'),

@@ -116,6 +116,44 @@ class TaskActions {
     );
   }
 
+  /// A calendar drop: moves the task to [day], keeping its time of day and
+  /// shifting its start date by the same number of days. Offers Undo.
+  Future<void> reschedule(Task task, DateTime day) async {
+    final due = task.dueAt?.toLocal();
+    if (due == null) return;
+    final days = DateTime.utc(
+      day.year,
+      day.month,
+      day.day,
+    ).difference(DateTime.utc(due.year, due.month, due.day)).inDays;
+    if (days == 0) return;
+    // Only report a move that happened (the task may have been deleted or
+    // lost its date since the drag started).
+    final moved = await _guard(
+      'reschedule the task',
+      () => _repo.shiftDays(task.id, days),
+    );
+    if (moved != true || !_messenger.mounted) return;
+    final formats = _container.read(dateFormatsProvider);
+    Toast.successOn(
+      _messenger,
+      '“${task.title}” moved to ${formats.relativeDay(day)}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        // Exactly as before (same instants, same series start), in one write.
+        onPressed: () => _guard(
+          'undo the move',
+          () => _repo.restoreDates(
+            task.id,
+            dueAt: task.dueAt,
+            startDate: task.startDate,
+            seriesStart: task.seriesStart,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// A board drop: new column (status) and position between neighbours.
   /// Dropping into Completed behaves like ticking the task.
   Future<void> moveOnBoard(
