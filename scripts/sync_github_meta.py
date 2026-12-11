@@ -15,7 +15,7 @@ from urllib.parse import quote
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = sys.argv[1] if len(sys.argv) > 1 else "GaryCharbel/personal-management"
+REPO = sys.argv[1] if len(sys.argv) > 1 else "GaryCharbel/personal-os"
 
 
 def gh(*args: str, body: dict | None = None) -> object:

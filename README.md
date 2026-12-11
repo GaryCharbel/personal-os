@@ -245,7 +245,8 @@ released.
   platform (macOS on `develop`/`main` and releases). One `CI passed` gate decides merges.
 - **Database:** versioned schema snapshots, with migration tests from every past
   version.
-- **Security & privacy:** no telemetry, secrets only in the OS credential store.
+- **Security & privacy:** no accounts, no telemetry; anything secret (like the
+  future assistant's API key) is designed to live only in the OS credential store.
   Found a vulnerability? Report it privately from the **Security** tab.
 - **Process:** Conventional Commits, `main` ← `develop` ← `feature/*`, small
   reviewed PRs.

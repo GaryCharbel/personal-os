@@ -4,7 +4,8 @@ name: Release
 # on a push to develop or main. Nothing is rebuilt here.
 #
 #   main     → versioned release vX.Y.Z (version from pubspec.yaml, notes from
-#              the matching CHANGELOG.md section). A version that's already
+#              CHANGELOG.md when it's in the tree, else GitHub's generated
+#              notes from the merged PRs). A version that's already
 #              released is skipped, never overwritten.
 #   develop  → the rolling "develop-latest" pre-release, replaced on every
 #              push (not tagged "develop": that would clash with the branch).
@@ -93,7 +94,8 @@ jobs:
           # No changelog in the repo (it's kept locally): GitHub's notes,
           # generated from the merged PRs.
           if [ ! -s notes.md ]; then
-            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes"               -f tag_name="$tag" -f target_commitish="$SHA" --jq .body > notes.md
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$tag" -f target_commitish="$SHA" --jq .body > notes.md
           fi
           [ -s notes.md ] || { echo "::error::No release notes for $version"; exit 1; }
           {

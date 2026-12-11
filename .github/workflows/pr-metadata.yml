@@ -1,6 +1,6 @@
 name: PR metadata
 
-# Keeps pull request metadata complete (master-prompt §27):
+# Keeps pull request metadata complete:
 # area: labels from changed paths, type: label from the Conventional Commit
 # title, and a reminder when the milestone or linked issue is missing.
 on:
@@ -46,7 +46,7 @@ jobs:
                 core.warning(`Could not add ${label}: ${e.message}`);
               }
             }
-            // The repository owner is the assignee (master-prompt §27). Bots
+            // The repository owner is the assignee. Bots
             // such as Dependabot can't be assigned, so never use the author.
             // Metadata niceties must never fail the check.
             if (!pr.assignees.length) {

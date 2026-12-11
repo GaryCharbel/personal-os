@@ -3,7 +3,7 @@ name: CI
 # One quality job (cheap, fails fast), then ONE job per platform that tests
 # and builds (setup is paid once per OS, not twice).
 #
-# macOS minutes cost 10x on private repos, so macOS runs only where it matters:
+# macOS jobs are the slowest, so macOS runs only where it matters:
 # pushes to develop/main, PRs into main (releases), release tags, a manual run
 # with "macos" ticked, or a PR that carries the `ci: macos` label when it is
 # pushed. Feature PRs into develop run Linux + Windows (Windows is the primary
