@@ -557,6 +557,35 @@ class TaskRepository {
         }
       });
 
+  /// Moves a task by whole calendar days (dragging it to another day): the
+  /// due date and the start date both move, the time of day stays the same
+  /// (also across daylight-saving changes). A recurring series restarts from
+  /// the new date, as with [setDue]. Returns false if the task has no due
+  /// date to move.
+  Future<bool> shiftDays(String id, int days) => _db.transaction(() async {
+    final task = await getTask(id);
+    final due = task?.dueAt?.toLocal();
+    if (task == null || due == null) return false;
+    if (days == 0) return true;
+    DateTime shift(DateTime d) =>
+        DateTime(d.year, d.month, d.day + days, d.hour, d.minute, d.second);
+    final newDue = shift(due);
+    await update(
+      id,
+      TasksCompanion(
+        dueAt: Value(newDue),
+        startDate: Value(
+          task.startDate == null ? null : shift(task.startDate!.toLocal()),
+        ),
+        seriesStart: task.recurrence != null
+            ? Value(newDue)
+            : const Value.absent(),
+      ),
+      activity: 'rescheduled',
+    );
+    return true;
+  });
+
   /// Reschedules a task. For a recurring task the series restarts from the
   /// new date (the user moved the pattern, not just this copy).
   Future<void> setDue(
