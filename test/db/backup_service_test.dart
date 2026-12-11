@@ -53,7 +53,7 @@ void main() {
     await tasks.addSubtask(t, 'Hero section');
     await SettingsRepository(
       db,
-    ).save(const AppSettings(userName: 'the owner', use24h: true));
+    ).save(const AppSettings(userName: 'Sam', use24h: true));
   }
 
   test('export → wipe → import restores every row exactly', () async {

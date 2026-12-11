@@ -1,4 +1,4 @@
-# GitHub labels and milestones for this repository (master-prompt §27).
+# GitHub labels and milestones for this repository.
 # Sync to GitHub with: python scripts/sync_github_meta.py
 # The sync is idempotent: it creates missing items and updates changed ones.
 # It never deletes anything.

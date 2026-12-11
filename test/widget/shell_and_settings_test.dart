@@ -45,7 +45,7 @@ void main() {
   ) async {
     await pumpApp(tester);
     expect(find.text('Settings'), findsWidgets);
-    expect(find.text('the owner'), findsWidgets); // sidebar profile + name field
+    expect(find.text('You'), findsWidgets); // sidebar profile + name field
     expect(find.text('All systems local'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
