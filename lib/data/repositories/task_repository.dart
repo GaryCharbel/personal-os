@@ -4,6 +4,7 @@ import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'task_reminder_sync.dart';
 
 enum TaskSort {
   manual('Manual'),
@@ -126,9 +127,14 @@ class TaskDetail {
 }
 
 class TaskRepository {
-  TaskRepository(this._db, this._activity);
+  TaskRepository(this._db, this._activity, {TaskReminderSync? reminders})
+    : _reminderSync = reminders;
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  /// Moves task reminders along with the task (optional: tests of task logic
+  /// alone don't need it).
+  final TaskReminderSync? _reminderSync;
 
   $TasksTable get _t => _db.tasks;
 
@@ -516,6 +522,7 @@ class TaskRepository {
         recurrenceParentId: Value(task.recurrenceParentId ?? task.id),
       ),
     );
+    await _reminderSync?.copyToNext(task, id, next);
     // Carry the checklist over, unticked.
     final subtasks = await (_db.select(
       _db.subtasks,
@@ -596,6 +603,7 @@ class TaskRepository {
       ),
       activity: 'rescheduled',
     );
+    await _reminderSync?.dueMoved(id, task.dueAt, newDue);
     return true;
   });
 
@@ -607,15 +615,38 @@ class TaskRepository {
     required DateTime? dueAt,
     required DateTime? startDate,
     required DateTime? seriesStart,
-  }) => update(
-    id,
-    TasksCompanion(
-      dueAt: Value(dueAt),
-      startDate: Value(startDate),
-      seriesStart: Value(seriesStart),
-    ),
-    activity: 'reschedule undone',
-  );
+  }) => _db.transaction(() async {
+    final current = await getTask(id);
+    await update(
+      id,
+      TasksCompanion(
+        dueAt: Value(dueAt),
+        startDate: Value(startDate),
+        seriesStart: Value(seriesStart),
+      ),
+      activity: 'reschedule undone',
+    );
+    await _reminderSync?.dueMoved(id, current?.dueAt, dueAt);
+  });
+
+  /// Sets or clears (null) how a task repeats. The series counts from the
+  /// task's due date (or start date): returns false, changing nothing, when
+  /// it has neither, since there's nothing to repeat from.
+  Future<bool> setRecurrence(String id, RecurrenceRule? rule) async {
+    final task = await getTask(id);
+    if (task == null) return false;
+    final anchor = task.dueAt ?? task.startDate;
+    if (rule != null && anchor == null) return false;
+    await update(
+      id,
+      TasksCompanion(
+        recurrence: Value(rule?.encode()),
+        seriesStart: Value(rule == null ? null : anchor),
+      ),
+      activity: rule == null ? 'stopped repeating' : rule.describe(),
+    );
+    return true;
+  }
 
   /// Reschedules a task. For a recurring task the series restarts from the
   /// new date (the user moved the pattern, not just this copy).
@@ -635,6 +666,7 @@ class TaskRepository {
       ),
       activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
     );
+    await _reminderSync?.dueMoved(id, task?.dueAt, dueAt);
   }
 
   /// Moves a task in the Kanban/list: new status + position between the
@@ -985,6 +1017,8 @@ class TaskRepository {
   /// Undoes [setDueMany]: every task's dates exactly as they were.
   Future<void> restoreDatesMany(List<Task> before) => _db.transaction(() async {
     for (final t in before) {
+      final current = await getTask(t.id);
+      await _reminderSync?.dueMoved(t.id, current?.dueAt, t.dueAt);
       await update(
         t.id,
         TasksCompanion(

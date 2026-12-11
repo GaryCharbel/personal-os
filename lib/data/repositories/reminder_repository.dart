@@ -335,11 +335,25 @@ class ReminderRepository {
         );
   }
 
+  /// A reminder linked to a task only counts while that task is still to do
+  /// (not finished, archived or deleted). Needs [_db.tasks] joined.
+  Expression<bool> get _taskStillOpen =>
+      _r.taskId.isNull() |
+      (_db.tasks.deletedAt.isNull() &
+          _db.tasks.status.isIn(
+            TaskStatus.values.where((s) => s.isOpen).map((s) => s.name),
+          ));
+
   /// Pending deliveries due at or before [now].
   Future<List<DueNotification>> dueAt(DateTime now) async {
     final q =
         _db.select(_db.notificationQueue).join([
             innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+            leftOuterJoin(
+              _db.tasks,
+              _db.tasks.id.equalsExp(_r.taskId),
+              useColumns: false,
+            ),
           ])
           ..where(
             _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
@@ -347,7 +361,10 @@ class ReminderRepository {
                 // Defence in depth: never deliver for a reminder that is no
                 // longer active, even if a stale queue row survived.
                 _r.status.equalsValue(ReminderStatus.active) &
-                _r.deletedAt.isNull(),
+                _r.deletedAt.isNull() &
+                // A finished task needs no nudge (reopening it brings the
+                // reminder back).
+                _taskStillOpen,
           )
           ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)]);
     final rows = await q.get();
@@ -372,12 +389,18 @@ class ReminderRepository {
                   _r.id.equalsExp(_db.notificationQueue.reminderId),
                   useColumns: false,
                 ),
+                leftOuterJoin(
+                  _db.tasks,
+                  _db.tasks.id.equalsExp(_r.taskId),
+                  useColumns: false,
+                ),
               ])
               ..addColumns([min])
               ..where(
                 _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
                     _r.status.equalsValue(ReminderStatus.active) &
-                    _r.deletedAt.isNull(),
+                    _r.deletedAt.isNull() &
+                    _taskStillOpen,
               ))
             .getSingle();
     return row.read(min);
