@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/services/desktop/hotkey_service.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -178,4 +180,93 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  group('global shortcut', () {
+    test('the unavailable message names the cause per platform', () {
+      expect(
+        GlobalHotkeys.unavailableMessage(linux: false),
+        contains('another app'),
+      );
+      expect(
+        GlobalHotkeys.unavailableMessage(linux: true),
+        allOf(contains('desktop'), isNot(contains('another app'))),
+      );
+    });
+
+    testWidgets('pressing it opens the box once; the setting releases it', (
+      tester,
+    ) async {
+      final hotkeys = _FakeHotkeys();
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        overrides: [globalHotkeysProvider.overrideWithValue(hotkeys)],
+      );
+      expect(hotkeys.registered, isTrue);
+
+      hotkeys.press();
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsOneWidget);
+      hotkeys.press(); // already open: no second box
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+
+      await openSettings(tester);
+      await tester.tap(find.text('Keyboard shortcuts').first);
+      await settleApp(tester);
+      expect(find.text('Quick capture from any app'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('global-hotkey-switch')),
+          matching: find.byType(Switch),
+        ),
+      );
+      await settleApp(tester);
+      expect(hotkeys.registered, isFalse);
+    });
+
+    testWidgets('a shortcut taken by another app says what to do', (
+      tester,
+    ) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        overrides: [
+          globalHotkeysProvider.overrideWithValue(_FakeHotkeys(taken: true)),
+        ],
+      );
+      await openSettings(tester);
+      await tester.tap(find.text('Keyboard shortcuts').first);
+      await settleApp(tester);
+      expect(
+        find.text(GlobalHotkeys.unavailableMessage()),
+        findsOneWidget,
+        reason: 'says why and what to do',
+      );
+      expect(find.text('Quick capture from any app'), findsNothing);
+    });
+  });
+}
+
+class _FakeHotkeys implements GlobalHotkeys {
+  _FakeHotkeys({this.taken = false});
+  final bool taken;
+  void Function()? _onPressed;
+  bool get registered => _onPressed != null;
+
+  void press() => _onPressed?.call();
+
+  @override
+  Future<HotkeyStatus> enable(void Function() onPressed) async {
+    if (taken) return HotkeyStatus.unavailable;
+    _onPressed = onPressed;
+    return HotkeyStatus.active;
+  }
+
+  @override
+  Future<void> disable() async => _onPressed = null;
 }

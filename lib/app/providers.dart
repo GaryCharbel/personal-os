@@ -24,7 +24,9 @@ import '../domain/models/app_settings.dart';
 import '../features/tasks/presentation/widgets/day_tasks_card.dart';
 import '../services/bootstrap_config.dart';
 import '../services/desktop/autostart_service.dart';
+import '../services/desktop/hotkey_service.dart';
 import '../services/desktop/window_service.dart';
+import '../services/logger.dart';
 import '../services/notification_service.dart';
 import '../services/reminder_scheduler.dart';
 
@@ -303,6 +305,76 @@ final notificationServiceProvider = Provider<NotificationService>(
   (ref) => NullNotificationService(),
 );
 final windowServiceProvider = Provider<WindowService?>((ref) => null);
+
+/// The OS-wide quick capture shortcut; null where there is none (tests,
+/// unsupported platforms). Overridden in main.
+final globalHotkeysProvider = Provider<GlobalHotkeys?>((ref) => null);
+
+/// Asks the shell to open quick capture (global shortcut, tray menu). Each
+/// request bumps the count.
+class QuickCaptureRequests extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void request() => state++;
+
+  /// From outside the window (global shortcut, tray): bring the window back
+  /// first and let it draw a frame; a request made while it's minimised
+  /// would otherwise be lost.
+  Future<void> requestFromOutside() async {
+    // Holding the shortcut repeats it (Windows key auto-repeat): one press
+    // at a time.
+    if (_outsideInFlight) return;
+    _outsideInFlight = true;
+    try {
+      await ref.read(windowServiceProvider)?.showAndFocus(fromShortcut: true);
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } on Object catch (e) {
+      log.warn('bringing the window forward for quick capture', e);
+    } finally {
+      _outsideInFlight = false;
+    }
+    if (ref.mounted) request();
+  }
+
+  bool _outsideInFlight = false;
+}
+
+final quickCaptureRequestsProvider =
+    NotifierProvider<QuickCaptureRequests, int>(QuickCaptureRequests.new);
+
+/// Registers or releases the global shortcut as the setting changes, and
+/// reports whether it works. Kept alive by the shell.
+class GlobalHotkeyController extends Notifier<HotkeyStatus> {
+  @override
+  HotkeyStatus build() {
+    final hotkeys = ref.watch(globalHotkeysProvider);
+    final enabled = ref.watch(
+      settingsProvider.select((s) => s.globalHotkeyEnabled),
+    );
+    if (hotkeys == null) return HotkeyStatus.off;
+    ref.onDispose(hotkeys.disable);
+    if (!enabled) return HotkeyStatus.off;
+    hotkeys.enable(_pressed).then((status) {
+      // The setting may have been switched off while registering.
+      if (ref.mounted && ref.read(settingsProvider).globalHotkeyEnabled) {
+        state = status;
+      }
+    });
+    return HotkeyStatus.off;
+  }
+
+  /// Bring the app forward and open the box.
+  void _pressed() =>
+      ref.read(quickCaptureRequestsProvider.notifier).requestFromOutside();
+}
+
+final globalHotkeyProvider =
+    NotifierProvider<GlobalHotkeyController, HotkeyStatus>(
+      GlobalHotkeyController.new,
+    );
 final autostartServiceProvider = Provider<AutostartService>(
   (ref) => AutostartService(),
 );

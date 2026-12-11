@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/app.dart';
@@ -20,6 +21,7 @@ Future<void> pumpPersonalOs(
   required Directory dataDir,
   AppSettings settings = const AppSettings(),
   Size size = const Size(1440, 900),
+  List<Override> overrides = const [],
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -36,6 +38,7 @@ Future<void> pumpPersonalOs(
         initialSettingsProvider.overrideWithValue(settings),
         bootstrapConfigProvider.overrideWithValue(bootstrap!),
         appDataDirProvider.overrideWithValue(() async => dataDir),
+        ...overrides,
       ],
       child: const PersonalOsApp(),
     ),

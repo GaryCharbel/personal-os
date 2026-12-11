@@ -50,6 +50,7 @@ dependencies:
   url_launcher: ^6.3.3
   material_ui: ^1.13.0
   screen_retriever: ^0.2.2
+  hotkey_manager: ^0.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
