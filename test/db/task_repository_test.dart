@@ -164,6 +164,25 @@ void main() {
     expect((await tasks.watchTaskTags(copy).first).single.name, 'deep-work');
   });
 
+  test('search treats %, _ and backslash literally', () async {
+    for (final title in [
+      'Raise price 50%',
+      'Raise price 500',
+      r'Path C:\temp',
+      'snake_case rename',
+      'snakeXcase rename',
+    ]) {
+      await tasks.create(title: title, environment: LifeEnvironment.work);
+    }
+    Future<List<String>> find(String q) async =>
+        (await tasks.fetch(TaskQuery(search: q))).map((t) => t.title).toList();
+
+    expect(await find('50%'), ['Raise price 50%']);
+    expect(await find('snake_case'), ['snake_case rename']);
+    expect(await find(r'C:\temp'), [r'Path C:\temp']);
+    expect(await find('raise'), hasLength(2), reason: 'case-insensitive');
+  });
+
   test('search, priority sort and tag filter', () async {
     await tasks.create(
       title: 'low thing',
