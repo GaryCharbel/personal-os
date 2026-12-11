@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 
@@ -20,6 +22,16 @@ enum HotkeyStatus {
 abstract class GlobalHotkeys {
   /// The combination, as shown to the user.
   static const label = 'Ctrl + Shift + Space';
+
+  /// Why it couldn't be registered, and what to do, for this platform.
+  static String unavailableMessage({bool? linux}) => (linux ?? Platform.isLinux)
+      ? 'Your desktop didn’t allow a global shortcut (on Wayland it needs '
+            'the Global Shortcuts portal, and may ask for permission). Allow '
+            'it in your desktop’s settings, then turn this off and on again. '
+            'Ctrl + Space still works inside Personal OS.'
+      : '$label is already used by another app, so it can’t open quick '
+            'capture. Close or change that app’s shortcut, then turn this '
+            'off and on again. Ctrl + Space still works inside Personal OS.';
 
   /// Registers the shortcut; [onPressed] runs on each press.
   Future<HotkeyStatus> enable(void Function() onPressed);
@@ -53,8 +65,15 @@ class SystemGlobalHotkeys implements GlobalHotkeys {
   @override
   Future<void> disable() => _inOrder(_disable);
 
+  bool _clearedLeftovers = false;
+
   Future<HotkeyStatus> _enable(void Function() onPressed) async {
     try {
+      if (!_clearedLeftovers) {
+        // A hot restart keeps the native registration but not our state.
+        _clearedLeftovers = true;
+        await hotKeyManager.unregisterAll();
+      }
       await hotKeyManager.register(_hotKey, keyDownHandler: (_) => onPressed());
       _registered = true;
       log.info('global quick capture shortcut registered');

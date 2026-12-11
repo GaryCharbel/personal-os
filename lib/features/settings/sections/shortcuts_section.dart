@@ -54,10 +54,7 @@ class ShortcutsSection extends ConsumerWidget {
             key: const Key('global-hotkey-unavailable'),
             padding: const EdgeInsets.only(bottom: Insets.sm),
             child: Text(
-              '${GlobalHotkeys.label} is already used by another app, so it '
-              'can’t open quick capture. Close or change that app’s shortcut, '
-              'then turn this off and on again. Ctrl + Space still works '
-              'inside Personal OS.',
+              GlobalHotkeys.unavailableMessage(),
               style: context.text.bodySmall?.copyWith(
                 color: AppPalette.danger,
                 fontWeight: FontWeight.w600,

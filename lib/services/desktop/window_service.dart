@@ -1,7 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi'
-    show DynamicLibrary, DynamicLibraryExtension, IntPtr, Uint32, Uint8, Void;
+    show
+        DynamicLibrary,
+        DynamicLibraryExtension,
+        Int16,
+        Int32,
+        IntPtr,
+        Uint32,
+        Uint8,
+        Void;
 import 'dart:io';
 import 'dart:ui';
 
@@ -159,23 +167,52 @@ class WindowService with WindowListener {
   }
 
   /// Brings the window back and gives it the keyboard (tray, global
-  /// shortcut).
-  Future<void> showAndFocus() async {
+  /// shortcut). [fromShortcut]: the global shortcut asked, so Windows'
+  /// focus-stealing protection may need a nudge (see [_nudgeForeground]).
+  Future<void> showAndFocus({bool fromShortcut = false}) async {
     if (!_ready) return;
     if (await windowManager.isMinimized()) await windowManager.restore();
     await windowManager.show();
-    _allowForegroundOnWindows();
+    await windowManager.focus();
+    if (!fromShortcut || !Platform.isWindows) return;
+    // Windows sometimes leaves a window brought forward from the background
+    // without the keyboard. Only then, nudge it.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (await windowManager.isFocused()) return;
+    await _waitForModifiersReleased();
+    _nudgeForeground();
     await windowManager.focus();
   }
 
-  /// Windows only lets the app that received the last input take the
-  /// foreground; otherwise the window comes up without the keyboard (title
-  /// bar dimmed, typing still goes to the previous app). A tap of Alt counts
-  /// as that input. The usual workaround for launchers; Windows only.
-  static void _allowForegroundOnWindows() {
-    if (!Platform.isWindows) return;
+  static final _user32 = Platform.isWindows
+      ? DynamicLibrary.open('user32.dll')
+      : null;
+
+  /// Waits (up to 1 s) until Ctrl and Shift are let go: an Alt tap while
+  /// Shift is held would be Alt+Shift, which switches the keyboard layout.
+  static Future<void> _waitForModifiersReleased() async {
     try {
-      final keybdEvent = DynamicLibrary.open('user32.dll')
+      final keyState = _user32!
+          .lookupFunction<Int16 Function(Int32), int Function(int)>(
+            'GetAsyncKeyState',
+          );
+      const vkShift = 0x10, vkControl = 0x11, vkMenu = 0x12;
+      bool down(int vk) => keyState(vk) & 0x8000 != 0;
+      for (var i = 0; i < 20; i++) {
+        if (!down(vkShift) && !down(vkControl) && !down(vkMenu)) return;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    } on Object catch (e) {
+      log.warn('reading the keyboard state', e);
+    }
+  }
+
+  /// Windows only lets the app that received the last input take the
+  /// foreground. A tap of Alt counts as that input (the usual workaround for
+  /// launchers). Only used when a normal focus was refused.
+  static void _nudgeForeground() {
+    try {
+      final keybdEvent = _user32!
           .lookupFunction<
             Void Function(Uint8, Uint8, Uint32, IntPtr),
             void Function(int, int, int, int)

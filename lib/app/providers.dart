@@ -322,14 +322,24 @@ class QuickCaptureRequests extends Notifier<int> {
   /// first and let it draw a frame; a request made while it's minimised
   /// would otherwise be lost.
   Future<void> requestFromOutside() async {
+    // Holding the shortcut repeats it (Windows key auto-repeat): one press
+    // at a time.
+    if (_outsideInFlight) return;
+    _outsideInFlight = true;
     try {
-      await ref.read(windowServiceProvider)?.showAndFocus();
-      await WidgetsBinding.instance.endOfFrame;
+      await ref.read(windowServiceProvider)?.showAndFocus(fromShortcut: true);
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
     } on Object catch (e) {
       log.warn('bringing the window forward for quick capture', e);
+    } finally {
+      _outsideInFlight = false;
     }
     if (ref.mounted) request();
   }
+
+  bool _outsideInFlight = false;
 }
 
 final quickCaptureRequestsProvider =
@@ -348,7 +358,10 @@ class GlobalHotkeyController extends Notifier<HotkeyStatus> {
     ref.onDispose(hotkeys.disable);
     if (!enabled) return HotkeyStatus.off;
     hotkeys.enable(_pressed).then((status) {
-      if (ref.mounted) state = status;
+      // The setting may have been switched off while registering.
+      if (ref.mounted && ref.read(settingsProvider).globalHotkeyEnabled) {
+        state = status;
+      }
     });
     return HotkeyStatus.off;
   }

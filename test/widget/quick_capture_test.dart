@@ -182,6 +182,17 @@ void main() {
   });
 
   group('global shortcut', () {
+    test('the unavailable message names the cause per platform', () {
+      expect(
+        GlobalHotkeys.unavailableMessage(linux: false),
+        contains('another app'),
+      );
+      expect(
+        GlobalHotkeys.unavailableMessage(linux: true),
+        allOf(contains('desktop'), isNot(contains('another app'))),
+      );
+    });
+
     testWidgets('pressing it opens the box once; the setting releases it', (
       tester,
     ) async {
@@ -232,8 +243,9 @@ void main() {
       await tester.tap(find.text('Keyboard shortcuts').first);
       await settleApp(tester);
       expect(
-        find.byKey(const Key('global-hotkey-unavailable')),
+        find.text(GlobalHotkeys.unavailableMessage()),
         findsOneWidget,
+        reason: 'says why and what to do',
       );
       expect(find.text('Quick capture from any app'), findsNothing);
     });

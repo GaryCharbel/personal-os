@@ -93,7 +93,15 @@ Future<void> _start(List<String> args, Directory appDir) async {
   Future<void> quit() async {
     log.info('quitting');
     container.read(reminderSchedulerProvider).stop();
-    await container.read(globalHotkeysProvider)?.disable();
+    // Bounded: on Wayland a pending permission prompt could hold it.
+    try {
+      await container
+          .read(globalHotkeysProvider)
+          ?.disable()
+          .timeout(const Duration(seconds: 2));
+    } on Object catch (e) {
+      log.warn('releasing the global shortcut on quit', e);
+    }
     await window.save();
     await tray.dispose();
     await db.close();
