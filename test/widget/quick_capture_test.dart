@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -98,21 +101,64 @@ void main() {
     expect(await tasks(), isEmpty);
   });
 
-  testWidgets('a repeat with no date starts today', (tester) async {
+  testWidgets('a title naming a project can be added, linked to it', (
+    tester,
+  ) async {
+    final projectId = await ProjectRepository(
+      db,
+      ActivityRepository(db),
+    ).create(name: 'Acme', environment: LifeEnvironment.work);
     await pumpPersonalOs(tester, db: db, dataDir: tmp);
     await openWithShortcut(tester);
     await tester.enterText(
       find.byKey(const Key('capture-field')),
-      'Water plants every week',
+      'Finish Acme landing page',
     );
     await tester.pump();
     await tester.tap(find.byKey(const Key('capture-add')));
     await settleApp(tester);
     final t = (await tasks()).single;
-    expect(t.recurrence, isNotNull);
-    final due = t.dueAt!.toLocal();
-    final now = DateTime.now();
-    expect((due.year, due.month, due.day), (now.year, now.month, now.day));
+    expect(t.title, 'Finish Acme landing page');
+    expect(t.projectId, projectId);
+  });
+
+  testWidgets('Enter when it can’t add yet keeps typing in the box', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await openWithShortcut(tester);
+    final field = find.byKey(const Key('capture-field'));
+    await tester.enterText(field, 'tomorrow');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isTrue);
+    expect(await tasks(), isEmpty);
+  });
+
+  testWidgets('a task for the other environment says where it went', (
+    tester,
+  ) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+    );
+    await openWithShortcut(tester);
+    await tester.enterText(
+      find.byKey(const Key('capture-field')),
+      'Buy flowers #personal',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('capture-add')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('to Personal'), findsOneWidget);
+    expect((await tasks()).single.environment, LifeEnvironment.personal);
+    await settleApp(tester);
   });
 
   testWidgets('fits the smallest window', (tester) async {

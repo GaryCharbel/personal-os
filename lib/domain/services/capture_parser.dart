@@ -233,6 +233,7 @@ class CaptureParser {
     return ParsedCapture(
       raw: input,
       title: title.isEmpty ? input.trim() : title,
+      untitled: title.isEmpty,
       kind: kind,
       date: date,
       minuteOfDay: minuteOfDay,

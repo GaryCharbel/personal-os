@@ -29,20 +29,24 @@ class QuickCaptureDialog extends ConsumerStatefulWidget {
 
 class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   final _controller = TextEditingController();
-  ParsedCapture? _parsed;
+  final _focus = FocusNode();
+  String _text = '';
+
+  /// The current reading; follows the parser, so projects that finish
+  /// loading after typing still link.
+  ParsedCapture? get _parsed => _text.trim().isEmpty
+      ? null
+      : ref.read(captureParserProvider).parse(_text);
   bool _saving = false;
 
   @override
   void dispose() {
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
-  void _interpret(String text) => setState(
-    () => _parsed = text.trim().isEmpty
-        ? null
-        : ref.read(captureParserProvider).parse(text),
-  );
+  void _interpret(String text) => setState(() => _text = text);
 
   Future<void> _confirm() async {
     final c = _parsed;
@@ -54,12 +58,17 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
       Navigator.of(context).pop();
     } else {
       setState(() => _saving = false);
+      // The field was disabled while saving: give it the keyboard back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
+    ref.watch(captureParserProvider);
     final c = _parsed;
     final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
     return Dialog(
@@ -103,13 +112,16 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
               TextField(
                 key: const Key('capture-field'),
                 controller: _controller,
+                focusNode: _focus,
                 autofocus: true,
                 maxLength: 500,
                 enabled: !_saving,
                 style: context.text.titleMedium,
                 textInputAction: TextInputAction.done,
                 onChanged: _interpret,
-                onSubmitted: (_) => _confirm(),
+                // Not onSubmitted: that drops focus, leaving the box dead
+                // when Enter can't add yet (e.g. only a date typed).
+                onEditingComplete: _confirm,
                 decoration: const InputDecoration(
                   hintText: 'e.g. Finish Acme landing page tomorrow at 3 PM',
                   counterText: '',
@@ -197,9 +209,7 @@ class _Interpretation extends ConsumerWidget {
         (
           'Repeats',
           Text(
-            when == null
-                ? '${capture.recurrence!.describe()}, from today'
-                : capture.recurrence!.describe(),
+            capture.recurrence!.describe(),
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),

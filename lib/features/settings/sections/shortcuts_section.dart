@@ -17,6 +17,7 @@ class ShortcutsSection extends StatelessWidget {
       ('Toggle sidebar', 'Ctrl + B'),
       ('Toggle side panel', 'Ctrl + .'),
       ('Open settings', 'Ctrl + ,'),
+      ('Quick capture', 'Ctrl + Space'),
       for (var i = 0; i < main.length && i < 9; i++)
         ('Go to ${main[i].label}', 'Ctrl + ${i + 1}'),
     ];

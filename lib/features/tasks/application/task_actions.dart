@@ -8,6 +8,19 @@ import '../../../data/repositories/task_repository.dart';
 import '../../../services/logger.dart';
 import 'task_list.dart';
 
+/// Whether the task list's narrowing filters (search, priority, due...)
+/// hide task [id] in the current environment view. Not narrowed → false.
+Future<bool> hiddenByTaskFilters(ProviderContainer container, String id) async {
+  final filters = container.read(taskFiltersProvider);
+  if (!filters.isNarrowed) return false;
+  final env = container.read(environmentFilterProvider).environment;
+  final matching = await container
+      .read(taskRepositoryProvider)
+      .fetch(queryFor(filters.copyWith(showCompleted: true), env));
+  final now = DateTime.now();
+  return !matching.any((t) => t.id == id && matchesDue(t, filters.due, now));
+}
+
 /// User-facing task operations: each one reports success or an actionable
 /// error, so screens don't repeat that handling.
 ///
@@ -76,17 +89,9 @@ class TaskActions {
 
   /// A new task that the current filters hide would seem to vanish: say so.
   Future<void> _noticeIfHidden(String id, String title) async {
-    final filters = _container.read(taskFiltersProvider);
-    if (!filters.isNarrowed) return;
-    final env = _container.read(environmentFilterProvider).environment;
-    final matching = await _repo.fetch(
-      queryFor(filters.copyWith(showCompleted: true), env),
-    );
-    final now = DateTime.now();
-    final shown = matching.any(
-      (t) => t.id == id && matchesDue(t, filters.due, now),
-    );
-    if (shown || !_messenger.mounted) return;
+    if (!await hiddenByTaskFilters(_container, id) || !_messenger.mounted) {
+      return;
+    }
     Toast.successOn(
       _messenger,
       'Added “$title”. It’s hidden by the current filters; clear them to '
