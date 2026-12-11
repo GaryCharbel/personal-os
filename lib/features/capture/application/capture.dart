@@ -43,6 +43,40 @@ final captureParserProvider = Provider<CaptureParser>((ref) {
 /// The task's title, or '' when the text was only details ("tomorrow 3pm").
 String captureTitle(ParsedCapture c) => c.untitled ? '' : c.title.trim();
 
+/// A reminder with a date but no time goes off at 9:00 that day.
+const reminderDefaultMinute = 9 * 60;
+
+/// When a reminder capture ("remind me to … at 10am") will notify, or why it
+/// won't (then it's added as a task without a reminder). Shown in the
+/// preview before saving, and used to save, so the two always agree.
+({DateTime? at, String? problem}) reminderTimeFor(
+  ParsedCapture c,
+  DateTime now,
+) {
+  if (c.kind != CaptureKind.reminder) return (at: null, problem: null);
+  final date = c.date;
+  if (date == null && c.minuteOfDay == null) {
+    return (
+      at: null,
+      problem:
+          'No time given, so it’s added as a task without a reminder. Add '
+          'one, e.g. “at 5pm”, “tomorrow 9am” or “in 1 hour”.',
+    );
+  }
+  final at = date != null && c.minuteOfDay == null
+      ? date.add(const Duration(minutes: reminderDefaultMinute))
+      : c.dateTime(now)!;
+  if (!at.isAfter(now)) {
+    return (
+      at: null,
+      problem:
+          'That time has already passed, so it’s added without a reminder. '
+          'Give a later time to be reminded.',
+    );
+  }
+  return (at: at, problem: null);
+}
+
 /// Saves a confirmed capture. Like TaskActions, it reports through the
 /// app-level messenger (the dialog closes right after).
 class CaptureActions {
@@ -66,7 +100,9 @@ class CaptureActions {
     final LifeEnvironment env =
         c.environment ?? _container.read(captureEnvironmentProvider);
     final now = DateTime.now();
-    final due = c.dateTime(now);
+    final reminder = reminderTimeFor(c, now);
+    // A reminder for a day without a time is due when it goes off.
+    final due = reminder.at ?? c.dateTime(now);
     try {
       final tags = _container.read(tagRepositoryProvider);
       final tagIds = [
@@ -82,13 +118,40 @@ class CaptureActions {
             environment: env,
             priority: c.priority ?? Priority.none,
             dueAt: due,
-            hasDueTime: c.hasTime,
+            hasDueTime: c.hasTime || reminder.at != null,
             estimatedMinutes: c.durationMinutes,
             recurrence: c.recurrence,
             category: category,
             projectId: project?.environment == env ? project!.id : null,
             tagIds: tagIds,
           );
+      final remindAt = reminder.at;
+      String? reminderNote;
+      if (remindAt != null) {
+        try {
+          await _container
+              .read(reminderRepositoryProvider)
+              .create(
+                title: title.length > 300 ? title.substring(0, 300) : title,
+                environment: env,
+                remindAt: remindAt,
+                taskId: id,
+              );
+          // The scheduler sleeps until its next known reminder: wake it.
+          _container.read(reminderSchedulerProvider).poke();
+          reminderNote =
+              ' Reminder set for '
+              '${_container.read(dateFormatsProvider).due(remindAt, hasTime: true)}.';
+        } on Object catch (e, st) {
+          log.error('capture reminder failed', e, st);
+          Toast.errorOn(
+            _messenger,
+            'Added “$title”, but couldn’t set its reminder: $e. Open the '
+            'task and add the reminder from its details.',
+          );
+          return id;
+        }
+      }
       // Say where it went when the current view wouldn't show it, so it
       // never seems lost.
       final view = _container.read(environmentFilterProvider);
@@ -103,7 +166,7 @@ class CaptureActions {
             : filtered
             ? 'Added “$title”. It’s hidden by the current filters; clear '
                   'them to see it.'
-            : 'Added “$title”.',
+            : 'Added “$title”.${reminderNote ?? ''}',
         action: SnackBarAction(
           label: 'Open',
           onPressed: () {

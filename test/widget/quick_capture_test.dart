@@ -291,6 +291,55 @@ void main() {
     });
   });
 
+  group('reminders', () {
+    testWidgets('"remind me to … tomorrow at 10 AM" adds the task and a '
+        'reminder that will notify', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'Remind me to call the client tomorrow at 10 AM',
+      );
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-reminder')), findsOneWidget);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+
+      final t = (await tasks()).single;
+      expect(t.title, 'Call the client');
+      final reminders = await db.select(db.reminders).get();
+      expect(reminders, hasLength(1));
+      final r = reminders.single;
+      expect(r.taskId, t.id);
+      final at = r.remindAt.toLocal();
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      expect((at.day, at.hour, at.minute), (tomorrow.day, 10, 0));
+      expect(
+        await db.select(db.notificationQueue).get(),
+        hasLength(1),
+        reason: 'queued for delivery',
+      );
+      expect(find.textContaining('Reminder set for'), findsOneWidget);
+    });
+
+    testWidgets('without a time it says so, and adds just the task', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'remind me to buy milk',
+      );
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-reminder-problem')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      expect((await tasks()).single.title, 'Buy milk');
+      expect(await db.select(db.reminders).get(), isEmpty);
+    });
+  });
+
   group('global shortcut', () {
     test('the unavailable message names the cause per platform', () {
       expect(
