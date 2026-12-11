@@ -20,6 +20,7 @@ import '../data/repositories/settings_repository.dart';
 import '../data/repositories/tag_repository.dart';
 import '../data/repositories/task_repository.dart';
 import '../domain/models/app_settings.dart';
+import '../features/tasks/presentation/widgets/day_tasks_card.dart';
 import '../services/bootstrap_config.dart';
 import '../services/desktop/autostart_service.dart';
 import '../services/desktop/window_service.dart';
@@ -197,8 +198,35 @@ final selectedDayProvider = NotifierProvider<SelectedDayController, DateTime>(
 
 /// Cards modules contribute to the right panel (agenda, reminders...).
 final rightPanelCardsProvider = Provider<List<WidgetBuilder>>(
-  (ref) => const [],
+  (ref) => [(_) => const DayTasksCard()],
 );
+
+/// Days with something due, for the mini calendar's dots: local day key →
+/// the environments with open tasks due that day (in the current view).
+final dayMarkersProvider = StreamProvider<Map<String, Set<LifeEnvironment>>>((
+  ref,
+) {
+  final env = ref.watch(environmentFilterProvider).environment;
+  return ref
+      .watch(taskRepositoryProvider)
+      .watch(
+        TaskQuery(
+          environment: env,
+          statuses: TaskStatus.values.where((s) => s.isOpen).toSet(),
+        ),
+      )
+      .map((tasks) {
+        final markers = <String, Set<LifeEnvironment>>{};
+        for (final t in tasks) {
+          final due = t.dueAt;
+          if (due == null) continue;
+          markers
+              .putIfAbsent(dayKey(due.toLocal()), () => {})
+              .add(t.environment);
+        }
+        return markers;
+      });
+});
 
 /// When set (e.g. a selected task's details), replaces the panel content.
 class RightPanelOverride extends Notifier<Widget?> {

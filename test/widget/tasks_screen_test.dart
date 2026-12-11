@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -541,6 +542,62 @@ void main() {
         find.textContaining('hidden by the current filters'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('calendar day card', () {
+    Finder inCard(Finder f) =>
+        find.descendant(of: find.byKey(const Key('day-tasks')), matching: f);
+
+    testWidgets('shows today split into Work and Personal', (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      await seed(tester, 'Client call', due: today);
+      await seed(tester, 'Gym', env: LifeEnvironment.personal, due: today);
+      await seed(
+        tester,
+        'Later thing',
+        due: today.add(const Duration(days: 3)),
+      );
+      await pumpApp(tester);
+      expect(inCard(find.text('Client call')), findsOneWidget);
+      expect(inCard(find.text('Gym')), findsOneWidget);
+      expect(inCard(find.text('Later thing')), findsNothing);
+      expect(inCard(find.text('WORK')), findsOneWidget);
+      expect(inCard(find.text('PERSONAL')), findsOneWidget);
+      expect(inCard(find.text('2 open')), findsOneWidget);
+    });
+
+    testWidgets('picking a day in the calendar shows that day', (tester) async {
+      final now = DateTime.now();
+      // A day in the current month that isn't today.
+      final other = DateTime(now.year, now.month, now.day == 15 ? 16 : 15);
+      await seed(tester, 'Dentist', due: other);
+      await pumpApp(tester);
+      expect(inCard(find.text('Dentist')), findsNothing);
+      // That day is marked as having something due.
+      final label = DateFormat.yMMMMd().format(other);
+      // The day number's own text joins the label, so match its start.
+      final cell = find.bySemanticsLabel(
+        RegExp('^${RegExp.escape('$label, tasks due')}'),
+      );
+      expect(cell, findsOneWidget);
+      await tester.tap(cell);
+      await settle(tester);
+      expect(inCard(find.text('Dentist')), findsOneWidget);
+    });
+
+    testWidgets('a task in the card opens its details', (tester) async {
+      final now = DateTime.now();
+      await seed(
+        tester,
+        'Pay invoice',
+        due: DateTime(now.year, now.month, now.day),
+      );
+      await pumpApp(tester);
+      await tester.tap(inCard(find.text('Pay invoice')));
+      await settle(tester);
+      expect(find.byKey(const Key('detail-title')), findsOneWidget);
     });
   });
 }

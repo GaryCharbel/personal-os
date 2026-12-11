@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/dates.dart';
 import '../../core/widgets/glass.dart';
+import '../../domain/models/enums.dart';
 import '../providers.dart';
 
 /// Contextual side panel. Modules contribute cards through
@@ -92,6 +93,7 @@ class _MiniCalendarState extends ConsumerState<MiniCalendar> {
     final today = ref.watch(todayProvider);
     final selected = ref.watch(selectedDayProvider);
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
+    final markers = ref.watch(dayMarkersProvider).value ?? const {};
     final gridStart = _month.startOfWeek(weekStart);
     final labels = [
       for (var i = 0; i < 7; i++)
@@ -156,6 +158,13 @@ class _MiniCalendarState extends ConsumerState<MiniCalendar> {
                       }
                     },
                     accent: g.accent,
+                    markers: [
+                      for (final e in LifeEnvironment.values)
+                        if (markers[dayKey(gridStart.addDays(week * 7 + d))]
+                                ?.contains(e) ??
+                            false)
+                          AppPalette.environment(e),
+                    ],
                   ),
                 ),
             ],
@@ -173,8 +182,11 @@ class _DayCell extends StatelessWidget {
     required this.isSelected,
     required this.onTap,
     required this.accent,
+    this.markers = const [],
   });
 
+  /// One dot per environment with something due that day.
+  final List<Color> markers;
   final DateTime day;
   final bool inMonth;
   final bool isToday;
@@ -188,7 +200,10 @@ class _DayCell extends StatelessWidget {
     return Semantics(
       button: true,
       selected: isSelected,
-      label: DateFormat.yMMMMd().format(day),
+      label: [
+        DateFormat.yMMMMd().format(day),
+        if (markers.isNotEmpty) 'tasks due',
+      ].join(', '),
       child: InkWell(
         borderRadius: BorderRadius.circular(Radii.sm),
         onTap: () => onTap(day),
@@ -207,18 +222,43 @@ class _DayCell extends StatelessWidget {
                   : null,
             ),
             alignment: Alignment.center,
-            child: Text(
-              '${day.day}',
-              style: context.text.bodySmall?.copyWith(
-                color: isToday
-                    ? Colors.white
-                    : (inMonth
-                          ? g.textPrimary
-                          : g.textSecondary.withValues(alpha: 0.5)),
-                fontWeight: isToday || isSelected
-                    ? FontWeight.w800
-                    : FontWeight.w500,
-              ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Text(
+                  '${day.day}',
+                  style: context.text.bodySmall?.copyWith(
+                    color: isToday
+                        ? Colors.white
+                        : (inMonth
+                              ? g.textPrimary
+                              : g.textSecondary.withValues(alpha: 0.5)),
+                    fontWeight: isToday || isSelected
+                        ? FontWeight.w800
+                        : FontWeight.w500,
+                  ),
+                ),
+                if (markers.isNotEmpty)
+                  Positioned(
+                    bottom: 3,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final c in markers)
+                          Container(
+                            width: 4,
+                            height: 4,
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            decoration: BoxDecoration(
+                              // On today's filled square, dots go white.
+                              color: isToday ? Colors.white : c,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
