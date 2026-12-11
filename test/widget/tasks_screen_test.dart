@@ -579,7 +579,7 @@ void main() {
       final label = DateFormat.yMMMMd().format(other);
       // The day number's own text joins the label, so match its start.
       final cell = find.bySemanticsLabel(
-        RegExp('^${RegExp.escape('$label, tasks due')}'),
+        RegExp('^${RegExp.escape('$label; Work: 1 open')}'),
       );
       expect(cell, findsOneWidget);
       await tester.tap(cell);
@@ -599,5 +599,32 @@ void main() {
       await settle(tester);
       expect(find.byKey(const Key('detail-title')), findsOneWidget);
     });
+  });
+
+  testWidgets('dialogs opened from the details keep the normal field style', (
+    tester,
+  ) async {
+    await seed(tester, 'Theme check');
+    await pumpApp(tester);
+    await tester.tap(find.text('Theme check').first);
+    await settle(tester);
+    // Project: "No project" → "New project…" opens a dialog with a field.
+    await tester.tap(find.text('No project').first);
+    await settle(tester);
+    await tester.tap(find.text('New project…').last);
+    await settle(tester);
+    final field = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    expect(field, findsOneWidget);
+    final theme = Theme.of(tester.element(field));
+    expect(
+      theme.inputDecorationTheme.enabledBorder?.borderSide.style,
+      isNot(BorderStyle.none),
+      reason: 'the dialog field keeps its normal outline',
+    );
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
   });
 }

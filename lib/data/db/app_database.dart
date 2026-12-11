@@ -146,10 +146,6 @@ class AppDatabase extends _$AppDatabase {
     }
   }
 
-  /// v1 → v2 data step: recurring tasks without a series start take their
-  /// current due date (or start date when they have no due date), the same
-  /// anchor the next copy is computed from. Shared by the migration and by
-  /// importing v1 backups.
   /// v2 → v3 data step: already archived tasks get the best known previous
   /// status (finished if they have a completion date, else To Do). Shared by
   /// the migration and by importing older backups.
@@ -158,6 +154,10 @@ class AppDatabase extends _$AppDatabase {
       "THEN 'completed' ELSE 'todo' END "
       "WHERE status = 'archived' AND archived_from IS NULL";
 
+  /// v1 → v2 data step: recurring tasks without a series start take their
+  /// current due date (or start date when they have no due date), the same
+  /// anchor the next copy is computed from. Shared by the migration and by
+  /// importing v1 backups.
   static const backfillSeriesStartSql =
       'UPDATE tasks SET series_start = COALESCE(due_at, start_date) '
       'WHERE recurrence IS NOT NULL AND series_start IS NULL';

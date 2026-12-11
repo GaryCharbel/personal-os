@@ -201,32 +201,42 @@ final rightPanelCardsProvider = Provider<List<WidgetBuilder>>(
   (ref) => [(_) => const DayTasksCard()],
 );
 
-/// Days with something due, for the mini calendar's dots: local day key →
-/// the environments with open tasks due that day (in the current view).
-final dayMarkersProvider = StreamProvider<Map<String, Set<LifeEnvironment>>>((
-  ref,
-) {
-  final env = ref.watch(environmentFilterProvider).environment;
-  return ref
-      .watch(taskRepositoryProvider)
-      .watch(
-        TaskQuery(
-          environment: env,
-          statuses: TaskStatus.values.where((s) => s.isOpen).toSet(),
-        ),
-      )
-      .map((tasks) {
-        final markers = <String, Set<LifeEnvironment>>{};
-        for (final t in tasks) {
-          final due = t.dueAt;
-          if (due == null) continue;
-          markers
-              .putIfAbsent(dayKey(due.toLocal()), () => {})
-              .add(t.environment);
-        }
-        return markers;
-      });
-});
+/// What's due on one day, per environment, for the mini calendar's dots.
+typedef DayLoad = ({int open, int done});
+
+/// Days with tasks due in the six weeks starting [gridStart] (the calendar's
+/// visible grid): local day key → environment → open / finished counts.
+/// Matches the day card below the calendar (archived tasks excluded) and
+/// follows the ALL | WORK | PERSONAL view. Disposed when the month changes.
+final dayMarkersProvider = StreamProvider.autoDispose
+    .family<Map<String, Map<LifeEnvironment, DayLoad>>, DateTime>((
+      ref,
+      gridStart,
+    ) {
+      final env = ref.watch(environmentFilterProvider).environment;
+      return ref
+          .watch(taskRepositoryProvider)
+          .watch(
+            TaskQuery(
+              environment: env,
+              dueFrom: gridStart,
+              dueBefore: gridStart.addDays(42),
+            ),
+          )
+          .map((tasks) {
+            final days = <String, Map<LifeEnvironment, DayLoad>>{};
+            for (final t in tasks) {
+              final due = t.dueAt;
+              if (due == null) continue;
+              final perEnv = days.putIfAbsent(dayKey(due.toLocal()), () => {});
+              final was = perEnv[t.environment] ?? (open: 0, done: 0);
+              perEnv[t.environment] = t.status.isOpen
+                  ? (open: was.open + 1, done: was.done)
+                  : (open: was.open, done: was.done + 1);
+            }
+            return days;
+          });
+    });
 
 /// When set (e.g. a selected task's details), replaces the panel content.
 class RightPanelOverride extends Notifier<Widget?> {

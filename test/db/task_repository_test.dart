@@ -238,6 +238,39 @@ void main() {
     });
 
     test(
+      'a pre-v3 archived finished task keeps its date, no new copy',
+      () async {
+        final id = await tasks.create(
+          title: 'Old weekly',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(days: 1)),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        final done = DateTime(2026, 12, 1, 9);
+        await tasks.update(
+          id,
+          TasksCompanion(
+            status: const Value(TaskStatus.archived),
+            completedAt: Value(done),
+          ),
+        );
+        final before = (await tasks.fetch(
+          const TaskQuery(includeArchived: true),
+        )).length;
+        await tasks.unarchive([id]);
+        final back = (await tasks.getTask(id))!;
+        expect(back.status, TaskStatus.completed);
+        expect(back.completedAt, done);
+        expect(
+          (await tasks.fetch(const TaskQuery(includeArchived: true))).length,
+          before,
+        );
+      },
+    );
+
+    test(
       'tasks archived before v3 come back by their completion date',
       () async {
         final done = await tasks.create(

@@ -13,23 +13,23 @@ import '../../application/task_list.dart';
 
 /// Tasks due on one local day (open and finished, not archived), in the
 /// current environment, by time.
-final dayTasksProvider = StreamProvider.family<List<Task>, DateTime>((
-  ref,
-  day,
-) {
-  final env = ref.watch(environmentFilterProvider).environment;
-  final start = day.startOfDay;
-  return ref
-      .watch(taskRepositoryProvider)
-      .watch(
-        TaskQuery(
-          environment: env,
-          dueFrom: start,
-          dueBefore: start.endOfDay,
-          sort: TaskSort.deadline,
-        ),
-      );
-});
+/// Disposed when no longer shown, so clicking through the calendar doesn't
+/// leave a live query behind for every day visited.
+final dayTasksProvider = StreamProvider.autoDispose
+    .family<List<Task>, DateTime>((ref, day) {
+      final env = ref.watch(environmentFilterProvider).environment;
+      final start = day.startOfDay;
+      return ref
+          .watch(taskRepositoryProvider)
+          .watch(
+            TaskQuery(
+              environment: env,
+              dueFrom: start,
+              dueBefore: start.endOfDay,
+              sort: TaskSort.deadline,
+            ),
+          );
+    });
 
 /// Right-panel card under the mini calendar: what's due on the selected
 /// day, split into Work and Personal when the view shows both.

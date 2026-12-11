@@ -407,8 +407,8 @@ class TaskRepository {
           leavingArchive &&
           status == TaskStatus.completed &&
           task.completedAt != null &&
-          task.archivedFrom != null &&
-          task.archivedFrom == TaskStatus.completed;
+          // Archived before v3 recorded it: finished if it has a date.
+          (task.archivedFrom ?? TaskStatus.completed) == TaskStatus.completed;
       await update(
         id,
         TasksCompanion(

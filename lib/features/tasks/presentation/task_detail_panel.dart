@@ -119,241 +119,264 @@ class _Editor extends ConsumerWidget {
     final formats = ref.watch(dateFormatsProvider);
     final archived = task.status == TaskStatus.archived;
 
-    return Theme(
-      data: _quietTheme(context),
-      child: ListView(
-        padding: const EdgeInsets.all(Insets.lg),
-        children: [
-          Row(
-            children: [
-              Pill(
-                label: task.environment.label,
-                color: AppPalette.environment(task.environment),
-              ),
-              const Spacer(),
-              GlassIconButton(
-                icon: Icons.copy_rounded,
-                tooltip: 'Duplicate',
-                size: 32,
-                onPressed: () => actions.duplicate(context, task),
-              ),
-              const SizedBox(width: 4),
-              GlassIconButton(
-                icon: archived
-                    ? Icons.unarchive_rounded
-                    : Icons.archive_rounded,
-                tooltip: archived ? 'Unarchive' : 'Archive',
-                size: 32,
-                onPressed: () =>
-                    actions.setArchived(context, task, archived: !archived),
-              ),
-              const SizedBox(width: 4),
-              GlassIconButton(
-                icon: Icons.delete_outline_rounded,
-                tooltip: 'Delete…',
-                size: 32,
-                onPressed: () => actions.delete(context, task),
-              ),
-              const SizedBox(width: 4),
-              GlassIconButton(
-                icon: Icons.close_rounded,
-                tooltip: 'Close details',
-                size: 32,
-                onPressed: () =>
-                    ref.read(selectedTaskProvider.notifier).select(null),
-              ),
-            ],
-          ),
-          const SizedBox(height: Insets.md),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: AnimatedCheck(
-                  checked: !task.status.isOpen,
-                  onChanged: (_) => actions.toggleComplete(context, task),
-                  semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
+    return _AppTheme(
+      data: Theme.of(context),
+      child: Theme(
+        data: _quietTheme(context),
+        child: ListView(
+          padding: const EdgeInsets.all(Insets.lg),
+          children: [
+            Row(
+              children: [
+                Pill(
+                  label: task.environment.label,
+                  color: AppPalette.environment(task.environment),
                 ),
-              ),
-              const SizedBox(width: Insets.sm),
-              Expanded(
-                child: InlineText(
-                  key: const Key('detail-title'),
-                  value: task.title,
-                  hint: 'Task title',
-                  style: context.text.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
+                const Spacer(),
+                GlassIconButton(
+                  icon: Icons.copy_rounded,
+                  tooltip: 'Duplicate',
+                  size: 32,
+                  onPressed: () => actions.duplicate(context, task),
+                ),
+                const SizedBox(width: 4),
+                GlassIconButton(
+                  icon: archived
+                      ? Icons.unarchive_rounded
+                      : Icons.archive_rounded,
+                  tooltip: archived ? 'Unarchive' : 'Archive',
+                  size: 32,
+                  onPressed: () =>
+                      actions.setArchived(context, task, archived: !archived),
+                ),
+                const SizedBox(width: 4),
+                GlassIconButton(
+                  icon: Icons.delete_outline_rounded,
+                  tooltip: 'Delete…',
+                  size: 32,
+                  onPressed: () => actions.delete(context, task),
+                ),
+                const SizedBox(width: 4),
+                GlassIconButton(
+                  icon: Icons.close_rounded,
+                  tooltip: 'Close details',
+                  size: 32,
+                  onPressed: () =>
+                      ref.read(selectedTaskProvider.notifier).select(null),
+                ),
+              ],
+            ),
+            const SizedBox(height: Insets.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: AnimatedCheck(
+                    checked: !task.status.isOpen,
+                    onChanged: (_) => actions.toggleComplete(context, task),
+                    semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
                   ),
-                  maxLength: 500,
-                  onCommit: (v) {
-                    if (v.trim().isEmpty) {
-                      save.invalid(
-                        'A task needs a title, so the old one was kept. '
-                        'Type a new title to rename it.',
+                ),
+                const SizedBox(width: Insets.sm),
+                Expanded(
+                  child: InlineText(
+                    key: const Key('detail-title'),
+                    value: task.title,
+                    hint: 'Task title',
+                    style: context.text.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                    maxLength: 500,
+                    onCommit: (v) {
+                      if (v.trim().isEmpty) {
+                        save.invalid(
+                          'A task needs a title, so the old one was kept. '
+                          'Type a new title to rename it.',
+                        );
+                        return false;
+                      }
+                      save(
+                        TasksCompanion(title: Value(v.trim())),
+                        activity: 'renamed',
                       );
-                      return false;
-                    }
-                    save(
-                      TasksCompanion(title: Value(v.trim())),
-                      activity: 'renamed',
-                    );
-                    return true;
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: Insets.lg),
-          _Field(
-            label: 'Status',
-            child: _Dropdown<TaskStatus>(
-              value: task.status == TaskStatus.archived
-                  ? TaskStatus.completed
-                  : task.status,
-              items: {
-                for (final s in TaskStatus.values)
-                  if (s != TaskStatus.archived)
-                    s: Text(s.label, overflow: TextOverflow.ellipsis),
-              },
-              onChanged: (s) => save.status(s),
-            ),
-          ),
-          _Field(
-            label: 'Priority',
-            child: _Dropdown<Priority>(
-              value: task.priority,
-              items: {
-                for (final p in Priority.values)
-                  p: Row(
-                    children: [
-                      PriorityDot(priority: p),
-                      const SizedBox(width: Insets.sm),
-                      Flexible(
-                        child: Text(p.label, overflow: TextOverflow.ellipsis),
-                      ),
-                    ],
+                      return true;
+                    },
                   ),
-              },
-              onChanged: (p) => save(
-                TasksCompanion(priority: Value(p)),
-                activity: 'priority → ${p.label}',
+                ),
+              ],
+            ),
+            const SizedBox(height: Insets.lg),
+            _Field(
+              label: 'Status',
+              child: _Dropdown<TaskStatus>(
+                value: task.status == TaskStatus.archived
+                    ? TaskStatus.completed
+                    : task.status,
+                items: {
+                  for (final s in TaskStatus.values)
+                    if (s != TaskStatus.archived)
+                      s: Text(s.label, overflow: TextOverflow.ellipsis),
+                },
+                onChanged: (s) => save.status(s),
               ),
             ),
-          ),
-          _Field(
-            label: 'Due',
-            child: _DueEditor(task: task),
-          ),
-          _Field(
-            label: 'Start',
-            child: _DateButton(
-              value: task.startDate,
-              emptyLabel: 'Add start date',
-              format: (d) => formats.relativeDay(d),
-              onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
-            ),
-          ),
-          _Field(
-            label: 'Estimate',
-            child: _MinutesField(
-              key: const Key('estimate'),
-              saver: save,
-              value: task.estimatedMinutes,
-              onCommit: (m) => save(TasksCompanion(estimatedMinutes: Value(m))),
-            ),
-          ),
-          _Field(
-            label: 'Actual',
-            child: _MinutesField(
-              key: const Key('actual'),
-              saver: save,
-              value: task.actualMinutes,
-              onCommit: (m) => save(TasksCompanion(actualMinutes: Value(m))),
-            ),
-          ),
-          _Field(
-            label: 'Project',
-            child: _ProjectPicker(task: task, onSave: save),
-          ),
-          _Field(
-            label: 'Category',
-            child: _CategoryField(task: task, onSave: save),
-          ),
-          _Field(
-            label: 'Tags',
-            alignTop: true,
-            child: _TagsEditor(task: task),
-          ),
-          const SizedBox(height: Insets.md),
-          _ItemsEditor(task: task, kind: SubtaskKind.subtask),
-          const SizedBox(height: Insets.md),
-          _ItemsEditor(task: task, kind: SubtaskKind.checklist),
-          const SizedBox(height: Insets.md),
-          _Section(
-            title: 'Description',
-            child: InlineText(
-              key: const Key('description'),
-              value: task.description,
-              hint: 'What does done look like?',
-              multiline: true,
-              style: context.text.bodyMedium,
-              onCommit: (v) {
-                save(TasksCompanion(description: Value(v)));
-                return true;
-              },
-            ),
-          ),
-          const SizedBox(height: Insets.md),
-          _Section(
-            title: 'Notes',
-            child: InlineText(
-              key: const Key('notes'),
-              value: task.notes,
-              hint: 'Links, context, anything useful',
-              multiline: true,
-              style: context.text.bodyMedium,
-              onCommit: (v) {
-                save(TasksCompanion(notes: Value(v)));
-                return true;
-              },
-            ),
-          ),
-          const SizedBox(height: Insets.lg),
-          Wrap(
-            spacing: Insets.sm,
-            runSpacing: Insets.sm,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => actions.moveTo(
-                  context,
-                  task,
-                  task.environment == LifeEnvironment.work
-                      ? LifeEnvironment.personal
-                      : LifeEnvironment.work,
-                ),
-                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                label: Text(
-                  'Move to ${task.environment == LifeEnvironment.work ? 'Personal' : 'Work'}',
+            _Field(
+              label: 'Priority',
+              child: _Dropdown<Priority>(
+                value: task.priority,
+                items: {
+                  for (final p in Priority.values)
+                    p: Row(
+                      children: [
+                        PriorityDot(priority: p),
+                        const SizedBox(width: Insets.sm),
+                        Flexible(
+                          child: Text(p.label, overflow: TextOverflow.ellipsis),
+                        ),
+                      ],
+                    ),
+                },
+                onChanged: (p) => save(
+                  TasksCompanion(priority: Value(p)),
+                  activity: 'priority → ${p.label}',
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: Insets.md),
-          Text(
-            [
-              'Created ${formats.relativeDay(task.createdAt)}',
-              if (task.completedAt != null)
-                'completed ${formats.relativeDay(task.completedAt!)} '
-                    '${formats.time(task.completedAt!)}',
-            ].join(' · '),
-            style: context.text.bodySmall?.copyWith(color: g.textSecondary),
-          ),
-        ],
+            ),
+            _Field(
+              label: 'Due',
+              child: _DueEditor(task: task),
+            ),
+            _Field(
+              label: 'Start',
+              child: _DateButton(
+                value: task.startDate,
+                emptyLabel: 'Add start date',
+                format: (d) => formats.relativeDay(d),
+                onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
+              ),
+            ),
+            _Field(
+              label: 'Estimate',
+              child: _MinutesField(
+                key: const Key('estimate'),
+                saver: save,
+                value: task.estimatedMinutes,
+                onCommit: (m) =>
+                    save(TasksCompanion(estimatedMinutes: Value(m))),
+              ),
+            ),
+            _Field(
+              label: 'Actual',
+              child: _MinutesField(
+                key: const Key('actual'),
+                saver: save,
+                value: task.actualMinutes,
+                onCommit: (m) => save(TasksCompanion(actualMinutes: Value(m))),
+              ),
+            ),
+            _Field(
+              label: 'Project',
+              child: _ProjectPicker(task: task, onSave: save),
+            ),
+            _Field(
+              label: 'Category',
+              child: _CategoryField(task: task, onSave: save),
+            ),
+            _Field(
+              label: 'Tags',
+              alignTop: true,
+              child: _TagsEditor(task: task),
+            ),
+            const SizedBox(height: Insets.md),
+            _ItemsEditor(task: task, kind: SubtaskKind.subtask),
+            const SizedBox(height: Insets.md),
+            _ItemsEditor(task: task, kind: SubtaskKind.checklist),
+            const SizedBox(height: Insets.md),
+            _Section(
+              title: 'Description',
+              child: InlineText(
+                key: const Key('description'),
+                value: task.description,
+                hint: 'What does done look like?',
+                multiline: true,
+                style: context.text.bodyMedium,
+                onCommit: (v) {
+                  save(TasksCompanion(description: Value(v)));
+                  return true;
+                },
+              ),
+            ),
+            const SizedBox(height: Insets.md),
+            _Section(
+              title: 'Notes',
+              child: InlineText(
+                key: const Key('notes'),
+                value: task.notes,
+                hint: 'Links, context, anything useful',
+                multiline: true,
+                style: context.text.bodyMedium,
+                onCommit: (v) {
+                  save(TasksCompanion(notes: Value(v)));
+                  return true;
+                },
+              ),
+            ),
+            const SizedBox(height: Insets.lg),
+            Wrap(
+              spacing: Insets.sm,
+              runSpacing: Insets.sm,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => actions.moveTo(
+                    context,
+                    task,
+                    task.environment == LifeEnvironment.work
+                        ? LifeEnvironment.personal
+                        : LifeEnvironment.work,
+                  ),
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: Text(
+                    'Move to ${task.environment == LifeEnvironment.work ? 'Personal' : 'Work'}',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Insets.md),
+            Text(
+              [
+                'Created ${formats.relativeDay(task.createdAt)}',
+                if (task.completedAt != null)
+                  'completed ${formats.relativeDay(task.completedAt!)} '
+                      '${formats.time(task.completedAt!)}',
+              ].join(' · '),
+              style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
+
+/// The app's theme from outside the panel's quiet override, for the dialogs
+/// and pickers opened from inside it (they'd otherwise inherit borderless
+/// fields and left-aligned buttons).
+class _AppTheme extends InheritedWidget {
+  const _AppTheme({required this.data, required super.child});
+  final ThemeData data;
+
+  @override
+  bool updateShouldNotify(_AppTheme old) => data != old.data;
+}
+
+/// Wraps a dialog or picker in the app's normal theme.
+Widget _withAppTheme(BuildContext context, Widget? child) => Theme(
+  data:
+      context.getInheritedWidgetOfExactType<_AppTheme>()?.data ??
+      Theme.of(context),
+  child: child!,
+);
 
 /// The details panel's look: values read as text, not as form boxes. Fields
 /// show a soft fill on hover and an accent edge while editing; date and time
@@ -617,6 +640,7 @@ class _DateButton extends StatelessWidget {
           onPressed: () async {
             final picked = await showDatePicker(
               context: context,
+              builder: _withAppTheme,
               initialDate: value?.toLocal() ?? DateTime.now(),
               firstDate: DateTime(2000),
               lastDate: DateTime(2100),
@@ -679,6 +703,7 @@ class _DueEditor extends ConsumerWidget {
             onPressed: () async {
               final picked = await showDatePicker(
                 context: context,
+                builder: _withAppTheme,
                 initialDate: due ?? DateTime.now(),
                 firstDate: DateTime(2000),
                 lastDate: DateTime(2100),
@@ -709,6 +734,7 @@ class _DueEditor extends ConsumerWidget {
             onPressed: () async {
               final picked = await showTimePicker(
                 context: context,
+                builder: _withAppTheme,
                 initialTime: task.hasDueTime
                     ? TimeOfDay.fromDateTime(due)
                     : const TimeOfDay(hour: 9, minute: 0),
@@ -861,9 +887,12 @@ class _ProjectPicker extends ConsumerWidget {
   Future<String?> _createProject(BuildContext context, WidgetRef ref) async {
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => _NameDialog(
-        title: 'New ${task.environment.label.toLowerCase()} project',
-        hint: 'Project name',
+      builder: (dialogContext) => _withAppTheme(
+        context,
+        _NameDialog(
+          title: 'New ${task.environment.label.toLowerCase()} project',
+          hint: 'Project name',
+        ),
       ),
     );
     if (name == null || name.trim().isEmpty || !context.mounted) return null;
