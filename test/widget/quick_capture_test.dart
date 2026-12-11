@@ -252,6 +252,45 @@ void main() {
     });
   });
 
+  group('category review regressions', () {
+    testWidgets('a pick made in one environment is dropped when the text '
+        'moves the task to the other', (tester) async {
+      final repo = TaskRepository(db, ActivityRepository(db));
+      await repo.create(
+        title: 'Old',
+        environment: LifeEnvironment.work,
+        category: 'Errands',
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await openWithShortcut(tester);
+      final field = find.byKey(const Key('capture-field'));
+      await tester.enterText(field, 'Water plants');
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('capture-category')));
+      await settleApp(tester);
+      await tester.tap(find.text('Errands').last);
+      await settleApp(tester);
+
+      // Focus is back in the box after picking.
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.focusNode.hasFocus, isTrue);
+
+      await tester.enterText(field, 'Water plants #personal');
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      final t = (await tasks()).firstWhere((t) => t.title == 'Water plants');
+      expect(t.environment, LifeEnvironment.personal);
+      expect(
+        t.category,
+        isNull,
+        reason: 'a work category never lands in personal',
+      );
+    });
+  });
+
   group('global shortcut', () {
     test('the unavailable message names the cause per platform', () {
       expect(

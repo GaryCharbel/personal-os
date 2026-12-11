@@ -21,8 +21,8 @@ final captureEnvironmentProvider = Provider<LifeEnvironment>(
 );
 
 /// Categories in use per environment, with counts (for suggestions).
-final categoryUsageProvider =
-    StreamProvider.family<List<CategoryUsage>, LifeEnvironment>(
+final categoryUsageProvider = StreamProvider.autoDispose
+    .family<List<CategoryUsage>, LifeEnvironment>(
       (ref, env) => ref.watch(taskRepositoryProvider).watchCategoryUsage(env),
     );
 

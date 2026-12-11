@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
@@ -48,12 +49,10 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   final _focus = FocusNode();
   String _text = '';
 
-  /// The category picked in the preview; unset means "use the suggestion".
-  String? _pickedCategory;
-  bool _categoryPicked = false;
-
-  /// What will be saved: the pick, else the suggestion (refreshed in build).
-  String? _category;
+  /// The category picked in the preview, and the environment it was picked
+  /// in: a pick only counts there (categories never cross environments, so
+  /// typing #personal after picking a work category drops the pick).
+  ({String? category, LifeEnvironment env})? _pick;
 
   /// The current reading; follows the parser, so projects that finish
   /// loading after typing still link.
@@ -71,13 +70,39 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 
   void _interpret(String text) => setState(() => _text = text);
 
+  LifeEnvironment _envOf(
+    ParsedCapture c,
+    T Function<T>(ProviderListenable<T>) get,
+  ) => c.environment ?? get(captureEnvironmentProvider);
+
+  /// What will be saved for [c], and whether it's the suggestion. One place,
+  /// used by the preview (watching) and by saving (reading).
+  ({String? category, bool suggested, List<CategoryUsage> usage}) _categoryFor(
+    ParsedCapture c,
+    T Function<T>(ProviderListenable<T>) get,
+  ) {
+    final env = _envOf(c, get);
+    final usage =
+        get(categoryUsageProvider(env)).value ?? const <CategoryUsage>[];
+    final pick = _pick;
+    if (pick != null && pick.env == env) {
+      return (category: pick.category, suggested: false, usage: usage);
+    }
+    final suggested = suggestCategory(
+      title: captureTitle(c),
+      projectId: c.projectId,
+      usage: usage,
+    );
+    return (category: suggested, suggested: suggested != null, usage: usage);
+  }
+
   Future<void> _confirm() async {
     final c = _parsed;
     if (c == null || captureTitle(c).isEmpty || _saving) return;
     setState(() => _saving = true);
     final id = await CaptureActions.of(
       context,
-    ).saveAsTask(c, category: _category);
+    ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
     if (!mounted) return;
     if (id != null) {
       Navigator.of(context).pop();
@@ -95,24 +120,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final g = context.glass;
     ref.watch(captureParserProvider);
     final c = _parsed;
-    final usage = c == null
-        ? const <CategoryUsage>[]
-        : ref
-                  .watch(
-                    categoryUsageProvider(
-                      c.environment ?? ref.watch(captureEnvironmentProvider),
-                    ),
-                  )
-                  .value ??
-              const <CategoryUsage>[];
-    final suggested = c == null
-        ? null
-        : suggestCategory(
-            title: captureTitle(c),
-            projectId: c.projectId,
-            usage: usage,
-          );
-    _category = _categoryPicked ? _pickedCategory : suggested;
+    final category = c == null ? null : _categoryFor(c, ref.watch);
     final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -178,14 +186,21 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                     ? const SizedBox(width: double.infinity)
                     : _Interpretation(
                         capture: c,
-                        category: _category,
-                        suggested: !_categoryPicked && suggested != null,
-                        categories: {for (final u in usage) u.category}.toList()
-                          ..sort(),
-                        onCategory: (v) => setState(() {
-                          _categoryPicked = true;
-                          _pickedCategory = v;
-                        }),
+                        category: category!.category,
+                        suggested: category.suggested,
+                        categories: {
+                          for (final u in category.usage) u.category,
+                        }.toList()..sort(),
+                        onCategory: (v) {
+                          setState(
+                            () =>
+                                _pick = (category: v, env: _envOf(c, ref.read)),
+                          );
+                          // Back to typing: Enter adds, not reopens the menu.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _focus.requestFocus();
+                          });
+                        },
                       ),
               ),
               const SizedBox(height: Insets.md),
@@ -398,42 +413,46 @@ class _CategoryPicker extends StatelessWidget {
     final g = context.glass;
     return Align(
       alignment: Alignment.centerLeft,
-      child: PopupMenuButton<String>(
-        key: const Key('capture-category'),
-        tooltip: suggested
-            ? 'Suggested from your categories; click to change'
-            : 'Change the category',
-        initialValue: category ?? _none,
-        onSelected: (v) => onChanged(v == _none ? null : v),
-        itemBuilder: (_) => [
-          for (final c in categories) PopupMenuItem(value: c, child: Text(c)),
-          if (categories.isNotEmpty) const PopupMenuDivider(),
-          const PopupMenuItem(value: _none, child: Text('No category')),
-        ],
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                category ?? 'None',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: category == null ? g.textSecondary : g.textPrimary,
-                ),
-              ),
-            ),
-            if (suggested) ...[
-              const SizedBox(width: 6),
-              Text(
-                'suggested',
-                style: context.text.labelSmall?.copyWith(
-                  color: g.textSecondary,
-                ),
-              ),
-            ],
-            Icon(Icons.arrow_drop_down_rounded, color: g.textSecondary),
+      child: Semantics(
+        label: 'Category',
+        button: true,
+        child: PopupMenuButton<String>(
+          key: const Key('capture-category'),
+          tooltip: suggested
+              ? 'Suggested from your categories; click to change'
+              : 'Change the category',
+          initialValue: category ?? _none,
+          onSelected: (v) => onChanged(v == _none ? null : v),
+          itemBuilder: (_) => [
+            for (final c in categories) PopupMenuItem(value: c, child: Text(c)),
+            if (categories.isNotEmpty) const PopupMenuDivider(),
+            const PopupMenuItem(value: _none, child: Text('No category')),
           ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  category ?? 'None',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: category == null ? g.textSecondary : g.textPrimary,
+                  ),
+                ),
+              ),
+              if (suggested) ...[
+                const SizedBox(width: 6),
+                Text(
+                  'suggested',
+                  style: context.text.labelSmall?.copyWith(
+                    color: g.textSecondary,
+                  ),
+                ),
+              ],
+              Icon(Icons.arrow_drop_down_rounded, color: g.textSecondary),
+            ],
+          ),
         ),
       ),
     );
