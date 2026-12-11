@@ -539,10 +539,23 @@ class TaskRepository {
     _db.taskTags,
   )..where((t) => t.taskId.equals(taskId))).get()).map((e) => e.tagId).toList();
 
-  Future<void> setStatusMany(Iterable<String> ids, TaskStatus status) =>
+  /// Sets [status] on many tasks in one transaction. Returns the ids of the
+  /// next copies created by completing recurring tasks.
+  Future<List<String>> setStatusMany(Iterable<String> ids, TaskStatus status) =>
       _db.transaction(() async {
+        final spawned = <String>[];
         for (final id in ids) {
-          await setStatus(id, status);
+          if (await setStatus(id, status) case final copy?) spawned.add(copy);
+        }
+        return spawned;
+      });
+
+  /// Gives each task its own priority, in one transaction (undoing a bulk
+  /// priority change).
+  Future<void> setPriorities(Map<String, Priority> priorities) =>
+      _db.transaction(() async {
+        for (final MapEntry(key: id, value: p) in priorities.entries) {
+          await update(id, TasksCompanion(priority: Value(p)));
         }
       });
 
@@ -738,6 +751,17 @@ class TaskRepository {
                     ),
               ))
               .go();
+          // Blocked-by links only ever join tasks of one environment: drop
+          // links (either way) to tasks that stay on the other side.
+          final otherSide = _db.selectOnly(_t)
+            ..addColumns([_t.id])
+            ..where(_t.environment.equalsValue(env).not());
+          await (_db.delete(_db.taskDependencies)..where(
+                (d) =>
+                    (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
+                    (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
+              ))
+              .go();
           await _activity.log(
             EntityType.task,
             id,
@@ -917,6 +941,61 @@ class TaskRepository {
           mode: InsertMode.insertOrIgnore,
         );
   }
+
+  /// Ids of tasks waiting on at least one unfinished task (their
+  /// dependencies that are open and not deleted).
+  Stream<Set<String>> watchBlockedIds() {
+    final blocker = _db.alias(_t, 'blocker');
+    final q =
+        _db.selectOnly(_db.taskDependencies).join([
+            innerJoin(
+              blocker,
+              blocker.id.equalsExp(_db.taskDependencies.dependsOnId),
+            ),
+          ])
+          ..addColumns([_db.taskDependencies.taskId])
+          ..where(
+            blocker.deletedAt.isNull() &
+                blocker.status.isIn(
+                  TaskStatus.values.where((s) => s.isOpen).map((s) => s.name),
+                ),
+          );
+    return q.watch().map(
+      (rows) => {for (final r in rows) r.read(_db.taskDependencies.taskId)!},
+    );
+  }
+
+  /// Sets the same due date on many tasks (bulk reschedule) in one
+  /// transaction. Returns the tasks as they were, for [restoreDatesMany].
+  Future<List<Task>> setDueMany(
+    Iterable<String> ids,
+    DateTime? dueAt, {
+    bool hasTime = false,
+  }) => _db.transaction(() async {
+    final before = <Task>[];
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null) continue;
+      before.add(task);
+      await setDue(id, dueAt, hasTime: hasTime);
+    }
+    return before;
+  });
+
+  /// Undoes [setDueMany]: every task's dates exactly as they were.
+  Future<void> restoreDatesMany(List<Task> before) => _db.transaction(() async {
+    for (final t in before) {
+      await update(
+        t.id,
+        TasksCompanion(
+          dueAt: Value(t.dueAt),
+          hasDueTime: Value(t.hasDueTime),
+          startDate: Value(t.startDate),
+          seriesStart: Value(t.seriesStart),
+        ),
+      );
+    }
+  });
 
   Future<void> removeDependency(String taskId, String dependsOnId) =>
       (_db.delete(_db.taskDependencies)..where(

@@ -12,6 +12,7 @@ import '../../../data/db/app_database.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
 import 'task_detail_panel.dart';
+import 'widgets/bulk_bar.dart';
 import 'widgets/task_board.dart';
 import 'widgets/task_calendar.dart';
 import 'widgets/task_filter_bar.dart';
@@ -21,6 +22,37 @@ import 'widgets/task_timeline.dart';
 /// Ctrl+N: focus the add bar.
 class NewTaskIntent extends Intent {
   const NewTaskIntent();
+}
+
+/// Ctrl+A: select every task shown (list view).
+class SelectAllTasksIntent extends Intent {
+  const SelectAllTasksIntent();
+}
+
+/// Escape: clear the multi-selection.
+class ClearSelectionIntent extends Intent {
+  const ClearSelectionIntent();
+}
+
+/// True while the user is typing in a text field: then Ctrl+A and Escape
+/// belong to the field (select its text, dismiss), not to the task list.
+bool _editingText() {
+  final context = FocusManager.instance.primaryFocus?.context;
+  return context != null &&
+      (context.widget is EditableText ||
+          context.findAncestorWidgetOfExactType<EditableText>() != null);
+}
+
+/// A shortcut action that steps aside (lets the key through) while a text
+/// field has focus.
+class _ListAction<T extends Intent> extends CallbackAction<T> {
+  _ListAction({required super.onInvoke});
+
+  @override
+  bool isEnabled(T intent) => !_editingText();
+
+  @override
+  bool consumesKey(T intent) => !_editingText();
 }
 
 class TasksScreen extends ConsumerStatefulWidget {
@@ -96,15 +128,50 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       if (!open) _openedOverlay = false;
     });
     final view = ref.watch(taskViewProvider);
+    // A selection belongs to what's on screen: switching view or
+    // environment drops it.
+    ref.listen(taskViewProvider, (_, _) {
+      ref.read(multiSelectionProvider.notifier).clear();
+    });
+    ref.listen(environmentFilterProvider, (_, _) {
+      ref.read(multiSelectionProvider.notifier).clear();
+    });
+    // Also when the filters change: tasks hidden by a filter shouldn't stay
+    // selected and pop back up later.
+    ref.listen(taskFiltersProvider, (_, _) {
+      ref.read(multiSelectionProvider.notifier).clear();
+    });
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.keyN, control: true):
             NewTaskIntent(),
+        SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            SelectAllTasksIntent(),
+        SingleActivator(LogicalKeyboardKey.keyA, meta: true):
+            SelectAllTasksIntent(),
+        SingleActivator(LogicalKeyboardKey.escape): ClearSelectionIntent(),
       },
       child: Actions(
         actions: {
           NewTaskIntent: CallbackAction<NewTaskIntent>(
             onInvoke: (_) => _addFocus.requestFocus(),
+          ),
+          // Text fields handle Ctrl+A / Escape themselves when focused.
+          SelectAllTasksIntent: _ListAction<SelectAllTasksIntent>(
+            onInvoke: (_) {
+              if (ref.read(taskViewProvider) != TaskView.list) return null;
+              final shown = ref.read(visibleTasksProvider).value ?? const [];
+              ref
+                  .read(multiSelectionProvider.notifier)
+                  .selectAll(shown.map((t) => t.id));
+              return null;
+            },
+          ),
+          ClearSelectionIntent: _ListAction<ClearSelectionIntent>(
+            onInvoke: (_) {
+              ref.read(multiSelectionProvider.notifier).clear();
+              return null;
+            },
           ),
         },
         child: Focus(
@@ -307,50 +374,80 @@ class _TaskList extends ConsumerWidget {
                 );
         }
         final groups = groupTasks(list, ref.watch(nowProvider));
+        final order = [
+          for (final (_, items) in groups)
+            for (final t in items) t.id,
+        ];
+        final multi = ref.watch(multiSelectionProvider);
+        final picked = [
+          for (final t in list)
+            if (multi.contains(t.id)) t,
+        ];
         final tags = ref.watch(taskTagsProvider).value ?? const {};
         final progress = ref.watch(subtaskProgressProvider).value ?? const {};
         final projects = ref.watch(projectsByIdProvider).value ?? const {};
         final selected = ref.watch(selectedTaskProvider);
         final showEnv =
             ref.watch(environmentFilterProvider).environment == null;
-        return CustomScrollView(
-          slivers: [
-            for (final (group, items) in groups) ...[
-              SliverPadding(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (picked.isNotEmpty)
+              Padding(
                 padding: const EdgeInsets.fromLTRB(
                   Insets.xxl,
-                  Insets.md,
+                  0,
                   Insets.xxl,
                   Insets.sm,
                 ),
-                sliver: SliverToBoxAdapter(
-                  child: _GroupHeader(group: group, count: items.length),
-                ),
+                child: BulkBar(tasks: picked),
               ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: Insets.xxl),
-                sliver: SliverList.separated(
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: Insets.sm),
-                  itemBuilder: (context, i) {
-                    final t = items[i];
-                    return TaskRow(
-                      key: ValueKey(t.id),
-                      task: t,
-                      group: group,
-                      tags: tags[t.id] ?? const [],
-                      progress: progress[t.id],
-                      project: t.projectId == null
-                          ? null
-                          : projects[t.projectId],
-                      selected: t.id == selected,
-                      showEnvironment: showEnv,
-                    );
-                  },
-                ),
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  for (final (group, items) in groups) ...[
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Insets.xxl,
+                        Insets.md,
+                        Insets.xxl,
+                        Insets.sm,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: _GroupHeader(group: group, count: items.length),
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Insets.xxl,
+                      ),
+                      sliver: SliverList.separated(
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: Insets.sm),
+                        itemBuilder: (context, i) {
+                          final t = items[i];
+                          return TaskRow(
+                            key: ValueKey(t.id),
+                            task: t,
+                            group: group,
+                            tags: tags[t.id] ?? const [],
+                            progress: progress[t.id],
+                            project: t.projectId == null
+                                ? null
+                                : projects[t.projectId],
+                            selected: t.id == selected,
+                            showEnvironment: showEnv,
+                            order: order,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: Insets.xxl)),
+                ],
               ),
-            ],
-            const SliverToBoxAdapter(child: SizedBox(height: Insets.xxl)),
+            ),
           ],
         );
       },

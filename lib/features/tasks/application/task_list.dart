@@ -463,6 +463,54 @@ final timelineTasksProvider = StreamProvider<List<Task>>((ref) {
   });
 });
 
+// -------------------------------------------------------- multi-select
+
+/// Tasks selected for a bulk action (Ctrl/Shift-click in the list). Separate
+/// from the one task open in the details.
+class MultiSelection extends Notifier<Set<String>> {
+  /// Where a Shift-click range starts.
+  String? _anchor;
+
+  @override
+  Set<String> build() => const {};
+
+  void toggle(String id) {
+    _anchor = id;
+    state = state.contains(id) ? ({...state}..remove(id)) : {...state, id};
+  }
+
+  /// Selects from the last clicked task to [id], in [order] (the list as
+  /// shown), adding to what's selected.
+  void range(String id, List<String> order) {
+    final from = _anchor == null ? -1 : order.indexOf(_anchor!);
+    final to = order.indexOf(id);
+    if (from == -1 || to == -1) return toggle(id);
+    final (a, b) = from <= to ? (from, to) : (to, from);
+    state = {...state, ...order.sublist(a, b + 1)};
+  }
+
+  void selectAll(Iterable<String> ids) {
+    state = ids.toSet();
+    _anchor = null;
+  }
+
+  /// Clears the selection. [anchor] is where a following Shift-click range
+  /// starts (the task that was just clicked).
+  void clear({String? anchor}) {
+    state = const {};
+    _anchor = anchor;
+  }
+}
+
+final multiSelectionProvider = NotifierProvider<MultiSelection, Set<String>>(
+  MultiSelection.new,
+);
+
+/// Tasks waiting on at least one unfinished task.
+final blockedIdsProvider = StreamProvider<Set<String>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchBlockedIds(),
+);
+
 /// The task open in the details panel.
 class SelectedTaskController extends Notifier<String?> {
   @override

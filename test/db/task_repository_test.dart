@@ -366,6 +366,112 @@ void main() {
     });
   });
 
+  group('dependencies and bulk dates', () {
+    test('a task is blocked while what it waits for is unfinished', () async {
+      final a = await tasks.create(
+        title: 'Design',
+        environment: LifeEnvironment.work,
+      );
+      final b = await tasks.create(
+        title: 'Build',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(b, a); // Build waits for Design
+      expect(await tasks.watchBlockedIds().first, {b});
+      await tasks.setStatus(a, TaskStatus.completed);
+      expect(await tasks.watchBlockedIds().first, isEmpty);
+      await tasks.setStatus(a, TaskStatus.todo);
+      await tasks.softDelete([a]);
+      expect(
+        await tasks.watchBlockedIds().first,
+        isEmpty,
+        reason: 'a deleted blocker no longer blocks',
+      );
+    });
+
+    test('moving a task drops blocked-by links across environments', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+      );
+      final c = await tasks.create(
+        title: 'C',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(a, b); // A waits for B
+      await tasks.addDependency(c, a); // C waits for A
+      await tasks.moveToEnvironment([a], LifeEnvironment.personal);
+      expect(await tasks.watchDependencies(a).first, isEmpty);
+      expect(await tasks.watchDependencies(c).first, isEmpty);
+      expect(await tasks.watchBlockedIds().first, isEmpty);
+    });
+
+    test('bulk completion reports the recurring copies it made', () async {
+      final once = await tasks.create(
+        title: 'Once',
+        environment: LifeEnvironment.work,
+      );
+      final weekly = await tasks.create(
+        title: 'Weekly',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      final spawned = await tasks.setStatusMany([
+        once,
+        weekly,
+      ], TaskStatus.completed);
+      expect(spawned, hasLength(1));
+      expect((await tasks.getTask(spawned.single))!.title, 'Weekly');
+    });
+
+    test('setPriorities restores each task its own priority', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        priority: Priority.low,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        priority: Priority.critical,
+      );
+      await tasks.setPriority([a, b], Priority.medium);
+      await tasks.setPriorities({a: Priority.low, b: Priority.critical});
+      expect((await tasks.getTask(a))!.priority, Priority.low);
+      expect((await tasks.getTask(b))!.priority, Priority.critical);
+    });
+
+    test('setDueMany is undone exactly by restoreDatesMany', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2027, 1, 5, 9, 15),
+        hasDueTime: true,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+        dueAt: DateTime(2027, 1, 7),
+      );
+      final before = [(await tasks.getTask(a))!, (await tasks.getTask(b))!];
+      final snapshot = await tasks.setDueMany([a, b], DateTime(2027, 2, 1));
+      expect((await tasks.getTask(a))!.dueAt!.toLocal(), DateTime(2027, 2, 1));
+      await tasks.restoreDatesMany(snapshot);
+      for (final t in before) {
+        final now = (await tasks.getTask(t.id))!;
+        expect(now.dueAt, t.dueAt);
+        expect(now.hasDueTime, t.hasDueTime);
+        expect(now.seriesStart, t.seriesStart);
+      }
+    });
+  });
+
   group('board moves', () {
     Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
       TaskQuery(statuses: {s}),

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,7 +23,11 @@ class TaskRow extends ConsumerWidget {
     required this.project,
     required this.selected,
     required this.showEnvironment,
+    this.order = const [],
   });
+
+  /// Ids of the tasks as shown, for Shift-click ranges.
+  final List<String> order;
 
   final Task task;
   final TaskGroup group;
@@ -39,6 +44,11 @@ class TaskRow extends ConsumerWidget {
     final formats = ref.watch(dateFormatsProvider);
     final now = ref.watch(nowProvider);
     final actions = TaskActions.of(context);
+    final blocked =
+        task.status.isOpen &&
+        (ref.watch(blockedIdsProvider).value?.contains(task.id) ?? false);
+    final multi = ref.watch(multiSelectionProvider);
+    final picked = multi.contains(task.id);
 
     final meta = <Widget>[
       if (task.dueAt != null)
@@ -55,6 +65,12 @@ class TaskRow extends ConsumerWidget {
           task.status == TaskStatus.waiting ||
           task.status == TaskStatus.inbox)
         Pill(label: task.status.label, color: AppPalette.cyan),
+      if (blocked)
+        const Pill(
+          icon: Icons.lock_clock_rounded,
+          label: 'Blocked',
+          color: AppPalette.warning,
+        ),
       if (task.recurrence != null)
         const Pill(icon: Icons.repeat_rounded, label: 'Repeats'),
       if (progress case (final d, final t) when t > 0)
@@ -85,63 +101,87 @@ class TaskRow extends ConsumerWidget {
         ),
     ];
 
-    return Semantics(
-      selected: selected,
-      label: task.title,
-      child: GlassCard(
-        selected: selected,
-        padding: const EdgeInsets.symmetric(
-          horizontal: Insets.lg,
-          vertical: Insets.md,
-        ),
-        onTap: () => ref.read(selectedTaskProvider.notifier).select(task.id),
-        onSecondaryTapDown: (d) =>
-            showTaskMenu(context, task, d.globalPosition),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AnimatedCheck(
-              checked: done,
-              onChanged: (_) => actions.toggleComplete(context, task),
-              semanticLabel: done
-                  ? 'Reopen ${task.title}'
-                  : 'Complete ${task.title}',
-            ),
-            const SizedBox(width: Insets.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      // Always the same width, so titles line up whether
-                      // or not a task has a priority.
-                      PriorityDot(priority: task.priority),
-                      const SizedBox(width: Insets.sm),
-                      Expanded(
-                        child: Text(
-                          task.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.text.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: done ? g.textSecondary : g.textPrimary,
-                            decoration: done
-                                ? TextDecoration.lineThrough
-                                : null,
+    // Keyboard selection on a focused row: Ctrl+Space adds or removes it,
+    // Shift+Space extends a range to it.
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
+            ref.read(multiSelectionProvider.notifier).toggle(task.id),
+        const SingleActivator(LogicalKeyboardKey.space, shift: true): () =>
+            ref.read(multiSelectionProvider.notifier).range(task.id, order),
+      },
+      child: Semantics(
+        selected: selected || picked,
+        label: task.title,
+        child: GlassCard(
+          selected: selected || picked,
+          padding: const EdgeInsets.symmetric(
+            horizontal: Insets.lg,
+            vertical: Insets.md,
+          ),
+          // Click opens the details; Ctrl-click / Shift-click select several
+          // for bulk actions.
+          onTap: () {
+            final keys = HardwareKeyboard.instance;
+            final selection = ref.read(multiSelectionProvider.notifier);
+            if (keys.isControlPressed || keys.isMetaPressed) {
+              selection.toggle(task.id);
+            } else if (keys.isShiftPressed) {
+              selection.range(task.id, order);
+            } else {
+              // This task becomes the start of a Shift-click range.
+              selection.clear(anchor: task.id);
+              ref.read(selectedTaskProvider.notifier).select(task.id);
+            }
+          },
+          onSecondaryTapDown: (d) =>
+              showTaskMenu(context, task, d.globalPosition),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedCheck(
+                checked: done,
+                onChanged: (_) => actions.toggleComplete(context, task),
+                semanticLabel: done
+                    ? 'Reopen ${task.title}'
+                    : 'Complete ${task.title}',
+              ),
+              const SizedBox(width: Insets.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        // Always the same width, so titles line up whether
+                        // or not a task has a priority.
+                        PriorityDot(priority: task.priority),
+                        const SizedBox(width: Insets.sm),
+                        Expanded(
+                          child: Text(
+                            task.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: done ? g.textSecondary : g.textPrimary,
+                              decoration: done
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
+                    ),
+                    if (meta.isNotEmpty) ...[
+                      const SizedBox(height: Insets.xs + 2),
+                      Wrap(spacing: 6, runSpacing: 6, children: meta),
                     ],
-                  ),
-                  if (meta.isNotEmpty) ...[
-                    const SizedBox(height: Insets.xs + 2),
-                    Wrap(spacing: 6, runSpacing: 6, children: meta),
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

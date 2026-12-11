@@ -20,6 +20,11 @@ final _subtasksProvider = StreamProvider.family<List<Subtask>, String>(
   (ref, id) => ref.watch(taskRepositoryProvider).watchSubtasks(id),
 );
 
+final _dependenciesProvider = StreamProvider.autoDispose
+    .family<List<Task>, String>(
+      (ref, id) => ref.watch(taskRepositoryProvider).watchDependencies(id),
+    );
+
 final _tagsOfTaskProvider = StreamProvider.family<List<Tag>, String>(
   (ref, id) => ref.watch(taskRepositoryProvider).watchTaskTags(id),
 );
@@ -292,6 +297,8 @@ class _Editor extends ConsumerWidget {
             _ItemsEditor(task: task, kind: SubtaskKind.subtask),
             const SizedBox(height: Insets.md),
             _ItemsEditor(task: task, kind: SubtaskKind.checklist),
+            const SizedBox(height: Insets.md),
+            _DependenciesEditor(task: task),
             const SizedBox(height: Insets.md),
             _Section(
               title: 'Description',
@@ -1291,6 +1298,203 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// "Blocked by": the tasks this one waits for.
+class _DependenciesEditor extends ConsumerWidget {
+  const _DependenciesEditor({required this.task});
+  final Task task;
+
+  Future<void> _add(BuildContext context, List<Task> current) async {
+    final actions = TaskActions.of(context);
+    final picked = await showDialog<Task>(
+      context: context,
+      builder: (_) => _withAppTheme(
+        context,
+        _TaskPickerDialog(
+          environment: task.environment,
+          exclude: {task.id, ...current.map((t) => t.id)},
+        ),
+      ),
+    );
+    if (picked != null) await actions.addDependency(task, picked);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final deps = ref.watch(_dependenciesProvider(task.id)).value ?? const [];
+    final waiting = deps.where((d) => d.status.isOpen).length;
+    return _Section(
+      title: 'Blocked by',
+      trailing: deps.isEmpty
+          ? null
+          : Tooltip(
+              message: 'Unfinished tasks this one waits for',
+              child: Text(
+                waiting == 0 ? 'clear' : '$waiting waiting',
+                style: context.text.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: waiting == 0 ? AppPalette.success : AppPalette.warning,
+                ),
+              ),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final d in deps)
+            Row(
+              key: ValueKey('dep-${d.id}'),
+              children: [
+                Icon(
+                  d.status.isOpen
+                      ? Icons.radio_button_unchecked_rounded
+                      : Icons.check_circle_rounded,
+                  size: 16,
+                  color: d.status.isOpen ? g.textSecondary : AppPalette.success,
+                ),
+                const SizedBox(width: Insets.sm),
+                Expanded(
+                  child: InkWell(
+                    onTap: () =>
+                        ref.read(selectedTaskProvider.notifier).select(d.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        d.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: d.status.isOpen
+                              ? g.textPrimary
+                              : g.textSecondary,
+                          decoration: d.status.isOpen
+                              ? null
+                              : TextDecoration.lineThrough,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'No longer blocked by this',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () =>
+                      TaskActions.of(context).removeDependency(task, d),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          TextButton.icon(
+            key: const Key('add-dependency'),
+            onPressed: () => _add(context, deps),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: Text(
+              'Add a task it waits for',
+              style: TextStyle(color: g.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pick another open task in the same environment.
+class _TaskPickerDialog extends ConsumerStatefulWidget {
+  const _TaskPickerDialog({required this.environment, required this.exclude});
+  final LifeEnvironment environment;
+  final Set<String> exclude;
+
+  @override
+  ConsumerState<_TaskPickerDialog> createState() => _TaskPickerDialogState();
+}
+
+class _TaskPickerDialogState extends ConsumerState<_TaskPickerDialog> {
+  String _search = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final query = TaskQuery(
+      environment: widget.environment,
+      statuses: TaskStatus.values.where((s) => s.isOpen).toSet(),
+      search: _search.trim().isEmpty ? null : _search.trim(),
+      sort: TaskSort.deadline,
+      limit: 60,
+    );
+    return AlertDialog(
+      title: const Text('Blocked by which task?'),
+      content: SizedBox(
+        width: 420,
+        height: 360,
+        child: Column(
+          children: [
+            TextField(
+              key: const Key('dependency-search'),
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Search tasks',
+                prefixIcon: Icon(Icons.search_rounded, size: 18),
+              ),
+              onChanged: (v) => setState(() => _search = v),
+            ),
+            const SizedBox(height: Insets.sm),
+            Expanded(
+              child: StreamBuilder<List<Task>>(
+                stream: ref.watch(taskRepositoryProvider).watch(query),
+                builder: (context, snap) {
+                  final tasks = [
+                    for (final t in snap.data ?? const <Task>[])
+                      if (!widget.exclude.contains(t.id)) t,
+                  ];
+                  if (snap.hasError) {
+                    return Text(
+                      "Tasks couldn't be loaded (${snap.error}). Close and "
+                      'try again.',
+                    );
+                  }
+                  if (!snap.hasData) return const LoadingState();
+                  if (tasks.isEmpty) {
+                    return const EmptyState(
+                      compact: true,
+                      icon: Icons.search_off_rounded,
+                      title: 'No matching open tasks',
+                      message:
+                          'Only unfinished tasks in the same environment can '
+                          'block this one.',
+                    );
+                  }
+                  return ListView(
+                    children: [
+                      for (final t in tasks)
+                        ListTile(
+                          dense: true,
+                          leading: PriorityDot(priority: t.priority),
+                          title: Text(
+                            t.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () => Navigator.of(context).pop(t),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
     );
   }
 }
