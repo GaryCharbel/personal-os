@@ -1529,8 +1529,13 @@ class _RepeatButton extends ConsumerWidget {
                 final repo = ref.read(taskRepositoryProvider);
                 final result = await showDialog<_RepeatResult>(
                   context: context,
-                  builder: (_) =>
-                      _withAppTheme(context, _RepeatDialog(initial: rule)),
+                  builder: (_) => _withAppTheme(
+                    context,
+                    _RepeatDialog(
+                      initial: rule,
+                      starts: (task.dueAt ?? task.startDate)!.toLocal(),
+                    ),
+                  ),
                 );
                 if (result == null) return;
                 try {
@@ -1564,8 +1569,11 @@ class _RepeatResult {
 enum _Ends { never, after, on }
 
 class _RepeatDialog extends StatefulWidget {
-  const _RepeatDialog({required this.initial});
+  const _RepeatDialog({required this.initial, required this.starts});
   final RecurrenceRule? initial;
+
+  /// The series' first date: an end date can't be before it.
+  final DateTime starts;
 
   @override
   State<_RepeatDialog> createState() => _RepeatDialogState();
@@ -1583,7 +1591,27 @@ class _RepeatDialogState extends State<_RepeatDialog> {
       : _Ends.never;
   late int _count = widget.initial?.count ?? 10;
   late DateTime _until =
-      widget.initial?.until ?? DateTime.now().startOfDay.addDays(90);
+      widget.initial?.until ?? widget.starts.startOfDay.addDays(90);
+
+  /// What's typed in the number fields (validated, never silently ignored).
+  late String _intervalText = '$_interval';
+  late String _countText = '$_count';
+
+  static int? _parse(String text, int max) {
+    final n = int.tryParse(text.trim());
+    return n != null && n >= 1 && n <= max ? n : null;
+  }
+
+  String? get _intervalError =>
+      _parse(_intervalText, 99) == null ? '1–99' : null;
+  String? get _countError =>
+      _ends == _Ends.after && _parse(_countText, 999) == null ? '1–999' : null;
+  String? get _untilError =>
+      _ends == _Ends.on && _until.isBefore(widget.starts.startOfDay)
+      ? 'Before the first date'
+      : null;
+  bool get _valid =>
+      _intervalError == null && _countError == null && _untilError == null;
 
   RecurrenceRule get _rule => RecurrenceRule(
     frequency: _frequency,
@@ -1594,6 +1622,9 @@ class _RepeatDialogState extends State<_RepeatDialog> {
     count: _ends == _Ends.after ? _count : null,
     until: _ends == _Ends.on
         ? DateTime(_until.year, _until.month, _until.day, 23, 59, 59)
+        // A rule made elsewhere with both limits keeps its end date.
+        : _ends == _Ends.after && widget.initial?.count != null
+        ? widget.initial?.until
         : null,
   );
 
@@ -1625,12 +1656,11 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                     initialValue: '$_interval',
                     keyboardType: TextInputType.number,
                     textAlign: TextAlign.center,
-                    onChanged: (v) {
-                      final n = int.tryParse(v.trim());
-                      if (n != null && n >= 1 && n <= 99) {
-                        setState(() => _interval = n);
-                      }
-                    },
+                    decoration: InputDecoration(errorText: _intervalError),
+                    onChanged: (v) => setState(() {
+                      _intervalText = v;
+                      _interval = _parse(v, 99) ?? _interval;
+                    }),
                   ),
                 ),
                 const SizedBox(width: Insets.sm),
@@ -1711,12 +1741,11 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                             enabled: _ends == _Ends.after,
                             keyboardType: TextInputType.number,
                             textAlign: TextAlign.center,
-                            onChanged: (v) {
-                              final n = int.tryParse(v.trim());
-                              if (n != null && n >= 1 && n <= 999) {
-                                setState(() => _count = n);
-                              }
-                            },
+                            decoration: InputDecoration(errorText: _countError),
+                            onChanged: (v) => setState(() {
+                              _countText = v;
+                              _count = _parse(v, 999) ?? _count;
+                            }),
                           ),
                         ),
                         const SizedBox(width: Insets.sm),
@@ -1736,10 +1765,14 @@ class _RepeatDialogState extends State<_RepeatDialog> {
                           onPressed: _ends != _Ends.on
                               ? null
                               : () async {
+                                  final first = widget.starts.startOfDay;
                                   final d = await showDatePicker(
                                     context: context,
-                                    initialDate: _until,
-                                    firstDate: DateTime(2000),
+                                    initialDate: _until.isBefore(first)
+                                        ? first
+                                        : _until,
+                                    // Not before the series starts.
+                                    firstDate: first,
                                     lastDate: DateTime(2100),
                                   );
                                   if (d != null) setState(() => _until = d);
@@ -1755,6 +1788,15 @@ class _RepeatDialogState extends State<_RepeatDialog> {
               ),
             ),
             const SizedBox(height: Insets.sm),
+            if (_untilError != null)
+              Text(
+                'The end date is before the first date '
+                '(${widget.starts.year}-${widget.starts.month.toString().padLeft(2, '0')}-${widget.starts.day.toString().padLeft(2, '0')}): '
+                'pick a later one.',
+                style: context.text.bodySmall?.copyWith(
+                  color: AppPalette.danger,
+                ),
+              ),
             Text(
               _rule.describe(),
               key: const Key('repeat-preview'),
@@ -1777,7 +1819,10 @@ class _RepeatDialogState extends State<_RepeatDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_RepeatResult(_rule)),
+          // Fix the highlighted fields first.
+          onPressed: _valid
+              ? () => Navigator.of(context).pop(_RepeatResult(_rule))
+              : null,
           child: const Text('Save'),
         ),
       ],
@@ -1799,6 +1844,9 @@ final _taskRemindersProvider = StreamProvider.autoDispose
             ]..sort((a, b) => a.remindAt.compareTo(b.remindAt)),
           ),
     );
+
+/// Menu value for "Pick a date and time…".
+const _pickTime = 'pick';
 
 class _RemindersEditor extends ConsumerWidget {
   const _RemindersEditor({required this.task});
@@ -1835,7 +1883,10 @@ class _RemindersEditor extends ConsumerWidget {
       await ref
           .read(reminderRepositoryProvider)
           .create(
-            title: task.title,
+            // Reminder titles are shorter than task titles.
+            title: task.title.length > 300
+                ? task.title.substring(0, 300)
+                : task.title,
             environment: task.environment,
             remindAt: at,
             taskId: task.id,
@@ -1955,11 +2006,12 @@ class _RemindersEditor extends ConsumerWidget {
                 ),
               ],
             ),
-          PopupMenuButton<DateTime?>(
+          // Object values: a null value would read as "menu cancelled".
+          PopupMenuButton<Object>(
             key: const Key('add-reminder'),
             tooltip: 'Get a notification for this task',
-            onSelected: (at) =>
-                at == null ? _pick(context, ref) : _add(context, ref, at),
+            onSelected: (v) =>
+                v is DateTime ? _add(context, ref, v) : _pick(context, ref),
             itemBuilder: (_) => [
               for (final (label, at) in presets)
                 PopupMenuItem(
@@ -1968,7 +2020,10 @@ class _RemindersEditor extends ConsumerWidget {
                   child: Text(label),
                 ),
               if (presets.isNotEmpty) const PopupMenuDivider(),
-              const PopupMenuItem(child: Text('Pick a date and time…')),
+              const PopupMenuItem(
+                value: _pickTime,
+                child: Text('Pick a date and time…'),
+              ),
             ],
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import '../../core/utils/dates.dart';
@@ -42,6 +44,13 @@ class ReminderRepository {
   ReminderRepository(this._db, this._activity);
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  final _queueChanges = StreamController<void>.broadcast(sync: true);
+
+  /// Fires whenever a reminder's pending delivery is rebuilt, so the
+  /// scheduler can re-plan at once (changes made elsewhere, e.g. a task
+  /// being rescheduled, would otherwise wait for its next check).
+  Stream<void> get queueChanges => _queueChanges.stream;
 
   $RemindersTable get _r => _db.reminders;
 
@@ -143,7 +152,11 @@ class ReminderRepository {
         if (timeChanged) {
           c = c.copyWith(
             snoozedUntil: const Value(null),
-            lastFiredAt: const Value(null),
+            // A caller may say how the new time counts (e.g. a time already
+            // past = already delivered); otherwise a new time re-arms it.
+            lastFiredAt: changes.lastFiredAt.present
+                ? changes.lastFiredAt
+                : const Value(null),
           );
           if (changes.recurrence.present || current.recurrence != null) {
             c = c.copyWith(seriesStart: Value(changes.remindAt.value));
@@ -308,6 +321,7 @@ class ReminderRepository {
 
   /// Rebuilds the single pending queue row for a reminder.
   Future<void> syncQueue(String reminderId) async {
+    _queueChanges.add(null);
     await (_db.update(_db.notificationQueue)..where(
           (q) =>
               q.reminderId.equals(reminderId) &

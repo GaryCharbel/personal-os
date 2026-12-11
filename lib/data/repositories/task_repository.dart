@@ -384,6 +384,9 @@ class TaskRepository {
     await (_db.update(_t)..where((t) => t.id.equals(id))).write(
       changes.copyWith(updatedAt: Value(DateTime.now())),
     );
+    if (changes.title.present) {
+      await _reminderSync?.renamed(id, changes.title.value);
+    }
     if (activity != null) {
       final task = await getTask(id);
       await _activity.log(
@@ -448,6 +451,11 @@ class TaskRepository {
           task.status != TaskStatus.completed &&
           !restoringDone) {
         spawned = await _spawnNextOccurrence(task, now);
+      }
+      // Back to an open status: reminders whose time passed meanwhile are
+      // not fired late as "missed".
+      if (status.isOpen && !task.status.isOpen) {
+        await _reminderSync?.reopened(id);
       }
     });
     return spawned;
@@ -650,24 +658,29 @@ class TaskRepository {
 
   /// Reschedules a task. For a recurring task the series restarts from the
   /// new date (the user moved the pattern, not just this copy).
-  Future<void> setDue(
-    String id,
-    DateTime? dueAt, {
-    bool hasTime = false,
-  }) async {
-    final task = await getTask(id);
-    final recurring = task?.recurrence != null;
-    await update(
-      id,
-      TasksCompanion(
-        dueAt: Value(dueAt),
-        hasDueTime: Value(dueAt != null && hasTime),
-        seriesStart: recurring ? Value(dueAt) : const Value.absent(),
-      ),
-      activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
-    );
-    await _reminderSync?.dueMoved(id, task?.dueAt, dueAt);
-  }
+  Future<void> setDue(String id, DateTime? dueAt, {bool hasTime = false}) =>
+      _db.transaction(() async {
+        final task = await getTask(id);
+        final recurring = task?.recurrence != null;
+        final timed = dueAt != null && hasTime;
+        await update(
+          id,
+          TasksCompanion(
+            dueAt: Value(dueAt),
+            hasDueTime: Value(timed),
+            seriesStart: recurring ? Value(dueAt) : const Value.absent(),
+          ),
+          activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
+        );
+        // Switching between a date-only and a timed due date moves reminders by
+        // whole days only (a 9:00 "that morning" reminder stays at 9:00).
+        await _reminderSync?.dueMoved(
+          id,
+          task?.dueAt,
+          dueAt,
+          daysOnly: task != null && task.hasDueTime != timed,
+        );
+      });
 
   /// Moves a task in the Kanban/list: new status + position between the
   /// cards that will be above it ([after]) and below it ([before]).
@@ -1018,7 +1031,12 @@ class TaskRepository {
   Future<void> restoreDatesMany(List<Task> before) => _db.transaction(() async {
     for (final t in before) {
       final current = await getTask(t.id);
-      await _reminderSync?.dueMoved(t.id, current?.dueAt, t.dueAt);
+      await _reminderSync?.dueMoved(
+        t.id,
+        current?.dueAt,
+        t.dueAt,
+        daysOnly: current != null && current.hasDueTime != t.hasDueTime,
+      );
       await update(
         t.id,
         TasksCompanion(

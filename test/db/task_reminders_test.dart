@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -194,6 +195,135 @@ void main() {
       final stopped = (await tasks.getTask(dated))!;
       expect(stopped.recurrence, isNull);
       expect(stopped.seriesStart, isNull);
+    });
+  });
+
+  group('regressions from the reminders review', () {
+    test(
+      'moving a fired reminder back into the past does not fire again',
+      () async {
+        final id = await taskWithReminder();
+        final r = (await remindersOf(id)).single;
+        // It already fired.
+        await reminders.update(
+          r.id,
+          RemindersCompanion(lastFiredAt: Value(r.remindAt)),
+        );
+        final before = (await tasks.getTask(id))!;
+        await tasks.shiftDays(id, -5); // reminder time now in the past
+        await tasks.restoreDates(
+          id,
+          dueAt: before.dueAt,
+          startDate: before.startDate,
+          seriesStart: before.seriesStart,
+        );
+        await tasks.shiftDays(id, -5);
+        expect(
+          await reminders.dueAt(DateTime.now()),
+          isEmpty,
+          reason: 'no stale "missed" notification',
+        );
+      },
+    );
+
+    test('rescheduling into the future re-arms the reminder', () async {
+      final id = await taskWithReminder();
+      final r = (await remindersOf(id)).single;
+      await reminders.update(
+        r.id,
+        RemindersCompanion(lastFiredAt: Value(r.remindAt)),
+      );
+      await tasks.shiftDays(id, 3);
+      final moved = (await remindersOf(id)).single;
+      expect(moved.lastFiredAt, isNull);
+      expect(await reminders.nextPendingAt(), isNotNull);
+    });
+
+    test(
+      'reopening a task skips reminders that passed while it was done',
+      () async {
+        final id = await tasks.create(
+          title: 'Past',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(hours: 2)),
+          hasDueTime: true,
+        );
+        await reminders.create(
+          title: 'Past',
+          environment: LifeEnvironment.work,
+          remindAt: DateTime.now().add(const Duration(seconds: 1)),
+          taskId: id,
+        );
+        await tasks.setStatus(id, TaskStatus.completed);
+        await Future<void>.delayed(const Duration(seconds: 2));
+        await tasks.setStatus(id, TaskStatus.todo);
+        expect(await reminders.dueAt(DateTime.now()), isEmpty);
+      },
+    );
+
+    test(
+      'adding a time to a date-only task keeps a 9:00 reminder at 9:00',
+      () async {
+        final day = DateTime(soon.year, soon.month, soon.day);
+        final id = await tasks.create(
+          title: 'Date only',
+          environment: LifeEnvironment.work,
+          dueAt: day,
+        );
+        await reminders.create(
+          title: 'Date only',
+          environment: LifeEnvironment.work,
+          remindAt: DateTime(day.year, day.month, day.day, 9),
+          taskId: id,
+        );
+        await tasks.setDue(
+          id,
+          DateTime(day.year, day.month, day.day, 15),
+          hasTime: true,
+        );
+        expect(
+          (await remindersOf(id)).single.remindAt.toLocal(),
+          DateTime(day.year, day.month, day.day, 9),
+        );
+      },
+    );
+
+    test('moves keep the wall-clock time across a DST weekend', () async {
+      // Late March: a DST change in many timezones (no-op elsewhere).
+      final id = await tasks.create(
+        title: 'Spring',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2027, 3, 26, 10),
+        hasDueTime: true,
+      );
+      await reminders.create(
+        title: 'Spring',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(2027, 3, 25, 9),
+        taskId: id,
+      );
+      await tasks.shiftDays(id, 7);
+      expect(
+        (await remindersOf(id)).single.remindAt.toLocal(),
+        DateTime(2027, 4, 1, 9),
+      );
+    });
+
+    test('renaming a task renames its reminders', () async {
+      final id = await taskWithReminder();
+      await tasks.update(
+        id,
+        const TasksCompanion(title: Value('Send contract')),
+      );
+      expect((await remindersOf(id)).single.title, 'Send contract');
+    });
+
+    test('rebuilding a delivery is announced to the scheduler', () async {
+      var events = 0;
+      final sub = reminders.queueChanges.listen((_) => events++);
+      await taskWithReminder();
+      await sub.cancel();
+      expect(events, greaterThan(0));
     });
   });
 }

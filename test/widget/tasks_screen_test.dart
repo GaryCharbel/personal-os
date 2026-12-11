@@ -1121,4 +1121,53 @@ void main() {
       expect(find.textContaining('1 hour before'), findsNothing);
     });
   });
+
+  group('regressions from the reminders review', () {
+    testWidgets('an undated task gets a reminder via "Pick a date and time"', (
+      tester,
+    ) async {
+      final id = await seed(tester, 'Undated');
+      await pumpApp(tester);
+      await tester.tap(find.text('Undated').first);
+      await settle(tester);
+      await reveal(tester, find.byKey(const Key('add-reminder')));
+      await tester.tap(find.byKey(const Key('add-reminder')));
+      await settle(tester);
+      await tester.tap(find.text('Pick a date and time…'));
+      await settle(tester);
+      await tester.tap(find.text('OK')); // date: tomorrow
+      await settle(tester);
+      await tester.tap(find.text('OK')); // time: 9:00
+      await settle(tester);
+      final saved = await tester.runAsync(
+        () => ReminderRepository(
+          db,
+          ActivityRepository(db),
+        ).watchForTask(id).first,
+      );
+      expect(saved, hasLength(1));
+      expect(saved!.single.remindAt.toLocal().hour, 9);
+    });
+
+    testWidgets('an invalid repeat number blocks Save', (tester) async {
+      final now = DateTime.now();
+      await seed(
+        tester,
+        'Repeat me',
+        due: DateTime(now.year, now.month, now.day + 1),
+      );
+      await pumpApp(tester);
+      await tester.tap(find.text('Repeat me').first);
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('repeat-button')));
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('repeat-interval')), '0');
+      await settle(tester);
+      final save = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Save'),
+      );
+      expect(save.onPressed, isNull);
+      expect(find.text('1–99'), findsOneWidget);
+    });
+  });
 }
