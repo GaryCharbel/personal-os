@@ -8,6 +8,7 @@ import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/task_repository.dart';
+import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
@@ -253,6 +254,10 @@ class _Editor extends ConsumerWidget {
               child: _DueEditor(task: task),
             ),
             _Field(
+              label: 'Repeats',
+              child: _RepeatButton(task: task),
+            ),
+            _Field(
               label: 'Start',
               child: _DateButton(
                 value: task.startDate,
@@ -293,6 +298,8 @@ class _Editor extends ConsumerWidget {
               alignTop: true,
               child: _TagsEditor(task: task),
             ),
+            const SizedBox(height: Insets.md),
+            _RemindersEditor(task: task),
             const SizedBox(height: Insets.md),
             _ItemsEditor(task: task, kind: SubtaskKind.subtask),
             const SizedBox(height: Insets.md),
@@ -1495,6 +1502,551 @@ class _TaskPickerDialogState extends ConsumerState<_TaskPickerDialog> {
           child: const Text('Cancel'),
         ),
       ],
+    );
+  }
+}
+
+// ------------------------------------------------------------------ repeat
+
+class _RepeatButton extends ConsumerWidget {
+  const _RepeatButton({required this.task});
+  final Task task;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final rule = RecurrenceRule.decode(task.recurrence);
+    final canRepeat = task.dueAt != null || task.startDate != null;
+    return Tooltip(
+      message: canRepeat
+          ? 'How this task repeats; completing it creates the next one'
+          : 'Add a due date first: repeats count from it',
+      child: TextButton(
+        key: const Key('repeat-button'),
+        onPressed: canRepeat
+            ? () async {
+                final messenger = ScaffoldMessenger.of(context);
+                final repo = ref.read(taskRepositoryProvider);
+                final result = await showDialog<_RepeatResult>(
+                  context: context,
+                  builder: (_) => _withAppTheme(
+                    context,
+                    _RepeatDialog(
+                      initial: rule,
+                      starts: (task.dueAt ?? task.startDate)!.toLocal(),
+                    ),
+                  ),
+                );
+                if (result == null) return;
+                try {
+                  await repo.setRecurrence(task.id, result.rule);
+                } on Object catch (e, st) {
+                  log.error('setting repeat failed', e, st);
+                  Toast.errorOn(
+                    messenger,
+                    "Couldn't change how it repeats: $e. Try again.",
+                  );
+                }
+              }
+            : null,
+        child: Text(
+          rule?.describe() ??
+              (canRepeat ? "Doesn't repeat" : 'Needs a due date'),
+          overflow: TextOverflow.ellipsis,
+          style: rule == null ? TextStyle(color: g.textSecondary) : null,
+        ),
+      ),
+    );
+  }
+}
+
+/// What the repeat dialog returns: a rule, or null to stop repeating.
+class _RepeatResult {
+  const _RepeatResult(this.rule);
+  final RecurrenceRule? rule;
+}
+
+enum _Ends { never, after, on }
+
+class _RepeatDialog extends StatefulWidget {
+  const _RepeatDialog({required this.initial, required this.starts});
+  final RecurrenceRule? initial;
+
+  /// The series' first date: an end date can't be before it.
+  final DateTime starts;
+
+  @override
+  State<_RepeatDialog> createState() => _RepeatDialogState();
+}
+
+class _RepeatDialogState extends State<_RepeatDialog> {
+  late RecurrenceFrequency _frequency =
+      widget.initial?.frequency ?? RecurrenceFrequency.weekly;
+  late int _interval = widget.initial?.interval ?? 1;
+  late final Set<int> _weekdays = {...?widget.initial?.weekdays};
+  late _Ends _ends = widget.initial?.count != null
+      ? _Ends.after
+      : widget.initial?.until != null
+      ? _Ends.on
+      : _Ends.never;
+  late int _count = widget.initial?.count ?? 10;
+  late DateTime _until =
+      widget.initial?.until ?? widget.starts.startOfDay.addDays(90);
+
+  /// What's typed in the number fields (validated, never silently ignored).
+  late String _intervalText = '$_interval';
+  late String _countText = '$_count';
+
+  static int? _parse(String text, int max) {
+    final n = int.tryParse(text.trim());
+    return n != null && n >= 1 && n <= max ? n : null;
+  }
+
+  String? get _intervalError =>
+      _parse(_intervalText, 99) == null ? '1–99' : null;
+  String? get _countError =>
+      _ends == _Ends.after && _parse(_countText, 999) == null ? '1–999' : null;
+  String? get _untilError =>
+      _ends == _Ends.on && _until.isBefore(widget.starts.startOfDay)
+      ? 'Before the first date'
+      : null;
+  bool get _valid =>
+      _intervalError == null && _countError == null && _untilError == null;
+
+  RecurrenceRule get _rule => RecurrenceRule(
+    frequency: _frequency,
+    interval: _interval,
+    weekdays: _frequency == RecurrenceFrequency.weekly
+        ? (_weekdays.toList()..sort())
+        : const [],
+    count: _ends == _Ends.after ? _count : null,
+    until: _ends == _Ends.on
+        ? DateTime(_until.year, _until.month, _until.day, 23, 59, 59)
+        // A rule made elsewhere with both limits keeps its end date.
+        : _ends == _Ends.after && widget.initial?.count != null
+        ? widget.initial?.until
+        : null,
+  );
+
+  static const _unit = {
+    RecurrenceFrequency.daily: ('day', 'days'),
+    RecurrenceFrequency.weekly: ('week', 'weeks'),
+    RecurrenceFrequency.monthly: ('month', 'months'),
+    RecurrenceFrequency.yearly: ('year', 'years'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Repeat'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text('Every'),
+                const SizedBox(width: Insets.sm),
+                SizedBox(
+                  width: 64,
+                  child: TextFormField(
+                    key: const Key('repeat-interval'),
+                    initialValue: '$_interval',
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    decoration: InputDecoration(errorText: _intervalError),
+                    onChanged: (v) => setState(() {
+                      _intervalText = v;
+                      _interval = _parse(v, 99) ?? _interval;
+                    }),
+                  ),
+                ),
+                const SizedBox(width: Insets.sm),
+                DropdownButton<RecurrenceFrequency>(
+                  value: _frequency,
+                  onChanged: (f) => setState(() => _frequency = f!),
+                  items: [
+                    for (final f in RecurrenceFrequency.values)
+                      DropdownMenuItem(
+                        value: f,
+                        child: Text(
+                          _interval == 1 ? _unit[f]!.$1 : _unit[f]!.$2,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            if (_frequency == RecurrenceFrequency.weekly) ...[
+              const SizedBox(height: Insets.md),
+              const Text('On'),
+              const SizedBox(height: Insets.xs),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (var d = 1; d <= 7; d++)
+                    FilterChip(
+                      label: Text(
+                        const [
+                          'Mon',
+                          'Tue',
+                          'Wed',
+                          'Thu',
+                          'Fri',
+                          'Sat',
+                          'Sun',
+                        ][d - 1],
+                      ),
+                      selected: _weekdays.contains(d),
+                      onSelected: (on) => setState(
+                        () => on ? _weekdays.add(d) : _weekdays.remove(d),
+                      ),
+                    ),
+                ],
+              ),
+              Text(
+                'None picked: the same weekday as the due date.',
+                style: context.text.bodySmall?.copyWith(
+                  color: context.glass.textSecondary,
+                ),
+              ),
+            ],
+            const SizedBox(height: Insets.md),
+            const Text('Ends'),
+            RadioGroup<_Ends>(
+              groupValue: _ends,
+              onChanged: (e) => setState(() => _ends = e!),
+              child: Column(
+                children: [
+                  const RadioListTile<_Ends>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _Ends.never,
+                    title: Text('Never'),
+                  ),
+                  RadioListTile<_Ends>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _Ends.after,
+                    title: Row(
+                      children: [
+                        const Text('After'),
+                        const SizedBox(width: Insets.sm),
+                        SizedBox(
+                          width: 56,
+                          child: TextFormField(
+                            initialValue: '$_count',
+                            enabled: _ends == _Ends.after,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            decoration: InputDecoration(errorText: _countError),
+                            onChanged: (v) => setState(() {
+                              _countText = v;
+                              _count = _parse(v, 999) ?? _count;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: Insets.sm),
+                        const Text('times'),
+                      ],
+                    ),
+                  ),
+                  RadioListTile<_Ends>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _Ends.on,
+                    title: Row(
+                      children: [
+                        const Text('On'),
+                        const SizedBox(width: Insets.sm),
+                        TextButton(
+                          onPressed: _ends != _Ends.on
+                              ? null
+                              : () async {
+                                  final first = widget.starts.startOfDay;
+                                  final d = await showDatePicker(
+                                    context: context,
+                                    initialDate: _until.isBefore(first)
+                                        ? first
+                                        : _until,
+                                    // Not before the series starts.
+                                    firstDate: first,
+                                    lastDate: DateTime(2100),
+                                  );
+                                  if (d != null) setState(() => _until = d);
+                                },
+                          child: Text(
+                            '${_until.year}-${_until.month.toString().padLeft(2, '0')}-${_until.day.toString().padLeft(2, '0')}',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Insets.sm),
+            if (_untilError != null)
+              Text(
+                'The end date is before the first date '
+                '(${widget.starts.year}-${widget.starts.month.toString().padLeft(2, '0')}-${widget.starts.day.toString().padLeft(2, '0')}): '
+                'pick a later one.',
+                style: context.text.bodySmall?.copyWith(
+                  color: AppPalette.danger,
+                ),
+              ),
+            Text(
+              _rule.describe(),
+              key: const Key('repeat-preview'),
+              style: context.text.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (widget.initial != null)
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(const _RepeatResult(null)),
+            child: const Text('Stop repeating'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          // Fix the highlighted fields first.
+          onPressed: _valid
+              ? () => Navigator.of(context).pop(_RepeatResult(_rule))
+              : null,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+// --------------------------------------------------------------- reminders
+
+final _taskRemindersProvider = StreamProvider.autoDispose
+    .family<List<Reminder>, String>(
+      (ref, taskId) => ref
+          .watch(reminderRepositoryProvider)
+          .watchForTask(taskId)
+          .map(
+            (list) => [
+              for (final r in list)
+                if (r.status == ReminderStatus.active) r,
+            ]..sort((a, b) => a.remindAt.compareTo(b.remindAt)),
+          ),
+    );
+
+/// Menu value for "Pick a date and time…".
+const _pickTime = 'pick';
+
+class _RemindersEditor extends ConsumerWidget {
+  const _RemindersEditor({required this.task});
+  final Task task;
+
+  /// "1 hour before", "at due time"… relative to the task's due time.
+  static String? _relative(Task task, DateTime at) {
+    final due = task.dueAt;
+    if (due == null) return null;
+    final m = due.difference(at).inMinutes;
+    if (m == 0) return 'at due time';
+    final before = m > 0;
+    final a = m.abs();
+    final text = a % 1440 == 0
+        ? '${a ~/ 1440} ${a == 1440 ? 'day' : 'days'}'
+        : a % 60 == 0
+        ? '${a ~/ 60} ${a == 60 ? 'hour' : 'hours'}'
+        : '$a min';
+    return before ? '$text before' : '$text after';
+  }
+
+  Future<void> _add(BuildContext context, WidgetRef ref, DateTime at) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final formats = ref.read(dateFormatsProvider);
+    if (!at.isAfter(DateTime.now())) {
+      Toast.errorOn(
+        messenger,
+        'That time (${formats.due(at, hasTime: true)}) has already passed. '
+        'Pick a later one.',
+      );
+      return;
+    }
+    try {
+      await ref
+          .read(reminderRepositoryProvider)
+          .create(
+            // Reminder titles are shorter than task titles.
+            title: task.title.length > 300
+                ? task.title.substring(0, 300)
+                : task.title,
+            environment: task.environment,
+            remindAt: at,
+            taskId: task.id,
+          );
+      // The scheduler sleeps until its next known reminder: wake it.
+      ref.read(reminderSchedulerProvider).poke();
+    } on Object catch (e, st) {
+      log.error('adding reminder failed', e, st);
+      Toast.errorOn(messenger, "Couldn't add the reminder: $e. Try again.");
+    }
+  }
+
+  Future<void> _pick(BuildContext context, WidgetRef ref) async {
+    final base = task.dueAt?.toLocal() ?? DateTime.now().addDays(1);
+    final day = await showDatePicker(
+      context: context,
+      initialDate: base.isBefore(DateTime.now()) ? DateTime.now() : base,
+      firstDate: DateTime.now().startOfDay,
+      lastDate: DateTime(2100),
+      builder: _withAppTheme,
+    );
+    if (day == null || !context.mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: task.hasDueTime && task.dueAt != null
+          ? TimeOfDay.fromDateTime(task.dueAt!.toLocal())
+          : const TimeOfDay(hour: 9, minute: 0),
+      builder: _withAppTheme,
+    );
+    if (time == null || !context.mounted) return;
+    await _add(
+      context,
+      ref,
+      DateTime(day.year, day.month, day.day, time.hour, time.minute),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final reminders =
+        ref.watch(_taskRemindersProvider(task.id)).value ?? const [];
+    final due = task.dueAt?.toLocal();
+    // Quick choices relative to the due time (a date-only task: that
+    // morning, or the evening before).
+    final presets = <(String, DateTime)>[
+      if (due != null && task.hasDueTime) ...[
+        ('At due time', due),
+        ('10 minutes before', due.subtract(const Duration(minutes: 10))),
+        ('1 hour before', due.subtract(const Duration(hours: 1))),
+        ('1 day before', due.subtract(const Duration(days: 1))),
+      ],
+      if (due != null && !task.hasDueTime) ...[
+        ('That morning (9:00)', DateTime(due.year, due.month, due.day, 9)),
+        (
+          'The evening before (18:00)',
+          DateTime(due.year, due.month, due.day - 1, 18),
+        ),
+      ],
+    ];
+
+    return _Section(
+      title: 'Reminders',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final r in reminders)
+            Row(
+              key: ValueKey('reminder-${r.id}'),
+              children: [
+                Icon(
+                  Icons.notifications_active_rounded,
+                  size: 16,
+                  color: g.accent,
+                ),
+                const SizedBox(width: Insets.sm),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: formats.due(r.remindAt, hasTime: true),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        if (_relative(task, r.remindAt) case final rel?)
+                          TextSpan(
+                            text: '  $rel',
+                            style: TextStyle(color: g.textSecondary),
+                          ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.bodyMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Remove this reminder',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    try {
+                      await ref
+                          .read(reminderRepositoryProvider)
+                          .softDelete(r.id);
+                    } on Object catch (e, st) {
+                      log.error('removing reminder failed', e, st);
+                      Toast.errorOn(
+                        messenger,
+                        "Couldn't remove the reminder: $e. Try again.",
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          // Object values: a null value would read as "menu cancelled".
+          PopupMenuButton<Object>(
+            key: const Key('add-reminder'),
+            tooltip: 'Get a notification for this task',
+            onSelected: (v) =>
+                v is DateTime ? _add(context, ref, v) : _pick(context, ref),
+            itemBuilder: (_) => [
+              for (final (label, at) in presets)
+                PopupMenuItem(
+                  value: at,
+                  enabled: at.isAfter(DateTime.now()),
+                  child: Text(label),
+                ),
+              if (presets.isNotEmpty) const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: _pickTime,
+                child: Text('Pick a date and time…'),
+              ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.add_alert_rounded,
+                    size: 18,
+                    color: g.textSecondary,
+                  ),
+                  const SizedBox(width: Insets.sm),
+                  Text(
+                    'Add a reminder',
+                    style: context.text.bodyMedium?.copyWith(
+                      color: g.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

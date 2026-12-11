@@ -18,6 +18,7 @@ import '../data/repositories/project_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/tag_repository.dart';
+import '../data/repositories/task_reminder_sync.dart';
 import '../data/repositories/task_repository.dart';
 import '../domain/models/app_settings.dart';
 import '../features/tasks/presentation/widgets/day_tasks_card.dart';
@@ -47,6 +48,11 @@ final taskRepositoryProvider = Provider(
   (ref) => TaskRepository(
     ref.watch(databaseProvider),
     ref.watch(activityRepositoryProvider),
+    // Task reminders move with their task and repeat with it.
+    reminders: TaskReminderSync(
+      ref.watch(databaseProvider),
+      ref.watch(reminderRepositoryProvider),
+    ),
   ),
 );
 final projectRepositoryProvider = Provider(

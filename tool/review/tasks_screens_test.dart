@@ -20,6 +20,7 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -61,6 +62,19 @@ Future<void> _seed(AppDatabase db) async {
     estimatedMinutes: 120,
     category: 'Development',
     tagIds: [design.id],
+  );
+  await ReminderRepository(db, activity).create(
+    title: 'Finish Acme landing page',
+    environment: LifeEnvironment.work,
+    remindAt: today.add(const Duration(hours: 14)),
+    taskId: landing,
+  );
+  await tasks.setRecurrence(
+    landing,
+    const RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [1, 3],
+    ),
   );
   await tasks.addSubtask(landing, 'Hero section');
   await tasks.addSubtask(landing, 'Pricing table');
