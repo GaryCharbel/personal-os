@@ -9,6 +9,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
+import '../../capture/presentation/quick_capture_dialog.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
 import 'task_detail_panel.dart';
@@ -186,6 +187,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     'right-click for more. On the board, drag cards between '
                     'columns.',
                 actions: [
+                  IconButton.filledTonal(
+                    key: const Key('open-quick-capture'),
+                    tooltip:
+                        'Quick capture (Ctrl+Space): type a task the way '
+                        'you’d say it, check what was understood, add it',
+                    onPressed: () => showQuickCapture(context),
+                    icon: const Icon(Icons.bolt_rounded),
+                  ),
+                  const SizedBox(width: Insets.md),
                   SegmentToggle<TaskView>(
                     value: view,
                     onChanged: ref.read(taskViewProvider.notifier).set,

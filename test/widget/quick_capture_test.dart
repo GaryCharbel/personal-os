@@ -1,0 +1,181 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+
+import '../helpers/app_harness.dart';
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late Directory tmp;
+
+  setUp(() async {
+    db = newTestDatabase();
+    tmp = await Directory.systemTemp.createTemp('pos_capture_test');
+  });
+  tearDown(() async {
+    await db.close();
+    await tmp.delete(recursive: true);
+  });
+
+  Future<void> openWithShortcut(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settleApp(tester);
+  }
+
+  Future<List<Task>> tasks() => db.select(db.tasks).get();
+
+  testWidgets('Ctrl+Space opens it; the preview shows what was understood, '
+      'and nothing is saved before confirming', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await openWithShortcut(tester);
+    expect(find.byKey(const Key('capture-field')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('capture-field')),
+      'Finish landing page tomorrow at 3 PM #design !!',
+    );
+    await tester.pump();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('capture-title'))).data,
+      'Finish landing page',
+    );
+    final preview = find.byKey(const Key('capture-preview'));
+    expect(
+      find.descendant(of: preview, matching: find.text('#design')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: preview, matching: find.text('When')),
+      findsOneWidget,
+    );
+    expect(await tasks(), isEmpty, reason: 'nothing saved while typing');
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
+    expect(find.byKey(const Key('capture-field')), findsNothing);
+    final saved = await tasks();
+    expect(saved, hasLength(1));
+    final t = saved.single;
+    expect(t.title, 'Finish landing page');
+    expect(t.priority, Priority.high);
+    expect(t.hasDueTime, isTrue);
+    final due = t.dueAt!.toLocal();
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    expect(
+      (due.year, due.month, due.day, due.hour, due.minute),
+      (tomorrow.year, tomorrow.month, tomorrow.day, 15, 0),
+    );
+    final tags = await db.select(db.tags).get();
+    expect(tags.map((t) => t.name), contains('design'));
+  });
+
+  testWidgets('Esc cancels without saving; Add is off until there is a title', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await tester.tap(find.byKey(const Key('open-quick-capture')));
+    await settleApp(tester);
+
+    FilledButton add() =>
+        tester.widget<FilledButton>(find.byKey(const Key('capture-add')));
+    expect(add().onPressed, isNull);
+    await tester.enterText(find.byKey(const Key('capture-field')), 'tomorrow');
+    await tester.pump();
+    expect(add().onPressed, isNull, reason: 'a date alone is not a task');
+
+    await tester.enterText(find.byKey(const Key('capture-field')), 'Call mum');
+    await tester.pump();
+    expect(add().onPressed, isNotNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('capture-field')), findsNothing);
+    expect(await tasks(), isEmpty);
+  });
+
+  testWidgets('a title naming a project can be added, linked to it', (
+    tester,
+  ) async {
+    final projectId = await ProjectRepository(
+      db,
+      ActivityRepository(db),
+    ).create(name: 'Acme', environment: LifeEnvironment.work);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await openWithShortcut(tester);
+    await tester.enterText(
+      find.byKey(const Key('capture-field')),
+      'Finish Acme landing page',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('capture-add')));
+    await settleApp(tester);
+    final t = (await tasks()).single;
+    expect(t.title, 'Finish Acme landing page');
+    expect(t.projectId, projectId);
+  });
+
+  testWidgets('Enter when it can’t add yet keeps typing in the box', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await openWithShortcut(tester);
+    final field = find.byKey(const Key('capture-field'));
+    await tester.enterText(field, 'tomorrow');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isTrue);
+    expect(await tasks(), isEmpty);
+  });
+
+  testWidgets('a task for the other environment says where it went', (
+    tester,
+  ) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+    );
+    await openWithShortcut(tester);
+    await tester.enterText(
+      find.byKey(const Key('capture-field')),
+      'Buy flowers #personal',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('capture-add')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('to Personal'), findsOneWidget);
+    expect((await tasks()).single.environment, LifeEnvironment.personal);
+    await settleApp(tester);
+  });
+
+  testWidgets('fits the smallest window', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+    );
+    expect(find.byKey(const Key('open-quick-capture')), findsOneWidget);
+    await openWithShortcut(tester);
+    await tester.enterText(
+      find.byKey(const Key('capture-field')),
+      'A rather long task title to check wrapping tomorrow at 9am '
+      'every weekday #one #two #three for 2h !!!',
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+}

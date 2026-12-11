@@ -1,0 +1,302 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/widgets/common.dart';
+import '../../../core/widgets/glass.dart';
+import '../../../domain/models/enums.dart';
+import '../../../domain/models/parsed_capture.dart';
+import '../../tasks/application/task_list.dart';
+import '../application/capture.dart';
+
+/// Opens the quick capture box (Ctrl+Space anywhere in the app).
+Future<void> showQuickCapture(BuildContext context) => showDialog<void>(
+  context: context,
+  barrierColor: Colors.black.withValues(alpha: 0.35),
+  builder: (_) => const QuickCaptureDialog(),
+);
+
+/// Type a thought; see what it was understood as; Enter adds it. Nothing is
+/// saved before that confirmation.
+class QuickCaptureDialog extends ConsumerStatefulWidget {
+  const QuickCaptureDialog({super.key});
+
+  @override
+  ConsumerState<QuickCaptureDialog> createState() => _QuickCaptureState();
+}
+
+class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  String _text = '';
+
+  /// The current reading; follows the parser, so projects that finish
+  /// loading after typing still link.
+  ParsedCapture? get _parsed => _text.trim().isEmpty
+      ? null
+      : ref.read(captureParserProvider).parse(_text);
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _interpret(String text) => setState(() => _text = text);
+
+  Future<void> _confirm() async {
+    final c = _parsed;
+    if (c == null || captureTitle(c).isEmpty || _saving) return;
+    setState(() => _saving = true);
+    final id = await CaptureActions.of(context).saveAsTask(c);
+    if (!mounted) return;
+    if (id != null) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _saving = false);
+      // The field was disabled while saving: give it the keyboard back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    ref.watch(captureParserProvider);
+    final c = _parsed;
+    final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(Insets.xl),
+      alignment: const Alignment(0, -0.45),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: GlassPanel(
+          strong: true,
+          padding: const EdgeInsets.all(Insets.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.bolt_rounded, color: g.accent),
+                  const SizedBox(width: Insets.sm),
+                  Text(
+                    'Quick capture',
+                    style: context.text.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: Insets.sm),
+                  Tooltip(
+                    message:
+                        'Write it as you would say it: "Finish Acme landing '
+                        'page tomorrow at 3 PM #design !!", "call mum every '
+                        'sunday", "gym in 2 hours for 1h". Enter adds it.',
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: g.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Insets.md),
+              TextField(
+                key: const Key('capture-field'),
+                controller: _controller,
+                focusNode: _focus,
+                autofocus: true,
+                maxLength: 500,
+                enabled: !_saving,
+                style: context.text.titleMedium,
+                textInputAction: TextInputAction.done,
+                onChanged: _interpret,
+                // Not onSubmitted: that drops focus, leaving the box dead
+                // when Enter can't add yet (e.g. only a date typed).
+                onEditingComplete: _confirm,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. Finish Acme landing page tomorrow at 3 PM',
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: Insets.md),
+              AnimatedSize(
+                duration: context.motion(Motion.fast),
+                alignment: Alignment.topCenter,
+                child: c == null
+                    ? const SizedBox(width: double.infinity)
+                    : _Interpretation(capture: c),
+              ),
+              const SizedBox(height: Insets.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Enter to add · Esc to cancel',
+                      style: context.text.bodySmall?.copyWith(
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: Insets.sm),
+                  FilledButton.icon(
+                    key: const Key('capture-add'),
+                    onPressed: canAdd ? _confirm : null,
+                    icon: const Icon(Icons.add_task_rounded, size: 18),
+                    label: const Text('Add task'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the text was understood as, one labelled line each.
+class _Interpretation extends ConsumerWidget {
+  const _Interpretation({required this.capture});
+  final ParsedCapture capture;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final LifeEnvironment env =
+        capture.environment ?? ref.watch(captureEnvironmentProvider);
+    final projects = ref.watch(projectsByIdProvider).value ?? const {};
+    final project = capture.projectId == null
+        ? null
+        : projects[capture.projectId];
+    final when = capture.dateTime(DateTime.now());
+    final title = captureTitle(capture);
+
+    final rows = <(String, Widget)>[
+      (
+        'Task',
+        Text(
+          title.isEmpty ? 'Add a few words to say what it is' : title,
+          key: const Key('capture-title'),
+          style: context.text.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: title.isEmpty ? g.textSecondary : g.textPrimary,
+          ),
+        ),
+      ),
+      if (when != null)
+        (
+          'When',
+          Text(
+            formats.due(when, hasTime: capture.hasTime),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      if (capture.recurrence != null)
+        (
+          'Repeats',
+          Text(
+            capture.recurrence!.describe(),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      if (capture.priority != null && capture.priority != Priority.none)
+        (
+          'Priority',
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PriorityDot(priority: capture.priority!),
+              const SizedBox(width: 6),
+              Text(
+                capture.priority!.label,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      if (capture.durationMinutes != null)
+        (
+          'Estimate',
+          Text(
+            formatMinutes(capture.durationMinutes!),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      (
+        'In',
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            Pill(label: env.label, color: AppPalette.environment(env)),
+            if (project != null && project.environment == env)
+              Pill(
+                icon: Icons.folder_rounded,
+                label: project.name,
+                color: Color(project.color),
+              ),
+            for (final t in capture.tags) Pill(label: '#$t'),
+          ],
+        ),
+      ),
+    ];
+
+    return Container(
+      key: const Key('capture-preview'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(Insets.md),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: g.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (label, value) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 72,
+                    child: Text(
+                      label,
+                      style: context.text.labelMedium?.copyWith(
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Expanded(child: value),
+                ],
+              ),
+            ),
+          if (capture.kind != CaptureKind.task)
+            Padding(
+              padding: const EdgeInsets.only(top: Insets.sm),
+              child: Text(
+                'Sounds like a ${capture.kind.label.toLowerCase()}: it’s added '
+                'as a task for now.',
+                style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

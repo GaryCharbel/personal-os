@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass.dart';
+import '../../features/capture/presentation/quick_capture_dialog.dart';
 import '../providers.dart';
 import '../sections.dart';
 import 'right_panel.dart';
@@ -28,6 +29,11 @@ class OpenSettingsIntent extends Intent {
   const OpenSettingsIntent();
 }
 
+/// Ctrl+Space: the quick capture box, from anywhere in the app.
+class QuickCaptureIntent extends Intent {
+  const QuickCaptureIntent();
+}
+
 /// Three-area desktop layout: floating sidebar · workspace · right panel.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.location, required this.child});
@@ -42,6 +48,8 @@ class AppShell extends ConsumerWidget {
         const ToggleRightPanelIntent(),
     const SingleActivator(LogicalKeyboardKey.comma, control: true):
         const OpenSettingsIntent(),
+    const SingleActivator(LogicalKeyboardKey.space, control: true):
+        const QuickCaptureIntent(),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -85,6 +93,9 @@ class AppShell extends ConsumerWidget {
           ),
           OpenSettingsIntent: CallbackAction<OpenSettingsIntent>(
             onInvoke: (_) => context.go('/settings'),
+          ),
+          QuickCaptureIntent: CallbackAction<QuickCaptureIntent>(
+            onInvoke: (_) => showQuickCapture(context),
           ),
           GoToSectionIntent: CallbackAction<GoToSectionIntent>(
             onInvoke: (i) {

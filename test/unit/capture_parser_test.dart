@@ -197,4 +197,22 @@ void main() {
     expect(r.title, 'groceries\n- eggs\n- milk');
     expect(r.tags, ['home-list']);
   });
+
+  group('untitled', () {
+    test('only details leaves no title', () {
+      for (final text in ['tomorrow', 'tomorrow at 3pm', '!!', '#x']) {
+        expect(CaptureParser().parse(text).untitled, isTrue, reason: text);
+      }
+    });
+    test('a project name or a single word is still a title', () {
+      final parser = CaptureParser(
+        projects: const [
+          ProjectHint(id: 'p', name: 'Acme', environment: LifeEnvironment.work),
+        ],
+      );
+      for (final text in ['Finish Acme landing page', 'Acme', 'Groceries']) {
+        expect(parser.parse(text).untitled, isFalse, reason: text);
+      }
+    });
+  });
 }
