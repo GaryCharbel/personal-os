@@ -126,4 +126,37 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'tab $tab overflowed');
     }
   });
+
+  testWidgets('switching pages never shows both pages at once', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+
+    /// How visible [finder]'s widget is: the product of the fades above it.
+    double opacityOf(Finder finder) {
+      if (finder.evaluate().isEmpty) return 0;
+      var o = 1.0;
+      tester.element(finder.first).visitAncestorElements((e) {
+        final w = e.widget;
+        if (w is FadeTransition) o *= w.opacity.value;
+        return true;
+      });
+      return o;
+    }
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    for (var ms = 0; ms <= 280; ms += 20) {
+      await tester.pump(const Duration(milliseconds: 20));
+      // Something only on each page (the sidebar has both names).
+      final tasks = opacityOf(find.byKey(const Key('add-task-field')));
+      final general = opacityOf(find.text('General'));
+      expect(
+        tasks > 0.05 && general > 0.05,
+        isFalse,
+        reason: 'at ${ms}ms Tasks=$tasks and Settings=$general both visible',
+      );
+    }
+    await settleApp(tester);
+    expect(opacityOf(find.text('General')), 1);
+  });
 }
