@@ -65,6 +65,8 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
       if (_search.text != next) _search.text = next;
     });
     final f = ref.watch(taskFiltersProvider);
+    // The board has its own order and a Completed column.
+    final board = ref.watch(taskViewProvider) == TaskView.board;
     final ctrl = ref.read(taskFiltersProvider.notifier);
     final env = ref.watch(environmentFilterProvider).environment;
     final projectsAsync = ref.watch(projectsInProvider(env));
@@ -218,28 +220,30 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
             (x) => x.copyWith(category: () => c == _all ? null : c),
           ),
         ),
-        _MenuFilter<TaskSort>(
-          icon: Icons.sort_rounded,
-          label: 'Sort: ${f.sort.label}',
-          active: false,
-          tooltip: 'Order within each section',
-          items: [
-            for (final s in TaskSort.values)
-              CheckedPopupMenuItem(
-                value: s,
-                checked: f.sort == s,
-                child: Text(s.label),
-              ),
-          ],
-          onSelected: (s) => ctrl.update((x) => x.copyWith(sort: s)),
-        ),
-        FilterChip(
-          key: const Key('show-completed'),
-          label: const Text('Completed'),
-          tooltip: 'Also show finished tasks',
-          selected: f.showCompleted,
-          onSelected: (v) => ctrl.update((x) => x.copyWith(showCompleted: v)),
-        ),
+        if (!board)
+          _MenuFilter<TaskSort>(
+            icon: Icons.sort_rounded,
+            label: 'Sort: ${f.sort.label}',
+            active: false,
+            tooltip: 'Order within each section',
+            items: [
+              for (final s in TaskSort.values)
+                CheckedPopupMenuItem(
+                  value: s,
+                  checked: f.sort == s,
+                  child: Text(s.label),
+                ),
+            ],
+            onSelected: (s) => ctrl.update((x) => x.copyWith(sort: s)),
+          ),
+        if (!board)
+          FilterChip(
+            key: const Key('show-completed'),
+            label: const Text('Completed'),
+            tooltip: 'Also show finished tasks',
+            selected: f.showCompleted,
+            onSelected: (v) => ctrl.update((x) => x.copyWith(showCompleted: v)),
+          ),
         if (f.isNarrowed)
           TextButton.icon(
             onPressed: () {

@@ -51,8 +51,9 @@ class TaskActions {
   Future<String?> create(
     BuildContext context,
     String title,
-    LifeEnvironment environment,
-  ) {
+    LifeEnvironment environment, {
+    TaskStatus status = TaskStatus.todo,
+  }) {
     final clean = title.trim();
     if (clean.isEmpty) return Future.value();
     if (clean.length > 500) {
@@ -65,7 +66,8 @@ class TaskActions {
     }
     return _guard(
       'add the task',
-      () => _repo.create(title: clean, environment: environment),
+      () =>
+          _repo.create(title: clean, environment: environment, status: status),
     );
   }
 
@@ -75,8 +77,13 @@ class TaskActions {
       completing ? 'complete the task' : 'reopen the task',
       () => _repo.toggleComplete(task.id),
     );
-    if (!_messenger.mounted || spawned == null) return;
-    final next = await _repo.getTask(spawned);
+    if (spawned != null) await _reportNext(spawned);
+  }
+
+  /// Completing a recurring task created its next copy: say when it's due.
+  Future<void> _reportNext(String spawnedId) async {
+    if (!_messenger.mounted) return;
+    final next = await _repo.getTask(spawnedId);
     if (!_messenger.mounted || next?.dueAt == null) return;
     final formats = _container.read(dateFormatsProvider);
     Toast.successOn(
@@ -84,6 +91,23 @@ class TaskActions {
       'Done. Next “${next!.title}”: '
       '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
     );
+  }
+
+  /// A board drop: new column (status) and position between neighbours.
+  /// Dropping into Completed behaves like ticking the task.
+  Future<void> moveOnBoard(
+    Task task,
+    TaskStatus to, {
+    double? after,
+    double? before,
+  }) async {
+    String? spawned;
+    final ok = await _guard('move the task', () async {
+      if (to != task.status) spawned = await _repo.setStatus(task.id, to);
+      await _repo.move(task.id, after: after, before: before);
+      return true;
+    });
+    if (ok != null && spawned != null) await _reportNext(spawned!);
   }
 
   Future<void> duplicate(BuildContext context, Task task) async {

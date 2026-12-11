@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
@@ -345,5 +346,138 @@ void main() {
       expect(task.environment, LifeEnvironment.personal);
       expect(task.category, isNull);
     });
+  });
+
+  group('board', () {
+    Future<void> openBoard(WidgetTester tester) async {
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await settle(tester);
+    }
+
+    /// Drags [card] onto [target] the way a mouse would.
+    Future<void> drag(WidgetTester tester, Finder card, Offset target) async {
+      final gesture = await tester.startGesture(tester.getCenter(card));
+      await gesture.moveBy(const Offset(0, 12));
+      await tester.pump();
+      await gesture.moveTo(target);
+      await tester.pump();
+      await gesture.up();
+      await settle(tester);
+    }
+
+    testWidgets('shows a column per status with counts', (tester) async {
+      await seed(tester, 'Plan sprint');
+      await pumpApp(tester);
+      await openBoard(tester);
+      for (final label in [
+        'INBOX',
+        'TO DO',
+        'IN PROGRESS',
+        'WAITING',
+        'COMPLETED',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(find.text('Plan sprint'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dragging a card to another column changes its status', (
+      tester,
+    ) async {
+      await seed(tester, 'Write tests');
+      await pumpApp(tester);
+      await openBoard(tester);
+      final column = tester.getCenter(find.text('IN PROGRESS'));
+      await drag(
+        tester,
+        find.text('Write tests'),
+        column + const Offset(0, 120),
+      );
+      expect((await allTasks(tester)).single.status, TaskStatus.inProgress);
+    });
+
+    testWidgets('dropping on Completed completes the task', (tester) async {
+      await seed(tester, 'Ship it');
+      await pumpApp(tester);
+      await openBoard(tester);
+      final column = tester.getCenter(find.text('COMPLETED'));
+      await drag(tester, find.text('Ship it'), column + const Offset(0, 120));
+      final t = (await allTasks(tester)).single;
+      expect(t.status, TaskStatus.completed);
+      expect(t.completedAt, isNotNull);
+    });
+
+    testWidgets('dragging within a column reorders it', (tester) async {
+      // Newest on top: C, B, A.
+      await seed(tester, 'Card A');
+      await seed(tester, 'Card B');
+      await seed(tester, 'Card C');
+      await pumpApp(tester);
+      await openBoard(tester);
+      double y(String t) => tester.getCenter(find.text(t)).dy;
+      expect(y('Card C') < y('Card B') && y('Card B') < y('Card A'), isTrue);
+
+      // C below A.
+      final below =
+          tester.getBottomLeft(find.text('Card A')) + const Offset(0, 40);
+      await drag(
+        tester,
+        find.text('Card C'),
+        Offset(tester.getCenter(find.text('Card A')).dx, below.dy),
+      );
+      expect(y('Card B') < y('Card A') && y('Card A') < y('Card C'), isTrue);
+    });
+
+    testWidgets('quick add puts a task straight into a column', (tester) async {
+      await pumpApp(tester);
+      await openBoard(tester);
+      await tester.tap(find.byTooltip('Add to Waiting'));
+      await settle(tester);
+      await tester.enterText(
+        find.byKey(const Key('quick-add-waiting')),
+        'Reply from supplier',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      final t = (await allTasks(tester)).single;
+      expect(t.title, 'Reply from supplier');
+      expect(t.status, TaskStatus.waiting);
+    });
+
+    testWidgets('fits the minimum window size with the sidebar open', (
+      tester,
+    ) async {
+      for (final s in TaskStatus.board.take(4)) {
+        final id = await seed(
+          tester,
+          'A long task title for the ${s.label} column that wraps',
+          due: DateTime.now(),
+        );
+        await tester.runAsync(() => repo.setStatus(id, s));
+      }
+      await pumpApp(tester, size: const Size(1100, 700));
+      await openBoard(tester);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('on a narrow window, closing the details closes the panel', (
+    tester,
+  ) async {
+    await seed(tester, 'Narrow task');
+    await pumpApp(tester, size: const Size(1100, 700));
+    expect(find.byType(MiniCalendar), findsNothing, reason: 'starts closed');
+    await tester.tap(find.text('Narrow task'));
+    await settle(tester);
+    expect(find.byTooltip('Close details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close details'));
+    await settle(tester);
+    expect(find.byTooltip('Close details'), findsNothing);
+    expect(
+      find.byType(MiniCalendar),
+      findsNothing,
+      reason: 'the floating panel closed instead of showing the calendar',
+    );
   });
 }
