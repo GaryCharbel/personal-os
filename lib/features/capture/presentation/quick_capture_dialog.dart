@@ -262,7 +262,9 @@ class _Interpretation extends ConsumerWidget {
     final project = capture.projectId == null
         ? null
         : projects[capture.projectId];
-    final when = capture.dateTime(DateTime.now());
+    final now = DateTime.now();
+    final reminder = reminderTimeFor(capture, now);
+    final when = reminder.at ?? capture.dateTime(now);
     final title = captureTitle(capture);
 
     final rows = <(String, Widget)>[
@@ -292,6 +294,43 @@ class _Interpretation extends ConsumerWidget {
             capture.recurrence!.describe(),
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
+        ),
+      if (capture.kind == CaptureKind.reminder)
+        (
+          'Reminder',
+          reminder.at != null
+              ? Row(
+                  key: const Key('capture-reminder'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: capture.recurrence == null
+                          ? 'You’ll get a notification at this time'
+                          : 'Reminds you for this occurrence; the next one '
+                                'gets its reminder when you complete this one',
+                      child: Icon(
+                        Icons.notifications_active_rounded,
+                        size: 16,
+                        color: g.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        formats.due(reminder.at!, hasTime: true),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  reminder.problem!,
+                  key: const Key('capture-reminder-problem'),
+                  style: context.text.bodySmall?.copyWith(
+                    color: AppPalette.warning,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
         ),
       if (capture.priority != null && capture.priority != Priority.none)
         (
@@ -376,7 +415,8 @@ class _Interpretation extends ConsumerWidget {
                 ],
               ),
             ),
-          if (capture.kind != CaptureKind.task)
+          if (capture.kind == CaptureKind.event ||
+              capture.kind == CaptureKind.note)
             Padding(
               padding: const EdgeInsets.only(top: Insets.sm),
               child: Text(
