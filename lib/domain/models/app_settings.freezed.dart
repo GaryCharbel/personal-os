@@ -242,7 +242,7 @@ return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassInte
 @JsonSerializable()
 
 class _AppSettings extends AppSettings {
-  const _AppSettings({this.userName = 'the owner', this.themeMode = AppThemeMode.dark, this.accentColor = 0xFF4D8DFF, this.glassIntensity = 0.5, this.blurIntensity = 0.8, this.reduceMotion = false, this.sidebarCollapsed = false, this.rightPanelOpen = true, this.defaultEnvironment = EnvironmentFilter.all, this.defaultCaptureEnvironment = LifeEnvironment.work, this.weekStart = 1, this.use24h = false, this.dayFirst = true, this.notificationsEnabled = true, this.notificationSound = true, this.defaultEventReminder = 10, this.launchAtStartup = false, this.startMinimized = false, this.minimizeToTray = true, this.globalHotkeyEnabled = true, this.autoBackup = true, this.backupEveryDays = 1, this.backupsToKeep = 10, this.lastBackupAt}): super._();
+  const _AppSettings({this.userName = 'You', this.themeMode = AppThemeMode.dark, this.accentColor = 0xFF4D8DFF, this.glassIntensity = 0.5, this.blurIntensity = 0.8, this.reduceMotion = false, this.sidebarCollapsed = false, this.rightPanelOpen = true, this.defaultEnvironment = EnvironmentFilter.all, this.defaultCaptureEnvironment = LifeEnvironment.work, this.weekStart = 1, this.use24h = false, this.dayFirst = true, this.notificationsEnabled = true, this.notificationSound = true, this.defaultEventReminder = 10, this.launchAtStartup = false, this.startMinimized = false, this.minimizeToTray = true, this.globalHotkeyEnabled = true, this.autoBackup = true, this.backupEveryDays = 1, this.backupsToKeep = 10, this.lastBackupAt}): super._();
   factory _AppSettings.fromJson(Map<String, dynamic> json) => _$AppSettingsFromJson(json);
 
 @override@JsonKey() final  String userName;

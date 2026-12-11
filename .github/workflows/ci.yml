@@ -73,8 +73,12 @@ jobs:
           # A PR into main is a release: it must carry a new version with
           # release notes, or merging it would publish nothing.
           if [ "$EVENT" = "pull_request" ] && [ "$BASE_REF" = "main" ]; then
-            grep -qE "^## \[$base\]" CHANGELOG.md || {
-              echo "::error::CHANGELOG.md has no '## [$base]' section. Move the Unreleased notes under it."; exit 1; }
+            # The changelog is kept locally (not published); when it's in
+            # the tree, the release version must have a section in it.
+            if [ -f CHANGELOG.md ]; then
+              grep -qE "^## \[$base\]" CHANGELOG.md || {
+                echo "::error::CHANGELOG.md has no '## [$base]' section. Move the Unreleased notes under it."; exit 1; }
+            fi
             if git ls-remote --exit-code --tags origin "refs/tags/v$base" >/dev/null; then
               echo "::error::v$base is already released. Bump the version in pubspec.yaml."; exit 1
             fi

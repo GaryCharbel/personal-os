@@ -14,7 +14,7 @@ abstract class AppSettings with _$AppSettings {
 
   const factory AppSettings({
     // Profile
-    @Default('the owner') String userName,
+    @Default('You') String userName,
 
     // Appearance
     @Default(AppThemeMode.dark) AppThemeMode themeMode,

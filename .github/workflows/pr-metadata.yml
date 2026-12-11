@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   label:
+    # Only PRs from branches of this repo: forks (public repo) don't get the
+    # write token used for labels and assignees.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     name: Label and check metadata
     runs-on: ubuntu-latest
     steps:

@@ -84,11 +84,18 @@ jobs:
           fi
           # The section's lines, up to the next "## [" heading; the link
           # references at the end of the file are left out.
-          awk -v v="$version" '
-            index($0, "## [" v "]") == 1 { on = 1; next }
-            on && /^## \[/ { exit }
-            on && !/^\[[^]]*\]: / { print }' CHANGELOG.md > notes.md
-          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no notes for $version"; exit 1; }
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="$version" '
+              index($0, "## [" v "]") == 1 { on = 1; next }
+              on && /^## \[/ { exit }
+              on && !/^\[[^]]*\]: / { print }' CHANGELOG.md > notes.md
+          fi
+          # No changelog in the repo (it's kept locally): GitHub's notes,
+          # generated from the merged PRs.
+          if [ ! -s notes.md ]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes"               -f tag_name="$tag" -f target_commitish="$SHA" --jq .body > notes.md
+          fi
+          [ -s notes.md ] || { echo "::error::No release notes for $version"; exit 1; }
           {
             cat notes.md
             echo
