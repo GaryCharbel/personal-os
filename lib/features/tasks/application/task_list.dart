@@ -506,6 +506,11 @@ final multiSelectionProvider = NotifierProvider<MultiSelection, Set<String>>(
   MultiSelection.new,
 );
 
+/// taskId → number of attached files.
+final attachmentCountsProvider = StreamProvider<Map<String, int>>(
+  (ref) => ref.watch(attachmentRepositoryProvider).watchCounts(EntityType.task),
+);
+
 /// Tasks waiting on at least one unfinished task.
 final blockedIdsProvider = StreamProvider<Set<String>>(
   (ref) => ref.watch(taskRepositoryProvider).watchBlockedIds(),

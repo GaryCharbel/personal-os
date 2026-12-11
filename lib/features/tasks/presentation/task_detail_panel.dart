@@ -1,12 +1,17 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/attachment_repository.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
@@ -306,6 +311,8 @@ class _Editor extends ConsumerWidget {
             _ItemsEditor(task: task, kind: SubtaskKind.checklist),
             const SizedBox(height: Insets.md),
             _DependenciesEditor(task: task),
+            const SizedBox(height: Insets.md),
+            _AttachmentsEditor(task: task),
             const SizedBox(height: Insets.md),
             _Section(
               title: 'Description',
@@ -2043,6 +2050,218 @@ class _RemindersEditor extends ConsumerWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ attachments
+
+final _attachmentsProvider = StreamProvider.autoDispose
+    .family<List<Attachment>, String>(
+      (ref, taskId) => ref
+          .watch(attachmentRepositoryProvider)
+          .watchFor(EntityType.task, taskId),
+    );
+
+/// Whether each attachment's copy is still on disk (a backup restored on
+/// another computer brings the records, not the files).
+final _attachmentFilesProvider = FutureProvider.autoDispose
+    .family<Map<String, File?>, String>((ref, taskId) async {
+      final list = await ref.watch(_attachmentsProvider(taskId).future);
+      final repo = ref.watch(attachmentRepositoryProvider);
+      return {
+        for (final a in list)
+          a.id: await (await repo.fileOf(a)).exists()
+              ? await repo.fileOf(a)
+              : null,
+      };
+    });
+
+String _size(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+}
+
+class _AttachmentsEditor extends ConsumerWidget {
+  const _AttachmentsEditor({required this.task});
+  final Task task;
+
+  Future<void> _attach(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = ref.read(attachmentRepositoryProvider);
+    final picked = await FilePicker.pickFiles(
+      dialogTitle: 'Attach files to “${task.title}”',
+    );
+    var added = 0;
+    for (final f in picked) {
+      final path = f.path;
+      if (path == null) continue;
+      try {
+        await repo.add(EntityType.task, task.id, File(path));
+        added++;
+      } on AttachmentException catch (e) {
+        Toast.errorOn(messenger, e.message);
+      } on Object catch (e, st) {
+        log.error('attaching file failed', e, st);
+        Toast.errorOn(
+          messenger,
+          "Couldn't attach “${f.name}”: $e. Check there's free disk space "
+          'and try again.',
+        );
+      }
+    }
+    if (added > 1) Toast.successOn(messenger, 'Attached $added files.');
+  }
+
+  Future<void> _open(BuildContext context, Attachment a, File? file) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (file == null) {
+      Toast.errorOn(
+        messenger,
+        '“${a.fileName}” is missing from this computer (backups keep the '
+        'list of attachments, not the files). Remove it and attach it again.',
+      );
+      return;
+    }
+    final ok = await launchUrl(Uri.file(file.path));
+    if (!ok) {
+      Toast.errorOn(
+        messenger,
+        'No app on this computer opens “${a.fileName}”. Install one for '
+        'this kind of file, or find it in ${file.parent.path}.',
+      );
+    }
+  }
+
+  Future<void> _remove(
+    BuildContext context,
+    WidgetRef ref,
+    Attachment a,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final sure = await confirmAction(
+      context,
+      title: 'Remove “${a.fileName}”?',
+      message:
+          'The copy kept by Personal OS is deleted. The original file, '
+          'wherever you attached it from, is not touched.',
+      confirmLabel: 'Remove',
+    );
+    if (!sure) return;
+    try {
+      await ref.read(attachmentRepositoryProvider).remove(a);
+    } on Object catch (e, st) {
+      log.error('removing attachment failed', e, st);
+      Toast.errorOn(
+        messenger,
+        "Couldn't remove “${a.fileName}”: $e. If it's open in another app, "
+        'close it and try again.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final list = ref.watch(_attachmentsProvider(task.id)).value ?? const [];
+    final files =
+        ref.watch(_attachmentFilesProvider(task.id)).value ?? const {};
+    return _Section(
+      title: 'Attachments',
+      trailing: list.isEmpty
+          ? null
+          : Text(
+              '${list.length}',
+              style: context.text.labelMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: g.textPrimary,
+              ),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final a in list)
+            Builder(
+              key: ValueKey('attachment-${a.id}'),
+              builder: (context) {
+                // Unknown until checked: treat as present.
+                final known = files.containsKey(a.id);
+                final file = files[a.id];
+                final missing = known && file == null;
+                return Row(
+                  children: [
+                    Icon(
+                      missing
+                          ? Icons.broken_image_rounded
+                          : Icons.insert_drive_file_rounded,
+                      size: 16,
+                      color: missing ? AppPalette.danger : g.accent,
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    Expanded(
+                      child: Tooltip(
+                        message: missing
+                            ? 'Missing from this computer'
+                            : 'Open ${a.fileName}',
+                        child: InkWell(
+                          onTap: () => _open(context, a, file),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: a.fileName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: missing
+                                        ? '  missing'
+                                        : '  ${_size(a.sizeBytes)}',
+                                    style: TextStyle(
+                                      color: missing
+                                          ? AppPalette.danger
+                                          : g.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.bodyMedium,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove ${a.fileName}',
+                      iconSize: 16,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _remove(context, ref, a),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                );
+              },
+            ),
+          TextButton.icon(
+            key: const Key('attach-files'),
+            onPressed: () => _attach(context, ref),
+            icon: const Icon(Icons.attach_file_rounded, size: 18),
+            label: Text(
+              'Attach files…',
+              style: TextStyle(color: g.textSecondary),
             ),
           ),
         ],

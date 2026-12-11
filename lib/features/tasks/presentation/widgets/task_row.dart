@@ -47,6 +47,8 @@ class TaskRow extends ConsumerWidget {
     final blocked =
         task.status.isOpen &&
         (ref.watch(blockedIdsProvider).value?.contains(task.id) ?? false);
+    final attachments =
+        ref.watch(attachmentCountsProvider).value?[task.id] ?? 0;
     final multi = ref.watch(multiSelectionProvider);
     final picked = multi.contains(task.id);
 
@@ -73,6 +75,8 @@ class TaskRow extends ConsumerWidget {
         ),
       if (task.recurrence != null)
         const Pill(icon: Icons.repeat_rounded, label: 'Repeats'),
+      if (attachments > 0)
+        Pill(icon: Icons.attach_file_rounded, label: '$attachments'),
       if (progress case (final d, final t) when t > 0)
         Pill(
           icon: Icons.checklist_rounded,
