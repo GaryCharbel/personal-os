@@ -366,6 +366,55 @@ void main() {
     });
   });
 
+  group('dependencies and bulk dates', () {
+    test('a task is blocked while what it waits for is unfinished', () async {
+      final a = await tasks.create(
+        title: 'Design',
+        environment: LifeEnvironment.work,
+      );
+      final b = await tasks.create(
+        title: 'Build',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(b, a); // Build waits for Design
+      expect(await tasks.watchBlockedIds().first, {b});
+      await tasks.setStatus(a, TaskStatus.completed);
+      expect(await tasks.watchBlockedIds().first, isEmpty);
+      await tasks.setStatus(a, TaskStatus.todo);
+      await tasks.softDelete([a]);
+      expect(
+        await tasks.watchBlockedIds().first,
+        isEmpty,
+        reason: 'a deleted blocker no longer blocks',
+      );
+    });
+
+    test('setDueMany is undone exactly by restoreDatesMany', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2027, 1, 5, 9, 15),
+        hasDueTime: true,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+        dueAt: DateTime(2027, 1, 7),
+      );
+      final before = [(await tasks.getTask(a))!, (await tasks.getTask(b))!];
+      final snapshot = await tasks.setDueMany([a, b], DateTime(2027, 2, 1));
+      expect((await tasks.getTask(a))!.dueAt!.toLocal(), DateTime(2027, 2, 1));
+      await tasks.restoreDatesMany(snapshot);
+      for (final t in before) {
+        final now = (await tasks.getTask(t.id))!;
+        expect(now.dueAt, t.dueAt);
+        expect(now.hasDueTime, t.hasDueTime);
+        expect(now.seriesStart, t.seriesStart);
+      }
+    });
+  });
+
   group('board moves', () {
     Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
       TaskQuery(statuses: {s}),
