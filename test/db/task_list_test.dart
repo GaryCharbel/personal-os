@@ -1,0 +1,149 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/features/tasks/application/task_list.dart';
+
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late TaskRepository tasks;
+  // A fixed "now": Thursday 10 Dec 2026, 14:00 local.
+  final now = DateTime(2026, 12, 10, 14);
+
+  setUp(() {
+    db = newTestDatabase();
+    tasks = TaskRepository(db, ActivityRepository(db));
+  });
+  tearDown(() => db.close());
+
+  Future<Task> make(
+    String title, {
+    DateTime? due,
+    bool hasTime = false,
+    TaskStatus status = TaskStatus.todo,
+    Priority priority = Priority.none,
+    LifeEnvironment env = LifeEnvironment.work,
+  }) async {
+    final id = await tasks.create(
+      title: title,
+      environment: env,
+      dueAt: due,
+      hasDueTime: hasTime,
+      status: status,
+      priority: priority,
+    );
+    return (await tasks.getTask(id))!;
+  }
+
+  group('groupFor', () {
+    test('a timed task is overdue once its time has passed', () async {
+      expect(
+        groupFor(
+          await make('a', due: DateTime(2026, 12, 10, 9), hasTime: true),
+          now,
+        ),
+        TaskGroup.overdue,
+      );
+      expect(
+        groupFor(
+          await make('b', due: DateTime(2026, 12, 10, 18), hasTime: true),
+          now,
+        ),
+        TaskGroup.today,
+      );
+    });
+
+    test('a date-only task due today is not overdue until tomorrow', () async {
+      final t = await make('c', due: DateTime(2026, 12, 10));
+      expect(groupFor(t, now), TaskGroup.today);
+      expect(groupFor(t, DateTime(2026, 12, 11, 0, 1)), TaskGroup.overdue);
+    });
+
+    test('future, undated and finished tasks', () async {
+      expect(
+        groupFor(await make('d', due: DateTime(2026, 12, 12)), now),
+        TaskGroup.upcoming,
+      );
+      expect(groupFor(await make('e'), now), TaskGroup.noDate);
+      expect(
+        groupFor(
+          await make(
+            'f',
+            due: DateTime(2026, 12, 1),
+            status: TaskStatus.completed,
+          ),
+          now,
+        ),
+        TaskGroup.completed,
+        reason: 'a finished task is never overdue',
+      );
+    });
+  });
+
+  test('groupTasks keeps section order and skips empty sections', () async {
+    final list = [
+      await make('later', due: DateTime(2026, 12, 20)),
+      await make('nodate'),
+      await make('late', due: DateTime(2026, 12, 8)),
+    ];
+    final groups = groupTasks(list, now);
+    expect(groups.map((g) => g.$1), [
+      TaskGroup.overdue,
+      TaskGroup.upcoming,
+      TaskGroup.noDate,
+    ]);
+  });
+
+  test('date windows', () async {
+    final late = await make('late', due: DateTime(2026, 12, 8));
+    final today = await make('today', due: DateTime(2026, 12, 10));
+    final soon = await make('soon', due: DateTime(2026, 12, 16));
+    final far = await make('far', due: DateTime(2026, 12, 30));
+    final none = await make('none');
+    List<String> pick(DuePreset p) => [
+      for (final t in [late, today, soon, far, none])
+        if (matchesDue(t, p, now)) t.title,
+    ];
+    expect(pick(DuePreset.any), hasLength(5));
+    expect(pick(DuePreset.overdue), ['late']);
+    expect(pick(DuePreset.today), ['late', 'today']);
+    expect(pick(DuePreset.week), ['late', 'today', 'soon']);
+    expect(pick(DuePreset.noDate), ['none']);
+  });
+
+  test('queryFor hides finished tasks unless asked, per environment', () async {
+    await make('open work');
+    await make('done work', status: TaskStatus.completed);
+    await make('open personal', env: LifeEnvironment.personal);
+    Future<List<String>> titles(TaskFilters f, LifeEnvironment? env) async =>
+        (await tasks.fetch(queryFor(f, env))).map((t) => t.title).toList();
+
+    expect(await titles(const TaskFilters(), LifeEnvironment.work), [
+      'open work',
+    ]);
+    expect(
+      await titles(
+        const TaskFilters(showCompleted: true),
+        LifeEnvironment.work,
+      ),
+      unorderedEquals(['open work', 'done work']),
+    );
+    expect(
+      await titles(const TaskFilters(), null),
+      unorderedEquals(['open work', 'open personal']),
+      reason: 'ALL combines both environments',
+    );
+  });
+
+  test('filters equality drives provider rebuilds', () {
+    const a = TaskFilters(priorities: {Priority.high, Priority.low});
+    const b = TaskFilters(priorities: {Priority.low, Priority.high});
+    expect(a, b);
+    expect(a.hashCode, b.hashCode);
+    expect(const TaskFilters().isNarrowed, isFalse);
+    expect(const TaskFilters(sort: TaskSort.priority).isNarrowed, isFalse);
+    expect(const TaskFilters(due: DuePreset.today).isNarrowed, isTrue);
+  });
+}

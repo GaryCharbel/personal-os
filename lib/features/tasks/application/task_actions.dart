@@ -1,0 +1,174 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
+import '../../../data/repositories/task_repository.dart';
+import '../../../services/logger.dart';
+import 'task_list.dart';
+
+/// User-facing task operations: each one reports success or an actionable
+/// error, so screens don't repeat that handling.
+///
+/// Actions often remove the widget that started them (deleting a task closes
+/// its details), so they hold the app's provider container and report
+/// through the app-level messenger, never the caller's context, after an
+/// await.
+class TaskActions {
+  TaskActions._(this._container, this._messenger);
+
+  factory TaskActions.of(BuildContext context) => TaskActions._(
+    ProviderScope.containerOf(context, listen: false),
+    ScaffoldMessenger.of(context),
+  );
+
+  final ProviderContainer _container;
+
+  /// Lives as long as the app: safe for messages after any await.
+  final ScaffoldMessengerState _messenger;
+
+  TaskRepository get _repo => _container.read(taskRepositoryProvider);
+
+  /// Runs [op]; on failure logs it and shows what happened and what to do.
+  Future<T?> _guard<T>(String what, Future<T> Function() op) async {
+    try {
+      return await op();
+    } on Object catch (e, st) {
+      log.error('task action failed: $what', e, st);
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          "Couldn't $what: $e. Nothing else was changed. Try again; if it "
+          'keeps failing, restart Personal OS and check Settings → Data.',
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Creates a task from the add bar. Returns its id.
+  Future<String?> create(
+    BuildContext context,
+    String title,
+    LifeEnvironment environment,
+  ) {
+    final clean = title.trim();
+    if (clean.isEmpty) return Future.value();
+    if (clean.length > 500) {
+      Toast.error(
+        context,
+        'That title is ${clean.length} characters; the limit is 500. Put the '
+        'details in the description instead.',
+      );
+      return Future.value();
+    }
+    return _guard(
+      'add the task',
+      () => _repo.create(title: clean, environment: environment),
+    );
+  }
+
+  Future<void> toggleComplete(BuildContext context, Task task) async {
+    final completing = task.status != TaskStatus.completed;
+    final spawned = await _guard(
+      completing ? 'complete the task' : 'reopen the task',
+      () => _repo.toggleComplete(task.id),
+    );
+    if (!_messenger.mounted || spawned == null) return;
+    final next = await _repo.getTask(spawned);
+    if (!_messenger.mounted || next?.dueAt == null) return;
+    final formats = _container.read(dateFormatsProvider);
+    Toast.successOn(
+      _messenger,
+      'Done. Next “${next!.title}”: '
+      '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
+    );
+  }
+
+  Future<void> duplicate(BuildContext context, Task task) async {
+    final id = await _guard(
+      'duplicate the task',
+      () => _repo.duplicate(task.id),
+    );
+    if (id == null || !_messenger.mounted) return;
+    _container.read(selectedTaskProvider.notifier).select(id);
+    Toast.successOn(_messenger, 'Duplicated. The copy is open.');
+  }
+
+  Future<void> setArchived(
+    BuildContext context,
+    Task task, {
+    required bool archived,
+  }) async {
+    final ok = await _guard(
+      archived ? 'archive the task' : 'unarchive the task',
+      () async {
+        archived
+            ? await _repo.archive([task.id])
+            : await _repo.unarchive([task.id]);
+        return true;
+      },
+    );
+    if (ok == null || !_messenger.mounted) return;
+    if (archived) {
+      _container.read(selectedTaskProvider.notifier).select(null);
+      Toast.successOn(
+        _messenger,
+        'Archived “${task.title}”.',
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => _repo.unarchive([task.id]),
+        ),
+      );
+    } else {
+      Toast.successOn(_messenger, 'Back in your tasks.');
+    }
+  }
+
+  Future<void> moveTo(
+    BuildContext context,
+    Task task,
+    LifeEnvironment env,
+  ) async {
+    final ok = await _guard('move the task', () async {
+      await _repo.moveToEnvironment([task.id], env);
+      return true;
+    });
+    if (ok == null || !_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      'Moved to ${env.label}. Its project, category and '
+      '${task.environment.label.toLowerCase()} tags were removed.',
+    );
+  }
+
+  /// Asks first, then deletes (restorable: Undo here, or the Archive later).
+  Future<void> delete(BuildContext context, Task task) async {
+    final sure = await confirmAction(
+      context,
+      title: 'Delete “${task.title}”?',
+      message:
+          'Its subtasks and checklist go with it, and its reminders are '
+          'turned off. You can undo right after deleting (reminders stay '
+          'off).',
+    );
+    if (!sure || !_messenger.mounted) return;
+    final ok = await _guard('delete the task', () async {
+      await _repo.softDelete([task.id]);
+      return true;
+    });
+    if (ok == null || !_messenger.mounted) return;
+    if (_container.read(selectedTaskProvider) == task.id) {
+      _container.read(selectedTaskProvider.notifier).select(null);
+    }
+    Toast.successOn(
+      _messenger,
+      'Deleted “${task.title}”.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _repo.restore([task.id]),
+      ),
+    );
+  }
+}

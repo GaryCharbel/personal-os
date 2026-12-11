@@ -1,0 +1,1137 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
+import '../../../services/logger.dart';
+import '../application/task_actions.dart';
+import '../application/task_list.dart';
+
+final _taskProvider = StreamProvider.family<Task?, String>(
+  (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
+);
+
+final _subtasksProvider = StreamProvider.family<List<Subtask>, String>(
+  (ref, id) => ref.watch(taskRepositoryProvider).watchSubtasks(id),
+);
+
+final _tagsOfTaskProvider = StreamProvider.family<List<Tag>, String>(
+  (ref, id) => ref.watch(taskRepositoryProvider).watchTaskTags(id),
+);
+
+/// Everything about one task, editable in place. Shown in the right panel.
+class TaskDetailPanel extends ConsumerWidget {
+  const TaskDetailPanel({super.key, required this.taskId});
+  final String taskId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final task = ref.watch(_taskProvider(taskId));
+    return task.when(
+      loading: () => const LoadingState(),
+      error: (e, _) => ErrorState(
+        error: e,
+        what: "This task couldn't be loaded.",
+        onRetry: () => ref.invalidate(_taskProvider(taskId)),
+      ),
+      data: (t) {
+        if (t == null || t.deletedAt != null) {
+          return EmptyState(
+            compact: true,
+            icon: Icons.search_off_rounded,
+            title: 'This task is gone',
+            message: 'It was deleted. Pick another task from the list.',
+            action: TextButton(
+              onPressed: () =>
+                  ref.read(selectedTaskProvider.notifier).select(null),
+              child: const Text('Close'),
+            ),
+          );
+        }
+        return _Editor(key: ValueKey(t.id), task: t);
+      },
+    );
+  }
+}
+
+class _Editor extends ConsumerWidget {
+  const _Editor({super.key, required this.task});
+  final Task task;
+
+  Future<void> _save(
+    BuildContext context,
+    WidgetRef ref,
+    TasksCompanion changes, {
+    String? activity,
+  }) async {
+    try {
+      await ref
+          .read(taskRepositoryProvider)
+          .update(task.id, changes, activity: activity);
+    } on Object catch (e, st) {
+      log.error('saving task failed', e, st);
+      if (context.mounted) {
+        Toast.error(
+          context,
+          "Couldn't save that change: $e. The task still has its previous "
+          'value; try again.',
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final actions = TaskActions.of(context);
+    final formats = ref.watch(dateFormatsProvider);
+    final archived = task.status == TaskStatus.archived;
+
+    return ListView(
+      padding: const EdgeInsets.all(Insets.lg),
+      children: [
+        Row(
+          children: [
+            Pill(
+              label: task.environment.label,
+              color: AppPalette.environment(task.environment),
+            ),
+            const Spacer(),
+            GlassIconButton(
+              icon: Icons.copy_rounded,
+              tooltip: 'Duplicate',
+              size: 32,
+              onPressed: () => actions.duplicate(context, task),
+            ),
+            const SizedBox(width: 4),
+            GlassIconButton(
+              icon: archived ? Icons.unarchive_rounded : Icons.archive_rounded,
+              tooltip: archived ? 'Unarchive' : 'Archive',
+              size: 32,
+              onPressed: () =>
+                  actions.setArchived(context, task, archived: !archived),
+            ),
+            const SizedBox(width: 4),
+            GlassIconButton(
+              icon: Icons.delete_outline_rounded,
+              tooltip: 'Delete…',
+              size: 32,
+              onPressed: () => actions.delete(context, task),
+            ),
+            const SizedBox(width: 4),
+            GlassIconButton(
+              icon: Icons.close_rounded,
+              tooltip: 'Close details',
+              size: 32,
+              onPressed: () =>
+                  ref.read(selectedTaskProvider.notifier).select(null),
+            ),
+          ],
+        ),
+        const SizedBox(height: Insets.md),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: AnimatedCheck(
+                checked: !task.status.isOpen,
+                onChanged: (_) => actions.toggleComplete(context, task),
+                semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
+              ),
+            ),
+            const SizedBox(width: Insets.sm),
+            Expanded(
+              child: InlineText(
+                key: const Key('detail-title'),
+                value: task.title,
+                hint: 'Task title',
+                style: context.text.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+                maxLength: 500,
+                onCommit: (v) {
+                  if (v.trim().isEmpty) {
+                    Toast.error(
+                      context,
+                      'A task needs a title, so the old one was kept. '
+                      'Type a new title to rename it.',
+                    );
+                    return false;
+                  }
+                  _save(
+                    context,
+                    ref,
+                    TasksCompanion(title: Value(v.trim())),
+                    activity: 'renamed',
+                  );
+                  return true;
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: Insets.lg),
+        _Field(
+          label: 'Status',
+          child: _Dropdown<TaskStatus>(
+            value: task.status == TaskStatus.archived
+                ? TaskStatus.completed
+                : task.status,
+            items: {
+              for (final s in TaskStatus.values)
+                if (s != TaskStatus.archived)
+                  s: Text(s.label, overflow: TextOverflow.ellipsis),
+            },
+            onChanged: (s) => ref
+                .read(taskRepositoryProvider)
+                .setStatus(task.id, s)
+                .catchError((Object e) {
+                  if (context.mounted) {
+                    Toast.error(context, "Couldn't change the status: $e.");
+                  }
+                  return null;
+                }),
+          ),
+        ),
+        _Field(
+          label: 'Priority',
+          child: _Dropdown<Priority>(
+            value: task.priority,
+            items: {
+              for (final p in Priority.values)
+                p: Row(
+                  children: [
+                    PriorityDot(priority: p),
+                    const SizedBox(width: Insets.sm),
+                    Flexible(
+                      child: Text(p.label, overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+            },
+            onChanged: (p) => _save(
+              context,
+              ref,
+              TasksCompanion(priority: Value(p)),
+              activity: 'priority → ${p.label}',
+            ),
+          ),
+        ),
+        _Field(
+          label: 'Due',
+          child: _DueEditor(task: task),
+        ),
+        _Field(
+          label: 'Start',
+          child: _DateButton(
+            value: task.startDate,
+            emptyLabel: 'Add start date',
+            format: (d) => formats.relativeDay(d),
+            onChanged: (d) =>
+                _save(context, ref, TasksCompanion(startDate: Value(d))),
+          ),
+        ),
+        _Field(
+          label: 'Estimate',
+          child: _MinutesField(
+            key: const Key('estimate'),
+            value: task.estimatedMinutes,
+            onCommit: (m) =>
+                _save(context, ref, TasksCompanion(estimatedMinutes: Value(m))),
+          ),
+        ),
+        _Field(
+          label: 'Actual',
+          child: _MinutesField(
+            key: const Key('actual'),
+            value: task.actualMinutes,
+            onCommit: (m) =>
+                _save(context, ref, TasksCompanion(actualMinutes: Value(m))),
+          ),
+        ),
+        _Field(
+          label: 'Project',
+          child: _ProjectPicker(task: task, onSave: _save),
+        ),
+        _Field(
+          label: 'Category',
+          child: _CategoryField(task: task, onSave: _save),
+        ),
+        _Field(
+          label: 'Tags',
+          alignTop: true,
+          child: _TagsEditor(task: task),
+        ),
+        const SizedBox(height: Insets.md),
+        _ItemsEditor(task: task, kind: SubtaskKind.subtask),
+        const SizedBox(height: Insets.md),
+        _ItemsEditor(task: task, kind: SubtaskKind.checklist),
+        const SizedBox(height: Insets.md),
+        _Section(
+          title: 'Description',
+          child: InlineText(
+            key: const Key('description'),
+            value: task.description,
+            hint: 'What does done look like?',
+            multiline: true,
+            onCommit: (v) {
+              _save(context, ref, TasksCompanion(description: Value(v)));
+              return true;
+            },
+          ),
+        ),
+        const SizedBox(height: Insets.md),
+        _Section(
+          title: 'Notes',
+          child: InlineText(
+            key: const Key('notes'),
+            value: task.notes,
+            hint: 'Links, context, anything useful',
+            multiline: true,
+            onCommit: (v) {
+              _save(context, ref, TasksCompanion(notes: Value(v)));
+              return true;
+            },
+          ),
+        ),
+        const SizedBox(height: Insets.lg),
+        Wrap(
+          spacing: Insets.sm,
+          runSpacing: Insets.sm,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => actions.moveTo(
+                context,
+                task,
+                task.environment == LifeEnvironment.work
+                    ? LifeEnvironment.personal
+                    : LifeEnvironment.work,
+              ),
+              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+              label: Text(
+                'Move to ${task.environment == LifeEnvironment.work ? 'Personal' : 'Work'}',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: Insets.md),
+        Text(
+          [
+            'Created ${formats.relativeDay(task.createdAt)}',
+            if (task.completedAt != null)
+              'completed ${formats.relativeDay(task.completedAt!)} '
+                  '${formats.time(task.completedAt!)}',
+          ].join(' · '),
+          style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+        ),
+      ],
+    );
+  }
+}
+
+// ------------------------------------------------------------------ fields
+
+class _Field extends StatelessWidget {
+  const _Field({
+    required this.label,
+    required this.child,
+    this.alignTop = false,
+  });
+  final String label;
+  final Widget child;
+  final bool alignTop;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: alignTop
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 76,
+          child: Padding(
+            padding: EdgeInsets.only(top: alignTop ? 8 : 0),
+            child: Text(
+              label,
+              style: context.text.labelMedium?.copyWith(
+                color: context.glass.textSecondary,
+              ),
+            ),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    ),
+  );
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.child, this.trailing});
+  final String title;
+  final Widget child;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Text(
+            title.toUpperCase(),
+            style: context.text.labelSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+              color: context.glass.textSecondary,
+            ),
+          ),
+          if (trailing != null) ...[const Spacer(), trailing!],
+        ],
+      ),
+      const SizedBox(height: Insets.xs),
+      child,
+    ],
+  );
+}
+
+class _Dropdown<T> extends StatelessWidget {
+  const _Dropdown({
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
+  final T value;
+  final Map<T, Widget> items;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) => DropdownButtonHideUnderline(
+    child: DropdownButton<T>(
+      value: value,
+      isExpanded: true,
+      isDense: true,
+      borderRadius: BorderRadius.circular(Radii.md),
+      items: [
+        for (final e in items.entries)
+          DropdownMenuItem(value: e.key, child: e.value),
+      ],
+      onChanged: (v) {
+        if (v != null && v != value) onChanged(v);
+      },
+    ),
+  );
+}
+
+/// A text field that looks like plain text until edited, and saves when it
+/// loses focus or Enter is pressed (single line). [onCommit] returns false to
+/// reject the value (the field reverts).
+class InlineText extends StatefulWidget {
+  const InlineText({
+    super.key,
+    required this.value,
+    required this.onCommit,
+    this.hint,
+    this.style,
+    this.multiline = false,
+    this.maxLength,
+  });
+
+  final String value;
+  final bool Function(String value) onCommit;
+  final String? hint;
+  final TextStyle? style;
+  final bool multiline;
+  final int? maxLength;
+
+  @override
+  State<InlineText> createState() => _InlineTextState();
+}
+
+class _InlineTextState extends State<InlineText> {
+  late final _controller = TextEditingController(text: widget.value);
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _commit();
+    });
+  }
+
+  @override
+  void didUpdateWidget(InlineText old) {
+    super.didUpdateWidget(old);
+    // Follow outside changes unless the user is typing here.
+    if (!_focus.hasFocus && widget.value != _controller.text) {
+      _controller.text = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    // Leaving the panel mid-edit still saves.
+    if (_focus.hasFocus) _commit();
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _commit() {
+    final text = _controller.text;
+    if (text == widget.value) return;
+    if (!widget.onCommit(text) && mounted) _controller.text = widget.value;
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _controller,
+    focusNode: _focus,
+    style: widget.style,
+    maxLines: widget.multiline ? null : 3,
+    minLines: widget.multiline ? 2 : 1,
+    maxLength: widget.maxLength,
+    keyboardType: widget.multiline
+        ? TextInputType.multiline
+        : TextInputType.text,
+    textInputAction: widget.multiline
+        ? TextInputAction.newline
+        : TextInputAction.done,
+    onSubmitted: widget.multiline ? null : (_) => _focus.unfocus(),
+    decoration: InputDecoration(
+      hintText: widget.hint,
+      isDense: true,
+      counterText: '',
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    ),
+  );
+}
+
+class _DateButton extends StatelessWidget {
+  const _DateButton({
+    required this.value,
+    required this.emptyLabel,
+    required this.format,
+    required this.onChanged,
+  });
+  final DateTime? value;
+  final String emptyLabel;
+  final String Function(DateTime d) format;
+  final ValueChanged<DateTime?> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Flexible(
+        child: TextButton(
+          onPressed: () async {
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: value?.toLocal() ?? DateTime.now(),
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+            );
+            if (picked != null) onChanged(picked);
+          },
+          child: Text(
+            value == null ? emptyLabel : format(value!),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+      if (value != null)
+        IconButton(
+          tooltip: 'Clear',
+          iconSize: 16,
+          visualDensity: VisualDensity.compact,
+          onPressed: () => onChanged(null),
+          icon: const Icon(Icons.close_rounded),
+        ),
+    ],
+  );
+}
+
+/// Due date with an optional time.
+class _DueEditor extends ConsumerWidget {
+  const _DueEditor({required this.task});
+  final Task task;
+
+  Future<void> _set(
+    BuildContext context,
+    WidgetRef ref,
+    DateTime? due,
+    bool hasTime,
+  ) async {
+    try {
+      await ref
+          .read(taskRepositoryProvider)
+          .setDue(task.id, due, hasTime: hasTime);
+    } on Object catch (e, st) {
+      log.error('setting due date failed', e, st);
+      if (context.mounted) {
+        Toast.error(context, "Couldn't change the due date: $e. Try again.");
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final formats = ref.watch(dateFormatsProvider);
+    final due = task.dueAt?.toLocal();
+    return Row(
+      children: [
+        Flexible(
+          child: TextButton(
+            key: const Key('due-date'),
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: due ?? DateTime.now(),
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100),
+              );
+              if (picked == null || !context.mounted) return;
+              final at = task.hasDueTime && due != null
+                  ? DateTime(
+                      picked.year,
+                      picked.month,
+                      picked.day,
+                      due.hour,
+                      due.minute,
+                    )
+                  : picked;
+              await _set(context, ref, at, task.hasDueTime);
+            },
+            child: Text(
+              due == null ? 'Add due date' : formats.relativeDay(due),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        if (due != null)
+          TextButton(
+            onPressed: () async {
+              final picked = await showTimePicker(
+                context: context,
+                initialTime: task.hasDueTime
+                    ? TimeOfDay.fromDateTime(due)
+                    : const TimeOfDay(hour: 9, minute: 0),
+              );
+              if (picked == null || !context.mounted) return;
+              await _set(
+                context,
+                ref,
+                DateTime(
+                  due.year,
+                  due.month,
+                  due.day,
+                  picked.hour,
+                  picked.minute,
+                ),
+                true,
+              );
+            },
+            child: Text(task.hasDueTime ? formats.time(due) : 'Add time'),
+          ),
+        if (due != null)
+          IconButton(
+            tooltip: 'Clear due date',
+            iconSize: 16,
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _set(context, ref, null, false),
+            icon: const Icon(Icons.close_rounded),
+          ),
+      ],
+    );
+  }
+}
+
+/// Minutes as "90", "1h 30m", "1:30" or "45m".
+int? parseMinutes(String input) {
+  final s = input.trim().toLowerCase().replaceAll(' ', '');
+  if (s.isEmpty) return null;
+  final hm = RegExp(r'^(\d+):(\d{1,2})$').firstMatch(s);
+  if (hm != null) {
+    return int.parse(hm[1]!) * 60 + int.parse(hm[2]!);
+  }
+  final parts = RegExp(r'^(?:(\d+)h)?(?:(\d+)m(?:in)?)?$').firstMatch(s);
+  if (parts != null && (parts[1] != null || parts[2] != null)) {
+    return int.parse(parts[1] ?? '0') * 60 + int.parse(parts[2] ?? '0');
+  }
+  return int.tryParse(s);
+}
+
+class _MinutesField extends StatelessWidget {
+  const _MinutesField({super.key, required this.value, required this.onCommit});
+  final int? value;
+  final ValueChanged<int?> onCommit;
+
+  @override
+  Widget build(BuildContext context) => InlineText(
+    value: value == null ? '' : formatMinutes(value!),
+    hint: 'e.g. 45m or 1h 30m',
+    onCommit: (text) {
+      if (text.trim().isEmpty) {
+        onCommit(null);
+        return true;
+      }
+      final m = parseMinutes(text);
+      if (m == null || m <= 0 || m > 100000) {
+        Toast.error(
+          context,
+          '“$text” isn’t a duration. Type minutes like 45, 45m, 1h 30m '
+          'or 1:30.',
+        );
+        return false;
+      }
+      onCommit(m);
+      return true;
+    },
+  );
+}
+
+typedef _Save =
+    Future<void> Function(
+      BuildContext context,
+      WidgetRef ref,
+      TasksCompanion changes, {
+      String? activity,
+    });
+
+/// Sentinel for "create a project" in the project menu.
+const _newProject = '\u0000new';
+
+class _ProjectPicker extends ConsumerWidget {
+  const _ProjectPicker({required this.task, required this.onSave});
+  final Task task;
+  final _Save onSave;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final projects =
+        ref.watch(projectsInProvider(task.environment)).value ?? const [];
+    final current = projects.any((p) => p.id == task.projectId)
+        ? task.projectId
+        : null;
+    return DropdownButtonHideUnderline(
+      child: DropdownButton<String?>(
+        value: current,
+        isExpanded: true,
+        isDense: true,
+        hint: const Text('No project'),
+        items: [
+          const DropdownMenuItem(value: null, child: Text('No project')),
+          for (final p in projects)
+            DropdownMenuItem(
+              value: p.id,
+              child: Row(
+                children: [
+                  Icon(Icons.folder_rounded, size: 16, color: Color(p.color)),
+                  const SizedBox(width: Insets.sm),
+                  Expanded(
+                    child: Text(p.name, overflow: TextOverflow.ellipsis),
+                  ),
+                ],
+              ),
+            ),
+          const DropdownMenuItem(
+            value: _newProject,
+            child: Text('New project…'),
+          ),
+        ],
+        onChanged: (v) async {
+          if (v == _newProject) {
+            final id = await _createProject(context, ref);
+            if (id != null && context.mounted) {
+              await onSave(context, ref, TasksCompanion(projectId: Value(id)));
+            }
+            return;
+          }
+          if (v != current && context.mounted) {
+            await onSave(context, ref, TasksCompanion(projectId: Value(v)));
+          }
+        },
+      ),
+    );
+  }
+
+  Future<String?> _createProject(BuildContext context, WidgetRef ref) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _NameDialog(
+        title: 'New ${task.environment.label.toLowerCase()} project',
+        hint: 'Project name',
+      ),
+    );
+    if (name == null || name.trim().isEmpty || !context.mounted) return null;
+    try {
+      return await ref
+          .read(projectRepositoryProvider)
+          .create(name: name.trim(), environment: task.environment);
+    } on Object catch (e, st) {
+      log.error('creating project failed', e, st);
+      if (context.mounted) {
+        Toast.error(context, "Couldn't create the project: $e. Try again.");
+      }
+      return null;
+    }
+  }
+}
+
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({required this.title, required this.hint});
+  final String title;
+  final String hint;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      maxLength: 200,
+      decoration: InputDecoration(hintText: widget.hint),
+      onSubmitted: (v) => Navigator.of(context).pop(v),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.of(context).pop(_controller.text),
+        child: const Text('Create'),
+      ),
+    ],
+  );
+}
+
+class _CategoryField extends ConsumerWidget {
+  const _CategoryField({required this.task, required this.onSave});
+  final Task task;
+  final _Save onSave;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final categories =
+        ref.watch(categoriesInProvider(task.environment)).value ?? const [];
+    return Autocomplete<String>(
+      initialValue: TextEditingValue(text: task.category ?? ''),
+      optionsBuilder: (v) {
+        final q = v.text.trim().toLowerCase();
+        return categories.where(
+          (c) => c.toLowerCase().contains(q) && c != v.text,
+        );
+      },
+      onSelected: (c) =>
+          onSave(context, ref, TasksCompanion(category: Value(c))),
+      fieldViewBuilder: (context, controller, focus, onSubmit) => _CommitOnBlur(
+        controller: controller,
+        focus: focus,
+        current: task.category ?? '',
+        onCommit: (v) => onSave(
+          context,
+          ref,
+          TasksCompanion(category: Value(v.trim().isEmpty ? null : v.trim())),
+        ),
+      ),
+    );
+  }
+}
+
+/// The Autocomplete field: saves the typed category when focus leaves.
+class _CommitOnBlur extends StatefulWidget {
+  const _CommitOnBlur({
+    required this.controller,
+    required this.focus,
+    required this.current,
+    required this.onCommit,
+  });
+  final TextEditingController controller;
+  final FocusNode focus;
+  final String current;
+  final ValueChanged<String> onCommit;
+
+  @override
+  State<_CommitOnBlur> createState() => _CommitOnBlurState();
+}
+
+class _CommitOnBlurState extends State<_CommitOnBlur> {
+  @override
+  void initState() {
+    super.initState();
+    widget.focus.addListener(_onFocus);
+  }
+
+  @override
+  void dispose() {
+    widget.focus.removeListener(_onFocus);
+    super.dispose();
+  }
+
+  void _onFocus() {
+    if (!widget.focus.hasFocus &&
+        widget.controller.text.trim() != widget.current) {
+      widget.onCommit(widget.controller.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: widget.controller,
+    focusNode: widget.focus,
+    maxLength: 100,
+    onSubmitted: (_) => widget.focus.unfocus(),
+    decoration: const InputDecoration(
+      hintText: 'e.g. Sales, Errands',
+      isDense: true,
+      counterText: '',
+      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    ),
+  );
+}
+
+class _TagsEditor extends ConsumerStatefulWidget {
+  const _TagsEditor({required this.task});
+  final Task task;
+
+  @override
+  ConsumerState<_TagsEditor> createState() => _TagsEditorState();
+}
+
+class _TagsEditorState extends ConsumerState<_TagsEditor> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _setTags(List<String> ids) async {
+    try {
+      await ref.read(taskRepositoryProvider).setTags(widget.task.id, ids);
+    } on Object catch (e, st) {
+      log.error('saving tags failed', e, st);
+      if (mounted) Toast.error(context, "Couldn't save the tags: $e.");
+    }
+  }
+
+  Future<void> _add(List<Tag> current) async {
+    final name = _controller.text.trim().replaceFirst(RegExp('^#'), '');
+    if (name.isEmpty) return;
+    if (name.length > 50) {
+      Toast.error(context, 'Tags can be up to 50 characters.');
+      return;
+    }
+    try {
+      final tag = await ref
+          .read(tagRepositoryProvider)
+          .getOrCreate(name, widget.task.environment);
+      _controller.clear();
+      await _setTags({...current.map((t) => t.id), tag.id}.toList());
+    } on Object catch (e, st) {
+      log.error('adding tag failed', e, st);
+      if (mounted) Toast.error(context, "Couldn't add the tag: $e.");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tags =
+        ref.watch(_tagsOfTaskProvider(widget.task.id)).value ?? const [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (tags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in tags)
+                  Tooltip(
+                    message: 'Remove #${t.name}',
+                    child: Pill(
+                      label: '#${t.name}  ×',
+                      color: Color(t.color),
+                      onTap: () => _setTags([
+                        for (final o in tags)
+                          if (o.id != t.id) o.id,
+                      ]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        TextField(
+          key: const Key('add-tag'),
+          controller: _controller,
+          onSubmitted: (_) => _add(tags),
+          decoration: const InputDecoration(
+            hintText: 'Add a tag',
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Subtasks (steps of the work) or the checklist (quick ticks).
+class _ItemsEditor extends ConsumerStatefulWidget {
+  const _ItemsEditor({required this.task, required this.kind});
+  final Task task;
+  final SubtaskKind kind;
+
+  @override
+  ConsumerState<_ItemsEditor> createState() => _ItemsEditorState();
+}
+
+class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(String what, Future<void> Function() op) async {
+    try {
+      await op();
+    } on Object catch (e, st) {
+      log.error('$what failed', e, st);
+      if (mounted) Toast.error(context, "Couldn't $what: $e. Try again.");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = ref.read(taskRepositoryProvider);
+    final all = ref.watch(_subtasksProvider(widget.task.id)).value ?? const [];
+    final items = [
+      for (final s in all)
+        if (s.kind == widget.kind) s,
+    ];
+    final done = items.where((s) => s.isDone).length;
+    final isChecklist = widget.kind == SubtaskKind.checklist;
+    return _Section(
+      title: isChecklist ? 'Checklist' : 'Subtasks',
+      trailing: items.isEmpty
+          ? null
+          : Text(
+              '$done/${items.length}',
+              style: context.text.labelMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: done == items.length
+                    ? AppPalette.success
+                    : context.glass.textPrimary,
+              ),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final s in items)
+            Row(
+              key: ValueKey(s.id),
+              children: [
+                AnimatedCheck(
+                  size: 18,
+                  checked: s.isDone,
+                  semanticLabel: s.title,
+                  onChanged: (v) => _run(
+                    'update the item',
+                    () => repo.toggleSubtask(s.id, v),
+                  ),
+                ),
+                const SizedBox(width: Insets.sm),
+                Expanded(
+                  child: InlineText(
+                    value: s.title,
+                    maxLength: 500,
+                    style: s.isDone
+                        ? context.text.bodyMedium?.copyWith(
+                            color: context.glass.textSecondary,
+                            decoration: TextDecoration.lineThrough,
+                          )
+                        : context.text.bodyMedium,
+                    onCommit: (v) {
+                      if (v.trim().isEmpty) {
+                        Toast.error(
+                          context,
+                          'To remove an item use its × button; an empty '
+                          'name was not saved.',
+                        );
+                        return false;
+                      }
+                      _run(
+                        'rename the item',
+                        () => repo.renameSubtask(s.id, v.trim()),
+                      );
+                      return true;
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Remove',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () =>
+                      _run('remove the item', () => repo.deleteSubtask(s.id)),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          TextField(
+            key: Key('add-${widget.kind.name}'),
+            controller: _controller,
+            focusNode: _focus,
+            maxLength: 500,
+            onSubmitted: (v) async {
+              final title = v.trim();
+              if (title.isEmpty) return;
+              await _run(
+                'add the item',
+                () => repo.addSubtask(widget.task.id, title, kind: widget.kind),
+              );
+              _controller.clear();
+              _focus.requestFocus();
+            },
+            decoration: InputDecoration(
+              hintText: isChecklist ? 'Add a checklist item' : 'Add a subtask',
+              prefixIcon: const Icon(Icons.add_rounded, size: 18),
+              isDense: true,
+              counterText: '',
+              contentPadding: const EdgeInsets.symmetric(vertical: 8),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

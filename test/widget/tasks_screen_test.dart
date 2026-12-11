@@ -1,0 +1,293 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/tag_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+
+import '../helpers/app_harness.dart';
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late Directory tmp;
+  late TaskRepository repo;
+
+  setUp(() async {
+    db = newTestDatabase();
+    repo = TaskRepository(db, ActivityRepository(db));
+    tmp = await Directory.systemTemp.createTemp('pos_tasks_test');
+  });
+  tearDown(() async {
+    await db.close();
+    await tmp.delete(recursive: true);
+  });
+
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    Size size = const Size(1440, 900),
+    AppSettings settings = const AppSettings(),
+  }) => pumpPersonalOs(
+    tester,
+    db: db,
+    dataDir: tmp,
+    settings: settings,
+    size: size,
+  );
+
+  Future<void> settle(WidgetTester tester) => settleApp(tester);
+
+  Future<String> seed(
+    WidgetTester tester,
+    String title, {
+    LifeEnvironment env = LifeEnvironment.work,
+    Priority priority = Priority.none,
+    DateTime? due,
+  }) async => (await tester.runAsync(
+    () => repo.create(
+      title: title,
+      environment: env,
+      priority: priority,
+      dueAt: due,
+    ),
+  ))!;
+
+  Future<List<Task>> allTasks(WidgetTester tester) async => (await tester
+      .runAsync(() => repo.fetch(const TaskQuery(includeArchived: true))))!;
+
+  testWidgets('opens on Tasks with an empty state, adds a task with Enter', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    expect(find.text('Nothing to do yet'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('add-task-field')),
+      'Call the accountant',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+
+    expect(find.text('Call the accountant'), findsOneWidget);
+    expect(find.text('NO DATE'), findsOneWidget);
+    final saved = await allTasks(tester);
+    expect(saved.single.title, 'Call the accountant');
+    expect(
+      saved.single.environment,
+      LifeEnvironment.work,
+      reason: 'ALL view uses the default capture environment',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Ctrl+N focuses the add bar', (tester) async {
+    await pumpApp(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('add-task-field')),
+    );
+    expect(field.focusNode!.hasFocus, isTrue);
+  });
+
+  testWidgets('completing hides a task; "Completed" shows it again', (
+    tester,
+  ) async {
+    await seed(tester, 'Send invoice');
+    await pumpApp(tester);
+    await tester.tap(find.bySemanticsLabel('Complete Send invoice'));
+    await settle(tester);
+    expect(find.text('Send invoice'), findsNothing);
+    expect((await allTasks(tester)).single.status, TaskStatus.completed);
+
+    await tester.tap(find.byKey(const Key('show-completed')));
+    await settle(tester);
+    expect(find.text('Send invoice'), findsOneWidget);
+    expect(find.text('COMPLETED'), findsOneWidget);
+  });
+
+  testWidgets('groups overdue and today first', (tester) async {
+    final now = DateTime.now();
+    await seed(tester, 'Old thing', due: now.subtract(const Duration(days: 3)));
+    await seed(tester, 'Someday thing');
+    await seed(
+      tester,
+      'Today thing',
+      due: DateTime(now.year, now.month, now.day),
+    );
+    await pumpApp(tester);
+    final overdue = tester.getTopLeft(find.text('OVERDUE')).dy;
+    final today = tester.getTopLeft(find.text('TODAY').first).dy;
+    final none = tester.getTopLeft(find.text('NO DATE')).dy;
+    expect(overdue < today && today < none, isTrue);
+  });
+
+  testWidgets('details panel edits the title and priority', (tester) async {
+    await seed(tester, 'Draft proposal');
+    await pumpApp(tester);
+    await tester.tap(find.text('Draft proposal'));
+    await settle(tester);
+
+    final title = find.descendant(
+      of: find.byKey(const Key('detail-title')),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(title, 'Draft Acme proposal');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    expect((await allTasks(tester)).single.title, 'Draft Acme proposal');
+    expect(find.text('Draft Acme proposal'), findsWidgets);
+
+    await tester.tap(find.text('No priority').first);
+    await settle(tester);
+    await tester.tap(find.text('High').last);
+    await settle(tester);
+    expect((await allTasks(tester)).single.priority, Priority.high);
+  });
+
+  testWidgets('an empty title is refused and the old one kept', (tester) async {
+    await seed(tester, 'Keep me');
+    await pumpApp(tester);
+    await tester.tap(find.text('Keep me'));
+    await settle(tester);
+    final title = find.descendant(
+      of: find.byKey(const Key('detail-title')),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(title, '   ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    expect((await allTasks(tester)).single.title, 'Keep me');
+    expect(find.textContaining('A task needs a title'), findsOneWidget);
+  });
+
+  testWidgets('subtasks are added and ticked from the details', (tester) async {
+    await seed(tester, 'Launch site');
+    await pumpApp(tester);
+    await tester.tap(find.text('Launch site'));
+    await settle(tester);
+    await tester.enterText(find.byKey(const Key('add-subtask')), 'Buy domain');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    expect(find.text('0/1'), findsWidgets);
+    await tester.tap(find.bySemanticsLabel('Buy domain'));
+    await settle(tester);
+    expect(find.text('1/1'), findsWidgets);
+  });
+
+  testWidgets('delete asks first, then Undo brings the task back', (
+    tester,
+  ) async {
+    await seed(tester, 'Remove me');
+    await pumpApp(tester);
+    await tester.tap(find.text('Remove me'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Delete…'));
+    await settle(tester);
+    expect(find.text('Delete “Remove me”?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await settle(tester);
+    expect(find.text('Remove me'), findsNothing);
+    expect(await allTasks(tester), isEmpty);
+
+    await tester.tap(find.text('Undo'));
+    await settle(tester);
+    expect(find.text('Remove me'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the delete changes nothing', (tester) async {
+    await seed(tester, 'Stay');
+    await pumpApp(tester);
+    await tester.tap(find.text('Stay'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Delete…'));
+    await settle(tester);
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(await allTasks(tester), hasLength(1));
+  });
+
+  testWidgets('search and the priority filter narrow the list', (tester) async {
+    await seed(tester, 'Fix login bug', priority: Priority.critical);
+    await seed(tester, 'Buy milk', env: LifeEnvironment.personal);
+    await pumpApp(tester);
+
+    await tester.enterText(find.byKey(const Key('task-search')), 'login');
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(find.text('Fix login bug'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing);
+
+    await tester.tap(find.text('Clear filters'));
+    await settle(tester);
+    expect(find.text('Buy milk'), findsOneWidget);
+
+    await tester.tap(find.text('Priority'));
+    await settle(tester);
+    await tester.tap(find.text('Critical').last);
+    await settle(tester);
+    expect(find.text('Fix login bug'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing);
+  });
+
+  testWidgets('the Work view hides personal tasks and adds work ones', (
+    tester,
+  ) async {
+    await seed(tester, 'Gym', env: LifeEnvironment.personal);
+    await seed(tester, 'Standup notes');
+    await pumpApp(
+      tester,
+      settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+    );
+    expect(find.text('Standup notes'), findsOneWidget);
+    expect(find.text('Gym'), findsNothing);
+  });
+
+  testWidgets('moving a task to Personal from the details', (tester) async {
+    await seed(tester, 'Book dentist');
+    await pumpApp(tester);
+    await tester.tap(find.text('Book dentist'));
+    await settle(tester);
+    await tester.ensureVisible(find.text('Move to Personal'));
+    await settle(tester);
+    await tester.tap(find.text('Move to Personal'));
+    await settle(tester);
+    expect(
+      (await allTasks(tester)).single.environment,
+      LifeEnvironment.personal,
+    );
+  });
+
+  testWidgets('no overflow at the minimum window size with busy rows', (
+    tester,
+  ) async {
+    final id = await seed(
+      tester,
+      'A very long task title that keeps going to test wrapping in a narrow '
+      'workspace without any horizontal overflow at all',
+      priority: Priority.high,
+      due: DateTime.now().add(const Duration(days: 2)),
+    );
+    final tags = TagRepository(db);
+    final tagIds = <String>[];
+    for (final name in ['design', 'frontend', 'urgent', 'client', 'acme']) {
+      final t = await tester.runAsync(
+        () => tags.getOrCreate(name, LifeEnvironment.work),
+      );
+      tagIds.add(t!.id);
+    }
+    await tester.runAsync(() => repo.setTags(id, tagIds));
+    await pumpApp(tester, size: const Size(1100, 700));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.textContaining('A very long task title'));
+    await settle(tester);
+    expect(tester.takeException(), isNull, reason: 'details panel open');
+  });
+}
