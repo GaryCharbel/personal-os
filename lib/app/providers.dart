@@ -212,6 +212,13 @@ class RightPanelOverride extends Notifier<Widget?> {
     if (!ref.mounted) return;
     state = widget;
   }
+
+  /// Clears the panel only if it still shows [widget]: a screen leaving
+  /// must not wipe what the next screen just put there.
+  void clearIf(Widget? widget) {
+    if (!ref.mounted || widget == null || !identical(state, widget)) return;
+    state = null;
+  }
 }
 
 final rightPanelOverrideProvider =

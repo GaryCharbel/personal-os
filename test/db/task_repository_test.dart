@@ -164,6 +164,24 @@ void main() {
     expect((await tasks.watchTaskTags(copy).first).single.name, 'deep-work');
   });
 
+  test('tags are added and removed one at a time', () async {
+    final id = await tasks.create(
+      title: 'Tagged',
+      environment: LifeEnvironment.work,
+    );
+    final a = await tags.getOrCreate('alpha', LifeEnvironment.work);
+    final b = await tags.getOrCreate('beta', LifeEnvironment.work);
+    // Two adds that don't know about each other keep both tags.
+    await Future.wait([tasks.addTag(id, a.id), tasks.addTag(id, b.id)]);
+    await tasks.addTag(id, a.id); // adding twice is harmless
+    Future<List<String>> names() async =>
+        (await tasks.watchTaskTags(id).first).map((t) => t.name).toList()
+          ..sort();
+    expect(await names(), ['alpha', 'beta']);
+    await tasks.removeTag(id, a.id);
+    expect(await names(), ['beta']);
+  });
+
   test('search treats %, _ and backslash literally', () async {
     for (final title in [
       'Raise price 50%',

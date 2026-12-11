@@ -31,6 +31,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   final _addFocus = FocusNode(debugLabel: 'add task');
   late final RightPanelOverride _panel;
 
+  /// What this screen put in the side panel (cleared only by this screen).
+  Widget? _shown;
+
   @override
   void initState() {
     super.initState();
@@ -38,7 +41,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     // Reopening the screen keeps the task that was open.
     final open = ref.read(selectedTaskProvider);
     if (open != null) {
-      scheduleMicrotask(() => _panel.show(TaskDetailPanel(taskId: open)));
+      _shown = TaskDetailPanel(taskId: open);
+      scheduleMicrotask(() => _panel.show(_shown));
     }
   }
 
@@ -47,12 +51,14 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     _addFocus.dispose();
     // The details belong to this screen: leaving it restores the normal
     // panel. Providers can't change while the tree is being torn down.
-    scheduleMicrotask(() => _panel.show(null));
+    final shown = _shown;
+    scheduleMicrotask(() => _panel.clearIf(shown));
     super.dispose();
   }
 
   void _showDetails(String? id) {
-    _panel.show(id == null ? null : TaskDetailPanel(taskId: id));
+    _shown = id == null ? null : TaskDetailPanel(taskId: id);
+    _panel.show(_shown);
     if (id == null) return;
     // Make sure the panel is visible.
     final width = MediaQuery.sizeOf(context).width;

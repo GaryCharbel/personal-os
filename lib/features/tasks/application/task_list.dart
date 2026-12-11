@@ -166,9 +166,11 @@ final visibleTasksProvider = StreamProvider<List<Task>>((ref) {
   final env = ref.watch(environmentFilterProvider).environment;
   final filters = ref.watch(taskFiltersProvider);
   final repo = ref.watch(taskRepositoryProvider);
+  // Date windows depend on the time (a task becomes overdue, midnight moves
+  // "today"), so re-evaluate as the clock ticks, not only when data changes.
+  final now = filters.due == DuePreset.any ? null : ref.watch(nowProvider);
   return repo.watch(queryFor(filters, env)).map((tasks) {
-    if (filters.due == DuePreset.any) return tasks;
-    final now = DateTime.now();
+    if (now == null) return tasks;
     return [
       for (final t in tasks)
         if (matchesDue(t, filters.due, now)) t,

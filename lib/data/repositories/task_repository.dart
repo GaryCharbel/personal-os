@@ -828,6 +828,27 @@ class TaskRepository {
         await _touch(taskId);
       });
 
+  /// Adds one tag, leaving the task's other tags as they are (safe even when
+  /// the caller's view of the tag list is out of date).
+  Future<void> addTag(String taskId, String tagId) => _db.transaction(() async {
+    await _db
+        .into(_db.taskTags)
+        .insert(
+          TaskTagsCompanion.insert(taskId: taskId, tagId: tagId),
+          mode: InsertMode.insertOrIgnore,
+        );
+    await _touch(taskId);
+  });
+
+  /// Removes one tag from the task (the tag itself is kept).
+  Future<void> removeTag(String taskId, String tagId) =>
+      _db.transaction(() async {
+        await (_db.delete(
+          _db.taskTags,
+        )..where((t) => t.taskId.equals(taskId) & t.tagId.equals(tagId))).go();
+        await _touch(taskId);
+      });
+
   Future<void> _touch(String id) =>
       (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(updatedAt: Value(DateTime.now())),

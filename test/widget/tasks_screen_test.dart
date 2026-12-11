@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -289,5 +290,60 @@ void main() {
     await tester.tap(find.textContaining('A very long task title'));
     await settle(tester);
     expect(tester.takeException(), isNull, reason: 'details panel open');
+  });
+
+  group('regressions from PR #21 review', () {
+    testWidgets('empty-state "Clear filters" also empties the search box', (
+      tester,
+    ) async {
+      await seed(tester, 'Pay rent');
+      await pumpApp(tester);
+      await tester.enterText(find.byKey(const Key('task-search')), 'xyz');
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      expect(find.text('No tasks match these filters'), findsOneWidget);
+
+      // The button in the empty state (the bar has one too).
+      await tester.tap(find.widgetWithText(TextButton, 'Clear filters').last);
+      await settle(tester);
+      expect(find.text('Pay rent'), findsOneWidget);
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('task-search')),
+      );
+      expect(field.controller!.text, isEmpty);
+    });
+
+    testWidgets('moving a task clears its category field too', (tester) async {
+      final id = await seed(tester, 'Pitch deck');
+      await tester.runAsync(
+        () => repo.update(id, const TasksCompanion(category: Value('Sales'))),
+      );
+      await pumpApp(tester);
+      await tester.tap(find.text('Pitch deck'));
+      await settle(tester);
+      await tester.ensureVisible(find.text('Move to Personal'));
+      await settle(tester);
+      await tester.tap(find.text('Move to Personal'));
+      await settle(tester);
+      expect(
+        find.text('Sales'),
+        findsNothing,
+        reason: 'field shows no stale text',
+      );
+
+      // Focusing and leaving the field must not write "Sales" back.
+      final category = find.byWidgetPredicate(
+        (w) =>
+            w is TextField && w.decoration?.hintText == 'e.g. Sales, Errands',
+      );
+      await tester.ensureVisible(category);
+      await tester.tap(category);
+      await settle(tester);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await settle(tester);
+      final task = (await allTasks(tester)).single;
+      expect(task.environment, LifeEnvironment.personal);
+      expect(task.category, isNull);
+    });
   });
 }

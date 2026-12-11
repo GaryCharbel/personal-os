@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/task_repository.dart';
 import '../../../services/logger.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
@@ -58,36 +59,63 @@ class TaskDetailPanel extends ConsumerWidget {
   }
 }
 
+/// Saves field changes for one task. Built from the editor's context but
+/// independent of it afterwards: fields commit when they lose focus, which
+/// can happen while the panel is closing.
+class _Saver {
+  _Saver(this._repo, this._messenger, this.taskId);
+
+  factory _Saver.of(BuildContext context, WidgetRef ref, String taskId) =>
+      _Saver(
+        ref.read(taskRepositoryProvider),
+        ScaffoldMessenger.of(context),
+        taskId,
+      );
+
+  final TaskRepository _repo;
+  final ScaffoldMessengerState _messenger;
+  final String taskId;
+
+  Future<void> call(TasksCompanion changes, {String? activity}) async {
+    try {
+      await _repo.update(taskId, changes, activity: activity);
+    } on Object catch (e, st) {
+      log.error('saving task failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't save that change: $e. The task still has its previous "
+        'value; try again.',
+      );
+    }
+  }
+
+  /// Status changes keep completion/archive dates and spawn the next copy
+  /// of a recurring task, so they go through setStatus, not update.
+  Future<void> status(TaskStatus status) async {
+    try {
+      await _repo.setStatus(taskId, status);
+    } on Object catch (e, st) {
+      log.error('changing status failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't change the status: $e. It's unchanged; try again.",
+      );
+    }
+  }
+
+  /// A value the user typed was refused: say why and what to type.
+  void invalid(String message) => Toast.errorOn(_messenger, message);
+}
+
 class _Editor extends ConsumerWidget {
   const _Editor({super.key, required this.task});
   final Task task;
-
-  Future<void> _save(
-    BuildContext context,
-    WidgetRef ref,
-    TasksCompanion changes, {
-    String? activity,
-  }) async {
-    try {
-      await ref
-          .read(taskRepositoryProvider)
-          .update(task.id, changes, activity: activity);
-    } on Object catch (e, st) {
-      log.error('saving task failed', e, st);
-      if (context.mounted) {
-        Toast.error(
-          context,
-          "Couldn't save that change: $e. The task still has its previous "
-          'value; try again.',
-        );
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final actions = TaskActions.of(context);
+    final save = _Saver.of(context, ref, task.id);
     final formats = ref.watch(dateFormatsProvider);
     final archived = task.status == TaskStatus.archived;
 
@@ -156,16 +184,13 @@ class _Editor extends ConsumerWidget {
                 maxLength: 500,
                 onCommit: (v) {
                   if (v.trim().isEmpty) {
-                    Toast.error(
-                      context,
+                    save.invalid(
                       'A task needs a title, so the old one was kept. '
                       'Type a new title to rename it.',
                     );
                     return false;
                   }
-                  _save(
-                    context,
-                    ref,
+                  save(
                     TasksCompanion(title: Value(v.trim())),
                     activity: 'renamed',
                   );
@@ -187,15 +212,7 @@ class _Editor extends ConsumerWidget {
                 if (s != TaskStatus.archived)
                   s: Text(s.label, overflow: TextOverflow.ellipsis),
             },
-            onChanged: (s) => ref
-                .read(taskRepositoryProvider)
-                .setStatus(task.id, s)
-                .catchError((Object e) {
-                  if (context.mounted) {
-                    Toast.error(context, "Couldn't change the status: $e.");
-                  }
-                  return null;
-                }),
+            onChanged: (s) => save.status(s),
           ),
         ),
         _Field(
@@ -214,9 +231,7 @@ class _Editor extends ConsumerWidget {
                   ],
                 ),
             },
-            onChanged: (p) => _save(
-              context,
-              ref,
+            onChanged: (p) => save(
               TasksCompanion(priority: Value(p)),
               activity: 'priority → ${p.label}',
             ),
@@ -232,35 +247,34 @@ class _Editor extends ConsumerWidget {
             value: task.startDate,
             emptyLabel: 'Add start date',
             format: (d) => formats.relativeDay(d),
-            onChanged: (d) =>
-                _save(context, ref, TasksCompanion(startDate: Value(d))),
+            onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
           ),
         ),
         _Field(
           label: 'Estimate',
           child: _MinutesField(
             key: const Key('estimate'),
+            saver: save,
             value: task.estimatedMinutes,
-            onCommit: (m) =>
-                _save(context, ref, TasksCompanion(estimatedMinutes: Value(m))),
+            onCommit: (m) => save(TasksCompanion(estimatedMinutes: Value(m))),
           ),
         ),
         _Field(
           label: 'Actual',
           child: _MinutesField(
             key: const Key('actual'),
+            saver: save,
             value: task.actualMinutes,
-            onCommit: (m) =>
-                _save(context, ref, TasksCompanion(actualMinutes: Value(m))),
+            onCommit: (m) => save(TasksCompanion(actualMinutes: Value(m))),
           ),
         ),
         _Field(
           label: 'Project',
-          child: _ProjectPicker(task: task, onSave: _save),
+          child: _ProjectPicker(task: task, onSave: save),
         ),
         _Field(
           label: 'Category',
-          child: _CategoryField(task: task, onSave: _save),
+          child: _CategoryField(task: task, onSave: save),
         ),
         _Field(
           label: 'Tags',
@@ -280,7 +294,7 @@ class _Editor extends ConsumerWidget {
             hint: 'What does done look like?',
             multiline: true,
             onCommit: (v) {
-              _save(context, ref, TasksCompanion(description: Value(v)));
+              save(TasksCompanion(description: Value(v)));
               return true;
             },
           ),
@@ -294,7 +308,7 @@ class _Editor extends ConsumerWidget {
             hint: 'Links, context, anything useful',
             multiline: true,
             onCommit: (v) {
-              _save(context, ref, TasksCompanion(notes: Value(v)));
+              save(TasksCompanion(notes: Value(v)));
               return true;
             },
           ),
@@ -669,9 +683,15 @@ int? parseMinutes(String input) {
 }
 
 class _MinutesField extends StatelessWidget {
-  const _MinutesField({super.key, required this.value, required this.onCommit});
+  const _MinutesField({
+    super.key,
+    required this.value,
+    required this.onCommit,
+    required this.saver,
+  });
   final int? value;
   final ValueChanged<int?> onCommit;
+  final _Saver saver;
 
   @override
   Widget build(BuildContext context) => InlineText(
@@ -684,8 +704,7 @@ class _MinutesField extends StatelessWidget {
       }
       final m = parseMinutes(text);
       if (m == null || m <= 0 || m > 100000) {
-        Toast.error(
-          context,
+        saver.invalid(
           '“$text” isn’t a duration. Type minutes like 45, 45m, 1h 30m '
           'or 1:30.',
         );
@@ -697,21 +716,13 @@ class _MinutesField extends StatelessWidget {
   );
 }
 
-typedef _Save =
-    Future<void> Function(
-      BuildContext context,
-      WidgetRef ref,
-      TasksCompanion changes, {
-      String? activity,
-    });
-
 /// Sentinel for "create a project" in the project menu.
 const _newProject = '\u0000new';
 
 class _ProjectPicker extends ConsumerWidget {
   const _ProjectPicker({required this.task, required this.onSave});
   final Task task;
-  final _Save onSave;
+  final _Saver onSave;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -750,12 +761,12 @@ class _ProjectPicker extends ConsumerWidget {
           if (v == _newProject) {
             final id = await _createProject(context, ref);
             if (id != null && context.mounted) {
-              await onSave(context, ref, TasksCompanion(projectId: Value(id)));
+              await onSave(TasksCompanion(projectId: Value(id)));
             }
             return;
           }
           if (v != current && context.mounted) {
-            await onSave(context, ref, TasksCompanion(projectId: Value(v)));
+            await onSave(TasksCompanion(projectId: Value(v)));
           }
         },
       ),
@@ -829,7 +840,7 @@ class _NameDialogState extends State<_NameDialog> {
 class _CategoryField extends ConsumerWidget {
   const _CategoryField({required this.task, required this.onSave});
   final Task task;
-  final _Save onSave;
+  final _Saver onSave;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -843,15 +854,12 @@ class _CategoryField extends ConsumerWidget {
           (c) => c.toLowerCase().contains(q) && c != v.text,
         );
       },
-      onSelected: (c) =>
-          onSave(context, ref, TasksCompanion(category: Value(c))),
+      onSelected: (c) => onSave(TasksCompanion(category: Value(c))),
       fieldViewBuilder: (context, controller, focus, onSubmit) => _CommitOnBlur(
         controller: controller,
         focus: focus,
         current: task.category ?? '',
         onCommit: (v) => onSave(
-          context,
-          ref,
           TasksCompanion(category: Value(v.trim().isEmpty ? null : v.trim())),
         ),
       ),
@@ -884,14 +892,30 @@ class _CommitOnBlurState extends State<_CommitOnBlur> {
   }
 
   @override
+  void didUpdateWidget(_CommitOnBlur old) {
+    super.didUpdateWidget(old);
+    // Follow outside changes (moving the task clears its category, Undo
+    // brings one back) unless the user is typing here: otherwise the stale
+    // text would be saved back on the next blur.
+    if (!widget.focus.hasFocus && widget.controller.text != widget.current) {
+      widget.controller.text = widget.current;
+    }
+  }
+
+  @override
   void dispose() {
     widget.focus.removeListener(_onFocus);
+    // Closing the panel mid-edit still saves what was typed.
+    if (widget.focus.hasFocus) _commitIfChanged();
     super.dispose();
   }
 
   void _onFocus() {
-    if (!widget.focus.hasFocus &&
-        widget.controller.text.trim() != widget.current) {
+    if (!widget.focus.hasFocus) _commitIfChanged();
+  }
+
+  void _commitIfChanged() {
+    if (widget.controller.text.trim() != widget.current) {
       widget.onCommit(widget.controller.text);
     }
   }
@@ -928,31 +952,39 @@ class _TagsEditorState extends ConsumerState<_TagsEditor> {
     super.dispose();
   }
 
-  Future<void> _setTags(List<String> ids) async {
+  // Tags are added and removed one at a time: never rewrite the whole list
+  // from this widget's copy, which can be out of date (e.g. two quick adds
+  // before the list refreshes).
+
+  Future<void> _remove(Tag tag) async {
+    final repo = ref.read(taskRepositoryProvider);
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      await ref.read(taskRepositoryProvider).setTags(widget.task.id, ids);
+      await repo.removeTag(widget.task.id, tag.id);
     } on Object catch (e, st) {
-      log.error('saving tags failed', e, st);
-      if (mounted) Toast.error(context, "Couldn't save the tags: $e.");
+      log.error('removing tag failed', e, st);
+      Toast.errorOn(messenger, "Couldn't remove #${tag.name}: $e. Try again.");
     }
   }
 
-  Future<void> _add(List<Tag> current) async {
+  Future<void> _add() async {
     final name = _controller.text.trim().replaceFirst(RegExp('^#'), '');
     if (name.isEmpty) return;
     if (name.length > 50) {
-      Toast.error(context, 'Tags can be up to 50 characters.');
+      Toast.error(context, 'Tags can be up to 50 characters. Shorten it.');
       return;
     }
+    final tags = ref.read(tagRepositoryProvider);
+    final repo = ref.read(taskRepositoryProvider);
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      final tag = await ref
-          .read(tagRepositoryProvider)
-          .getOrCreate(name, widget.task.environment);
-      _controller.clear();
-      await _setTags({...current.map((t) => t.id), tag.id}.toList());
+      final tag = await tags.getOrCreate(name, widget.task.environment);
+      await repo.addTag(widget.task.id, tag.id);
+      // Only now: a failed save keeps what was typed.
+      if (mounted) _controller.clear();
     } on Object catch (e, st) {
       log.error('adding tag failed', e, st);
-      if (mounted) Toast.error(context, "Couldn't add the tag: $e.");
+      Toast.errorOn(messenger, "Couldn't add the tag: $e. Try again.");
     }
   }
 
@@ -976,10 +1008,7 @@ class _TagsEditorState extends ConsumerState<_TagsEditor> {
                     child: Pill(
                       label: '#${t.name}  ×',
                       color: Color(t.color),
-                      onTap: () => _setTags([
-                        for (final o in tags)
-                          if (o.id != t.id) o.id,
-                      ]),
+                      onTap: () => _remove(t),
                     ),
                   ),
               ],
@@ -988,7 +1017,7 @@ class _TagsEditorState extends ConsumerState<_TagsEditor> {
         TextField(
           key: const Key('add-tag'),
           controller: _controller,
-          onSubmitted: (_) => _add(tags),
+          onSubmitted: (_) => _add(),
           decoration: const InputDecoration(
             hintText: 'Add a tag',
             isDense: true,
@@ -1014,6 +1043,16 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
   final _controller = TextEditingController();
   final _focus = FocusNode();
 
+  /// Captured up front: item renames commit on blur, possibly while the
+  /// panel is closing.
+  late ScaffoldMessengerState _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.of(context);
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -1021,12 +1060,15 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
     super.dispose();
   }
 
-  Future<void> _run(String what, Future<void> Function() op) async {
+  /// Returns whether [op] succeeded.
+  Future<bool> _run(String what, Future<void> Function() op) async {
     try {
       await op();
+      return true;
     } on Object catch (e, st) {
       log.error('$what failed', e, st);
-      if (mounted) Toast.error(context, "Couldn't $what: $e. Try again.");
+      Toast.errorOn(_messenger, "Couldn't $what: $e. Try again.");
+      return false;
     }
   }
 
@@ -1082,8 +1124,8 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
                         : context.text.bodyMedium,
                     onCommit: (v) {
                       if (v.trim().isEmpty) {
-                        Toast.error(
-                          context,
+                        Toast.errorOn(
+                          _messenger,
                           'To remove an item use its × button; an empty '
                           'name was not saved.',
                         );
@@ -1115,10 +1157,13 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
             onSubmitted: (v) async {
               final title = v.trim();
               if (title.isEmpty) return;
-              await _run(
+              final ok = await _run(
                 'add the item',
                 () => repo.addSubtask(widget.task.id, title, kind: widget.kind),
               );
+              // Keep the text if saving failed, and do nothing if the
+              // panel closed meanwhile.
+              if (!ok || !mounted) return;
               _controller.clear();
               _focus.requestFocus();
             },

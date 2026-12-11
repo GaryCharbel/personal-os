@@ -27,10 +27,14 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
   final _search = TextEditingController();
   Timer? _debounce;
 
+  /// The search this field last sent, to tell its own updates apart from
+  /// outside ones (e.g. "Clear filters" in the empty state).
+  String _sent = '';
+
   @override
   void initState() {
     super.initState();
-    _search.text = ref.read(taskFiltersProvider).search;
+    _sent = _search.text = ref.read(taskFiltersProvider).search;
   }
 
   @override
@@ -43,6 +47,7 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
   void _onSearch(String value) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 200), () {
+      _sent = value;
       ref
           .read(taskFiltersProvider.notifier)
           .update((f) => f.copyWith(search: value));
@@ -51,6 +56,14 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
 
   @override
   Widget build(BuildContext context) {
+    // The search was changed from outside this field: show it, and drop any
+    // pending keystrokes so they can't bring the old text back.
+    ref.listen(taskFiltersProvider.select((f) => f.search), (_, next) {
+      if (next == _sent) return;
+      _debounce?.cancel();
+      _sent = next;
+      if (_search.text != next) _search.text = next;
+    });
     final f = ref.watch(taskFiltersProvider);
     final ctrl = ref.read(taskFiltersProvider.notifier);
     final env = ref.watch(environmentFilterProvider).environment;
@@ -230,6 +243,7 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
         if (f.isNarrowed)
           TextButton.icon(
             onPressed: () {
+              _debounce?.cancel();
               _search.clear();
               ctrl.clear();
             },
