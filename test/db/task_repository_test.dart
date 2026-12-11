@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -162,6 +163,413 @@ void main() {
     expect((await tasks.getTask(copy))!.title, 'Plan (copy)');
     expect(await tasks.watchSubtasks(copy).first, hasLength(1));
     expect((await tasks.watchTaskTags(copy).first).single.name, 'deep-work');
+  });
+
+  test('tags are added and removed one at a time', () async {
+    final id = await tasks.create(
+      title: 'Tagged',
+      environment: LifeEnvironment.work,
+    );
+    final a = await tags.getOrCreate('alpha', LifeEnvironment.work);
+    final b = await tags.getOrCreate('beta', LifeEnvironment.work);
+    // Two adds that don't know about each other keep both tags.
+    await Future.wait([tasks.addTag(id, a.id), tasks.addTag(id, b.id)]);
+    await tasks.addTag(id, a.id); // adding twice is harmless
+    Future<List<String>> names() async =>
+        (await tasks.watchTaskTags(id).first).map((t) => t.name).toList()
+          ..sort();
+    expect(await names(), ['alpha', 'beta']);
+    await tasks.removeTag(id, a.id);
+    expect(await names(), ['beta']);
+  });
+
+  group('archive', () {
+    test('unarchiving a finished task brings it back finished', () async {
+      final id = await tasks.create(
+        title: 'Report',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.setStatus(id, TaskStatus.completed);
+      final doneAt = (await tasks.getTask(id))!.completedAt;
+      await tasks.archive([id]);
+      expect((await tasks.getTask(id))!.status, TaskStatus.archived);
+      await tasks.unarchive([id]);
+      final back = (await tasks.getTask(id))!;
+      expect(back.status, TaskStatus.completed);
+      expect(back.completedAt, doneAt, reason: 'same completion date');
+      expect(back.archivedAt, isNull);
+      expect(back.archivedFrom, isNull);
+    });
+
+    test('other statuses come back as they were', () async {
+      for (final s in [
+        TaskStatus.inProgress,
+        TaskStatus.waiting,
+        TaskStatus.inbox,
+      ]) {
+        final id = await tasks.create(
+          title: s.name,
+          environment: LifeEnvironment.work,
+        );
+        await tasks.setStatus(id, s);
+        await tasks.archive([id]);
+        await tasks.unarchive([id]);
+        expect((await tasks.getTask(id))!.status, s, reason: s.name);
+      }
+    });
+
+    test('unarchiving a finished recurring task makes no extra copy', () async {
+      final id = await tasks.create(
+        title: 'Weekly review',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      await tasks.setStatus(id, TaskStatus.completed); // spawns the next one
+      final before = (await tasks.fetch(
+        const TaskQuery(includeArchived: true),
+      )).length;
+      await tasks.archive([id]);
+      await tasks.unarchive([id]);
+      final after = (await tasks.fetch(
+        const TaskQuery(includeArchived: true),
+      )).length;
+      expect(after, before);
+    });
+
+    test(
+      'a pre-v3 archived finished task keeps its date, no new copy',
+      () async {
+        final id = await tasks.create(
+          title: 'Old weekly',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(days: 1)),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        final done = DateTime(2026, 12, 1, 9);
+        await tasks.update(
+          id,
+          TasksCompanion(
+            status: const Value(TaskStatus.archived),
+            completedAt: Value(done),
+          ),
+        );
+        final before = (await tasks.fetch(
+          const TaskQuery(includeArchived: true),
+        )).length;
+        await tasks.unarchive([id]);
+        final back = (await tasks.getTask(id))!;
+        expect(back.status, TaskStatus.completed);
+        expect(back.completedAt, done);
+        expect(
+          (await tasks.fetch(const TaskQuery(includeArchived: true))).length,
+          before,
+        );
+      },
+    );
+
+    test(
+      'tasks archived before v3 come back by their completion date',
+      () async {
+        final done = await tasks.create(
+          title: 'old done',
+          environment: LifeEnvironment.work,
+        );
+        final open = await tasks.create(
+          title: 'old open',
+          environment: LifeEnvironment.work,
+        );
+        // As the v3 migration leaves them when nothing was recorded.
+        await tasks.update(
+          done,
+          TasksCompanion(
+            status: const Value(TaskStatus.archived),
+            completedAt: Value(DateTime(2026, 12, 1)),
+          ),
+        );
+        await tasks.update(
+          open,
+          const TasksCompanion(status: Value(TaskStatus.archived)),
+        );
+        await tasks.unarchive([done, open]);
+        expect((await tasks.getTask(done))!.status, TaskStatus.completed);
+        expect((await tasks.getTask(open))!.status, TaskStatus.todo);
+      },
+    );
+  });
+
+  group('shiftDays', () {
+    test('moves due and start by whole days, keeping the time', () async {
+      final id = await tasks.create(
+        title: 'Workshop',
+        environment: LifeEnvironment.work,
+        startDate: DateTime(2027, 3, 26, 9),
+        dueAt: DateTime(2027, 3, 27, 14, 30),
+        hasDueTime: true,
+      );
+      // Across the late-March daylight-saving change in many timezones.
+      expect(await tasks.shiftDays(id, 3), isTrue);
+      final t = (await tasks.getTask(id))!;
+      expect(t.dueAt!.toLocal(), DateTime(2027, 3, 30, 14, 30));
+      expect(t.startDate!.toLocal(), DateTime(2027, 3, 29, 9));
+    });
+
+    test('a recurring series restarts from the new date', () async {
+      final id = await tasks.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2027, 1, 4, 9),
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      await tasks.shiftDays(id, 2);
+      expect(
+        (await tasks.getTask(id))!.seriesStart!.toLocal(),
+        DateTime(2027, 1, 6, 9),
+      );
+    });
+
+    test('restoreDates puts back the exact original dates', () async {
+      final due = DateTime(2027, 3, 27, 2, 30);
+      final start = DateTime(2027, 3, 25, 8);
+      final id = await tasks.create(
+        title: 'Night job',
+        environment: LifeEnvironment.work,
+        startDate: start,
+        dueAt: due,
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      final before = (await tasks.getTask(id))!;
+      await tasks.shiftDays(id, 1); // may land on a daylight-saving day
+      await tasks.restoreDates(
+        id,
+        dueAt: before.dueAt,
+        startDate: before.startDate,
+        seriesStart: before.seriesStart,
+      );
+      final after = (await tasks.getTask(id))!;
+      expect(after.dueAt, before.dueAt);
+      expect(after.startDate, before.startDate);
+      expect(after.seriesStart, before.seriesStart);
+    });
+
+    test('a task without a due date is left alone', () async {
+      final id = await tasks.create(
+        title: 'Someday',
+        environment: LifeEnvironment.work,
+      );
+      expect(await tasks.shiftDays(id, 1), isFalse);
+      expect((await tasks.getTask(id))!.dueAt, isNull);
+    });
+  });
+
+  group('dependencies and bulk dates', () {
+    test('a task is blocked while what it waits for is unfinished', () async {
+      final a = await tasks.create(
+        title: 'Design',
+        environment: LifeEnvironment.work,
+      );
+      final b = await tasks.create(
+        title: 'Build',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(b, a); // Build waits for Design
+      expect(await tasks.watchBlockedIds().first, {b});
+      await tasks.setStatus(a, TaskStatus.completed);
+      expect(await tasks.watchBlockedIds().first, isEmpty);
+      await tasks.setStatus(a, TaskStatus.todo);
+      await tasks.softDelete([a]);
+      expect(
+        await tasks.watchBlockedIds().first,
+        isEmpty,
+        reason: 'a deleted blocker no longer blocks',
+      );
+    });
+
+    test('moving a task drops blocked-by links across environments', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+      );
+      final c = await tasks.create(
+        title: 'C',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(a, b); // A waits for B
+      await tasks.addDependency(c, a); // C waits for A
+      await tasks.moveToEnvironment([a], LifeEnvironment.personal);
+      expect(await tasks.watchDependencies(a).first, isEmpty);
+      expect(await tasks.watchDependencies(c).first, isEmpty);
+      expect(await tasks.watchBlockedIds().first, isEmpty);
+    });
+
+    test('bulk completion reports the recurring copies it made', () async {
+      final once = await tasks.create(
+        title: 'Once',
+        environment: LifeEnvironment.work,
+      );
+      final weekly = await tasks.create(
+        title: 'Weekly',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().add(const Duration(days: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      final spawned = await tasks.setStatusMany([
+        once,
+        weekly,
+      ], TaskStatus.completed);
+      expect(spawned, hasLength(1));
+      expect((await tasks.getTask(spawned.single))!.title, 'Weekly');
+    });
+
+    test('setPriorities restores each task its own priority', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        priority: Priority.low,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        priority: Priority.critical,
+      );
+      await tasks.setPriority([a, b], Priority.medium);
+      await tasks.setPriorities({a: Priority.low, b: Priority.critical});
+      expect((await tasks.getTask(a))!.priority, Priority.low);
+      expect((await tasks.getTask(b))!.priority, Priority.critical);
+    });
+
+    test('setDueMany is undone exactly by restoreDatesMany', () async {
+      final a = await tasks.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2027, 1, 5, 9, 15),
+        hasDueTime: true,
+      );
+      final b = await tasks.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+        dueAt: DateTime(2027, 1, 7),
+      );
+      final before = [(await tasks.getTask(a))!, (await tasks.getTask(b))!];
+      final snapshot = await tasks.setDueMany([a, b], DateTime(2027, 2, 1));
+      expect((await tasks.getTask(a))!.dueAt!.toLocal(), DateTime(2027, 2, 1));
+      await tasks.restoreDatesMany(snapshot);
+      for (final t in before) {
+        final now = (await tasks.getTask(t.id))!;
+        expect(now.dueAt, t.dueAt);
+        expect(now.hasDueTime, t.hasDueTime);
+        expect(now.seriesStart, t.seriesStart);
+      }
+    });
+  });
+
+  group('board moves', () {
+    Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
+      TaskQuery(statuses: {s}),
+    )).map((t) => t.title).toList();
+
+    test(
+      'dropping into the same gap again and again keeps a strict order',
+      () async {
+        final top = await tasks.create(
+          title: 'top',
+          environment: LifeEnvironment.work,
+        );
+        final bottom = await tasks.create(
+          title: 'bottom',
+          environment: LifeEnvironment.work,
+        );
+        await tasks.move(top, after: null, before: null);
+        final topOrder = (await tasks.getTask(top))!.sortOrder;
+        await tasks.move(bottom, after: topOrder, before: null);
+        // Each new card goes right under "top": the gap halves every time,
+        // until there's no number left and the column is renumbered.
+        var lastTitle = 'bottom';
+        for (var i = 0; i < 70; i++) {
+          final id = await tasks.create(
+            title: 'n$i',
+            environment: LifeEnvironment.work,
+          );
+          final above = (await tasks.getTask(top))!.sortOrder;
+          final below = (await tasks.fetch(
+            const TaskQuery(statuses: {TaskStatus.todo}),
+          )).firstWhere((t) => t.sortOrder > above && t.id != id).sortOrder;
+          await tasks.move(id, after: above, before: below);
+          lastTitle = 'n$i';
+        }
+        final titles = await column(TaskStatus.todo);
+        expect(titles.first, 'top');
+        expect(
+          titles[1],
+          lastTitle,
+          reason: 'the newest drop sits right under top',
+        );
+        expect(titles.last, 'bottom');
+        final orders = (await tasks.fetch(
+          const TaskQuery(statuses: {TaskStatus.todo}),
+        )).map((t) => t.sortOrder).toList();
+        expect(orders.toSet(), hasLength(orders.length), reason: 'no ties');
+      },
+    );
+
+    test('a drop with no visible neighbours goes above hidden cards', () async {
+      final hidden = await tasks.create(
+        title: 'hidden',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.update(hidden, const TasksCompanion(sortOrder: Value(0)));
+      final moved = await tasks.create(
+        title: 'moved',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.move(moved);
+      expect(await column(TaskStatus.todo), ['moved', 'hidden']);
+    });
+
+    test(
+      'moving a recurring task to Completed returns its next copy',
+      () async {
+        final id = await tasks.create(
+          title: 'weekly',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(days: 1)),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        final spawned = await tasks.move(id, status: TaskStatus.completed);
+        expect(spawned, isNotNull);
+        expect((await tasks.getTask(id))!.status, TaskStatus.completed);
+      },
+    );
+  });
+
+  test('search treats %, _ and backslash literally', () async {
+    for (final title in [
+      'Raise price 50%',
+      'Raise price 500',
+      r'Path C:\temp',
+      'snake_case rename',
+      'snakeXcase rename',
+    ]) {
+      await tasks.create(title: title, environment: LifeEnvironment.work);
+    }
+    Future<List<String>> find(String q) async =>
+        (await tasks.fetch(TaskQuery(search: q))).map((t) => t.title).toList();
+
+    expect(await find('50%'), ['Raise price 50%']);
+    expect(await find('snake_case'), ['snake_case rename']);
+    expect(await find(r'C:\temp'), [r'Path C:\temp']);
+    expect(await find('raise'), hasLength(2), reason: 'case-insensitive');
   });
 
   test('search, priority sort and tag filter', () async {

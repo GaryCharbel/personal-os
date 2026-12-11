@@ -33,6 +33,8 @@ class ReminderScheduler {
 
   Timer? _timer;
   StreamSubscription<NotificationAction>? _actionSub;
+  StreamSubscription<void>? _queueSub;
+  bool _replanQueued = false;
   bool _running = false;
   bool _busy = false;
   bool _enabled = true;
@@ -60,6 +62,9 @@ class ReminderScheduler {
     if (_running) return;
     _running = true;
     _actionSub = notifications.actions.listen(handleAction);
+    // Reminders changed elsewhere (a task rescheduled, a reminder added):
+    // re-plan the next wake-up now instead of at the next periodic check.
+    _queueSub = reminders.queueChanges.listen((_) => _replanSoon());
     await reminders.resyncAll();
     await tick(startup: true);
   }
@@ -68,6 +73,18 @@ class ReminderScheduler {
     _running = false;
     _timer?.cancel();
     unawaited(_actionSub?.cancel());
+    unawaited(_queueSub?.cancel());
+  }
+
+  /// One re-plan for a burst of changes; none while a tick runs (it re-plans
+  /// when it finishes).
+  void _replanSoon() {
+    if (_busy || _replanQueued || !_running) return;
+    _replanQueued = true;
+    scheduleMicrotask(() {
+      _replanQueued = false;
+      if (_running && !_busy) poke();
+    });
   }
 
   /// Delivers everything that's due, then sleeps until the next due item.

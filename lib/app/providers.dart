@@ -18,11 +18,15 @@ import '../data/repositories/project_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/tag_repository.dart';
+import '../data/repositories/task_reminder_sync.dart';
 import '../data/repositories/task_repository.dart';
 import '../domain/models/app_settings.dart';
+import '../features/tasks/presentation/widgets/day_tasks_card.dart';
 import '../services/bootstrap_config.dart';
 import '../services/desktop/autostart_service.dart';
+import '../services/desktop/hotkey_service.dart';
 import '../services/desktop/window_service.dart';
+import '../services/logger.dart';
 import '../services/notification_service.dart';
 import '../services/reminder_scheduler.dart';
 
@@ -46,6 +50,12 @@ final taskRepositoryProvider = Provider(
   (ref) => TaskRepository(
     ref.watch(databaseProvider),
     ref.watch(activityRepositoryProvider),
+    // Task reminders move with their task and repeat with it.
+    reminders: TaskReminderSync(
+      ref.watch(databaseProvider),
+      ref.watch(reminderRepositoryProvider),
+    ),
+    attachments: ref.watch(attachmentRepositoryProvider),
   ),
 );
 final projectRepositoryProvider = Provider(
@@ -197,15 +207,65 @@ final selectedDayProvider = NotifierProvider<SelectedDayController, DateTime>(
 
 /// Cards modules contribute to the right panel (agenda, reminders...).
 final rightPanelCardsProvider = Provider<List<WidgetBuilder>>(
-  (ref) => const [],
+  (ref) => [(_) => const DayTasksCard()],
 );
+
+/// What's due on one day, per environment, for the mini calendar's dots.
+typedef DayLoad = ({int open, int done});
+
+/// Days with tasks due in the six weeks starting [gridStart] (the calendar's
+/// visible grid): local day key → environment → open / finished counts.
+/// Matches the day card below the calendar (archived tasks excluded) and
+/// follows the ALL | WORK | PERSONAL view. Disposed when the month changes.
+final dayMarkersProvider = StreamProvider.autoDispose
+    .family<Map<String, Map<LifeEnvironment, DayLoad>>, DateTime>((
+      ref,
+      gridStart,
+    ) {
+      final env = ref.watch(environmentFilterProvider).environment;
+      return ref
+          .watch(taskRepositoryProvider)
+          .watch(
+            TaskQuery(
+              environment: env,
+              dueFrom: gridStart,
+              dueBefore: gridStart.addDays(42),
+            ),
+          )
+          .map((tasks) {
+            final days = <String, Map<LifeEnvironment, DayLoad>>{};
+            for (final t in tasks) {
+              final due = t.dueAt;
+              if (due == null) continue;
+              final perEnv = days.putIfAbsent(dayKey(due.toLocal()), () => {});
+              final was = perEnv[t.environment] ?? (open: 0, done: 0);
+              perEnv[t.environment] = t.status.isOpen
+                  ? (open: was.open + 1, done: was.done)
+                  : (open: was.open, done: was.done + 1);
+            }
+            return days;
+          });
+    });
 
 /// When set (e.g. a selected task's details), replaces the panel content.
 class RightPanelOverride extends Notifier<Widget?> {
   @override
   Widget? build() => null;
 
-  void show(Widget? widget) => state = widget;
+  /// Screens clear their override when they're disposed, which can be after
+  /// the whole app (and this provider) has shut down: then there's nothing
+  /// to update.
+  void show(Widget? widget) {
+    if (!ref.mounted) return;
+    state = widget;
+  }
+
+  /// Clears the panel only if it still shows [widget]: a screen leaving
+  /// must not wipe what the next screen just put there.
+  void clearIf(Widget? widget) {
+    if (!ref.mounted || widget == null || !identical(state, widget)) return;
+    state = null;
+  }
 }
 
 final rightPanelOverrideProvider =
@@ -245,6 +305,76 @@ final notificationServiceProvider = Provider<NotificationService>(
   (ref) => NullNotificationService(),
 );
 final windowServiceProvider = Provider<WindowService?>((ref) => null);
+
+/// The OS-wide quick capture shortcut; null where there is none (tests,
+/// unsupported platforms). Overridden in main.
+final globalHotkeysProvider = Provider<GlobalHotkeys?>((ref) => null);
+
+/// Asks the shell to open quick capture (global shortcut, tray menu). Each
+/// request bumps the count.
+class QuickCaptureRequests extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void request() => state++;
+
+  /// From outside the window (global shortcut, tray): bring the window back
+  /// first and let it draw a frame; a request made while it's minimised
+  /// would otherwise be lost.
+  Future<void> requestFromOutside() async {
+    // Holding the shortcut repeats it (Windows key auto-repeat): one press
+    // at a time.
+    if (_outsideInFlight) return;
+    _outsideInFlight = true;
+    try {
+      await ref.read(windowServiceProvider)?.showAndFocus(fromShortcut: true);
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } on Object catch (e) {
+      log.warn('bringing the window forward for quick capture', e);
+    } finally {
+      _outsideInFlight = false;
+    }
+    if (ref.mounted) request();
+  }
+
+  bool _outsideInFlight = false;
+}
+
+final quickCaptureRequestsProvider =
+    NotifierProvider<QuickCaptureRequests, int>(QuickCaptureRequests.new);
+
+/// Registers or releases the global shortcut as the setting changes, and
+/// reports whether it works. Kept alive by the shell.
+class GlobalHotkeyController extends Notifier<HotkeyStatus> {
+  @override
+  HotkeyStatus build() {
+    final hotkeys = ref.watch(globalHotkeysProvider);
+    final enabled = ref.watch(
+      settingsProvider.select((s) => s.globalHotkeyEnabled),
+    );
+    if (hotkeys == null) return HotkeyStatus.off;
+    ref.onDispose(hotkeys.disable);
+    if (!enabled) return HotkeyStatus.off;
+    hotkeys.enable(_pressed).then((status) {
+      // The setting may have been switched off while registering.
+      if (ref.mounted && ref.read(settingsProvider).globalHotkeyEnabled) {
+        state = status;
+      }
+    });
+    return HotkeyStatus.off;
+  }
+
+  /// Bring the app forward and open the box.
+  void _pressed() =>
+      ref.read(quickCaptureRequestsProvider.notifier).requestFromOutside();
+}
+
+final globalHotkeyProvider =
+    NotifierProvider<GlobalHotkeyController, HotkeyStatus>(
+      GlobalHotkeyController.new,
+    );
 final autostartServiceProvider = Provider<AutostartService>(
   (ref) => AutostartService(),
 );

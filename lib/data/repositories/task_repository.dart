@@ -2,8 +2,11 @@ import 'package:drift/drift.dart';
 
 import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
+import '../../domain/services/category_suggester.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'attachment_repository.dart';
+import 'task_reminder_sync.dart';
 
 enum TaskSort {
   manual('Manual'),
@@ -126,9 +129,22 @@ class TaskDetail {
 }
 
 class TaskRepository {
-  TaskRepository(this._db, this._activity);
+  TaskRepository(
+    this._db,
+    this._activity, {
+    TaskReminderSync? reminders,
+    AttachmentRepository? attachments,
+  }) : _reminderSync = reminders,
+       _attachments = attachments;
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  /// Moves task reminders along with the task (optional: tests of task logic
+  /// alone don't need it).
+  final TaskReminderSync? _reminderSync;
+
+  /// Deletes attached files along with tasks deleted for good.
+  final AttachmentRepository? _attachments;
 
   $TasksTable get _t => _db.tasks;
 
@@ -161,10 +177,17 @@ class TaskRepository {
     }
     final search = q.search?.trim();
     if (search != null && search.isNotEmpty) {
-      final like = '%${search.replaceAll('%', r'\%')}%';
+      // %, _ and \ in the search are literal characters, not wildcards.
+      final escaped = search
+          .replaceAll(r'\', r'\\')
+          .replaceAll('%', r'\%')
+          .replaceAll('_', r'\_');
+      final like = '%$escaped%';
       s.where(
         (t) =>
-            t.title.like(like) | t.description.like(like) | t.notes.like(like),
+            t.title.like(like, escapeChar: r'\') |
+            t.description.like(like, escapeChar: r'\') |
+            t.notes.like(like, escapeChar: r'\'),
       );
     }
     if (q.tagId != null) {
@@ -285,6 +308,31 @@ class TaskRepository {
     );
   }
 
+  /// How often each category is used in [env], per project (null project =
+  /// tasks without one). For suggesting a category to new tasks.
+  Stream<List<CategoryUsage>> watchCategoryUsage(LifeEnvironment env) {
+    final count = _t.id.count();
+    final q = _db.selectOnly(_t)
+      ..addColumns([_t.category, _t.projectId, count])
+      ..where(
+        _t.category.isNotNull() &
+            _t.deletedAt.isNull() &
+            _t.environment.equalsValue(env),
+      )
+      ..groupBy([_t.category, _t.projectId]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          if (r.read(_t.category)!.trim().isNotEmpty)
+            CategoryUsage(
+              r.read(_t.category)!,
+              r.read(count) ?? 0,
+              projectId: r.read(_t.projectId),
+            ),
+      ],
+    );
+  }
+
   // ------------------------------------------------------------ mutations
 
   Future<String> create({
@@ -371,6 +419,9 @@ class TaskRepository {
     await (_db.update(_t)..where((t) => t.id.equals(id))).write(
       changes.copyWith(updatedAt: Value(DateTime.now())),
     );
+    if (changes.title.present) {
+      await _reminderSync?.renamed(id, changes.title.value);
+    }
     if (activity != null) {
       final task = await getTask(id);
       await _activity.log(
@@ -391,22 +442,34 @@ class TaskRepository {
       final task = await getTask(id);
       if (task == null || task.status == status) return;
       final now = DateTime.now();
+      final archiving = status == TaskStatus.archived;
+      final leavingArchive = task.status == TaskStatus.archived;
+      // Unarchiving a finished task brings it back finished, as it was: same
+      // completion date, and no new copy of a recurring task (that was made
+      // when it was first completed).
+      final restoringDone =
+          leavingArchive &&
+          status == TaskStatus.completed &&
+          task.completedAt != null &&
+          // Archived before v3 recorded it: finished if it has a date.
+          (task.archivedFrom ?? TaskStatus.completed) == TaskStatus.completed;
       await update(
         id,
         TasksCompanion(
           status: Value(status),
           // Archiving keeps when a task was finished; reopening clears it.
           completedAt: Value(switch (status) {
-            TaskStatus.completed => now,
+            TaskStatus.completed => restoringDone ? task.completedAt : now,
             TaskStatus.archived => task.completedAt,
             _ => null,
           }),
-          archivedAt: Value(
-            status == TaskStatus.archived ? now : task.archivedAt,
-          ),
+          archivedAt: Value(archiving ? now : null),
+          // Remembered so unarchiving can restore it.
+          archivedFrom: Value(archiving ? task.status : null),
         ),
       );
       final verb = switch (status) {
+        _ when leavingArchive => 'unarchived',
         TaskStatus.completed => 'completed',
         TaskStatus.archived => 'archived',
         _ when task.status == TaskStatus.completed => 'reopened',
@@ -420,8 +483,14 @@ class TaskRepository {
         projectId: task.projectId,
       );
       if (status == TaskStatus.completed &&
-          task.status != TaskStatus.completed) {
+          task.status != TaskStatus.completed &&
+          !restoringDone) {
         spawned = await _spawnNextOccurrence(task, now);
+      }
+      // Back to an open status: reminders whose time passed meanwhile are
+      // not fired late as "missed".
+      if (status.isOpen && !task.status.isOpen) {
+        await _reminderSync?.reopened(id);
       }
     });
     return spawned;
@@ -496,6 +565,7 @@ class TaskRepository {
         recurrenceParentId: Value(task.recurrenceParentId ?? task.id),
       ),
     );
+    await _reminderSync?.copyToNext(task, id, next);
     // Carry the checklist over, unticked.
     final subtasks = await (_db.select(
       _db.subtasks,
@@ -519,10 +589,23 @@ class TaskRepository {
     _db.taskTags,
   )..where((t) => t.taskId.equals(taskId))).get()).map((e) => e.tagId).toList();
 
-  Future<void> setStatusMany(Iterable<String> ids, TaskStatus status) =>
+  /// Sets [status] on many tasks in one transaction. Returns the ids of the
+  /// next copies created by completing recurring tasks.
+  Future<List<String>> setStatusMany(Iterable<String> ids, TaskStatus status) =>
       _db.transaction(() async {
+        final spawned = <String>[];
         for (final id in ids) {
-          await setStatus(id, status);
+          if (await setStatus(id, status) case final copy?) spawned.add(copy);
+        }
+        return spawned;
+      });
+
+  /// Gives each task its own priority, in one transaction (undoing a bulk
+  /// priority change).
+  Future<void> setPriorities(Map<String, Priority> priorities) =>
+      _db.transaction(() async {
+        for (final MapEntry(key: id, value: p) in priorities.entries) {
+          await update(id, TasksCompanion(priority: Value(p)));
         }
       });
 
@@ -537,51 +620,190 @@ class TaskRepository {
         }
       });
 
-  /// Reschedules a task. For a recurring task the series restarts from the
-  /// new date (the user moved the pattern, not just this copy).
-  Future<void> setDue(
-    String id,
-    DateTime? dueAt, {
-    bool hasTime = false,
-  }) async {
+  /// Moves a task by whole calendar days (dragging it to another day): the
+  /// due date and the start date both move, the time of day stays the same
+  /// (also across daylight-saving changes). A recurring series restarts from
+  /// the new date, as with [setDue]. Returns false if the task has no due
+  /// date to move.
+  Future<bool> shiftDays(String id, int days) => _db.transaction(() async {
     final task = await getTask(id);
-    final recurring = task?.recurrence != null;
+    final due = task?.dueAt?.toLocal();
+    if (task == null || due == null) return false;
+    if (days == 0) return true;
+    DateTime shift(DateTime d) =>
+        DateTime(d.year, d.month, d.day + days, d.hour, d.minute, d.second);
+    final newDue = shift(due);
+    await update(
+      id,
+      TasksCompanion(
+        dueAt: Value(newDue),
+        startDate: Value(
+          task.startDate == null ? null : shift(task.startDate!.toLocal()),
+        ),
+        seriesStart: task.recurrence != null
+            ? Value(newDue)
+            : const Value.absent(),
+      ),
+      activity: 'rescheduled',
+    );
+    await _reminderSync?.dueMoved(id, task.dueAt, newDue);
+    return true;
+  });
+
+  /// Puts a task's dates back exactly as they were (undoing a [shiftDays]):
+  /// one write, so nothing is half-restored, and the original instants, so a
+  /// daylight-saving day in between can't move the time by an hour.
+  Future<void> restoreDates(
+    String id, {
+    required DateTime? dueAt,
+    required DateTime? startDate,
+    required DateTime? seriesStart,
+  }) => _db.transaction(() async {
+    final current = await getTask(id);
     await update(
       id,
       TasksCompanion(
         dueAt: Value(dueAt),
-        hasDueTime: Value(dueAt != null && hasTime),
-        seriesStart: recurring ? Value(dueAt) : const Value.absent(),
+        startDate: Value(startDate),
+        seriesStart: Value(seriesStart),
       ),
-      activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
+      activity: 'reschedule undone',
     );
+    await _reminderSync?.dueMoved(id, current?.dueAt, dueAt);
+  });
+
+  /// Sets or clears (null) how a task repeats. The series counts from the
+  /// task's due date (or start date): returns false, changing nothing, when
+  /// it has neither, since there's nothing to repeat from.
+  Future<bool> setRecurrence(String id, RecurrenceRule? rule) async {
+    final task = await getTask(id);
+    if (task == null) return false;
+    final anchor = task.dueAt ?? task.startDate;
+    if (rule != null && anchor == null) return false;
+    await update(
+      id,
+      TasksCompanion(
+        recurrence: Value(rule?.encode()),
+        seriesStart: Value(rule == null ? null : anchor),
+      ),
+      activity: rule == null ? 'stopped repeating' : rule.describe(),
+    );
+    return true;
   }
 
-  /// Moves a task in the Kanban/list: new status + position between
-  /// neighbours (fractional ordering, no renumbering needed).
-  Future<void> move(
+  /// Reschedules a task. For a recurring task the series restarts from the
+  /// new date (the user moved the pattern, not just this copy).
+  Future<void> setDue(String id, DateTime? dueAt, {bool hasTime = false}) =>
+      _db.transaction(() async {
+        final task = await getTask(id);
+        final recurring = task?.recurrence != null;
+        final timed = dueAt != null && hasTime;
+        await update(
+          id,
+          TasksCompanion(
+            dueAt: Value(dueAt),
+            hasDueTime: Value(timed),
+            seriesStart: recurring ? Value(dueAt) : const Value.absent(),
+          ),
+          activity: dueAt == null ? 'deadline cleared' : 'deadline changed',
+        );
+        // Switching between a date-only and a timed due date moves reminders by
+        // whole days only (a 9:00 "that morning" reminder stays at 9:00).
+        await _reminderSync?.dueMoved(
+          id,
+          task?.dueAt,
+          dueAt,
+          daysOnly: task != null && task.hasDueTime != timed,
+        );
+      });
+
+  /// Moves a task in the Kanban/list: new status + position between the
+  /// cards that will be above it ([after]) and below it ([before]).
+  ///
+  /// One transaction: the task never ends up with the new status at its old
+  /// position. Returns the id of the next copy when this completes a
+  /// recurring task.
+  Future<String?> move(
     String id, {
     TaskStatus? status,
     double? before,
     double? after,
+  }) => _db.transaction(() async {
+    String? spawned;
+    final task = await getTask(id);
+    if (task == null) return null;
+    if (status != null && task.status != status) {
+      spawned = await setStatus(id, status);
+    }
+    var order = await _orderBetween(after: after, before: before);
+    if (order == null) {
+      // Repeated drops into the same gap ran out of precision: space the
+      // column out again (1, 2, 3…), then place the card between the same
+      // two neighbours.
+      final column = status ?? task.status;
+      final aboveId = await _idWithOrder(column, after, except: id);
+      final belowId = await _idWithOrder(column, before, except: id);
+      await _renumber(column, keep: id);
+      order = await _orderBetween(
+        after: aboveId == null ? null : (await getTask(aboveId))?.sortOrder,
+        before: belowId == null ? null : (await getTask(belowId))?.sortOrder,
+      );
+    }
+    await update(id, TasksCompanion(sortOrder: Value(order!)));
+    return spawned;
+  });
+
+  /// The order between two neighbours, or null when there's no number left
+  /// strictly between them.
+  Future<double?> _orderBetween({double? after, double? before}) async {
+    if (after != null && before != null) {
+      final mid = (after + before) / 2;
+      return mid > after && mid < before ? mid : null;
+    }
+    if (before != null) return before - 1;
+    if (after != null) return after + 1;
+    // Nothing visible around it (empty column, or the rest hidden by
+    // filters): go above everything, so it can't tie with a hidden card.
+    final min = _t.sortOrder.min();
+    final row = await (_db.selectOnly(_t)..addColumns([min])).getSingle();
+    return (row.read(min) ?? 0) - 1;
+  }
+
+  /// Renumbers a status column 1, 2, 3… in its current order, except [keep]
+  /// (the card being placed).
+  Future<void> _renumber(TaskStatus status, {required String keep}) async {
+    final column =
+        await (_db.select(_t)
+              ..where(
+                (t) => t.status.equalsValue(status) & t.id.equals(keep).not(),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+            .get();
+    for (final (i, t) in column.indexed) {
+      await (_db.update(_t)..where((x) => x.id.equals(t.id))).write(
+        TasksCompanion(sortOrder: Value((i + 1).toDouble())),
+      );
+    }
+  }
+
+  /// The task in [status] whose order is [order] (a drop's neighbour).
+  Future<String?> _idWithOrder(
+    TaskStatus status,
+    double? order, {
+    required String except,
   }) async {
-    final double order;
-    if (before != null && after != null) {
-      order = (before + after) / 2;
-    } else if (before != null) {
-      order = before - 1;
-    } else if (after != null) {
-      order = after + 1;
-    } else {
-      order = 0;
-    }
-    if (status != null) {
-      final task = await getTask(id);
-      if (task != null && task.status != status) {
-        await setStatus(id, status);
-      }
-    }
-    await update(id, TasksCompanion(sortOrder: Value(order)));
+    if (order == null) return null;
+    final row =
+        await (_db.select(_t)
+              ..where(
+                (t) =>
+                    t.status.equalsValue(status) &
+                    t.sortOrder.equals(order) &
+                    t.id.equals(except).not(),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    return row?.id;
   }
 
   /// Moves tasks to the other environment. Project links and tags that belong
@@ -607,6 +829,17 @@ class TaskRepository {
                         ..addColumns([_db.tags.id])
                         ..where(_db.tags.environment.equalsValue(env).not()),
                     ),
+              ))
+              .go();
+          // Blocked-by links only ever join tasks of one environment: drop
+          // links (either way) to tasks that stay on the other side.
+          final otherSide = _db.selectOnly(_t)
+            ..addColumns([_t.id])
+            ..where(_t.environment.equalsValue(env).not());
+          await (_db.delete(_db.taskDependencies)..where(
+                (d) =>
+                    (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
+                    (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
               ))
               .go();
           await _activity.log(
@@ -662,8 +895,19 @@ class TaskRepository {
   Future<void> archive(Iterable<String> ids) =>
       setStatusMany(ids, TaskStatus.archived);
 
-  Future<void> unarchive(Iterable<String> ids) =>
-      setStatusMany(ids, TaskStatus.todo);
+  /// Brings tasks back with the status they had when archived (a finished
+  /// task stays finished). Tasks archived before that was recorded come back
+  /// finished if they have a completion date, otherwise To Do.
+  Future<void> unarchive(Iterable<String> ids) => _db.transaction(() async {
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null || task.status != TaskStatus.archived) continue;
+      final back =
+          task.archivedFrom ??
+          (task.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
+      await setStatus(id, back == TaskStatus.archived ? TaskStatus.todo : back);
+    }
+  });
 
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
@@ -692,8 +936,13 @@ class TaskRepository {
   });
 
   /// Permanent removal (Archive → Delete forever).
-  Future<void> purge(Iterable<String> ids) =>
-      (_db.delete(_t)..where((t) => t.id.isIn(ids))).go();
+  Future<void> purge(Iterable<String> ids) async {
+    final list = ids.toList();
+    await (_db.delete(_t)..where((t) => t.id.isIn(list))).go();
+    // Attachments aren't linked by a foreign key (they can belong to several
+    // kinds of things): remove their files and records explicitly.
+    await _attachments?.removeAllFor(EntityType.task, list);
+  }
 
   Stream<List<Task>> watchDeleted() =>
       (_db.select(_t)
@@ -778,6 +1027,68 @@ class TaskRepository {
         );
   }
 
+  /// Ids of tasks waiting on at least one unfinished task (their
+  /// dependencies that are open and not deleted).
+  Stream<Set<String>> watchBlockedIds() {
+    final blocker = _db.alias(_t, 'blocker');
+    final q =
+        _db.selectOnly(_db.taskDependencies).join([
+            innerJoin(
+              blocker,
+              blocker.id.equalsExp(_db.taskDependencies.dependsOnId),
+            ),
+          ])
+          ..addColumns([_db.taskDependencies.taskId])
+          ..where(
+            blocker.deletedAt.isNull() &
+                blocker.status.isIn(
+                  TaskStatus.values.where((s) => s.isOpen).map((s) => s.name),
+                ),
+          );
+    return q.watch().map(
+      (rows) => {for (final r in rows) r.read(_db.taskDependencies.taskId)!},
+    );
+  }
+
+  /// Sets the same due date on many tasks (bulk reschedule) in one
+  /// transaction. Returns the tasks as they were, for [restoreDatesMany].
+  Future<List<Task>> setDueMany(
+    Iterable<String> ids,
+    DateTime? dueAt, {
+    bool hasTime = false,
+  }) => _db.transaction(() async {
+    final before = <Task>[];
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null) continue;
+      before.add(task);
+      await setDue(id, dueAt, hasTime: hasTime);
+    }
+    return before;
+  });
+
+  /// Undoes [setDueMany]: every task's dates exactly as they were.
+  Future<void> restoreDatesMany(List<Task> before) => _db.transaction(() async {
+    for (final t in before) {
+      final current = await getTask(t.id);
+      await _reminderSync?.dueMoved(
+        t.id,
+        current?.dueAt,
+        t.dueAt,
+        daysOnly: current != null && current.hasDueTime != t.hasDueTime,
+      );
+      await update(
+        t.id,
+        TasksCompanion(
+          dueAt: Value(t.dueAt),
+          hasDueTime: Value(t.hasDueTime),
+          startDate: Value(t.startDate),
+          seriesStart: Value(t.seriesStart),
+        ),
+      );
+    }
+  });
+
   Future<void> removeDependency(String taskId, String dependsOnId) =>
       (_db.delete(_db.taskDependencies)..where(
             (d) => d.taskId.equals(taskId) & d.dependsOnId.equals(dependsOnId),
@@ -818,6 +1129,27 @@ class TaskRepository {
                 mode: InsertMode.insertOrIgnore,
               );
         }
+        await _touch(taskId);
+      });
+
+  /// Adds one tag, leaving the task's other tags as they are (safe even when
+  /// the caller's view of the tag list is out of date).
+  Future<void> addTag(String taskId, String tagId) => _db.transaction(() async {
+    await _db
+        .into(_db.taskTags)
+        .insert(
+          TaskTagsCompanion.insert(taskId: taskId, tagId: tagId),
+          mode: InsertMode.insertOrIgnore,
+        );
+    await _touch(taskId);
+  });
+
+  /// Removes one tag from the task (the tag itself is kept).
+  Future<void> removeTag(String taskId, String tagId) =>
+      _db.transaction(() async {
+        await (_db.delete(
+          _db.taskTags,
+        )..where((t) => t.taskId.equals(taskId) & t.tagId.equals(tagId))).go();
         await _touch(taskId);
       });
 

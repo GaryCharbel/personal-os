@@ -102,7 +102,7 @@ Architecture: amd64
 Installed-Size: $size
 Depends: $depends
 Maintainer: GaryCharbel <GaryCharbel@users.noreply.github.com>
-Homepage: https://github.com/GaryCharbel/personal-management
+Homepage: https://github.com/GaryCharbel/personal-os
 Description: Personal OS, a local-first command center for work and life
  Tasks, calendar, reminders, projects, notes and habits in one desktop app.
  Your data stays on this computer.

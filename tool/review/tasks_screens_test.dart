@@ -1,0 +1,237 @@
+// Renders the Tasks screens from the REAL widget tree to PNGs for visual
+// review (layout, contrast, overflow). Not part of the test suite.
+// Run:  flutter test tool/review/tasks_screens_test.dart
+// Output: build/review_frames/*.png
+//
+// Uses an in-memory database with made-up tasks: no personal data.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/app/app.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
+import 'package:personal_os/data/repositories/tag_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
+
+const outDir = 'build/review_frames';
+
+Future<void> _loadFont(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  for (final f in files) {
+    final bytes = File(f).readAsBytesSync();
+    loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+}
+
+Future<void> _seed(AppDatabase db) async {
+  final activity = ActivityRepository(db);
+  final tasks = TaskRepository(db, activity);
+  final projects = ProjectRepository(db, activity);
+  final tags = TagRepository(db);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final acme = await projects.create(
+    name: 'Acme',
+    environment: LifeEnvironment.work,
+  );
+  final design = await tags.getOrCreate('design', LifeEnvironment.work);
+  final client = await tags.getOrCreate('client', LifeEnvironment.work);
+
+  final landing = await tasks.create(
+    title: 'Finish Acme landing page',
+    environment: LifeEnvironment.work,
+    projectId: acme,
+    priority: Priority.critical,
+    dueAt: today.add(const Duration(hours: 15)),
+    hasDueTime: true,
+    estimatedMinutes: 120,
+    category: 'Development',
+    tagIds: [design.id],
+  );
+  await ReminderRepository(db, activity).create(
+    title: 'Finish Acme landing page',
+    environment: LifeEnvironment.work,
+    remindAt: today.add(const Duration(hours: 14)),
+    taskId: landing,
+  );
+  await tasks.setRecurrence(
+    landing,
+    const RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [1, 3],
+    ),
+  );
+  await tasks.addSubtask(landing, 'Hero section');
+  await tasks.addSubtask(landing, 'Pricing table');
+  await tasks.addSubtask(landing, 'Deploy preview');
+  final subs = await (db.select(db.subtasks)).get();
+  await tasks.toggleSubtask(subs.first.id, true);
+  await tasks.create(
+    title: 'Send Northwind POS invoice',
+    environment: LifeEnvironment.work,
+    priority: Priority.high,
+    dueAt: today.subtract(const Duration(days: 2)),
+    tagIds: [client.id],
+  );
+  await tasks.create(
+    title: 'Rosea proposal v2',
+    environment: LifeEnvironment.work,
+    priority: Priority.medium,
+    startDate: today.subtract(const Duration(days: 1)),
+    dueAt: today.add(const Duration(days: 4)),
+  );
+  await tasks.create(
+    title: 'Client follow-up: Rosea demo',
+    environment: LifeEnvironment.work,
+    status: TaskStatus.waiting,
+    dueAt: today.add(const Duration(days: 3)),
+  );
+  await tasks.create(
+    title: 'Boxing session',
+    environment: LifeEnvironment.personal,
+    priority: Priority.medium,
+    dueAt: today.add(const Duration(hours: 19)),
+    hasDueTime: true,
+    recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+  );
+  await tasks.create(
+    title: 'Groceries for the week',
+    environment: LifeEnvironment.personal,
+    dueAt: today.add(const Duration(days: 1)),
+  );
+  await tasks.create(
+    title: 'Read about SQLite WAL mode',
+    environment: LifeEnvironment.personal,
+    priority: Priority.low,
+  );
+}
+
+Future<void> main() async {
+  var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
+      root.parent.path != root.path) {
+    root = root.parent;
+  }
+
+  setUpAll(() async {
+    await _loadFont('Inter', [
+      for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold'])
+        'assets/fonts/Inter-$w.ttf',
+    ]);
+    await _loadFont('MaterialIcons', [
+      p.join(
+        root.path,
+        'bin',
+        'cache',
+        'artifacts',
+        'material_fonts',
+        'materialicons-regular.otf',
+      ),
+    ]);
+    Directory(outDir).createSync(recursive: true);
+  });
+
+  for (final (name, size, theme) in [
+    ('dark_1440', const Size(1440, 900), AppThemeMode.dark),
+    ('light_1440', const Size(1440, 900), AppThemeMode.light),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+  ]) {
+    testWidgets('tasks $name', (tester) async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() => _seed(db));
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                AppSettings(themeMode: theme),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'tasks_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      await shot('list');
+      // Two tasks Ctrl-selected: the bulk bar.
+      for (final t in ['Boxing session', 'Groceries for the week']) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.tap(find.text(t).first);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
+      await shot('bulk');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.tap(find.text('Finish Acme landing page').first);
+      await shot('details');
+      // The board, with the details closed (at narrow sizes the floating
+      // panel covers the view switch).
+      await tester.tap(find.byTooltip('Close details'));
+      await shot('details_closed');
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await shot('board');
+      await tester.tap(find.bySemanticsLabel('Calendar'));
+      await shot('calendar');
+      await tester.tap(find.bySemanticsLabel('Timeline'));
+      await shot('timeline');
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

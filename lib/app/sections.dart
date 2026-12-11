@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/settings/settings_screen.dart';
+import '../features/tasks/presentation/tasks_screen.dart';
 
 /// A top-level destination in the sidebar. Modules are added here only once
 /// they are complete; the sidebar and router are generated from this list.
@@ -34,6 +35,14 @@ class AppSection {
 enum SectionGroup { main, spaces, system }
 
 final List<AppSection> appSections = [
+  AppSection(
+    id: 'tasks',
+    label: 'Tasks',
+    icon: Icons.task_alt_rounded,
+    path: '/tasks',
+    usesEnvironment: true,
+    builder: (context, state) => const TasksScreen(),
+  ),
   AppSection(
     id: 'settings',
     label: 'Settings',

@@ -1,0 +1,500 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/widgets/common.dart';
+import '../../../core/widgets/glass.dart';
+import '../../../domain/models/enums.dart';
+import '../../../domain/models/parsed_capture.dart';
+import '../../../domain/services/category_suggester.dart';
+import '../../tasks/application/task_list.dart';
+import '../application/capture.dart';
+
+/// Navigators currently showing the box: a second request (key held down,
+/// the global shortcut while it's open) doesn't stack another one. Tied to
+/// the navigator, so a torn-down app can't leave it stuck "open".
+final _openIn = Expando<bool>('quick capture open');
+
+/// Opens the quick capture box (Ctrl+Space in the app, Ctrl+Shift+Space
+/// anywhere, the tray menu). Does nothing if it's already open.
+Future<void> showQuickCapture(BuildContext context) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  if (_openIn[navigator] == true) return;
+  _openIn[navigator] = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.35),
+      builder: (_) => const QuickCaptureDialog(),
+    );
+  } finally {
+    _openIn[navigator] = null;
+  }
+}
+
+/// Type a thought; see what it was understood as; Enter adds it. Nothing is
+/// saved before that confirmation.
+class QuickCaptureDialog extends ConsumerStatefulWidget {
+  const QuickCaptureDialog({super.key});
+
+  @override
+  ConsumerState<QuickCaptureDialog> createState() => _QuickCaptureState();
+}
+
+class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  String _text = '';
+
+  /// The category picked in the preview, and the environment it was picked
+  /// in: a pick only counts there (categories never cross environments, so
+  /// typing #personal after picking a work category drops the pick).
+  ({String? category, LifeEnvironment env})? _pick;
+
+  /// The current reading; follows the parser, so projects that finish
+  /// loading after typing still link.
+  ParsedCapture? get _parsed => _text.trim().isEmpty
+      ? null
+      : ref.read(captureParserProvider).parse(_text);
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _interpret(String text) => setState(() => _text = text);
+
+  LifeEnvironment _envOf(
+    ParsedCapture c,
+    T Function<T>(ProviderListenable<T>) get,
+  ) => c.environment ?? get(captureEnvironmentProvider);
+
+  /// What will be saved for [c], and whether it's the suggestion. One place,
+  /// used by the preview (watching) and by saving (reading).
+  ({String? category, bool suggested, List<CategoryUsage> usage}) _categoryFor(
+    ParsedCapture c,
+    T Function<T>(ProviderListenable<T>) get,
+  ) {
+    final env = _envOf(c, get);
+    final usage =
+        get(categoryUsageProvider(env)).value ?? const <CategoryUsage>[];
+    final pick = _pick;
+    if (pick != null && pick.env == env) {
+      return (category: pick.category, suggested: false, usage: usage);
+    }
+    final suggested = suggestCategory(
+      title: captureTitle(c),
+      projectId: c.projectId,
+      usage: usage,
+    );
+    return (category: suggested, suggested: suggested != null, usage: usage);
+  }
+
+  Future<void> _confirm() async {
+    final c = _parsed;
+    if (c == null || captureTitle(c).isEmpty || _saving) return;
+    setState(() => _saving = true);
+    final id = await CaptureActions.of(
+      context,
+    ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
+    if (!mounted) return;
+    if (id != null) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _saving = false);
+      // The field was disabled while saving: give it the keyboard back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    ref.watch(captureParserProvider);
+    final c = _parsed;
+    final category = c == null ? null : _categoryFor(c, ref.watch);
+    final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(Insets.xl),
+      alignment: const Alignment(0, -0.45),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: GlassPanel(
+          strong: true,
+          padding: const EdgeInsets.all(Insets.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.bolt_rounded, color: g.accent),
+                  const SizedBox(width: Insets.sm),
+                  Text(
+                    'Quick capture',
+                    style: context.text.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: Insets.sm),
+                  Tooltip(
+                    message:
+                        'Write it as you would say it: "Finish Acme landing '
+                        'page tomorrow at 3 PM #design !!", "call mum every '
+                        'sunday", "gym in 2 hours for 1h". Enter adds it.',
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: g.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Insets.md),
+              TextField(
+                key: const Key('capture-field'),
+                controller: _controller,
+                focusNode: _focus,
+                autofocus: true,
+                maxLength: 500,
+                enabled: !_saving,
+                style: context.text.titleMedium,
+                textInputAction: TextInputAction.done,
+                onChanged: _interpret,
+                // Not onSubmitted: that drops focus, leaving the box dead
+                // when Enter can't add yet (e.g. only a date typed).
+                onEditingComplete: _confirm,
+                decoration: const InputDecoration(
+                  hintText: 'e.g. Finish Acme landing page tomorrow at 3 PM',
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: Insets.md),
+              AnimatedSize(
+                duration: context.motion(Motion.fast),
+                alignment: Alignment.topCenter,
+                child: c == null
+                    ? const SizedBox(width: double.infinity)
+                    : _Interpretation(
+                        capture: c,
+                        category: category!.category,
+                        suggested: category.suggested,
+                        categories: {
+                          for (final u in category.usage) u.category,
+                        }.toList()..sort(),
+                        onCategory: (v) {
+                          setState(
+                            () =>
+                                _pick = (category: v, env: _envOf(c, ref.read)),
+                          );
+                          // Back to typing: Enter adds, not reopens the menu.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _focus.requestFocus();
+                          });
+                        },
+                      ),
+              ),
+              const SizedBox(height: Insets.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Enter to add · Esc to cancel',
+                      style: context.text.bodySmall?.copyWith(
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: Insets.sm),
+                  FilledButton.icon(
+                    key: const Key('capture-add'),
+                    onPressed: canAdd ? _confirm : null,
+                    icon: const Icon(Icons.add_task_rounded, size: 18),
+                    label: const Text('Add task'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the text was understood as, one labelled line each.
+class _Interpretation extends ConsumerWidget {
+  const _Interpretation({
+    required this.capture,
+    required this.category,
+    required this.suggested,
+    required this.categories,
+    required this.onCategory,
+  });
+  final ParsedCapture capture;
+
+  /// What will be saved (null = none), and whether it's the suggestion.
+  final String? category;
+  final bool suggested;
+  final List<String> categories;
+  final ValueChanged<String?> onCategory;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final LifeEnvironment env =
+        capture.environment ?? ref.watch(captureEnvironmentProvider);
+    final projects = ref.watch(projectsByIdProvider).value ?? const {};
+    final project = capture.projectId == null
+        ? null
+        : projects[capture.projectId];
+    final now = DateTime.now();
+    final reminder = reminderTimeFor(capture, now);
+    final when = reminder.at ?? capture.dateTime(now);
+    final title = captureTitle(capture);
+
+    final rows = <(String, Widget)>[
+      (
+        'Task',
+        Text(
+          title.isEmpty ? 'Add a few words to say what it is' : title,
+          key: const Key('capture-title'),
+          style: context.text.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: title.isEmpty ? g.textSecondary : g.textPrimary,
+          ),
+        ),
+      ),
+      if (when != null)
+        (
+          'When',
+          Text(
+            formats.due(when, hasTime: capture.hasTime),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      if (capture.recurrence != null)
+        (
+          'Repeats',
+          Text(
+            capture.recurrence!.describe(),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      if (capture.kind == CaptureKind.reminder)
+        (
+          'Reminder',
+          reminder.at != null
+              ? Row(
+                  key: const Key('capture-reminder'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: capture.recurrence == null
+                          ? 'You’ll get a notification at this time'
+                          : 'Reminds you for this occurrence; the next one '
+                                'gets its reminder when you complete this one',
+                      child: Icon(
+                        Icons.notifications_active_rounded,
+                        size: 16,
+                        color: g.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        formats.due(reminder.at!, hasTime: true),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  reminder.problem!,
+                  key: const Key('capture-reminder-problem'),
+                  style: context.text.bodySmall?.copyWith(
+                    color: AppPalette.warning,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+        ),
+      if (capture.priority != null && capture.priority != Priority.none)
+        (
+          'Priority',
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PriorityDot(priority: capture.priority!),
+              const SizedBox(width: 6),
+              Text(
+                capture.priority!.label,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      if (capture.durationMinutes != null)
+        (
+          'Estimate',
+          Text(
+            formatMinutes(capture.durationMinutes!),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      if (category != null || categories.isNotEmpty)
+        (
+          'Category',
+          _CategoryPicker(
+            category: category,
+            suggested: suggested,
+            categories: categories,
+            onChanged: onCategory,
+          ),
+        ),
+      (
+        'In',
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            Pill(label: env.label, color: AppPalette.environment(env)),
+            if (project != null && project.environment == env)
+              Pill(
+                icon: Icons.folder_rounded,
+                label: project.name,
+                color: Color(project.color),
+              ),
+            for (final t in capture.tags) Pill(label: '#$t'),
+          ],
+        ),
+      ),
+    ];
+
+    return Container(
+      key: const Key('capture-preview'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(Insets.md),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: g.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (label, value) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 72,
+                    child: Text(
+                      label,
+                      style: context.text.labelMedium?.copyWith(
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Expanded(child: value),
+                ],
+              ),
+            ),
+          if (capture.kind == CaptureKind.event ||
+              capture.kind == CaptureKind.note)
+            Padding(
+              padding: const EdgeInsets.only(top: Insets.sm),
+              child: Text(
+                'Sounds like a ${capture.kind.label.toLowerCase()}: it’s added '
+                'as a task for now.',
+                style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The category to save, as a chip; click to pick another or none.
+class _CategoryPicker extends StatelessWidget {
+  const _CategoryPicker({
+    required this.category,
+    required this.suggested,
+    required this.categories,
+    required this.onChanged,
+  });
+
+  final String? category;
+  final bool suggested;
+  final List<String> categories;
+  final ValueChanged<String?> onChanged;
+
+  // Menus treat a null value as "dismissed": use a sentinel for "none".
+  static const _none = '\u0000none';
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        label: 'Category',
+        button: true,
+        child: PopupMenuButton<String>(
+          key: const Key('capture-category'),
+          tooltip: suggested
+              ? 'Suggested from your categories; click to change'
+              : 'Change the category',
+          initialValue: category ?? _none,
+          onSelected: (v) => onChanged(v == _none ? null : v),
+          itemBuilder: (_) => [
+            for (final c in categories) PopupMenuItem(value: c, child: Text(c)),
+            if (categories.isNotEmpty) const PopupMenuDivider(),
+            const PopupMenuItem(value: _none, child: Text('No category')),
+          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  category ?? 'None',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: category == null ? g.textSecondary : g.textPrimary,
+                  ),
+                ),
+              ),
+              if (suggested) ...[
+                const SizedBox(width: 6),
+                Text(
+                  'suggested',
+                  style: context.text.labelSmall?.copyWith(
+                    color: g.textSecondary,
+                  ),
+                ),
+              ],
+              Icon(Icons.arrow_drop_down_rounded, color: g.textSecondary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

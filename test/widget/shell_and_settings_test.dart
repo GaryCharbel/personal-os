@@ -1,17 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:personal_os/app/app.dart';
-import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/sidebar.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
-import 'package:personal_os/services/bootstrap_config.dart';
 
+import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -27,26 +24,20 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
+  /// The app, opened on Settings (it starts on Tasks).
   Future<void> pumpApp(
     WidgetTester tester, {
     AppSettings settings = const AppSettings(),
+    Size size = const Size(1440, 900),
   }) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-          initialSettingsProvider.overrideWithValue(settings),
-          bootstrapConfigProvider.overrideWithValue(bootstrap!),
-          appDataDirProvider.overrideWithValue(() async => tmp),
-        ],
-        child: const PersonalOsApp(),
-      ),
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: settings,
+      size: size,
     );
-    await tester.pumpAndSettle();
+    await openSettings(tester);
   }
 
   testWidgets('shell renders sidebar, settings and profile without overflow', (
@@ -54,7 +45,7 @@ void main() {
   ) async {
     await pumpApp(tester);
     expect(find.text('Settings'), findsWidgets);
-    expect(find.text('the owner'), findsWidgets); // sidebar profile + name field
+    expect(find.text('You'), findsWidgets); // sidebar profile + name field
     expect(find.text('All systems local'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -119,21 +110,7 @@ void main() {
   });
 
   testWidgets('works at the minimum window size (no overflow)', (tester) async {
-    tester.view.physicalSize = const Size(1100, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-          bootstrapConfigProvider.overrideWithValue(bootstrap!),
-          appDataDirProvider.overrideWithValue(() async => tmp),
-        ],
-        child: const PersonalOsApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await pumpApp(tester, size: const Size(1100, 700));
     for (final tab in [
       'General',
       'Appearance',
@@ -148,5 +125,61 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(tester.takeException(), isNull, reason: 'tab $tab overflowed');
     }
+  });
+
+  testWidgets('switching pages never shows both pages at once', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+
+    /// How visible [finder]'s widget is: the product of the fades above it.
+    double opacityOf(Finder finder) {
+      if (finder.evaluate().isEmpty) return 0;
+      var o = 1.0;
+      tester.element(finder.first).visitAncestorElements((e) {
+        final w = e.widget;
+        if (w is FadeTransition) o *= w.opacity.value;
+        return true;
+      });
+      return o;
+    }
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    for (var ms = 0; ms <= 280; ms += 20) {
+      await tester.pump(const Duration(milliseconds: 20));
+      // Something only on each page (the sidebar has both names).
+      final tasks = opacityOf(find.byKey(const Key('add-task-field')));
+      final general = opacityOf(find.text('General'));
+      expect(
+        tasks > 0.05 && general > 0.05,
+        isFalse,
+        reason: 'at ${ms}ms Tasks=$tasks and Settings=$general both visible',
+      );
+    }
+    await settleApp(tester);
+    expect(opacityOf(find.text('General')), 1);
+  });
+
+  testWidgets('with reduce motion, pages switch at once (no overlap)', (
+    tester,
+  ) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: const AppSettings(reduceMotion: true),
+    );
+    expect(find.byKey(const Key('add-task-field')), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.byKey(const Key('add-task-field')),
+      findsNothing,
+      reason: 'the Tasks page is gone right away',
+    );
+    expect(find.text('General'), findsOneWidget);
   });
 }

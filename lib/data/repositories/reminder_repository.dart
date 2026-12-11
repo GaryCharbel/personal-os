@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import '../../core/utils/dates.dart';
@@ -42,6 +44,13 @@ class ReminderRepository {
   ReminderRepository(this._db, this._activity);
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  final _queueChanges = StreamController<void>.broadcast(sync: true);
+
+  /// Fires whenever a reminder's pending delivery is rebuilt, so the
+  /// scheduler can re-plan at once (changes made elsewhere, e.g. a task
+  /// being rescheduled, would otherwise wait for its next check).
+  Stream<void> get queueChanges => _queueChanges.stream;
 
   $RemindersTable get _r => _db.reminders;
 
@@ -143,7 +152,11 @@ class ReminderRepository {
         if (timeChanged) {
           c = c.copyWith(
             snoozedUntil: const Value(null),
-            lastFiredAt: const Value(null),
+            // A caller may say how the new time counts (e.g. a time already
+            // past = already delivered); otherwise a new time re-arms it.
+            lastFiredAt: changes.lastFiredAt.present
+                ? changes.lastFiredAt
+                : const Value(null),
           );
           if (changes.recurrence.present || current.recurrence != null) {
             c = c.copyWith(seriesStart: Value(changes.remindAt.value));
@@ -308,6 +321,7 @@ class ReminderRepository {
 
   /// Rebuilds the single pending queue row for a reminder.
   Future<void> syncQueue(String reminderId) async {
+    _queueChanges.add(null);
     await (_db.update(_db.notificationQueue)..where(
           (q) =>
               q.reminderId.equals(reminderId) &
@@ -335,11 +349,25 @@ class ReminderRepository {
         );
   }
 
+  /// A reminder linked to a task only counts while that task is still to do
+  /// (not finished, archived or deleted). Needs [_db.tasks] joined.
+  Expression<bool> get _taskStillOpen =>
+      _r.taskId.isNull() |
+      (_db.tasks.deletedAt.isNull() &
+          _db.tasks.status.isIn(
+            TaskStatus.values.where((s) => s.isOpen).map((s) => s.name),
+          ));
+
   /// Pending deliveries due at or before [now].
   Future<List<DueNotification>> dueAt(DateTime now) async {
     final q =
         _db.select(_db.notificationQueue).join([
             innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+            leftOuterJoin(
+              _db.tasks,
+              _db.tasks.id.equalsExp(_r.taskId),
+              useColumns: false,
+            ),
           ])
           ..where(
             _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
@@ -347,7 +375,10 @@ class ReminderRepository {
                 // Defence in depth: never deliver for a reminder that is no
                 // longer active, even if a stale queue row survived.
                 _r.status.equalsValue(ReminderStatus.active) &
-                _r.deletedAt.isNull(),
+                _r.deletedAt.isNull() &
+                // A finished task needs no nudge (reopening it brings the
+                // reminder back).
+                _taskStillOpen,
           )
           ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)]);
     final rows = await q.get();
@@ -372,12 +403,18 @@ class ReminderRepository {
                   _r.id.equalsExp(_db.notificationQueue.reminderId),
                   useColumns: false,
                 ),
+                leftOuterJoin(
+                  _db.tasks,
+                  _db.tasks.id.equalsExp(_r.taskId),
+                  useColumns: false,
+                ),
               ])
               ..addColumns([min])
               ..where(
                 _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
                     _r.status.equalsValue(ReminderStatus.active) &
-                    _r.deletedAt.isNull(),
+                    _r.deletedAt.isNull() &
+                    _taskStillOpen,
               ))
             .getSingle();
     return row.read(min);

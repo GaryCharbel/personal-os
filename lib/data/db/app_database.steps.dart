@@ -2718,8 +2718,865 @@ i1.GeneratedColumn<String> _column_141(String aliasedName) =>
       $customConstraints: 'NOT NULL DEFAULT \'preference\'',
       defaultValue: const i1.CustomExpression('\'preference\''),
     );
+
+final class Schema3 extends i0.VersionedSchema {
+  Schema3({required super.database}) : super(version: 3);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    projects,
+    milestones,
+    tasks,
+    subtasks,
+    taskDependencies,
+    tags,
+    taskTags,
+    projectTags,
+    notes,
+    noteTags,
+    attachments,
+    events,
+    reminders,
+    notificationQueue,
+    habits,
+    habitLogs,
+    activityLogs,
+    settings,
+    focusSessions,
+    inboxItems,
+    dailyReviews,
+    weeklyReviews,
+    recurringItems,
+    moneyTransactions,
+    budgets,
+    savingsGoals,
+    aiConversations,
+    aiMessages,
+    aiUsage,
+    aiResponseCache,
+    aiMemories,
+    idxProjectsEnvStatus,
+    idxMilestonesProject,
+    idxTasksEnvStatus,
+    idxTasksDue,
+    idxTasksProject,
+    idxTasksCompleted,
+    idxSubtasksTask,
+    idxTagsEnvName,
+    idxAttachmentsOwner,
+    idxEventsStart,
+    idxEventsEnv,
+    idxRemindersStatusAt,
+    idxQueueStatusFire,
+    idxNotesUpdated,
+    idxHabitLogsHabitDay,
+    idxActivityEntity,
+    idxActivityCreated,
+    idxFocusStarted,
+    idxFocusTask,
+    idxInboxProcessed,
+    idxTransactionsEnvDay,
+    idxBudgetsEnvCat,
+    idxAiMessagesConv,
+    idxAiUsageCreated,
+  ];
+  late final Shape0 projects = Shape0(
+    source: i0.VersionedTable(
+      entityName: 'projects',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_7,
+        _column_8,
+        _column_9,
+        _column_10,
+        _column_11,
+        _column_12,
+        _column_13,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape1 milestones = Shape1(
+    source: i0.VersionedTable(
+      entityName: 'milestones',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_14,
+        _column_15,
+        _column_16,
+        _column_17,
+        _column_13,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape31 tasks = Shape31(
+    source: i0.VersionedTable(
+      entityName: 'tasks',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_15,
+        _column_5,
+        _column_6,
+        _column_18,
+        _column_19,
+        _column_8,
+        _column_20,
+        _column_10,
+        _column_21,
+        _column_22,
+        _column_23,
+        _column_24,
+        _column_12,
+        _column_25,
+        _column_26,
+        _column_27,
+        _column_17,
+        _column_28,
+        _column_142,
+        _column_29,
+        _column_30,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape3 subtasks = Shape3(
+    source: i0.VersionedTable(
+      entityName: 'subtasks',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_31,
+        _column_15,
+        _column_32,
+        _column_33,
+        _column_13,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape4 taskDependencies = Shape4(
+    source: i0.VersionedTable(
+      entityName: 'task_dependencies',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (task_id, depends_on_id)'],
+      columns: [_column_31, _column_34, _column_1],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape5 tags = Shape5(
+    source: i0.VersionedTable(
+      entityName: 'tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_4,
+        _column_6,
+        _column_35,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape6 taskTags = Shape6(
+    source: i0.VersionedTable(
+      entityName: 'task_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (task_id, tag_id)'],
+      columns: [_column_31, _column_36],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape7 projectTags = Shape7(
+    source: i0.VersionedTable(
+      entityName: 'project_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (project_id, tag_id)'],
+      columns: [_column_14, _column_36],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape8 notes = Shape8(
+    source: i0.VersionedTable(
+      entityName: 'notes',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_37,
+        _column_38,
+        _column_6,
+        _column_39,
+        _column_40,
+        _column_19,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape9 noteTags = Shape9(
+    source: i0.VersionedTable(
+      entityName: 'note_tags',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (note_id, tag_id)'],
+      columns: [_column_41, _column_36],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 attachments = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'attachments',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_42,
+        _column_43,
+        _column_44,
+        _column_45,
+        _column_46,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape11 events = Shape11(
+    source: i0.VersionedTable(
+      entityName: 'events',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_15,
+        _column_5,
+        _column_6,
+        _column_18,
+        _column_47,
+        _column_48,
+        _column_49,
+        _column_50,
+        _column_51,
+        _column_25,
+        _column_19,
+        _column_40,
+        _column_52,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 reminders = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'reminders',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_15,
+        _column_12,
+        _column_6,
+        _column_53,
+        _column_7,
+        _column_54,
+        _column_25,
+        _column_26,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape13 notificationQueue = Shape13(
+    source: i0.VersionedTable(
+      entityName: 'notification_queue',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_59,
+        _column_60,
+        _column_61,
+        _column_62,
+        _column_63,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape14 habits = Shape14(
+    source: i0.VersionedTable(
+      entityName: 'habits',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_6,
+        _column_64,
+        _column_9,
+        _column_65,
+        _column_66,
+        _column_67,
+        _column_28,
+        _column_13,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 habitLogs = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'habit_logs',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_68,
+        _column_69,
+        _column_70,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape16 activityLogs = Shape16(
+    source: i0.VersionedTable(
+      entityName: 'activity_logs',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_71,
+        _column_72,
+        _column_73,
+        _column_74,
+        _column_75,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape17 settings = Shape17(
+    source: i0.VersionedTable(
+      entityName: 'settings',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY ("key")'],
+      columns: [_column_76, _column_77, _column_1, _column_2],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape18 focusSessions = Shape18(
+    source: i0.VersionedTable(
+      entityName: 'focus_sessions',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_6,
+        _column_40,
+        _column_19,
+        _column_78,
+        _column_79,
+        _column_80,
+        _column_81,
+        _column_82,
+        _column_83,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape19 inboxItems = Shape19(
+    source: i0.VersionedTable(
+      entityName: 'inbox_items',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_84,
+        _column_85,
+        _column_86,
+        _column_87,
+        _column_88,
+        _column_89,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape20 dailyReviews = Shape20(
+    source: i0.VersionedTable(
+      entityName: 'daily_reviews',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_90,
+        _column_91,
+        _column_92,
+        _column_93,
+        _column_94,
+        _column_95,
+        _column_96,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape21 weeklyReviews = Shape21(
+    source: i0.VersionedTable(
+      entityName: 'weekly_reviews',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_97,
+        _column_98,
+        _column_12,
+        _column_99,
+        _column_17,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape22 recurringItems = Shape22(
+    source: i0.VersionedTable(
+      entityName: 'recurring_items',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_6,
+        _column_100,
+        _column_4,
+        _column_101,
+        _column_102,
+        _column_103,
+        _column_104,
+        _column_105,
+        _column_106,
+        _column_107,
+        _column_108,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape23 moneyTransactions = Shape23(
+    source: i0.VersionedTable(
+      entityName: 'money_transactions',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_6,
+        _column_109,
+        _column_101,
+        _column_102,
+        _column_110,
+        _column_5,
+        _column_69,
+        _column_111,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape24 budgets = Shape24(
+    source: i0.VersionedTable(
+      entityName: 'budgets',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_6,
+        _column_112,
+        _column_102,
+        _column_113,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape25 savingsGoals = Shape25(
+    source: i0.VersionedTable(
+      entityName: 'savings_goals',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_6,
+        _column_4,
+        _column_114,
+        _column_115,
+        _column_102,
+        _column_11,
+        _column_116,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape26 aiConversations = Shape26(
+    source: i0.VersionedTable(
+      entityName: 'ai_conversations',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_117,
+        _column_118,
+        _column_119,
+        _column_120,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape27 aiMessages = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'ai_messages',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_121,
+        _column_122,
+        _column_123,
+        _column_124,
+        _column_125,
+        _column_126,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape28 aiUsage = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'ai_usage',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_127,
+        _column_128,
+        _column_129,
+        _column_130,
+        _column_131,
+        _column_132,
+        _column_133,
+        _column_134,
+        _column_135,
+        _column_136,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape29 aiResponseCache = Shape29(
+    source: i0.VersionedTable(
+      entityName: 'ai_response_cache',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_137,
+        _column_138,
+        _column_139,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape30 aiMemories = Shape30(
+    source: i0.VersionedTable(
+      entityName: 'ai_memories',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY (id)'],
+      columns: [_column_0, _column_1, _column_2, _column_140, _column_141],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index idxProjectsEnvStatus = i1.Index(
+    'idx_projects_env_status',
+    'CREATE INDEX idx_projects_env_status ON projects (environment, status)',
+  );
+  final i1.Index idxMilestonesProject = i1.Index(
+    'idx_milestones_project',
+    'CREATE INDEX idx_milestones_project ON milestones (project_id)',
+  );
+  final i1.Index idxTasksEnvStatus = i1.Index(
+    'idx_tasks_env_status',
+    'CREATE INDEX idx_tasks_env_status ON tasks (environment, status)',
+  );
+  final i1.Index idxTasksDue = i1.Index(
+    'idx_tasks_due',
+    'CREATE INDEX idx_tasks_due ON tasks (due_at)',
+  );
+  final i1.Index idxTasksProject = i1.Index(
+    'idx_tasks_project',
+    'CREATE INDEX idx_tasks_project ON tasks (project_id)',
+  );
+  final i1.Index idxTasksCompleted = i1.Index(
+    'idx_tasks_completed',
+    'CREATE INDEX idx_tasks_completed ON tasks (completed_at)',
+  );
+  final i1.Index idxSubtasksTask = i1.Index(
+    'idx_subtasks_task',
+    'CREATE INDEX idx_subtasks_task ON subtasks (task_id)',
+  );
+  final i1.Index idxTagsEnvName = i1.Index(
+    'idx_tags_env_name',
+    'CREATE UNIQUE INDEX idx_tags_env_name ON tags (environment, name)',
+  );
+  final i1.Index idxAttachmentsOwner = i1.Index(
+    'idx_attachments_owner',
+    'CREATE INDEX idx_attachments_owner ON attachments (owner_type, owner_id)',
+  );
+  final i1.Index idxEventsStart = i1.Index(
+    'idx_events_start',
+    'CREATE INDEX idx_events_start ON events (start_at)',
+  );
+  final i1.Index idxEventsEnv = i1.Index(
+    'idx_events_env',
+    'CREATE INDEX idx_events_env ON events (environment)',
+  );
+  final i1.Index idxRemindersStatusAt = i1.Index(
+    'idx_reminders_status_at',
+    'CREATE INDEX idx_reminders_status_at ON reminders (status, remind_at)',
+  );
+  final i1.Index idxQueueStatusFire = i1.Index(
+    'idx_queue_status_fire',
+    'CREATE INDEX idx_queue_status_fire ON notification_queue (status, fire_at)',
+  );
+  final i1.Index idxNotesUpdated = i1.Index(
+    'idx_notes_updated',
+    'CREATE INDEX idx_notes_updated ON notes (updated_at)',
+  );
+  final i1.Index idxHabitLogsHabitDay = i1.Index(
+    'idx_habit_logs_habit_day',
+    'CREATE UNIQUE INDEX idx_habit_logs_habit_day ON habit_logs (habit_id, day)',
+  );
+  final i1.Index idxActivityEntity = i1.Index(
+    'idx_activity_entity',
+    'CREATE INDEX idx_activity_entity ON activity_logs (entity_type, entity_id)',
+  );
+  final i1.Index idxActivityCreated = i1.Index(
+    'idx_activity_created',
+    'CREATE INDEX idx_activity_created ON activity_logs (created_at)',
+  );
+  final i1.Index idxFocusStarted = i1.Index(
+    'idx_focus_started',
+    'CREATE INDEX idx_focus_started ON focus_sessions (started_at)',
+  );
+  final i1.Index idxFocusTask = i1.Index(
+    'idx_focus_task',
+    'CREATE INDEX idx_focus_task ON focus_sessions (task_id)',
+  );
+  final i1.Index idxInboxProcessed = i1.Index(
+    'idx_inbox_processed',
+    'CREATE INDEX idx_inbox_processed ON inbox_items (processed_at)',
+  );
+  final i1.Index idxTransactionsEnvDay = i1.Index(
+    'idx_transactions_env_day',
+    'CREATE INDEX idx_transactions_env_day ON money_transactions (environment, day)',
+  );
+  final i1.Index idxBudgetsEnvCat = i1.Index(
+    'idx_budgets_env_cat',
+    'CREATE UNIQUE INDEX idx_budgets_env_cat ON budgets (environment, category, currency)',
+  );
+  final i1.Index idxAiMessagesConv = i1.Index(
+    'idx_ai_messages_conv',
+    'CREATE INDEX idx_ai_messages_conv ON ai_messages (conversation_id, created_at)',
+  );
+  final i1.Index idxAiUsageCreated = i1.Index(
+    'idx_ai_usage_created',
+    'CREATE INDEX idx_ai_usage_created ON ai_usage (created_at)',
+  );
+}
+
+class Shape31 extends i0.VersionedTable {
+  Shape31({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get id =>
+      columnsByName['id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get createdAt =>
+      columnsByName['created_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get updatedAt =>
+      columnsByName['updated_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get deletedAt =>
+      columnsByName['deleted_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get title =>
+      columnsByName['title']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get description =>
+      columnsByName['description']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get environment =>
+      columnsByName['environment']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get category =>
+      columnsByName['category']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get projectId =>
+      columnsByName['project_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get priority =>
+      columnsByName['priority']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get status =>
+      columnsByName['status']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get startDate =>
+      columnsByName['start_date']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get dueAt =>
+      columnsByName['due_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get hasDueTime =>
+      columnsByName['has_due_time']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get estimatedMinutes =>
+      columnsByName['estimated_minutes']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get actualMinutes =>
+      columnsByName['actual_minutes']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get notes =>
+      columnsByName['notes']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get recurrence =>
+      columnsByName['recurrence']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get seriesStart =>
+      columnsByName['series_start']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get recurrenceParentId =>
+      columnsByName['recurrence_parent_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get completedAt =>
+      columnsByName['completed_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get archivedAt =>
+      columnsByName['archived_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get archivedFrom =>
+      columnsByName['archived_from']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<double> get sortOrder =>
+      columnsByName['sort_order']! as i1.GeneratedColumn<double>;
+  i1.GeneratedColumn<String> get myDayDate =>
+      columnsByName['my_day_date']! as i1.GeneratedColumn<String>;
+}
+
+i1.GeneratedColumn<String> _column_142(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'archived_from',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
+  required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
 }) {
   return (currentVersion, database) async {
     switch (currentVersion) {
@@ -2728,6 +3585,11 @@ i0.MigrationStepWithVersion migrationSteps({
         final migrator = i1.Migrator(database, schema);
         await from1To2(migrator, schema);
         return 2;
+      case 2:
+        final schema = Schema3(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from2To3(migrator, schema);
+        return 3;
       default:
         throw ArgumentError.value('Unknown migration from $currentVersion');
     }
@@ -2736,6 +3598,7 @@ i0.MigrationStepWithVersion migrationSteps({
 
 i1.OnUpgrade stepByStep({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
+  required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
 }) => i0.VersionedSchema.stepByStepHelper(
-  step: migrationSteps(from1To2: from1To2),
+  step: migrationSteps(from1To2: from1To2, from2To3: from2To3),
 );

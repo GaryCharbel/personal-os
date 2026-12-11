@@ -1,0 +1,141 @@
+import 'package:drift/drift.dart';
+
+import '../db/app_database.dart';
+import 'reminder_repository.dart';
+
+/// Keeps a task's reminders in step with the task. A task reminder means
+/// "this long before the task is due", so:
+/// - rescheduling the task moves its reminders by the same amount;
+/// - a recurring task's next copy gets the same reminders, at the same
+///   distance from its own due date;
+/// - renaming the task renames its reminders (their notification text);
+/// - reopening a finished task doesn't fire reminders whose time passed
+///   while it was done.
+///
+/// Distances are measured in wall-clock time (calendar days, hours,
+/// minutes), so "1 day before at 9:00" stays at 9:00 across daylight-saving
+/// changes.
+///
+/// TaskRepository calls this (when provided); it lives apart so the two
+/// repositories stay independent.
+class TaskReminderSync {
+  TaskReminderSync(this._db, this._reminders, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+  final AppDatabase _db;
+  final ReminderRepository _reminders;
+  final DateTime Function() _clock;
+
+  Future<List<Reminder>> _activeFor(String taskId) =>
+      (_db.select(_db.reminders)..where(
+            (r) =>
+                r.taskId.equals(taskId) &
+                r.deletedAt.isNull() &
+                r.status.equalsValue(ReminderStatus.active),
+          ))
+          .get();
+
+  /// Wall-clock minutes (local fields read as if UTC): differences between
+  /// these ignore daylight-saving jumps.
+  static int _wall(DateTime d) {
+    final l = d.toLocal();
+    return DateTime.utc(
+          l.year,
+          l.month,
+          l.day,
+          l.hour,
+          l.minute,
+        ).millisecondsSinceEpoch ~/
+        60000;
+  }
+
+  static DateTime _fromWall(int minutes) {
+    final u = DateTime.fromMillisecondsSinceEpoch(minutes * 60000, isUtc: true);
+    return DateTime(u.year, u.month, u.day, u.hour, u.minute);
+  }
+
+  /// [at] moved the way a due date moved from [from] to [to].
+  static DateTime _shift(DateTime at, DateTime from, DateTime to) =>
+      _fromWall(_wall(at) + _wall(to) - _wall(from));
+
+  /// Writes a reminder's new time. A time still ahead is armed; a time
+  /// already past counts as delivered (moving a task back must not fire a
+  /// stale "missed" notification).
+  Future<void> _moveTo(Reminder r, DateTime at) => _reminders.update(
+    r.id,
+    RemindersCompanion(
+      remindAt: Value(at),
+      lastFiredAt: Value(at.isAfter(_clock()) ? null : at),
+    ),
+  );
+
+  /// The task's due date went from [from] to [to]: move its reminders the
+  /// same way. With [daysOnly] (the task switched between date-only and a
+  /// time) only the calendar day moves and each reminder keeps its time of
+  /// day. Nothing moves when either date is missing (a reminder on an
+  /// undated task is a plain point in time).
+  Future<void> dueMoved(
+    String taskId,
+    DateTime? from,
+    DateTime? to, {
+    bool daysOnly = false,
+  }) async {
+    if (from == null || to == null) return;
+    final a = from.toLocal();
+    final b = to.toLocal();
+    final f = daysOnly ? DateTime(a.year, a.month, a.day) : a;
+    final t = daysOnly ? DateTime(b.year, b.month, b.day) : b;
+    if (_wall(f) == _wall(t)) return;
+    for (final r in await _activeFor(taskId)) {
+      await _moveTo(r, _shift(r.remindAt, f, t));
+    }
+  }
+
+  /// [done] (a recurring task just completed) spawned [nextId], due
+  /// [nextDue]: give it the same reminders, as far ahead of its due date as
+  /// they were for [done]. Ones that would already be in the past are left
+  /// out.
+  Future<void> copyToNext(Task done, String nextId, DateTime nextDue) async {
+    final due = done.dueAt;
+    if (due == null) return;
+    final now = _clock();
+    for (final r in await _activeFor(done.id)) {
+      final at = _shift(r.remindAt, due, nextDue);
+      if (!at.isAfter(now)) continue;
+      await _reminders.create(
+        title: r.title,
+        environment: r.environment,
+        remindAt: at,
+        notes: r.notes,
+        taskId: nextId,
+      );
+    }
+  }
+
+  /// A finished task was reopened: reminders whose time passed while it was
+  /// done are treated as delivered instead of firing now as "missed".
+  Future<void> reopened(String taskId) async {
+    final now = _clock();
+    for (final r in await _activeFor(taskId)) {
+      final fired =
+          r.lastFiredAt != null && !r.lastFiredAt!.isBefore(r.remindAt);
+      if (fired || r.remindAt.isAfter(now)) continue;
+      await (_db.update(_db.reminders)..where((x) => x.id.equals(r.id))).write(
+        RemindersCompanion(lastFiredAt: Value(r.remindAt)),
+      );
+      await _reminders.syncQueue(r.id);
+    }
+  }
+
+  /// The task was renamed: its reminders' notifications use the new title.
+  Future<void> renamed(String taskId, String title) async {
+    for (final r in await _activeFor(taskId)) {
+      await (_db.update(_db.reminders)..where((x) => x.id.equals(r.id))).write(
+        RemindersCompanion(
+          // Reminder titles are shorter than task titles.
+          title: Value(title.length > 300 ? title.substring(0, 300) : title),
+          updatedAt: Value(_clock()),
+        ),
+      );
+    }
+  }
+}

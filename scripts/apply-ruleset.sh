@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Applies .github/rulesets/protected-branches.json to the GitHub repo
 # (creates it, or updates the existing ruleset with the same name).
-# Needs GitHub Pro (or a public repo) for private repositories.
+# Rulesets need a public repo (or GitHub Pro for private ones).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-repo="${1:-GaryCharbel/personal-management}"
+repo="${1:-GaryCharbel/personal-os}"
 file=.github/rulesets/protected-branches.json
 name=$(python -c "import json;print(json.load(open('$file'))['name'])")
 if ! list=$(gh api "repos/$repo/rulesets" 2>&1); then

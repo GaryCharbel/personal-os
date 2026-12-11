@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Local guard (the private repo can't use GitHub branch protection on the
-# free plan): blocks direct pushes to main/develop and runs the CI gates
+# Local guard (in addition to the GitHub ruleset): blocks direct pushes
+# to main/develop and runs the CI gates
 # before branch pushes. Changes reach main/develop only via reviewed PRs.
 set -euo pipefail
 

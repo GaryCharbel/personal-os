@@ -116,17 +116,80 @@ class EnvironmentToggle extends StatelessWidget {
   }
 }
 
+/// One option of a [SegmentToggle].
+class SegmentOption<T> {
+  const SegmentOption(this.value, this.label, {this.icon, this.tooltip});
+  final T value;
+  final String label;
+  final IconData? icon;
+  final String? tooltip;
+}
+
+/// A small segmented switch (same look as [EnvironmentToggle]), e.g. a view
+/// switcher.
+class SegmentToggle<T> extends StatelessWidget {
+  const SegmentToggle({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  final T value;
+  final List<SegmentOption<T>> options;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: g.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final o in options)
+            Tooltip(
+              message: o.tooltip ?? o.label,
+              child: Semantics(
+                button: true,
+                selected: o.value == value,
+                label: o.label,
+                // One clear label, not "Board" plus the upper-case text.
+                excludeSemantics: true,
+                onTap: () => onChanged(o.value),
+                child: _Segment(
+                  label: o.label.toUpperCase(),
+                  icon: o.icon,
+                  selected: o.value == value,
+                  color: g.accent,
+                  onTap: () => onChanged(o.value),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Segment extends StatelessWidget {
   const _Segment({
     required this.label,
     required this.selected,
     required this.color,
     required this.onTap,
+    this.icon,
   });
   final String label;
   final bool selected;
   final Color color;
   final VoidCallback onTap;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -148,13 +211,26 @@ class _Segment extends StatelessWidget {
                   : Colors.transparent,
             ),
           ),
-          child: Text(
-            label,
-            style: context.text.labelMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
-              color: selected ? g.textPrimary : g.textSecondary,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? g.textPrimary : g.textSecondary,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: context.text.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                  color: selected ? g.textPrimary : g.textSecondary,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -487,11 +563,16 @@ class Pill extends StatelessWidget {
             Icon(icon, size: 12, color: c),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: context.text.labelSmall?.copyWith(
-              color: g.isDark ? Color.lerp(c, Colors.white, 0.35) : c,
-              letterSpacing: 0.2,
+          // Shrinks with an ellipsis in narrow places (board cards).
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.labelSmall?.copyWith(
+                color: g.isDark ? Color.lerp(c, Colors.white, 0.35) : c,
+                letterSpacing: 0.2,
+              ),
             ),
           ),
         ],
@@ -607,6 +688,37 @@ abstract final class Toast {
   static void info(BuildContext context, String message) =>
       _show(context, message, Icons.info_rounded, context.glass.accent, null);
 
+  /// For code that outlives the widget that started it (an action that
+  /// closes its own panel): capture `ScaffoldMessenger.of(context)` first,
+  /// then report through it after any await.
+  static void successOn(
+    ScaffoldMessengerState messenger,
+    String message, {
+    SnackBarAction? action,
+  }) {
+    if (!messenger.mounted) return;
+    _present(
+      messenger,
+      message,
+      Icons.check_circle_rounded,
+      AppPalette.success,
+      action,
+      const Duration(seconds: 3),
+    );
+  }
+
+  static void errorOn(ScaffoldMessengerState messenger, String message) {
+    if (!messenger.mounted) return;
+    _present(
+      messenger,
+      message,
+      Icons.error_rounded,
+      AppPalette.danger,
+      null,
+      const Duration(seconds: 6),
+    );
+  }
+
   static void _show(
     BuildContext context,
     String message,
@@ -617,6 +729,17 @@ abstract final class Toast {
   }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
+    _present(messenger, message, icon, color, action, duration);
+  }
+
+  static void _present(
+    ScaffoldMessengerState messenger,
+    String message,
+    IconData icon,
+    Color color,
+    SnackBarAction? action,
+    Duration duration,
+  ) {
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(

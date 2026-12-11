@@ -41,6 +41,10 @@ abstract class ParsedCapture with _$ParsedCapture {
 
     /// Human readable fragments that were recognised ("tomorrow", "3 PM").
     @Default(<String>[]) List<String> recognised,
+
+    /// True when the text was only details ("tomorrow 3pm #x") and nothing
+    /// was left for a title; [title] then falls back to the whole text.
+    @Default(false) bool untitled,
   }) = _ParsedCapture;
 
   bool get hasTime => minuteOfDay != null;

@@ -69,6 +69,8 @@ Future<void> main() async {
     final db = AppDatabase(NativeDatabase.memory());
     final tmp = Directory.systemTemp.createTempSync('pos_readme');
     addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(Duration.zero);
       await db.close();
       tmp.deleteSync(recursive: true);
     });
@@ -93,7 +95,13 @@ Future<void> main() async {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    // Drift delivers on real timers; the Tasks list spins until it does.
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
 
     var frame = 0;
     Future<void> shot(String name) async {
@@ -132,6 +140,8 @@ Future<void> main() async {
       await settle();
     }
 
+    // The app opens on Tasks; these frames show Settings (Ctrl+,).
+    await ctrl(LogicalKeyboardKey.comma);
     await shot('general_dark');
     await tapText('Appearance');
     await shot('appearance_dark');
