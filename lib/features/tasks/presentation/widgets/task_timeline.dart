@@ -155,8 +155,9 @@ class _DayHeader extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Container(
-                      width: 22,
-                      height: 22,
+                      // Stays a circle even in very narrow columns.
+                      width: col.clamp(14.0, 22.0),
+                      height: col.clamp(14.0, 22.0),
                       alignment: Alignment.center,
                       decoration: isToday
                           ? BoxDecoration(

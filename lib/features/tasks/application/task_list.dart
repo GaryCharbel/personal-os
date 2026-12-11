@@ -334,7 +334,9 @@ final boardTasksProvider = StreamProvider<Map<TaskStatus, List<Task>>>((ref) {
 /// First day of the month the task calendar shows.
 class TaskCalendarMonthController extends Notifier<DateTime> {
   @override
-  DateTime build() => ref.read(todayProvider).startOfMonth;
+  // Watching today re-anchors the calendar when the date changes (app left
+  // open overnight).
+  DateTime build() => ref.watch(todayProvider).startOfMonth;
 
   void set(DateTime month) => state = month.startOfMonth;
   void shift(int months) => state = DateTime(state.year, state.month + months);
@@ -395,8 +397,10 @@ const timelineDays = 14;
 /// First day the timeline shows.
 class TimelineStartController extends Notifier<DateTime> {
   @override
-  DateTime build() =>
-      ref.read(todayProvider).startOfWeek(ref.read(settingsProvider).weekStart);
+  // Re-anchors when the date or the week-start setting changes.
+  DateTime build() => ref
+      .watch(todayProvider)
+      .startOfWeek(ref.watch(settingsProvider.select((s) => s.weekStart)));
 
   void shiftWeeks(int weeks) => state = state.addDays(7 * weeks);
   void toToday() => state = ref
@@ -446,17 +450,16 @@ final timelineTasksProvider = StreamProvider<List<Task>>((ref) {
   final start = ref.watch(timelineStartProvider);
   final query = queryFor(filters.copyWith(sort: TaskSort.deadline), env);
   return ref.watch(taskRepositoryProvider).watch(query).map((tasks) {
+    // Each span computed once, then sorted.
     final inWindow = [
       for (final t in tasks)
-        if (timelineSpan(t, start, timelineDays) != null) t,
+        if (timelineSpan(t, start, timelineDays) case final span?) (t, span),
     ];
     inWindow.sort((a, b) {
-      final sa = timelineSpan(a, start, timelineDays)!;
-      final sb = timelineSpan(b, start, timelineDays)!;
-      final c = sa.first.compareTo(sb.first);
-      return c != 0 ? c : sa.last.compareTo(sb.last);
+      final c = a.$2.first.compareTo(b.$2.first);
+      return c != 0 ? c : a.$2.last.compareTo(b.$2.last);
     });
-    return inWindow;
+    return [for (final (t, _) in inWindow) t];
   });
 });
 

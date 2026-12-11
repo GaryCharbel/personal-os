@@ -586,6 +586,24 @@ class TaskRepository {
     return true;
   });
 
+  /// Puts a task's dates back exactly as they were (undoing a [shiftDays]):
+  /// one write, so nothing is half-restored, and the original instants, so a
+  /// daylight-saving day in between can't move the time by an hour.
+  Future<void> restoreDates(
+    String id, {
+    required DateTime? dueAt,
+    required DateTime? startDate,
+    required DateTime? seriesStart,
+  }) => update(
+    id,
+    TasksCompanion(
+      dueAt: Value(dueAt),
+      startDate: Value(startDate),
+      seriesStart: Value(seriesStart),
+    ),
+    activity: 'reschedule undone',
+  );
+
   /// Reschedules a task. For a recurring task the series restarts from the
   /// new date (the user moved the pattern, not just this copy).
   Future<void> setDue(

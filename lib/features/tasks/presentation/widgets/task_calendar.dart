@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -293,6 +294,11 @@ class _DayCell extends ConsumerWidget {
   }
 }
 
+/// Opens a chip's menu from the keyboard (Shift+F10 / Menu key).
+class _ChipMenuIntent extends Intent {
+  const _ChipMenuIntent();
+}
+
 class _TaskChip extends ConsumerWidget {
   const _TaskChip({required this.task});
   final Task task;
@@ -373,14 +379,30 @@ class _TaskChip extends ConsumerWidget {
               opacity: 0.35,
               child: chip(withTime: box.maxWidth >= 150),
             ),
-            child: GestureDetector(
-              onTap: () =>
+            // Reachable with Tab: Enter opens the task, Shift+F10 / Menu key
+            // shows its menu (the details move its date without dragging).
+            child: _FocusableChip(
+              onOpen: () =>
                   ref.read(selectedTaskProvider.notifier).select(task.id),
-              onSecondaryTapDown: (d) =>
-                  showTaskMenu(context, task, d.globalPosition),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: chip(withTime: box.maxWidth >= 150),
+              onMenu: (position) => showTaskMenu(context, task, position),
+              builder: (focused) => GestureDetector(
+                onTap: () =>
+                    ref.read(selectedTaskProvider.notifier).select(task.id),
+                onSecondaryTapDown: (d) =>
+                    showTaskMenu(context, task, d.globalPosition),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: focused
+                          ? Border.all(color: g.accent, width: 1.5)
+                          : null,
+                    ),
+                    child: chip(withTime: box.maxWidth >= 150),
+                  ),
+                ),
               ),
             ),
           ),
@@ -388,4 +410,46 @@ class _TaskChip extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _FocusableChip extends StatefulWidget {
+  const _FocusableChip({
+    required this.onOpen,
+    required this.onMenu,
+    required this.builder,
+  });
+  final VoidCallback onOpen;
+  final ValueChanged<Offset> onMenu;
+  final Widget Function(bool focused) builder;
+
+  @override
+  State<_FocusableChip> createState() => _FocusableChipState();
+}
+
+class _FocusableChipState extends State<_FocusableChip> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => FocusableActionDetector(
+    onShowFocusHighlight: (v) => setState(() => _focused = v),
+    shortcuts: const {
+      SingleActivator(LogicalKeyboardKey.f10, shift: true): _ChipMenuIntent(),
+      SingleActivator(LogicalKeyboardKey.contextMenu): _ChipMenuIntent(),
+    },
+    actions: {
+      ActivateIntent: CallbackAction<ActivateIntent>(
+        onInvoke: (_) => widget.onOpen(),
+      ),
+      _ChipMenuIntent: CallbackAction<_ChipMenuIntent>(
+        onInvoke: (_) {
+          final box = context.findRenderObject() as RenderBox?;
+          if (box != null) {
+            widget.onMenu(box.localToGlobal(box.size.center(Offset.zero)));
+          }
+          return null;
+        },
+      ),
+    },
+    child: widget.builder(_focused),
+  );
 }

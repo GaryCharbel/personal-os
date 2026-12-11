@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -128,26 +127,29 @@ class TaskActions {
       day.day,
     ).difference(DateTime.utc(due.year, due.month, due.day)).inDays;
     if (days == 0) return;
-    final ok = await _guard('reschedule the task', () async {
-      await _repo.shiftDays(task.id, days);
-      return true;
-    });
-    if (ok == null || !_messenger.mounted) return;
+    // Only report a move that happened (the task may have been deleted or
+    // lost its date since the drag started).
+    final moved = await _guard(
+      'reschedule the task',
+      () => _repo.shiftDays(task.id, days),
+    );
+    if (moved != true || !_messenger.mounted) return;
     final formats = _container.read(dateFormatsProvider);
     Toast.successOn(
       _messenger,
       '“${task.title}” moved to ${formats.relativeDay(day)}.',
       action: SnackBarAction(
         label: 'Undo',
-        // Exactly as before, including a recurring series' first date.
-        onPressed: () => _guard('undo the move', () async {
-          await _repo.shiftDays(task.id, -days);
-          await _repo.update(
+        // Exactly as before (same instants, same series start), in one write.
+        onPressed: () => _guard(
+          'undo the move',
+          () => _repo.restoreDates(
             task.id,
-            TasksCompanion(seriesStart: Value(task.seriesStart)),
-          );
-          return true;
-        }),
+            dueAt: task.dueAt,
+            startDate: task.startDate,
+            seriesStart: task.seriesStart,
+          ),
+        ),
       ),
     );
   }

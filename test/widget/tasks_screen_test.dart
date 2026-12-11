@@ -756,4 +756,56 @@ void main() {
       );
     }
   });
+
+  group('regressions from the calendar/timeline review', () {
+    testWidgets('a hidden date filter does not show "Clear filters"', (
+      tester,
+    ) async {
+      await seed(
+        tester,
+        'Late',
+        due: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      await pumpApp(tester);
+      await tester.tap(find.text('Date'));
+      await settle(tester);
+      await tester.tap(find.text('Overdue').last);
+      await settle(tester);
+      expect(find.text('Clear filters'), findsOneWidget, reason: 'list view');
+      await tester.tap(find.bySemanticsLabel('Calendar'));
+      await settle(tester);
+      expect(find.text('Clear filters'), findsNothing, reason: 'calendar');
+    });
+
+    testWidgets('a calendar chip opens with the keyboard', (tester) async {
+      final now = DateTime.now();
+      await seed(
+        tester,
+        'Keyboard chip',
+        due: DateTime(now.year, now.month, 10),
+      );
+      await pumpApp(tester);
+      await tester.tap(find.bySemanticsLabel('Calendar'));
+      await settle(tester);
+      var reached = false;
+      for (var i = 0; i < 80 && !reached; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final focus = FocusManager.instance.primaryFocus?.context;
+        reached =
+            focus != null &&
+            find
+                .descendant(
+                  of: find.byWidget(focus.widget),
+                  matching: find.text('Keyboard chip'),
+                )
+                .evaluate()
+                .isNotEmpty;
+      }
+      expect(reached, isTrue, reason: 'Tab reaches the chip');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      expect(find.byKey(const Key('detail-title')), findsOneWidget);
+    });
+  });
 }
