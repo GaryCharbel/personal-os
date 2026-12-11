@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
@@ -215,8 +217,26 @@ class GlassCard extends StatefulWidget {
   State<GlassCard> createState() => _GlassCardState();
 }
 
+/// Opens a card's context menu from the keyboard (Shift+F10 / Menu key).
+class _ContextMenuIntent extends Intent {
+  const _ContextMenuIntent();
+}
+
 class _GlassCardState extends State<GlassCard> {
   bool _hover = false;
+  bool _focused = false;
+
+  /// The right-click menu, opened from the keyboard at the card's centre.
+  void _openMenuFromKeyboard() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || widget.onSecondaryTapDown == null) return;
+    widget.onSecondaryTapDown!(
+      TapDownDetails(
+        globalPosition: box.localToGlobal(box.size.center(Offset.zero)),
+        kind: PointerDeviceKind.mouse,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -224,62 +244,83 @@ class _GlassCardState extends State<GlassCard> {
     final interactive = widget.onTap != null;
     final lifted = interactive && _hover;
     final shape = BorderRadius.circular(widget.radius);
-    final borderColor = widget.selected
+    final borderColor = widget.selected || _focused
         ? g.accent.withValues(alpha: 0.7)
         : lifted
         ? g.border.withValues(alpha: (g.border.a * 2).clamp(0, 1))
         : g.border;
 
-    return MouseRegion(
-      cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        onSecondaryTapDown: widget.onSecondaryTapDown,
-        behavior: HitTestBehavior.opaque,
-        child: TweenAnimationBuilder<double>(
-          // A fixed 2 px lift, whatever the card's height.
-          tween: Tween(end: lifted ? -2 : 0),
-          duration: context.motion(Motion.fast),
-          curve: Motion.curve,
-          builder: (context, dy, child) =>
-              Transform.translate(offset: Offset(0, dy), child: child),
-          child: OuterShadow(
-            borderRadius: shape,
-            shadows: [
-              BoxShadow(
-                color: g.shadow.withValues(
-                  alpha: g.shadow.a * (lifted ? 1 : 0.6),
+    // Clickable cards are reachable with Tab: Enter/Space opens, Shift+F10
+    // or the Menu key shows the right-click menu.
+    return FocusableActionDetector(
+      enabled: interactive,
+      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.f10, shift: true):
+            _ContextMenuIntent(),
+        SingleActivator(LogicalKeyboardKey.contextMenu): _ContextMenuIntent(),
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) => widget.onTap?.call(),
+        ),
+        _ContextMenuIntent: CallbackAction<_ContextMenuIntent>(
+          onInvoke: (_) => _openMenuFromKeyboard(),
+        ),
+      },
+      child: MouseRegion(
+        cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          onSecondaryTapDown: widget.onSecondaryTapDown,
+          behavior: HitTestBehavior.opaque,
+          child: TweenAnimationBuilder<double>(
+            // A fixed 2 px lift, whatever the card's height.
+            tween: Tween(end: lifted ? -2 : 0),
+            duration: context.motion(Motion.fast),
+            curve: Motion.curve,
+            builder: (context, dy, child) =>
+                Transform.translate(offset: Offset(0, dy), child: child),
+            child: OuterShadow(
+              borderRadius: shape,
+              shadows: [
+                BoxShadow(
+                  color: g.shadow.withValues(
+                    alpha: g.shadow.a * (lifted ? 1 : 0.6),
+                  ),
+                  blurRadius: lifted ? 28 : 18,
+                  spreadRadius: -6,
+                  offset: Offset(0, lifted ? 14 : 8),
                 ),
-                blurRadius: lifted ? 28 : 18,
-                spreadRadius: -6,
-                offset: Offset(0, lifted ? 14 : 8),
-              ),
-            ],
-            child: AnimatedContainer(
-              duration: context.motion(Motion.fast),
-              curve: Motion.curve,
-              decoration: BoxDecoration(
-                borderRadius: shape,
-                color: lifted || widget.selected ? g.surfaceStrong : g.surface,
-                border: Border.all(color: borderColor),
-              ),
-              child: DecoratedBox(
+              ],
+              child: AnimatedContainer(
+                duration: context.motion(Motion.fast),
+                curve: Motion.curve,
                 decoration: BoxDecoration(
                   borderRadius: shape,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      (widget.accent ?? g.highlight).withValues(
-                        alpha: widget.accent != null ? 0.10 : g.highlight.a,
-                      ),
-                      g.highlight.withValues(alpha: 0),
-                    ],
-                  ),
+                  color: lifted || widget.selected
+                      ? g.surfaceStrong
+                      : g.surface,
+                  border: Border.all(color: borderColor),
                 ),
-                child: Padding(padding: widget.padding, child: widget.child),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: shape,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        (widget.accent ?? g.highlight).withValues(
+                          alpha: widget.accent != null ? 0.10 : g.highlight.a,
+                        ),
+                        g.highlight.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                  child: Padding(padding: widget.padding, child: widget.child),
+                ),
               ),
             ),
           ),

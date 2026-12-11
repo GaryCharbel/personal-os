@@ -280,19 +280,24 @@ final boardTasksProvider = StreamProvider<Map<TaskStatus, List<Task>>>((ref) {
   final env = ref.watch(environmentFilterProvider).environment;
   final filters = ref.watch(taskFiltersProvider);
   final repo = ref.watch(taskRepositoryProvider);
-  final now = ref.watch(nowProvider);
+  // Rebuilding this provider restarts the query and the board's columns
+  // (losing a half-typed quick add or a drag), so depend on time only as
+  // much as needed: the day for the Completed window, the minute only when a
+  // date filter is on.
+  final today = ref.watch(todayProvider);
+  final now = filters.due == DuePreset.any ? null : ref.watch(nowProvider);
   final query = queryFor(
     filters.copyWith(showCompleted: true, sort: TaskSort.manual),
     env,
   );
   return repo.watch(query).map((tasks) {
-    final visible = filters.due == DuePreset.any
+    final visible = now == null
         ? tasks
         : [
             for (final t in tasks)
               if (matchesDue(t, filters.due, now)) t,
           ];
-    return boardColumns(visible, now);
+    return boardColumns(visible, today);
   });
 });
 

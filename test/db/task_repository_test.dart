@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -180,6 +181,87 @@ void main() {
     expect(await names(), ['alpha', 'beta']);
     await tasks.removeTag(id, a.id);
     expect(await names(), ['beta']);
+  });
+
+  group('board moves', () {
+    Future<List<String>> column(TaskStatus s) async => (await tasks.fetch(
+      TaskQuery(statuses: {s}),
+    )).map((t) => t.title).toList();
+
+    test(
+      'dropping into the same gap again and again keeps a strict order',
+      () async {
+        final top = await tasks.create(
+          title: 'top',
+          environment: LifeEnvironment.work,
+        );
+        final bottom = await tasks.create(
+          title: 'bottom',
+          environment: LifeEnvironment.work,
+        );
+        await tasks.move(top, after: null, before: null);
+        final topOrder = (await tasks.getTask(top))!.sortOrder;
+        await tasks.move(bottom, after: topOrder, before: null);
+        // Each new card goes right under "top": the gap halves every time,
+        // until there's no number left and the column is renumbered.
+        var lastTitle = 'bottom';
+        for (var i = 0; i < 70; i++) {
+          final id = await tasks.create(
+            title: 'n$i',
+            environment: LifeEnvironment.work,
+          );
+          final above = (await tasks.getTask(top))!.sortOrder;
+          final below = (await tasks.fetch(
+            const TaskQuery(statuses: {TaskStatus.todo}),
+          )).firstWhere((t) => t.sortOrder > above && t.id != id).sortOrder;
+          await tasks.move(id, after: above, before: below);
+          lastTitle = 'n$i';
+        }
+        final titles = await column(TaskStatus.todo);
+        expect(titles.first, 'top');
+        expect(
+          titles[1],
+          lastTitle,
+          reason: 'the newest drop sits right under top',
+        );
+        expect(titles.last, 'bottom');
+        final orders = (await tasks.fetch(
+          const TaskQuery(statuses: {TaskStatus.todo}),
+        )).map((t) => t.sortOrder).toList();
+        expect(orders.toSet(), hasLength(orders.length), reason: 'no ties');
+      },
+    );
+
+    test('a drop with no visible neighbours goes above hidden cards', () async {
+      final hidden = await tasks.create(
+        title: 'hidden',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.update(hidden, const TasksCompanion(sortOrder: Value(0)));
+      final moved = await tasks.create(
+        title: 'moved',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.move(moved);
+      expect(await column(TaskStatus.todo), ['moved', 'hidden']);
+    });
+
+    test(
+      'moving a recurring task to Completed returns its next copy',
+      () async {
+        final id = await tasks.create(
+          title: 'weekly',
+          environment: LifeEnvironment.work,
+          dueAt: DateTime.now().add(const Duration(days: 1)),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        final spawned = await tasks.move(id, status: TaskStatus.completed);
+        expect(spawned, isNotNull);
+        expect((await tasks.getTask(id))!.status, TaskStatus.completed);
+      },
+    );
   });
 
   test('search treats %, _ and backslash literally', () async {

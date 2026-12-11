@@ -564,31 +564,93 @@ class TaskRepository {
     );
   }
 
-  /// Moves a task in the Kanban/list: new status + position between
-  /// neighbours (fractional ordering, no renumbering needed).
-  Future<void> move(
+  /// Moves a task in the Kanban/list: new status + position between the
+  /// cards that will be above it ([after]) and below it ([before]).
+  ///
+  /// One transaction: the task never ends up with the new status at its old
+  /// position. Returns the id of the next copy when this completes a
+  /// recurring task.
+  Future<String?> move(
     String id, {
     TaskStatus? status,
     double? before,
     double? after,
+  }) => _db.transaction(() async {
+    String? spawned;
+    final task = await getTask(id);
+    if (task == null) return null;
+    if (status != null && task.status != status) {
+      spawned = await setStatus(id, status);
+    }
+    var order = await _orderBetween(after: after, before: before);
+    if (order == null) {
+      // Repeated drops into the same gap ran out of precision: space the
+      // column out again (1, 2, 3…), then place the card between the same
+      // two neighbours.
+      final column = status ?? task.status;
+      final aboveId = await _idWithOrder(column, after, except: id);
+      final belowId = await _idWithOrder(column, before, except: id);
+      await _renumber(column, keep: id);
+      order = await _orderBetween(
+        after: aboveId == null ? null : (await getTask(aboveId))?.sortOrder,
+        before: belowId == null ? null : (await getTask(belowId))?.sortOrder,
+      );
+    }
+    await update(id, TasksCompanion(sortOrder: Value(order!)));
+    return spawned;
+  });
+
+  /// The order between two neighbours, or null when there's no number left
+  /// strictly between them.
+  Future<double?> _orderBetween({double? after, double? before}) async {
+    if (after != null && before != null) {
+      final mid = (after + before) / 2;
+      return mid > after && mid < before ? mid : null;
+    }
+    if (before != null) return before - 1;
+    if (after != null) return after + 1;
+    // Nothing visible around it (empty column, or the rest hidden by
+    // filters): go above everything, so it can't tie with a hidden card.
+    final min = _t.sortOrder.min();
+    final row = await (_db.selectOnly(_t)..addColumns([min])).getSingle();
+    return (row.read(min) ?? 0) - 1;
+  }
+
+  /// Renumbers a status column 1, 2, 3… in its current order, except [keep]
+  /// (the card being placed).
+  Future<void> _renumber(TaskStatus status, {required String keep}) async {
+    final column =
+        await (_db.select(_t)
+              ..where(
+                (t) => t.status.equalsValue(status) & t.id.equals(keep).not(),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+            .get();
+    for (final (i, t) in column.indexed) {
+      await (_db.update(_t)..where((x) => x.id.equals(t.id))).write(
+        TasksCompanion(sortOrder: Value((i + 1).toDouble())),
+      );
+    }
+  }
+
+  /// The task in [status] whose order is [order] (a drop's neighbour).
+  Future<String?> _idWithOrder(
+    TaskStatus status,
+    double? order, {
+    required String except,
   }) async {
-    final double order;
-    if (before != null && after != null) {
-      order = (before + after) / 2;
-    } else if (before != null) {
-      order = before - 1;
-    } else if (after != null) {
-      order = after + 1;
-    } else {
-      order = 0;
-    }
-    if (status != null) {
-      final task = await getTask(id);
-      if (task != null && task.status != status) {
-        await setStatus(id, status);
-      }
-    }
-    await update(id, TasksCompanion(sortOrder: Value(order)));
+    if (order == null) return null;
+    final row =
+        await (_db.select(_t)
+              ..where(
+                (t) =>
+                    t.status.equalsValue(status) &
+                    t.sortOrder.equals(order) &
+                    t.id.equals(except).not(),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    return row?.id;
   }
 
   /// Moves tasks to the other environment. Project links and tags that belong

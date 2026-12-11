@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,7 +23,9 @@ class TaskBoard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final board = ref.watch(boardTasksProvider);
+    // Keep the board on screen while a filter change reloads it.
     return board.when(
+      skipLoadingOnReload: true,
       loading: () => const LoadingState(),
       error: (e, _) => ErrorState(
         error: e,
@@ -65,6 +70,51 @@ class BoardColumn extends ConsumerStatefulWidget {
 
 class _BoardColumnState extends ConsumerState<BoardColumn> {
   final _cardKeys = <String, GlobalKey>{};
+  final _scroll = ScrollController();
+  final _listKey = GlobalKey();
+
+  /// Scrolls the column while a card is dragged near its top or bottom edge.
+  Timer? _autoScroll;
+  double _autoScrollSpeed = 0;
+
+  @override
+  void dispose() {
+    _autoScroll?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Starts, adjusts or stops auto-scrolling for a pointer at [global].
+  void _autoScrollFor(Offset? global) {
+    final box = _listKey.currentContext?.findRenderObject() as RenderBox?;
+    var speed = 0.0;
+    if (global != null && box != null && box.attached && _scroll.hasClients) {
+      const edge = 48.0;
+      final local = box.globalToLocal(global);
+      if (local.dy < edge) {
+        speed = -(edge - local.dy).clamp(0, edge) / edge * 14;
+      } else if (local.dy > box.size.height - edge) {
+        speed =
+            (local.dy - (box.size.height - edge)).clamp(0, edge) / edge * 14;
+      }
+    }
+    _autoScrollSpeed = speed;
+    if (speed == 0) {
+      _autoScroll?.cancel();
+      _autoScroll = null;
+    } else {
+      _autoScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+        if (!_scroll.hasClients) return;
+        final p = _scroll.position;
+        p.jumpTo(
+          (p.pixels + _autoScrollSpeed).clamp(
+            p.minScrollExtent,
+            p.maxScrollExtent,
+          ),
+        );
+      });
+    }
+  }
 
   /// Where a dragged card would land (slot before this index), while
   /// hovering.
@@ -88,6 +138,7 @@ class _BoardColumnState extends ConsumerState<BoardColumn> {
 
   Future<void> _drop(Task task, Offset global) async {
     final index = _slotAt(global);
+    _autoScrollFor(null);
     setState(() => _hover = null);
     final from = widget.tasks.indexWhere((t) => t.id == task.id);
     // Dropped where it already was.
@@ -103,13 +154,19 @@ class _BoardColumnState extends ConsumerState<BoardColumn> {
     final g = context.glass;
     final status = widget.status;
     final tasks = widget.tasks;
+    // Forget keys of cards no longer in this column.
+    _cardKeys.removeWhere((id, _) => !tasks.any((t) => t.id == id));
     return DragTarget<Task>(
       onWillAcceptWithDetails: (_) => true,
       onMove: (d) {
+        _autoScrollFor(d.offset);
         final slot = _slotAt(d.offset);
         if (slot != _hover) setState(() => _hover = slot);
       },
-      onLeave: (_) => setState(() => _hover = null),
+      onLeave: (_) {
+        _autoScrollFor(null);
+        setState(() => _hover = null);
+      },
       onAcceptWithDetails: (d) => _drop(d.data, d.offset),
       builder: (context, candidates, _) {
         final active = candidates.isNotEmpty;
@@ -146,20 +203,27 @@ class _BoardColumnState extends ConsumerState<BoardColumn> {
               Expanded(
                 child: tasks.isEmpty
                     ? _EmptyColumn(active: active)
-                    : ListView(
+                    // Every card is laid out (not lazily built), so the drop
+                    // position is right even for cards scrolled out of view.
+                    : SingleChildScrollView(
+                        key: _listKey,
+                        controller: _scroll,
                         padding: const EdgeInsets.fromLTRB(
                           Insets.sm,
                           0,
                           Insets.sm,
                           Insets.sm,
                         ),
-                        children: [
-                          for (final (i, t) in tasks.indexed) ...[
-                            _InsertLine(visible: _hover == i),
-                            _DraggableCard(key: _keyFor(t.id), task: t),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (i, t) in tasks.indexed) ...[
+                              _InsertLine(visible: _hover == i),
+                              _DraggableCard(key: _keyFor(t.id), task: t),
+                            ],
+                            _InsertLine(visible: _hover == tasks.length),
                           ],
-                          _InsertLine(visible: _hover == tasks.length),
-                        ],
+                        ),
                       ),
               ),
             ],
@@ -247,7 +311,8 @@ class _ColumnHeader extends StatelessWidget {
   }
 }
 
-/// Type a title, Enter adds it to this column; Escape or leaving cancels.
+/// Type a title, Enter adds it to this column (and stays open for the next);
+/// Escape, or leaving the field empty, closes it.
 class _QuickAdd extends ConsumerStatefulWidget {
   const _QuickAdd({required this.status, required this.onDone});
   final TaskStatus status;
@@ -260,6 +325,7 @@ class _QuickAdd extends ConsumerStatefulWidget {
 class _QuickAddState extends ConsumerState<_QuickAdd> {
   final _controller = TextEditingController();
   final _focus = FocusNode();
+  bool _busy = false;
 
   @override
   void initState() {
@@ -277,14 +343,20 @@ class _QuickAddState extends ConsumerState<_QuickAdd> {
   }
 
   Future<void> _submit() async {
+    // One task per Enter, even if it's pressed twice quickly or held.
+    if (_busy || _controller.text.trim().isEmpty) return;
+    _busy = true;
     final env =
         ref.read(environmentFilterProvider).environment ??
         ref.read(settingsProvider).defaultCaptureEnvironment;
     final id = await TaskActions.of(
       context,
     ).create(context, _controller.text, env, status: widget.status);
-    if (id == null || !mounted) return;
-    _controller.clear();
+    _busy = false;
+    if (!mounted) return;
+    // Added: clear for the next one. Failed: keep the text to retry. Either
+    // way the field keeps focus (submitting would otherwise drop it).
+    if (id != null) _controller.clear();
     _focus.requestFocus();
   }
 
@@ -417,6 +489,13 @@ class BoardCard extends ConsumerWidget {
       child: Semantics(
         label: task.title,
         selected: selected,
+        // Screen readers can move the card without dragging.
+        customSemanticsActions: {
+          for (final s in TaskStatus.board)
+            if (s != task.status)
+              CustomSemanticsAction(label: 'Move to ${s.label}'): () =>
+                  TaskActions.of(context).moveOnBoard(task, s),
+        },
         child: GlassCard(
           selected: selected,
           padding: const EdgeInsets.all(Insets.md),

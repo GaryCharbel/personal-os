@@ -68,6 +68,29 @@ class TaskActions {
       'add the task',
       () =>
           _repo.create(title: clean, environment: environment, status: status),
+    ).then((id) async {
+      if (id != null) await _noticeIfHidden(id, clean);
+      return id;
+    });
+  }
+
+  /// A new task that the current filters hide would seem to vanish: say so.
+  Future<void> _noticeIfHidden(String id, String title) async {
+    final filters = _container.read(taskFiltersProvider);
+    if (!filters.isNarrowed) return;
+    final env = _container.read(environmentFilterProvider).environment;
+    final matching = await _repo.fetch(
+      queryFor(filters.copyWith(showCompleted: true), env),
+    );
+    final now = DateTime.now();
+    final shown = matching.any(
+      (t) => t.id == id && matchesDue(t, filters.due, now),
+    );
+    if (shown || !_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      'Added “$title”. It’s hidden by the current filters; clear them to '
+      'see it.',
     );
   }
 
@@ -101,13 +124,21 @@ class TaskActions {
     double? after,
     double? before,
   }) async {
-    String? spawned;
-    final ok = await _guard('move the task', () async {
-      if (to != task.status) spawned = await _repo.setStatus(task.id, to);
-      await _repo.move(task.id, after: after, before: before);
-      return true;
-    });
-    if (ok != null && spawned != null) await _reportNext(spawned!);
+    // One transaction in the repository: either the task moves (status and
+    // position) or nothing changes.
+    final result = await _guard(
+      'move the task',
+      () async => (
+        spawned: await _repo.move(
+          task.id,
+          status: to,
+          after: after,
+          before: before,
+        ),
+      ),
+    );
+    final spawned = result?.spawned;
+    if (spawned != null) await _reportNext(spawned);
   }
 
   Future<void> duplicate(BuildContext context, Task task) async {

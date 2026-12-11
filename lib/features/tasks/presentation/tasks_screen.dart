@@ -88,6 +88,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(selectedTaskProvider, (_, id) => _showDetails(id));
+    // Closed by hand (its own button, or the window got wide): it's no
+    // longer ours to close.
+    ref.listen(panelOverlayProvider, (_, open) {
+      if (!open) _openedOverlay = false;
+    });
     final view = ref.watch(taskViewProvider);
     return Shortcuts(
       shortcuts: const {
@@ -255,6 +260,8 @@ class _TaskList extends ConsumerWidget {
     final tasks = ref.watch(visibleTasksProvider);
     final filters = ref.watch(taskFiltersProvider);
     return tasks.when(
+      // Keep the list on screen while a filter change reloads it.
+      skipLoadingOnReload: true,
       loading: () => const LoadingState(),
       error: (e, _) => ErrorState(
         error: e,

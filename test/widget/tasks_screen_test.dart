@@ -480,4 +480,67 @@ void main() {
       reason: 'the floating panel closed instead of showing the calendar',
     );
   });
+
+  group('regressions from PR #23 review', () {
+    testWidgets('a card can be moved with the keyboard', (tester) async {
+      await seed(tester, 'Keyboard card');
+      await pumpApp(tester);
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await settle(tester);
+      // Tab to the card, then Shift+F10 for its menu.
+      for (var i = 0; i < 40; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final focused = FocusManager.instance.primaryFocus?.context;
+        if (focused != null &&
+            find
+                .descendant(
+                  of: find.byWidget(focused.widget),
+                  matching: find.text('Keyboard card'),
+                )
+                .evaluate()
+                .isNotEmpty) {
+          break;
+        }
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await settle(tester);
+      await tester.tap(find.text('Move to In Progress'));
+      await settle(tester);
+      expect((await allTasks(tester)).single.status, TaskStatus.inProgress);
+    });
+
+    testWidgets('quick add: Enter twice quickly adds one task', (tester) async {
+      await pumpApp(tester);
+      await tester.tap(find.bySemanticsLabel('Board'));
+      await settle(tester);
+      await tester.tap(find.byTooltip('Add to To Do'));
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('quick-add-todo')), 'Once');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect((await allTasks(tester)).map((t) => t.title), ['Once']);
+    });
+
+    testWidgets('a new task hidden by the filters says so', (tester) async {
+      await seed(tester, 'Existing');
+      await pumpApp(tester);
+      await tester.enterText(find.byKey(const Key('task-search')), 'Existing');
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      await tester.enterText(
+        find.byKey(const Key('add-task-field')),
+        'Brand new',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settle(tester);
+      expect(
+        find.textContaining('hidden by the current filters'),
+        findsOneWidget,
+      );
+    });
+  });
 }
