@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
+import '../../domain/services/category_suggester.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
 import 'attachment_repository.dart';
@@ -304,6 +305,31 @@ class TaskRepository {
               .where((c) => c.isNotEmpty)
               .toList()
             ..sort(),
+    );
+  }
+
+  /// How often each category is used in [env], per project (null project =
+  /// tasks without one). For suggesting a category to new tasks.
+  Stream<List<CategoryUsage>> watchCategoryUsage(LifeEnvironment env) {
+    final count = _t.id.count();
+    final q = _db.selectOnly(_t)
+      ..addColumns([_t.category, _t.projectId, count])
+      ..where(
+        _t.category.isNotNull() &
+            _t.deletedAt.isNull() &
+            _t.environment.equalsValue(env),
+      )
+      ..groupBy([_t.category, _t.projectId]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          if (r.read(_t.category)!.trim().isNotEmpty)
+            CategoryUsage(
+              r.read(_t.category)!,
+              r.read(count) ?? 0,
+              projectId: r.read(_t.projectId),
+            ),
+      ],
     );
   }
 

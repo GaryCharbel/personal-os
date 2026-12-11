@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
@@ -8,6 +9,7 @@ import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/parsed_capture.dart';
+import '../../../domain/services/category_suggester.dart';
 import '../../tasks/application/task_list.dart';
 import '../application/capture.dart';
 
@@ -47,6 +49,11 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   final _focus = FocusNode();
   String _text = '';
 
+  /// The category picked in the preview, and the environment it was picked
+  /// in: a pick only counts there (categories never cross environments, so
+  /// typing #personal after picking a work category drops the pick).
+  ({String? category, LifeEnvironment env})? _pick;
+
   /// The current reading; follows the parser, so projects that finish
   /// loading after typing still link.
   ParsedCapture? get _parsed => _text.trim().isEmpty
@@ -63,11 +70,39 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 
   void _interpret(String text) => setState(() => _text = text);
 
+  LifeEnvironment _envOf(
+    ParsedCapture c,
+    T Function<T>(ProviderListenable<T>) get,
+  ) => c.environment ?? get(captureEnvironmentProvider);
+
+  /// What will be saved for [c], and whether it's the suggestion. One place,
+  /// used by the preview (watching) and by saving (reading).
+  ({String? category, bool suggested, List<CategoryUsage> usage}) _categoryFor(
+    ParsedCapture c,
+    T Function<T>(ProviderListenable<T>) get,
+  ) {
+    final env = _envOf(c, get);
+    final usage =
+        get(categoryUsageProvider(env)).value ?? const <CategoryUsage>[];
+    final pick = _pick;
+    if (pick != null && pick.env == env) {
+      return (category: pick.category, suggested: false, usage: usage);
+    }
+    final suggested = suggestCategory(
+      title: captureTitle(c),
+      projectId: c.projectId,
+      usage: usage,
+    );
+    return (category: suggested, suggested: suggested != null, usage: usage);
+  }
+
   Future<void> _confirm() async {
     final c = _parsed;
     if (c == null || captureTitle(c).isEmpty || _saving) return;
     setState(() => _saving = true);
-    final id = await CaptureActions.of(context).saveAsTask(c);
+    final id = await CaptureActions.of(
+      context,
+    ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
     if (!mounted) return;
     if (id != null) {
       Navigator.of(context).pop();
@@ -85,6 +120,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final g = context.glass;
     ref.watch(captureParserProvider);
     final c = _parsed;
+    final category = c == null ? null : _categoryFor(c, ref.watch);
     final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -148,7 +184,24 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                 alignment: Alignment.topCenter,
                 child: c == null
                     ? const SizedBox(width: double.infinity)
-                    : _Interpretation(capture: c),
+                    : _Interpretation(
+                        capture: c,
+                        category: category!.category,
+                        suggested: category.suggested,
+                        categories: {
+                          for (final u in category.usage) u.category,
+                        }.toList()..sort(),
+                        onCategory: (v) {
+                          setState(
+                            () =>
+                                _pick = (category: v, env: _envOf(c, ref.read)),
+                          );
+                          // Back to typing: Enter adds, not reopens the menu.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _focus.requestFocus();
+                          });
+                        },
+                      ),
               ),
               const SizedBox(height: Insets.md),
               Row(
@@ -184,8 +237,20 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 
 /// What the text was understood as, one labelled line each.
 class _Interpretation extends ConsumerWidget {
-  const _Interpretation({required this.capture});
+  const _Interpretation({
+    required this.capture,
+    required this.category,
+    required this.suggested,
+    required this.categories,
+    required this.onCategory,
+  });
   final ParsedCapture capture;
+
+  /// What will be saved (null = none), and whether it's the suggestion.
+  final String? category;
+  final bool suggested;
+  final List<String> categories;
+  final ValueChanged<String?> onCategory;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -251,6 +316,16 @@ class _Interpretation extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
+      if (category != null || categories.isNotEmpty)
+        (
+          'Category',
+          _CategoryPicker(
+            category: category,
+            suggested: suggested,
+            categories: categories,
+            onChanged: onCategory,
+          ),
+        ),
       (
         'In',
         Wrap(
@@ -311,6 +386,74 @@ class _Interpretation extends ConsumerWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The category to save, as a chip; click to pick another or none.
+class _CategoryPicker extends StatelessWidget {
+  const _CategoryPicker({
+    required this.category,
+    required this.suggested,
+    required this.categories,
+    required this.onChanged,
+  });
+
+  final String? category;
+  final bool suggested;
+  final List<String> categories;
+  final ValueChanged<String?> onChanged;
+
+  // Menus treat a null value as "dismissed": use a sentinel for "none".
+  static const _none = '\u0000none';
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        label: 'Category',
+        button: true,
+        child: PopupMenuButton<String>(
+          key: const Key('capture-category'),
+          tooltip: suggested
+              ? 'Suggested from your categories; click to change'
+              : 'Change the category',
+          initialValue: category ?? _none,
+          onSelected: (v) => onChanged(v == _none ? null : v),
+          itemBuilder: (_) => [
+            for (final c in categories) PopupMenuItem(value: c, child: Text(c)),
+            if (categories.isNotEmpty) const PopupMenuDivider(),
+            const PopupMenuItem(value: _none, child: Text('No category')),
+          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  category ?? 'None',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: category == null ? g.textSecondary : g.textPrimary,
+                  ),
+                ),
+              ),
+              if (suggested) ...[
+                const SizedBox(width: 6),
+                Text(
+                  'suggested',
+                  style: context.text.labelSmall?.copyWith(
+                    color: g.textSecondary,
+                  ),
+                ),
+              ],
+              Icon(Icons.arrow_drop_down_rounded, color: g.textSecondary),
+            ],
+          ),
+        ),
       ),
     );
   }

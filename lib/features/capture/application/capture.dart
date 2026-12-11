@@ -7,6 +7,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/capture_parser.dart';
+import '../../../domain/services/category_suggester.dart';
 import '../../../services/logger.dart';
 import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
@@ -18,6 +19,12 @@ final captureEnvironmentProvider = Provider<LifeEnvironment>(
       ref.watch(environmentFilterProvider).environment ??
       ref.watch(settingsProvider.select((s) => s.defaultCaptureEnvironment)),
 );
+
+/// Categories in use per environment, with counts (for suggestions).
+final categoryUsageProvider = StreamProvider.autoDispose
+    .family<List<CategoryUsage>, LifeEnvironment>(
+      (ref, env) => ref.watch(taskRepositoryProvider).watchCategoryUsage(env),
+    );
 
 /// The offline interpreter, knowing the user's projects (so "Acme" in the
 /// text links the project) and date format.
@@ -53,7 +60,7 @@ class CaptureActions {
 
   /// Creates the task the capture describes. Returns its id, or null (with
   /// an actionable message) if it couldn't be saved.
-  Future<String?> saveAsTask(ParsedCapture c) async {
+  Future<String?> saveAsTask(ParsedCapture c, {String? category}) async {
     final title = captureTitle(c);
     if (title.isEmpty) return null;
     final LifeEnvironment env =
@@ -78,6 +85,7 @@ class CaptureActions {
             hasDueTime: c.hasTime,
             estimatedMinutes: c.durationMinutes,
             recurrence: c.recurrence,
+            category: category,
             projectId: project?.environment == env ? project!.id : null,
             tagIds: tagIds,
           );
