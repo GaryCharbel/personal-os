@@ -197,6 +197,14 @@ Future<void> main() async {
       }
 
       await shot('list');
+      // Two tasks Ctrl-selected: the bulk bar.
+      for (final t in ['Boxing session', 'Groceries for the week']) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.tap(find.text(t).first);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
+      await shot('bulk');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.tap(find.text('Finish Acme landing page').first);
       await shot('details');
       // The board, with the details closed (at narrow sizes the floating

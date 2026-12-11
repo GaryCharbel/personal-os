@@ -457,6 +457,9 @@ class BoardCard extends ConsumerWidget {
     final showEnv = ref.watch(environmentFilterProvider).environment == null;
     final group = groupFor(task, now);
     final done = !task.status.isOpen;
+    final blocked =
+        !done &&
+        (ref.watch(blockedIdsProvider).value?.contains(task.id) ?? false);
 
     final meta = <Widget>[
       if (task.dueAt != null && !done)
@@ -468,6 +471,12 @@ class BoardCard extends ConsumerWidget {
             TaskGroup.today => g.accent,
             _ => null,
           },
+        ),
+      if (blocked)
+        const Pill(
+          icon: Icons.lock_clock_rounded,
+          label: 'Blocked',
+          color: AppPalette.warning,
         ),
       if (progress case (final d, final t) when t > 0)
         Pill(

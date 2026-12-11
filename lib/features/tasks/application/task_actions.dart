@@ -154,6 +154,182 @@ class TaskActions {
     );
   }
 
+  // -------------------------------------------------------------- bulk
+
+  String _count(int n) => n == 1 ? '1 task' : '$n tasks';
+
+  /// Completes (or reopens) every selected task.
+  Future<void> completeMany(List<Task> tasks, {required bool done}) async {
+    final ids = [
+      for (final t in tasks)
+        if (t.status.isOpen == done) t.id,
+    ];
+    if (ids.isEmpty) return;
+    final ok = await _guard(
+      done ? 'complete the tasks' : 'reopen the tasks',
+      () async {
+        await _repo.setStatusMany(
+          ids,
+          done ? TaskStatus.completed : TaskStatus.todo,
+        );
+        return true;
+      },
+    );
+    if (ok == null) return;
+    _container.read(multiSelectionProvider.notifier).clear();
+    Toast.successOn(
+      _messenger,
+      done
+          ? 'Completed ${_count(ids.length)}.'
+          : 'Reopened ${_count(ids.length)}.',
+    );
+  }
+
+  Future<void> setPriorityMany(List<Task> tasks, Priority priority) async {
+    final before = {for (final t in tasks) t.id: t.priority};
+    final ok = await _guard('change the priority', () async {
+      await _repo.setPriority(before.keys, priority);
+      return true;
+    });
+    if (ok == null) return;
+    Toast.successOn(
+      _messenger,
+      '${_count(tasks.length)} set to ${priority.label}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _guard('undo the priority change', () async {
+          for (final MapEntry(key: id, value: p) in before.entries) {
+            await _repo.setPriority([id], p);
+          }
+          return true;
+        }),
+      ),
+    );
+  }
+
+  /// Gives every selected task the same due date (or none).
+  Future<void> setDueMany(
+    List<Task> tasks,
+    DateTime? due, {
+    bool hasTime = false,
+  }) async {
+    final before = await _guard(
+      'reschedule the tasks',
+      () => _repo.setDueMany(tasks.map((t) => t.id), due, hasTime: hasTime),
+    );
+    if (before == null) return;
+    final formats = _container.read(dateFormatsProvider);
+    Toast.successOn(
+      _messenger,
+      due == null
+          ? 'Cleared the due date of ${_count(before.length)}.'
+          : '${_count(before.length)} due ${formats.relativeDay(due)}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () =>
+            _guard('undo the reschedule', () => _repo.restoreDatesMany(before)),
+      ),
+    );
+  }
+
+  Future<void> moveMany(List<Task> tasks, LifeEnvironment env) async {
+    final ids = [
+      for (final t in tasks)
+        if (t.environment != env) t.id,
+    ];
+    if (ids.isEmpty) return;
+    final ok = await _guard('move the tasks', () async {
+      await _repo.moveToEnvironment(ids, env);
+      return true;
+    });
+    if (ok == null) return;
+    _container.read(multiSelectionProvider.notifier).clear();
+    Toast.successOn(
+      _messenger,
+      'Moved ${_count(ids.length)} to ${env.label}. Their projects, '
+      'categories and tags from the other side were removed.',
+    );
+  }
+
+  Future<void> archiveMany(List<Task> tasks) async {
+    final ids = [for (final t in tasks) t.id];
+    final ok = await _guard('archive the tasks', () async {
+      await _repo.archive(ids);
+      return true;
+    });
+    if (ok == null) return;
+    _container.read(multiSelectionProvider.notifier).clear();
+    if (ids.contains(_container.read(selectedTaskProvider))) {
+      _container.read(selectedTaskProvider.notifier).select(null);
+    }
+    Toast.successOn(
+      _messenger,
+      'Archived ${_count(ids.length)}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _repo.unarchive(ids),
+      ),
+    );
+  }
+
+  /// Asks first, then deletes them all (Undo brings them back).
+  Future<void> deleteMany(BuildContext context, List<Task> tasks) async {
+    final sure = await confirmAction(
+      context,
+      title: 'Delete ${_count(tasks.length)}?',
+      message:
+          'Their subtasks and checklists go with them, and their reminders '
+          'are turned off. You can undo right after deleting (reminders stay '
+          'off).',
+    );
+    if (!sure || !_messenger.mounted) return;
+    final ids = [for (final t in tasks) t.id];
+    final ok = await _guard('delete the tasks', () async {
+      await _repo.softDelete(ids);
+      return true;
+    });
+    if (ok == null) return;
+    _container.read(multiSelectionProvider.notifier).clear();
+    if (ids.contains(_container.read(selectedTaskProvider))) {
+      _container.read(selectedTaskProvider.notifier).select(null);
+    }
+    Toast.successOn(
+      _messenger,
+      'Deleted ${_count(ids.length)}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _repo.restore(ids),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------- dependencies
+
+  /// Makes [task] wait for [blocker]. Refuses (with a reason) a task waiting
+  /// on itself or a loop of tasks waiting on each other.
+  Future<void> addDependency(Task task, Task blocker) async {
+    try {
+      await _repo.addDependency(task.id, blocker.id);
+    } on ArgumentError {
+      Toast.errorOn(
+        _messenger,
+        'Can’t do that: “${blocker.title}” already waits, directly or '
+        'through other tasks, on “${task.title}”. Remove one of those links '
+        'first.',
+      );
+    } on Object catch (e, st) {
+      log.error('adding dependency failed', e, st);
+      Toast.errorOn(_messenger, "Couldn't link the tasks: $e. Try again.");
+    }
+  }
+
+  Future<void> removeDependency(Task task, Task blocker) async {
+    await _guard('remove the link', () async {
+      await _repo.removeDependency(task.id, blocker.id);
+      return true;
+    });
+  }
+
   /// A board drop: new column (status) and position between neighbours.
   /// Dropping into Completed behaves like ticking the task.
   Future<void> moveOnBoard(

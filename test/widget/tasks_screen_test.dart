@@ -45,6 +45,20 @@ void main() {
 
   Future<void> settle(WidgetTester tester) => settleApp(tester);
 
+  /// Scrolls the details panel (a lazily built list) until [finder] shows.
+  Future<void> reveal(
+    WidgetTester tester,
+    Finder finder, {
+    double step = 200,
+  }) async {
+    final panel = find.descendant(
+      of: find.byType(RightPanel),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(finder, step, scrollable: panel.first);
+    await settle(tester);
+  }
+
   Future<String> seed(
     WidgetTester tester,
     String title, {
@@ -259,7 +273,7 @@ void main() {
     await pumpApp(tester);
     await tester.tap(find.text('Book dentist'));
     await settle(tester);
-    await tester.ensureVisible(find.text('Move to Personal'));
+    await reveal(tester, find.text('Move to Personal'));
     await settle(tester);
     await tester.tap(find.text('Move to Personal'));
     await settle(tester);
@@ -324,7 +338,7 @@ void main() {
       await pumpApp(tester);
       await tester.tap(find.text('Pitch deck'));
       await settle(tester);
-      await tester.ensureVisible(find.text('Move to Personal'));
+      await reveal(tester, find.text('Move to Personal'));
       await settle(tester);
       await tester.tap(find.text('Move to Personal'));
       await settle(tester);
@@ -806,6 +820,156 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await settle(tester);
       expect(find.byKey(const Key('detail-title')), findsOneWidget);
+    });
+  });
+
+  group('bulk actions', () {
+    Future<void> ctrlTap(WidgetTester tester, String title) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(find.text(title).first);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+    }
+
+    testWidgets('Ctrl-click selects; the bar completes them all', (
+      tester,
+    ) async {
+      await seed(tester, 'One');
+      await seed(tester, 'Two');
+      await seed(tester, 'Three');
+      await pumpApp(tester);
+      await ctrlTap(tester, 'One');
+      await ctrlTap(tester, 'Three');
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(
+        find.byKey(const Key('detail-title')),
+        findsNothing,
+        reason: 'Ctrl-click selects, it does not open details',
+      );
+      await tester.tap(find.text('Complete'));
+      await settle(tester);
+      final byTitle = {for (final t in await allTasks(tester)) t.title: t};
+      expect(byTitle['One']!.status, TaskStatus.completed);
+      expect(byTitle['Three']!.status, TaskStatus.completed);
+      expect(byTitle['Two']!.status, TaskStatus.todo);
+      expect(find.byKey(const Key('bulk-bar')), findsNothing);
+    });
+
+    testWidgets('Shift-click selects a range; priority with Undo', (
+      tester,
+    ) async {
+      // Newest first in the list: D, C, B, A.
+      for (final t in ['A', 'B', 'C', 'D']) {
+        await seed(tester, 'Item $t');
+      }
+      await pumpApp(tester);
+      await ctrlTap(tester, 'Item D');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(find.text('Item B'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await settle(tester);
+      expect(find.text('3 selected'), findsOneWidget);
+
+      await tester.tap(find.text('Priority').last);
+      await settle(tester);
+      await tester.tap(find.text('High').last);
+      await settle(tester);
+      Map<String, Priority> prio() => {};
+      var byTitle = {
+        for (final t in await allTasks(tester)) t.title: t.priority,
+      };
+      expect(byTitle['Item D'], Priority.high);
+      expect(byTitle['Item B'], Priority.high);
+      expect(byTitle['Item A'], Priority.none);
+      prio();
+      await tester.tap(find.text('Undo'));
+      await settle(tester);
+      byTitle = {for (final t in await allTasks(tester)) t.title: t.priority};
+      expect(byTitle.values.toSet(), {Priority.none});
+    });
+
+    testWidgets('bulk delete asks, then Undo restores', (tester) async {
+      await seed(tester, 'Gone 1');
+      await seed(tester, 'Gone 2');
+      await pumpApp(tester);
+      await ctrlTap(tester, 'Gone 1');
+      await ctrlTap(tester, 'Gone 2');
+      await tester.tap(find.text('Delete…'));
+      await settle(tester);
+      expect(find.text('Delete 2 tasks?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await settle(tester);
+      expect(await allTasks(tester), isEmpty);
+      await tester.tap(find.text('Undo'));
+      await settle(tester);
+      expect(await allTasks(tester), hasLength(2));
+    });
+
+    testWidgets('Ctrl+A selects everything shown; Escape clears', (
+      tester,
+    ) async {
+      await seed(tester, 'X');
+      await seed(tester, 'Y');
+      await pumpApp(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(find.byKey(const Key('bulk-bar')), findsNothing);
+    });
+  });
+
+  group('dependencies', () {
+    Future<void> addBlocker(
+      WidgetTester tester,
+      String task,
+      String blocker,
+    ) async {
+      await tester.tap(find.text(task).first);
+      await settle(tester);
+      await reveal(tester, find.byKey(const Key('add-dependency')));
+      await tester.tap(find.byKey(const Key('add-dependency')));
+      await settle(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(blocker),
+        ),
+      );
+      await settle(tester);
+    }
+
+    testWidgets('a blocked task shows it until the blocker is done', (
+      tester,
+    ) async {
+      await seed(tester, 'Write copy');
+      await seed(tester, 'Publish page');
+      await pumpApp(tester);
+      await addBlocker(tester, 'Publish page', 'Write copy');
+      expect(find.text('Blocked'), findsOneWidget);
+      await reveal(tester, find.byTooltip('Close details'), step: -200);
+      await tester.tap(find.byTooltip('Close details'));
+      await settle(tester);
+      await tester.tap(find.bySemanticsLabel('Complete Write copy'));
+      await settle(tester);
+      expect(find.text('Blocked'), findsNothing);
+    });
+
+    testWidgets('a loop of tasks waiting on each other is refused', (
+      tester,
+    ) async {
+      await seed(tester, 'Egg');
+      await seed(tester, 'Chicken');
+      await pumpApp(tester);
+      await addBlocker(tester, 'Chicken', 'Egg');
+      await reveal(tester, find.byTooltip('Close details'), step: -200);
+      await tester.tap(find.byTooltip('Close details'));
+      await settle(tester);
+      await addBlocker(tester, 'Egg', 'Chicken');
+      expect(find.textContaining('already waits'), findsOneWidget);
     });
   });
 }
