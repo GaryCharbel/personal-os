@@ -58,10 +58,17 @@ class AttachmentRepository {
     );
   }
 
-  /// Where the copy of [a] is on disk.
-  Future<File> fileOf(Attachment a) async => p.isAbsolute(a.path)
-      ? File(a.path)
-      : File(p.joinAll([(await _attachmentsDir()).path, ...a.path.split('/')]));
+  /// Where the copy of [a] is on disk. A relative path that would lead
+  /// outside the attachments folder (a damaged or hand-edited record) is
+  /// treated as missing, never followed.
+  Future<File> fileOf(Attachment a) async {
+    if (p.isAbsolute(a.path)) return File(a.path);
+    final root = (await _attachmentsDir()).path;
+    final resolved = p.normalize(p.joinAll([root, ...a.path.split('/')]));
+    return p.isWithin(root, resolved)
+        ? File(resolved)
+        : File(p.join(root, '.invalid', a.id));
+  }
 
   Future<Attachment> add(EntityType type, String ownerId, File source) async {
     if (!await source.exists()) {
@@ -104,14 +111,36 @@ class AttachmentRepository {
     }
   }
 
+  /// Deletes the copy, then the record. A copy that can't be deleted (open
+  /// in another app on Windows) throws and leaves the record, so it can be
+  /// retried.
   Future<void> remove(Attachment a) async {
-    await (_db.delete(_db.attachments)..where((x) => x.id.equals(a.id))).go();
     final folder = (await fileOf(a)).parent;
     // Only ever delete the attachment's own folder inside the attachments
     // directory.
     final root = (await _attachmentsDir()).path;
     if (p.isWithin(root, folder.path) && await folder.exists()) {
       await folder.delete(recursive: true);
+    }
+    await (_db.delete(_db.attachments)..where((x) => x.id.equals(a.id))).go();
+  }
+
+  /// Removes every attachment of [ownerIds] (when their owners are deleted
+  /// for good). Copies that can't be deleted are skipped; their records go.
+  Future<void> removeAllFor(EntityType type, Iterable<String> ownerIds) async {
+    final list =
+        await (_db.select(_db.attachments)..where(
+              (a) => a.ownerType.equalsValue(type) & a.ownerId.isIn(ownerIds),
+            ))
+            .get();
+    for (final a in list) {
+      try {
+        await remove(a);
+      } on FileSystemException {
+        await (_db.delete(
+          _db.attachments,
+        )..where((x) => x.id.equals(a.id))).go();
+      }
     }
   }
 }

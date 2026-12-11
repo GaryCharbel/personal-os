@@ -20,7 +20,15 @@ GoRouter buildRouter() => GoRouter(
           GoRoute(
             path: s.path,
             pageBuilder: (context, state) =>
-                _fade(state, s.builder(context, state)),
+                // Reduce motion: switch at once. (Even an un-animated
+                // transition keeps the old page painted underneath for its
+                // duration, which would overlap the two pages.)
+                MediaQuery.of(context).disableAnimations
+                ? NoTransitionPage<void>(
+                    key: state.pageKey,
+                    child: s.builder(context, state),
+                  )
+                : _fade(state, s.builder(context, state)),
             routes: s.routes,
           ),
       ],
@@ -29,8 +37,8 @@ GoRouter buildRouter() => GoRouter(
   errorBuilder: (context, state) => NotFoundScreen(path: state.uri.toString()),
 );
 
-/// Fade-through between sections (respects reduce motion through
-/// MediaQuery.disableAnimations): the page being left fades out in the first
+/// Fade-through between sections (reduce motion uses no transition at all,
+/// see the route's page builder): the page being left fades out in the first
 /// part, then the new one fades in with a slight rise. Pages sit on a shared,
 /// see-through background, so the two must never show at the same time (a
 /// plain cross-fade printed one page over the other).
@@ -41,7 +49,6 @@ Page<void> _fade(GoRouterState state, Widget child) =>
       transitionDuration: Motion.medium,
       reverseTransitionDuration: Motion.medium,
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        if (MediaQuery.of(context).disableAnimations) return child;
         // Coming in: after the old page is gone.
         final enter = CurvedAnimation(
           parent: animation,

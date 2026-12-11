@@ -166,7 +166,9 @@ class Attachments extends Table with EntityColumns {
   TextColumn get ownerId => text()();
   TextColumn get fileName => text()();
 
-  /// Absolute path of the copy inside the app's attachments folder.
+  /// Where the copy is: `<id>/<file name>` relative to the app's attachments
+  /// folder (rows from before that change hold an absolute path; see
+  /// AttachmentRepository.fileOf).
   TextColumn get path => text()();
   IntColumn get sizeBytes => integer().withDefault(const Constant(0))();
 }

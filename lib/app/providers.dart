@@ -53,6 +53,7 @@ final taskRepositoryProvider = Provider(
       ref.watch(databaseProvider),
       ref.watch(reminderRepositoryProvider),
     ),
+    attachments: ref.watch(attachmentRepositoryProvider),
   ),
 );
 final projectRepositoryProvider = Provider(

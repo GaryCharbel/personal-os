@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 
 import '../helpers/test_db.dart';
 
@@ -94,4 +96,63 @@ void main() {
       expect(await repo.watchFor(EntityType.task, 't1').first, isEmpty);
     },
   );
+
+  group('regressions from the attachments review', () {
+    test('a path leading outside the folder is treated as missing', () async {
+      final a = await repo.add(
+        EntityType.task,
+        't1',
+        await source('a.txt', 'a'),
+      );
+      final evil = a.copyWith(path: '../../outside.txt');
+      final f = await repo.fileOf(evil);
+      expect(p.isWithin(store.path, f.path), isTrue);
+      expect(f.existsSync(), isFalse);
+    });
+
+    test('purging a task removes its attachments', () async {
+      final tasks = TaskRepository(
+        db,
+        ActivityRepository(db),
+        attachments: repo,
+      );
+      final id = await tasks.create(
+        title: 'T',
+        environment: LifeEnvironment.work,
+      );
+      final a = await repo.add(EntityType.task, id, await source('x.txt', 'x'));
+      final copy = await repo.fileOf(a);
+      await tasks.softDelete([id]);
+      await tasks.purge([id]);
+      expect(copy.existsSync(), isFalse);
+      expect(await repo.watchFor(EntityType.task, id).first, isEmpty);
+    });
+
+    test(
+      'a copy that can’t be deleted keeps its record (Windows locks open files)',
+      () async {
+        final a = await repo.add(
+          EntityType.task,
+          't1',
+          await source('l.txt', 'l'),
+        );
+        final handle = (await repo.fileOf(a)).openSync(mode: FileMode.append);
+        try {
+          await expectLater(
+            repo.remove(a),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(
+            await repo.watchFor(EntityType.task, 't1').first,
+            hasLength(1),
+          );
+        } finally {
+          handle.closeSync();
+        }
+        await repo.remove(a);
+        expect(await repo.watchFor(EntityType.task, 't1').first, isEmpty);
+      },
+      skip: Platform.isWindows ? false : 'only Windows locks open files',
+    );
+  });
 }

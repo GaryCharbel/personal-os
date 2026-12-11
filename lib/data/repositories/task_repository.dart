@@ -4,6 +4,7 @@ import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'attachment_repository.dart';
 import 'task_reminder_sync.dart';
 
 enum TaskSort {
@@ -127,14 +128,22 @@ class TaskDetail {
 }
 
 class TaskRepository {
-  TaskRepository(this._db, this._activity, {TaskReminderSync? reminders})
-    : _reminderSync = reminders;
+  TaskRepository(
+    this._db,
+    this._activity, {
+    TaskReminderSync? reminders,
+    AttachmentRepository? attachments,
+  }) : _reminderSync = reminders,
+       _attachments = attachments;
   final AppDatabase _db;
   final ActivityRepository _activity;
 
   /// Moves task reminders along with the task (optional: tests of task logic
   /// alone don't need it).
   final TaskReminderSync? _reminderSync;
+
+  /// Deletes attached files along with tasks deleted for good.
+  final AttachmentRepository? _attachments;
 
   $TasksTable get _t => _db.tasks;
 
@@ -901,8 +910,13 @@ class TaskRepository {
   });
 
   /// Permanent removal (Archive → Delete forever).
-  Future<void> purge(Iterable<String> ids) =>
-      (_db.delete(_t)..where((t) => t.id.isIn(ids))).go();
+  Future<void> purge(Iterable<String> ids) async {
+    final list = ids.toList();
+    await (_db.delete(_t)..where((t) => t.id.isIn(list))).go();
+    // Attachments aren't linked by a foreign key (they can belong to several
+    // kinds of things): remove their files and records explicitly.
+    await _attachments?.removeAllFor(EntityType.task, list);
+  }
 
   Stream<List<Task>> watchDeleted() =>
       (_db.select(_t)

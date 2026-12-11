@@ -159,4 +159,27 @@ void main() {
     await settleApp(tester);
     expect(opacityOf(find.text('General')), 1);
   });
+
+  testWidgets('with reduce motion, pages switch at once (no overlap)', (
+    tester,
+  ) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: const AppSettings(reduceMotion: true),
+    );
+    expect(find.byKey(const Key('add-task-field')), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.byKey(const Key('add-task-field')),
+      findsNothing,
+      reason: 'the Tasks page is gone right away',
+    );
+    expect(find.text('General'), findsOneWidget);
+  });
 }

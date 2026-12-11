@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
@@ -2073,12 +2074,12 @@ final _attachmentFilesProvider = FutureProvider.autoDispose
     .family<Map<String, File?>, String>((ref, taskId) async {
       final list = await ref.watch(_attachmentsProvider(taskId).future);
       final repo = ref.watch(attachmentRepositoryProvider);
-      return {
-        for (final a in list)
-          a.id: await (await repo.fileOf(a)).exists()
-              ? await repo.fileOf(a)
-              : null,
-      };
+      final files = <String, File?>{};
+      for (final a in list) {
+        final f = await repo.fileOf(a);
+        files[a.id] = await f.exists() ? f : null;
+      }
+      return files;
     });
 
 String _size(int bytes) {
@@ -2090,16 +2091,59 @@ String _size(int bytes) {
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
 }
 
-class _AttachmentsEditor extends ConsumerWidget {
+/// File types that would run code if opened: never launched from an
+/// attachment (their folder is shown instead).
+const _runnable = {
+  '.exe',
+  '.msi',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.ps1',
+  '.vbs',
+  '.vbe',
+  '.js',
+  '.jse',
+  '.wsf',
+  '.wsh',
+  '.scr',
+  '.lnk',
+  '.pif',
+  '.hta',
+  '.cpl',
+  '.reg',
+  '.jar',
+  '.sh',
+  '.command',
+  '.app',
+  '.appimage',
+  '.run',
+  '.desktop',
+};
+
+class _AttachmentsEditor extends ConsumerStatefulWidget {
   const _AttachmentsEditor({required this.task});
   final Task task;
 
+  @override
+  ConsumerState<_AttachmentsEditor> createState() => _AttachmentsEditorState();
+}
+
+class _AttachmentsEditorState extends ConsumerState<_AttachmentsEditor> {
+  /// True while picked files are being copied (one attach at a time).
+  bool _busy = false;
+
+  Task get task => widget.task;
+
   Future<void> _attach(BuildContext context, WidgetRef ref) async {
+    if (_busy) return;
     final messenger = ScaffoldMessenger.of(context);
     final repo = ref.read(attachmentRepositoryProvider);
     final picked = await FilePicker.pickFiles(
       dialogTitle: 'Attach files to “${task.title}”',
     );
+    if (picked.isEmpty || !mounted) return;
+    setState(() => _busy = true);
     var added = 0;
     for (final f in picked) {
       final path = f.path;
@@ -2118,12 +2162,17 @@ class _AttachmentsEditor extends ConsumerWidget {
         );
       }
     }
+    if (mounted) setState(() => _busy = false);
     if (added > 1) Toast.successOn(messenger, 'Attached $added files.');
   }
 
-  Future<void> _open(BuildContext context, Attachment a, File? file) async {
+  Future<void> _open(BuildContext context, Attachment a) async {
     final messenger = ScaffoldMessenger.of(context);
+    // Checked now, not when the panel opened: it may have changed since.
+    final candidate = await ref.read(attachmentRepositoryProvider).fileOf(a);
+    final file = await candidate.exists() ? candidate : null;
     if (file == null) {
+      ref.invalidate(_attachmentFilesProvider(task.id));
       Toast.errorOn(
         messenger,
         '“${a.fileName}” is missing from this computer (backups keep the '
@@ -2131,12 +2180,33 @@ class _AttachmentsEditor extends ConsumerWidget {
       );
       return;
     }
-    final ok = await launchUrl(Uri.file(file.path));
-    if (!ok) {
+    // Programs and scripts are never run from an attachment: show where it
+    // is instead.
+    final runnable = _runnable.contains(p.extension(a.fileName).toLowerCase());
+    try {
+      final ok = await launchUrl(
+        runnable
+            ? Uri.directory(file.parent.path, windows: Platform.isWindows)
+            : Uri.file(file.path, windows: Platform.isWindows),
+      );
+      if (!ok) {
+        Toast.errorOn(
+          messenger,
+          'No app on this computer opens “${a.fileName}”. Install one for '
+          'this kind of file, or find it in ${file.parent.path}.',
+        );
+      } else if (runnable) {
+        Toast.successOn(
+          messenger,
+          'Opened its folder: programs and scripts are never run from '
+          'attachments.',
+        );
+      }
+    } on Object catch (e, st) {
+      log.error('opening attachment failed', e, st);
       Toast.errorOn(
         messenger,
-        'No app on this computer opens “${a.fileName}”. Install one for '
-        'this kind of file, or find it in ${file.parent.path}.',
+        "Couldn't open “${a.fileName}”: $e. Find it in ${file.parent.path}.",
       );
     }
   }
@@ -2169,7 +2239,7 @@ class _AttachmentsEditor extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final g = context.glass;
     final list = ref.watch(_attachmentsProvider(task.id)).value ?? const [];
     final files =
@@ -2212,7 +2282,7 @@ class _AttachmentsEditor extends ConsumerWidget {
                             ? 'Missing from this computer'
                             : 'Open ${a.fileName}',
                         child: InkWell(
-                          onTap: () => _open(context, a, file),
+                          onTap: () => _open(context, a),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Text.rich(
@@ -2257,10 +2327,16 @@ class _AttachmentsEditor extends ConsumerWidget {
             ),
           TextButton.icon(
             key: const Key('attach-files'),
-            onPressed: () => _attach(context, ref),
-            icon: const Icon(Icons.attach_file_rounded, size: 18),
+            onPressed: _busy ? null : () => _attach(context, ref),
+            icon: _busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.attach_file_rounded, size: 18),
             label: Text(
-              'Attach files…',
+              _busy ? 'Attaching…' : 'Attach files…',
               style: TextStyle(color: g.textSecondary),
             ),
           ),

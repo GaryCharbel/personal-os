@@ -5428,7 +5428,9 @@ class Attachment extends DataClass implements Insertable<Attachment> {
   final String ownerId;
   final String fileName;
 
-  /// Absolute path of the copy inside the app's attachments folder.
+  /// Where the copy is: `<id>/<file name>` relative to the app's attachments
+  /// folder (rows from before that change hold an absolute path; see
+  /// AttachmentRepository.fileOf).
   final String path;
   final int sizeBytes;
   const Attachment({
