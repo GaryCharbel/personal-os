@@ -206,8 +206,13 @@ abstract final class AppTheme {
           ),
         ),
       ),
+      // Dialogs and pickers are solid (the same shade, blended onto the
+      // background): what's behind them mustn't read through the form.
       dialogTheme: DialogThemeData(
-        backgroundColor: tokens.surfaceStrong,
+        backgroundColor: Color.alphaBlend(
+          tokens.surfaceStrong,
+          tokens.background,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.xl),
           side: BorderSide(color: tokens.border),
@@ -239,13 +244,19 @@ abstract final class AppTheme {
         ),
       ),
       datePickerTheme: DatePickerThemeData(
-        backgroundColor: tokens.surfaceStrong,
+        backgroundColor: Color.alphaBlend(
+          tokens.surfaceStrong,
+          tokens.background,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.xl),
         ),
       ),
       timePickerTheme: TimePickerThemeData(
-        backgroundColor: tokens.surfaceStrong,
+        backgroundColor: Color.alphaBlend(
+          tokens.surfaceStrong,
+          tokens.background,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.xl),
         ),
