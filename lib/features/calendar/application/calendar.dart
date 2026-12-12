@@ -161,7 +161,8 @@ Map<String, List<CalendarItem>> itemsByDay({
 enum CalendarView {
   month('Month', 'M'),
   week('Week', 'W'),
-  day('Day', 'D');
+  day('Day', 'D'),
+  agenda('Agenda', 'A');
 
   const CalendarView(this.label, this.key);
   final String label;
@@ -200,6 +201,7 @@ class CalendarController extends Notifier<CalendarState> {
       CalendarView.month => _monthStep(f, n),
       CalendarView.week => f.addDays(7 * n),
       CalendarView.day => f.addDays(n),
+      CalendarView.agenda => f.addDays(agendaDays * n),
     });
   }
 
@@ -236,7 +238,24 @@ List<DateTime> daysShown(CalendarView view, DateTime focus, int weekStart) =>
         for (var i = 0; i < 7; i++) focus.startOfWeek(weekStart).addDays(i),
       ],
       CalendarView.day => [focus.startOfDay],
+      CalendarView.agenda => [
+        for (var i = 0; i < agendaDays; i++) focus.startOfDay.addDays(i),
+      ],
     };
+
+/// How many days the agenda lists from its first day.
+const agendaDays = 28;
+
+/// The agenda: [days] that have something on them, in order, each with its
+/// items (all-day first, then by time, as [itemsByDay] sorts them). Pure.
+List<({DateTime day, List<CalendarItem> items})> agendaOf(
+  Map<String, List<CalendarItem>> byDay,
+  List<DateTime> days,
+) => [
+  for (final d in days)
+    if (byDay[dayKey(d)] case final items? when items.isNotEmpty)
+      (day: d, items: items),
+];
 
 /// Where a timed item sits in a day's time grid: minutes from midnight to
 /// its top and bottom (clamped to this day for items that cross midnight),

@@ -13,6 +13,7 @@ import '../../tasks/presentation/task_details_host.dart';
 import '../application/calendar.dart';
 import 'event_editor.dart';
 
+part 'calendar_agenda.dart';
 part 'calendar_time_grid.dart';
 
 /// The calendar: a month of events, task deadlines and reminders together,
@@ -70,6 +71,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
             cal.setView(CalendarView.week),
         const SingleActivator(LogicalKeyboardKey.keyD): () =>
             cal.setView(CalendarView.day),
+        const SingleActivator(LogicalKeyboardKey.keyA): () =>
+            cal.setView(CalendarView.agenda),
         const SingleActivator(LogicalKeyboardKey.keyN): () =>
             showEventEditor(context, day: newEventDay),
         // Ctrl+N adds elsewhere in the app; here too.
@@ -85,8 +88,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
               title: 'Calendar',
               info:
                   'Events, task deadlines and reminders together. Follows '
-                  'the Work/Personal view. M, W, D switch between month, '
-                  'week and day; Page Up / Page Down move, Home comes back '
+                  'the Work/Personal view. M, W, D, A switch between month, '
+                  'week, day and agenda; Page Up / Page Down move, Home comes back '
                   'to today. N, or a double-click on a day or a time, adds '
                   'an event; click an event to edit it, a task to open it, '
                   'a date to see that day.',
@@ -162,6 +165,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 ),
                 child: view == CalendarView.month
                     ? _MonthView(month: focus)
+                    : view == CalendarView.agenda
+                    ? _Agenda(days: days, window: dataWindowStart(view, days))
                     : _TimeGrid(
                         days: days,
                         window: dataWindowStart(view, days),
@@ -176,7 +181,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
 }
 
 /// The header's date: "December 2026", "14 – 20 Dec 2026" (or across a
-/// month or year end) or "Wed 16 Dec 2026".
+/// month or year end, "28 Dec – 3 Jan 2027") or "Wed 16 Dec 2026".
 String periodLabel(CalendarView view, DateTime focus, List<DateTime> days) {
   switch (view) {
     case CalendarView.month:
@@ -184,12 +189,11 @@ String periodLabel(CalendarView view, DateTime focus, List<DateTime> days) {
     case CalendarView.day:
       return DateFormat('EEE d MMM yyyy').format(focus);
     case CalendarView.week:
+    case CalendarView.agenda:
       final a = days.first, b = days.last;
-      if (a.year != b.year) {
-        return '${DateFormat('d MMM yyyy').format(a)} – '
-            '${DateFormat('d MMM yyyy').format(b)}';
-      }
-      if (a.month != b.month) {
+      // The year once, at the end ("22 Dec – 18 Jan 2027"): short enough
+      // for the smallest window, and the start's year is clear from it.
+      if (a.month != b.month || a.year != b.year) {
         return '${DateFormat('d MMM').format(a)} – '
             '${DateFormat('d MMM yyyy').format(b)}';
       }

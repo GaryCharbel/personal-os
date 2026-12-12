@@ -637,4 +637,103 @@ void main() {
       expect(r.bottom, lessThanOrEqualTo(hours.bottom));
     });
   });
+
+  group('agenda', () {
+    DateTime at(DateTime d, int h, [int m = 0]) =>
+        DateTime(d.year, d.month, d.day, h, m);
+
+    testWidgets('A lists the next four weeks by day; rows open', (
+      tester,
+    ) async {
+      await events.create(
+        title: 'Trip',
+        environment: LifeEnvironment.personal,
+        startAt: at(today.addDays(1), 18),
+        endAt: at(today.addDays(2), 15),
+      );
+      final taskId = await tasks.create(
+        title: 'File taxes',
+        environment: LifeEnvironment.personal,
+        dueAt: today.addDays(20),
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await settleApp(tester);
+      expect(find.byKey(const Key('calendar-agenda-list')), findsOneWidget);
+      // Only days with something; today has nothing here.
+      expect(
+        find.byKey(ValueKey('calendar-agenda-day-${dayKey(today)}')),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Tomorrow · '),
+        findsOneWidget,
+        reason: 'the trip starts tomorrow',
+      );
+      // On its second day it says until when.
+      expect(find.textContaining('Until '), findsOneWidget);
+
+      final row = find.byKey(
+        ValueKey(
+          'calendar-agenda-item-task-$taskId-${dayKey(today.addDays(20))}',
+        ),
+      );
+      await tester.scrollUntilVisible(
+        row,
+        200,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('calendar-agenda-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(row);
+      await settleApp(tester);
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+
+    testWidgets('Page Down moves four weeks; empty weeks say so', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await settleApp(tester);
+      expect(find.byKey(const Key('calendar-agenda-empty')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settleApp(tester);
+      final next = daysShown(
+        CalendarView.agenda,
+        today.addDays(agendaDays),
+        DateTime.monday,
+      );
+      expect(
+        monthIs2(periodLabel(CalendarView.agenda, next.first, next)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('clicking an event row edits it; fits 1100x700', (
+      tester,
+    ) async {
+      final id = await events.create(
+        title: 'Dentist with a rather long description of where to go',
+        environment: LifeEnvironment.personal,
+        startAt: at(today.addDays(3), 16),
+        endAt: at(today.addDays(3), 17),
+        location: 'Main Street 12, second floor',
+      );
+      await open(tester, size: const Size(1100, 700));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await settleApp(tester);
+      expect(tester.takeException(), isNull);
+      await tester.tap(
+        find.byKey(
+          ValueKey(
+            'calendar-agenda-item-event-$id-${dayKey(today.addDays(3))}',
+          ),
+        ),
+      );
+      await settleApp(tester);
+      expect(find.text('Edit event'), findsOneWidget);
+    });
+  });
 }

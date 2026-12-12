@@ -267,6 +267,9 @@ Future<void> main() async {
       await shot('day');
       await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
       await shot('week');
+      // The agenda, from the start of the month.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await shot('agenda');
       await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
       await settle();
       final more = find.byKey(ValueKey('calendar-more-${dayKey(busy)}'));
