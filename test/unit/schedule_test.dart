@@ -40,6 +40,7 @@ void main() {
     title: title,
     at: at,
     taskId: taskId,
+    eventId: null,
     environment: LifeEnvironment.work,
     delivered: delivered,
   );

@@ -40,6 +40,13 @@ class DateFormats {
   String time(DateTime d) =>
       DateFormat(use24h ? 'HH:mm' : 'h:mm a').format(d.toLocal());
 
+  /// A short time for tight spaces: "9am", "9:30pm" (or "9:00", "21:30").
+  String compactTime(DateTime d) {
+    final l = d.toLocal();
+    if (use24h) return DateFormat('H:mm').format(l);
+    return DateFormat(l.minute == 0 ? 'ha' : 'h:mma').format(l).toLowerCase();
+  }
+
   String shortDate(DateTime d) =>
       DateFormat(dayFirst ? 'd MMM' : 'MMM d').format(d.toLocal());
 
