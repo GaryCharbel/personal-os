@@ -8,9 +8,11 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
+import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../application/calendar.dart';
+import '../application/event_actions.dart';
 import 'event_editor.dart';
 
 part 'calendar_agenda.dart';
@@ -452,7 +454,23 @@ class _DayCell extends StatelessWidget {
           '${isToday ? ', today' : ''}: '
           '${items.isEmpty ? 'nothing' : '${items.length} '
                     '${items.length == 1 ? 'item' : 'items'}'}',
-      child: cell,
+      // Drop an event or deadline here to move it to this day.
+      child: DragTarget<_DragData>(
+        onWillAcceptWithDetails: (d) => !d.data.from.isSameDay(day),
+        onAcceptWithDetails: (d) => _drop(context, d.data, day),
+        builder: (context, candidates, _) => candidates.isEmpty
+            ? cell
+            : DecoratedBox(
+                key: ValueKey('calendar-drop-${dayKey(day)}'),
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  color: g.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(Radii.sm),
+                  border: Border.all(color: g.accent, width: 1.5),
+                ),
+                child: cell,
+              ),
+      ),
     );
   }
 }
@@ -594,6 +612,7 @@ class _ItemChip extends ConsumerWidget {
         if (item.event?.location.isNotEmpty ?? false) item.event!.location,
         if (isEvent) 'Click to edit',
         if (opensTask) 'Click to open the task',
+        if (_canDrag(item)) 'Drag to another day to move it',
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 400),
       child: Semantics(
@@ -609,11 +628,102 @@ class _ItemChip extends ConsumerWidget {
           // The time only when there's room for it and a readable title
           // (it's in the tooltip either way).
           child: LayoutBuilder(
-            builder: (context, box) =>
-                chipFor(showTime && box.maxWidth >= _timeMinWidth),
+            builder: (context, box) {
+              final chip = chipFor(showTime && box.maxWidth >= _timeMinWidth);
+              if (!_canDrag(item)) return chip;
+              return Draggable<_DragData>(
+                data: (item: item, from: day),
+                feedback: _DragFeedback(
+                  size: Size(box.maxWidth, _DayCell._chipHeight),
+                  child: chip,
+                ),
+                childWhenDragging: Opacity(opacity: 0.35, child: chip),
+                child: chip,
+              );
+            },
           ),
         ),
       ),
+    );
+  }
+}
+
+/// What's dragged on the calendar: an item and the day it was picked up
+/// from (a multi-day event can be picked up on any of its days).
+typedef _DragData = ({CalendarItem item, DateTime from});
+
+/// Events and open deadlines can be moved by dragging (reminders follow
+/// their event or task; finished tasks stay where they were done).
+bool _canDrag(CalendarItem i) => switch (i.kind) {
+  CalendarItemKind.event => i.event != null,
+  CalendarItemKind.task => i.taskId != null && !i.done,
+  CalendarItemKind.reminder => false,
+};
+
+/// The dragged item, as it looks, slightly lifted.
+class _DragFeedback extends StatelessWidget {
+  const _DragFeedback({required this.size, required this.child});
+
+  final Size size;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: Opacity(
+      opacity: 0.9,
+      child: SizedBox.fromSize(size: size, child: child),
+    ),
+  );
+}
+
+/// Moves what [d] carries to [day]: by the days between where it was
+/// picked up and [day], keeping its time; or, given [minute] (of [day], a
+/// drop on the time grid), to that time. A repeating task only moves by
+/// days (a new time would restart its series).
+Future<void> _drop(
+  BuildContext context,
+  _DragData d,
+  DateTime day, {
+  int? minute,
+}) async {
+  final item = d.item;
+  final days = DateTime.utc(
+    day.year,
+    day.month,
+    day.day,
+  ).difference(DateTime.utc(d.from.year, d.from.month, d.from.day)).inDays;
+  if (item.kind == CalendarItemKind.event) {
+    final from = item.start;
+    // A time only for a drop of the event's own first day on the grid.
+    final to = minute != null && !item.allDay && from.isSameDay(d.from)
+        ? DateTime(day.year, day.month, day.day, 0, minute)
+        : DateTime(
+            from.year,
+            from.month,
+            from.day + days,
+            from.hour,
+            from.minute,
+          );
+    await EventActions.of(context).move(item.event!, from: from, to: to);
+    return;
+  }
+  final actions = TaskActions.of(context);
+  final repo = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(taskRepositoryProvider);
+  final task = await repo.getTask(item.taskId!);
+  final due = task?.dueAt?.toLocal();
+  if (task == null || due == null) return;
+  if (minute != null && task.recurrence == null) {
+    final at = DateTime(day.year, day.month, day.day, 0, minute);
+    if (task.hasDueTime && at.isAtSameMomentAs(due)) return;
+    await actions.setDueMany([task], at, hasTime: true);
+  } else if (days != 0) {
+    await actions.reschedule(
+      task,
+      DateTime(due.year, due.month, due.day + days),
     );
   }
 }

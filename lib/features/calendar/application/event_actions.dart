@@ -343,6 +343,65 @@ class EventActions {
     return true;
   }
 
+  /// Moves [event] so the occurrence that started at [from] starts at
+  /// [to] (a drag on the calendar): by calendar days and wall-clock
+  /// minutes, so it lands where it was dropped across clock changes too.
+  /// It keeps its length (an all-day one its days); a repeating event moves
+  /// as a whole series. With Undo. Returns whether it moved.
+  Future<bool> move(
+    Event event, {
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final days = DateTime.utc(
+      to.year,
+      to.month,
+      to.day,
+    ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+    final minutes = (to.hour * 60 + to.minute) - (from.hour * 60 + from.minute);
+    if (days == 0 && minutes == 0) return false;
+    final s = event.startAt.toLocal(), e = event.endAt.toLocal();
+    final start = DateTime(
+      s.year,
+      s.month,
+      s.day + days,
+      s.hour,
+      s.minute + (event.allDay ? 0 : minutes),
+    );
+    final end = event.allDay
+        ? DateTime(e.year, e.month, e.day + days)
+        : start.add(e.difference(s));
+    final ok = await _guard('move the event', () async {
+      await _repo.reschedule(event.id, start, newEnd: end);
+      return true;
+    });
+    if (ok != true) return false;
+    if (_messenger.mounted) {
+      final formats = _container.read(dateFormatsProvider);
+      final occurrence = event.allDay
+          ? DateTime(to.year, to.month, to.day)
+          : DateTime(to.year, to.month, to.day, to.hour, to.minute);
+      Toast.successOn(
+        _messenger,
+        [
+          '“${event.title}” moved to ${formats.relativeDay(occurrence)}'
+              '${event.allDay ? '' : ' ${formats.time(occurrence)}'}.',
+          if (event.recurrence != null) 'Every time it repeats moved too.',
+        ].join(' '),
+        undo: true,
+        action: SnackBarAction(
+          label: 'Undo',
+          // Exactly where it was (same instants).
+          onPressed: () => _guard('undo the move', () async {
+            await _repo.reschedule(event.id, s, newEnd: e);
+            return true;
+          }),
+        ),
+      );
+    }
+    return true;
+  }
+
   /// Deletes [event] (every occurrence of a repeating one), with Undo.
   Future<bool> delete(Event event) async {
     final ok = await _guard('delete the event', () async {

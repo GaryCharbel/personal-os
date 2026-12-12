@@ -276,6 +276,25 @@ class _AllDayCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final shown = items.length <= lines ? items.length : lines - 1;
     final more = items.length - shown;
+    // A drop here moves the item to this day, keeping its time.
+    return DragTarget<_DragData>(
+      onWillAcceptWithDetails: (d) => !d.data.from.isSameDay(day),
+      onAcceptWithDetails: (d) => _drop(context, d.data, day),
+      builder: (context, candidates, _) => Container(
+        key: ValueKey('calendar-allday-${dayKey(day)}'),
+        constraints: const BoxConstraints(minHeight: _DayCell._chipHeight),
+        decoration: BoxDecoration(
+          color: candidates.isEmpty
+              ? null
+              : context.glass.accent.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(Radii.sm),
+        ),
+        child: _strip(context, shown, more),
+      ),
+    );
+  }
+
+  Widget _strip(BuildContext context, int shown, int more) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Column(
@@ -361,10 +380,40 @@ class _DayColumn extends ConsumerWidget {
     final g = context.glass;
     final slots = layoutDay(items, day);
     final now = isToday ? ref.watch(nowProvider) : null;
+    // A drop here moves the item to the time under its top edge, snapped
+    // to 15 minutes.
+    return DragTarget<_DragData>(
+      onAcceptWithDetails: (d) {
+        final box = context.findRenderObject()! as RenderBox;
+        final y = box.globalToLocal(d.offset).dy;
+        final minute = ((y / _h * 60) / 15).round() * 15;
+        _drop(context, d.data, day, minute: minute.clamp(0, 1440 - 15));
+      },
+      builder: (context, candidates, _) => _column(
+        context,
+        g: g,
+        slots: slots,
+        now: now,
+        hovering: candidates.isNotEmpty,
+      ),
+    );
+  }
+
+  Widget _column(
+    BuildContext context, {
+    required GlassTokens g,
+    required List<TimedSlot> slots,
+    required DateTime? now,
+    required bool hovering,
+  }) {
     return Container(
       key: ValueKey('calendar-column-${dayKey(day)}'),
       decoration: BoxDecoration(
-        color: isToday ? g.accent.withValues(alpha: 0.05) : null,
+        color: hovering
+            ? g.accent.withValues(alpha: 0.10)
+            : isToday
+            ? g.accent.withValues(alpha: 0.05)
+            : null,
         border: Border(
           left: BorderSide(color: g.border.withValues(alpha: 0.6)),
         ),
@@ -481,12 +530,12 @@ class _TimedBlock extends ConsumerWidget {
     final VoidCallback? onTap = item.event == null
         ? null
         : () => showEventEditor(context, event: item.event);
-    return Tooltip(
+    final block = Tooltip(
       message: [
         item.title,
         range,
         if (item.event?.location.isNotEmpty ?? false) item.event!.location,
-        'Click to edit',
+        'Click to edit; drag to move it',
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 400),
       child: Semantics(
@@ -544,6 +593,15 @@ class _TimedBlock extends ConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+    // Drag to another time or day (the drop snaps to 15 minutes).
+    return LayoutBuilder(
+      builder: (context, box) => Draggable<_DragData>(
+        data: (item: item, from: day),
+        feedback: _DragFeedback(size: box.biggest, child: block),
+        childWhenDragging: Opacity(opacity: 0.35, child: block),
+        child: block,
       ),
     );
   }
