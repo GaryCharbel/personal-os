@@ -38,7 +38,7 @@ void main() {
 
   testWidgets('Ctrl+Space opens it; the preview shows what was understood, '
       'and nothing is saved before confirming', (tester) async {
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
     await openWithShortcut(tester);
     expect(find.byKey(const Key('capture-field')), findsOneWidget);
 
@@ -84,7 +84,7 @@ void main() {
   testWidgets('Esc cancels without saving; Add is off until there is a title', (
     tester,
   ) async {
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
     await tester.tap(find.byKey(const Key('open-quick-capture')));
     await settleApp(tester);
 
@@ -111,7 +111,7 @@ void main() {
       db,
       ActivityRepository(db),
     ).create(name: 'Acme', environment: LifeEnvironment.work);
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
     await openWithShortcut(tester);
     await tester.enterText(
       find.byKey(const Key('capture-field')),
@@ -128,7 +128,7 @@ void main() {
   testWidgets('Enter when it can’t add yet keeps typing in the box', (
     tester,
   ) async {
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
     await openWithShortcut(tester);
     final field = find.byKey(const Key('capture-field'));
     await tester.enterText(field, 'tomorrow');
@@ -148,6 +148,7 @@ void main() {
       tester,
       db: db,
       dataDir: tmp,
+      location: '/tasks',
       settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
     );
     await openWithShortcut(tester);
@@ -169,6 +170,7 @@ void main() {
       tester,
       db: db,
       dataDir: tmp,
+      location: '/tasks',
       size: const Size(1100, 700),
     );
     expect(find.byKey(const Key('open-quick-capture')), findsOneWidget);
@@ -205,7 +207,7 @@ void main() {
     testWidgets('one of your categories named in the text is suggested and '
         'saved', (tester) async {
       await seed();
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
       await openWithShortcut(tester);
       await tester.enterText(
         find.byKey(const Key('capture-field')),
@@ -230,7 +232,7 @@ void main() {
       tester,
     ) async {
       await seed();
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
       await openWithShortcut(tester);
       await tester.enterText(
         find.byKey(const Key('capture-field')),
@@ -261,7 +263,7 @@ void main() {
         environment: LifeEnvironment.work,
         category: 'Errands',
       );
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
       await openWithShortcut(tester);
       final field = find.byKey(const Key('capture-field'));
       await tester.enterText(field, 'Water plants');
@@ -294,7 +296,7 @@ void main() {
   group('reminders', () {
     testWidgets('"remind me to … tomorrow at 10 AM" adds the task and a '
         'reminder that will notify', (tester) async {
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
       await openWithShortcut(tester);
       await tester.enterText(
         find.byKey(const Key('capture-field')),
@@ -325,7 +327,7 @@ void main() {
     testWidgets('without a time it says so, and adds just the task', (
       tester,
     ) async {
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
       await openWithShortcut(tester);
       await tester.enterText(
         find.byKey(const Key('capture-field')),

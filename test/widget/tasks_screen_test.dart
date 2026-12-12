@@ -43,6 +43,7 @@ void main() {
     dataDir: tmp,
     settings: settings,
     size: size,
+    location: '/tasks',
   );
 
   Future<void> settle(WidgetTester tester) => settleApp(tester);

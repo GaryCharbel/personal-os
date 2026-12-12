@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/tasks/presentation/tasks_screen.dart';
 
@@ -35,6 +36,14 @@ class AppSection {
 enum SectionGroup { main, spaces, system }
 
 final List<AppSection> appSections = [
+  AppSection(
+    id: 'my-day',
+    label: 'My Day',
+    icon: Icons.wb_sunny_rounded,
+    path: '/my-day',
+    usesEnvironment: true,
+    builder: (context, state) => const MyDayScreen(),
+  ),
   AppSection(
     id: 'tasks',
     label: 'Tasks',

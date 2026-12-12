@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
@@ -22,6 +24,9 @@ Future<void> pumpPersonalOs(
   AppSettings settings = const AppSettings(),
   Size size = const Size(1440, 900),
   List<Override> overrides = const [],
+
+  /// Page to open instead of the app's start page (e.g. '/tasks').
+  String? location,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -44,6 +49,10 @@ Future<void> pumpPersonalOs(
     ),
   );
   await settleApp(tester);
+  if (location != null) {
+    GoRouter.of(tester.element(find.byType(AppShell))).go(location);
+    await settleApp(tester);
+  }
 }
 
 /// Drift delivers query results on real timers, which the test's fake clock

@@ -600,6 +600,73 @@ class TaskRepository {
         return spawned;
       });
 
+  /// Puts tasks on the My Day list of [day] (a `yyyy-MM-dd` key), or takes
+  /// them off with null. A task is on at most one day's list; yesterday's
+  /// picks simply aren't today's (nothing to reset).
+  Future<void> setMyDay(Iterable<String> ids, String? day) =>
+      _db.transaction(() async {
+        for (final id in ids) {
+          // Planning, not an edit: no activity entry.
+          await update(id, TasksCompanion(myDayDate: Value(day)));
+        }
+      });
+
+  /// The tasks on [day]'s My Day list (not deleted or archived): open ones
+  /// first by priority then due date, completed ones after.
+  Stream<List<Task>> watchMyDay(String day) =>
+      (_db.select(_t)..where(
+            (t) =>
+                t.myDayDate.equals(day) &
+                t.deletedAt.isNull() &
+                t.status.equalsValue(TaskStatus.archived).not(),
+          ))
+          .watch()
+          .map((list) => list..sort(_myDayOrder));
+
+  /// Open tasks you can act on (not Waiting) that aren't on [day]'s My Day
+  /// list (not deleted): the pool My Day suggestions are picked from.
+  Stream<List<Task>> watchMyDayCandidates(String day) =>
+      (_db.select(_t)..where(
+            (t) =>
+                t.deletedAt.isNull() &
+                t.status.isInValues([
+                  TaskStatus.inbox,
+                  TaskStatus.todo,
+                  TaskStatus.inProgress,
+                ]) &
+                (t.myDayDate.isNull() | t.myDayDate.equals(day).not()),
+          ))
+          .watch();
+
+  /// Undoes adding tasks to [today]'s list in one transaction: each task
+  /// still on today's list gets back its previous day; tasks changed since
+  /// (removed, moved to another day) are left as they are.
+  Future<void> restoreMyDay(Map<String, String?> previous, String today) =>
+      _db.transaction(() async {
+        for (final MapEntry(key: id, value: day) in previous.entries) {
+          final t = await getTask(id);
+          if (t != null && t.myDayDate == today) {
+            await update(id, TasksCompanion(myDayDate: Value(day)));
+          }
+        }
+      });
+
+  static int _myDayOrder(Task a, Task b) {
+    final doneA = a.status == TaskStatus.completed ? 1 : 0;
+    final doneB = b.status == TaskStatus.completed ? 1 : 0;
+    if (doneA != doneB) return doneA - doneB;
+    final p = b.priority.weight.compareTo(a.priority.weight);
+    if (p != 0) return p;
+    final da = a.dueAt, db = b.dueAt;
+    if (da != null || db != null) {
+      if (da == null) return 1;
+      if (db == null) return -1;
+      final d = da.compareTo(db);
+      if (d != 0) return d;
+    }
+    return a.createdAt.compareTo(b.createdAt);
+  }
+
   /// Gives each task its own priority, in one transaction (undoing a bulk
   /// priority change).
   Future<void> setPriorities(Map<String, Priority> priorities) =>
