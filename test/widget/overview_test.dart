@@ -541,4 +541,68 @@ void main() {
       expect(find.text('+2 more in Tasks'), findsOneWidget);
     });
   });
+
+  group('undo after completing', () {
+    Future<void> reveal(WidgetTester tester, Finder finder) =>
+        tester.scrollUntilVisible(
+          finder,
+          200,
+          scrollable: find
+              .ancestor(
+                of: find.byKey(const Key('today-tiles')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets('completing says so; Undo brings it back', (tester) async {
+      final id = await repo.create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.personal,
+        dueAt: DateTime.now(),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-complete-$id')));
+      await tester.tap(find.byKey(ValueKey('priority-complete-$id')));
+      await settleApp(tester);
+      expect(find.text('Completed “Pay rent”.'), findsOneWidget);
+      expect((await repo.getTask(id))!.status, TaskStatus.completed);
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      final back = (await repo.getTask(id))!;
+      expect(back.status, TaskStatus.todo);
+      expect(back.completedAt, isNull);
+    });
+
+    testWidgets('Undo on a repeating task removes its next copy', (
+      tester,
+    ) async {
+      final id = await repo.create(
+        title: 'Stretch',
+        environment: LifeEnvironment.personal,
+        dueAt: DateTime.now(),
+        recurrence: RecurrenceRule.daily,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-complete-$id')));
+      await tester.tap(find.byKey(ValueKey('priority-complete-$id')));
+      await settleApp(tester);
+      expect(find.textContaining('Next “Stretch”'), findsOneWidget);
+      expect(
+        (await repo.fetch(
+          const TaskQuery(),
+        )).where((t) => t.title == 'Stretch'),
+        hasLength(2),
+      );
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      final all = (await repo.fetch(
+        const TaskQuery(),
+      )).where((t) => t.title == 'Stretch').toList();
+      expect(all.single.id, id, reason: 'only the original is left');
+      expect(all.single.status, TaskStatus.todo);
+    });
+  });
 }

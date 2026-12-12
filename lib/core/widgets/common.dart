@@ -637,14 +637,17 @@ class AnimatedCheck extends StatelessWidget {
                 color: checked ? c : c.withValues(alpha: 0.7),
                 width: 1.8,
               ),
-              boxShadow: checked
-                  ? [
-                      BoxShadow(
-                        color: c.withValues(alpha: 0.45),
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : null,
+              // Always one shadow, faded rather than removed: the bouncy
+              // curve overshoots, and shrinking a shadow to nothing past
+              // its end gives a negative blur (an error when unticking).
+              boxShadow: [
+                BoxShadow(
+                  color: checked
+                      ? c.withValues(alpha: 0.45)
+                      : c.withValues(alpha: 0),
+                  blurRadius: 10,
+                ),
+              ],
             ),
             child: AnimatedSwitcher(
               duration: context.motion(Motion.fast),
@@ -699,10 +702,13 @@ abstract final class Toast {
   /// For code that outlives the widget that started it (an action that
   /// closes its own panel): capture `ScaffoldMessenger.of(context)` first,
   /// then report through it after any await.
+  /// [undo]: the action undoes what was just done, so the toast stays
+  /// long enough to notice it and reach the button.
   static void successOn(
     ScaffoldMessengerState messenger,
     String message, {
     SnackBarAction? action,
+    bool undo = false,
   }) {
     if (!messenger.mounted) return;
     _present(
@@ -711,7 +717,7 @@ abstract final class Toast {
       Icons.check_circle_rounded,
       AppPalette.success,
       action,
-      const Duration(seconds: 3),
+      Duration(seconds: undo ? 6 : 3),
     );
   }
 
