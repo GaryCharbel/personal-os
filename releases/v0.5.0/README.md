@@ -13,3 +13,4 @@ These frames are rendered from the app on made-up sample data (`tool/review/`), 
 | 07 | `07-calendar-week.png` | The Week view: your week's time at a glance, with overlaps side by side. | #47 |
 | 08 | `08-calendar-day.png` | The Day view opens right where your day starts. | #47 |
 | 09 | `09-calendar-agenda.png` | The Agenda: the next four weeks, day by day. | #49 |
+| 10 | `10-drag-to-reschedule.png` | Plans change: drag anything to a new day or time. | #51 |
