@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/utils/dates.dart';
@@ -114,7 +115,9 @@ void main() {
     );
     expect(field.controller!.text, 'Plan the trip tomorrow');
     expect(find.byKey(const Key('capture-preview')), findsOneWidget);
-    // The Overview's field is cleared for the next one.
+    // Confirming adds it, and clears the Overview's field for the next one.
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
     expect(
       tester
           .widget<TextField>(find.byKey(const Key('overview-capture')))
@@ -138,5 +141,52 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(dayKey(DateTime.now()), isNotEmpty);
+  });
+
+  group('review regressions', () {
+    testWidgets('the next reminder follows the Work/Personal view', (
+      tester,
+    ) async {
+      final reminders = ReminderRepository(db, ActivityRepository(db));
+      await reminders.create(
+        title: 'Dentist',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      await reminders.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime.now().add(const Duration(hours: 3)),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(tile(tester, 'tile-next-reminder'), contains('Dentist'));
+      await tester.tap(find.text('WORK').first);
+      await settleApp(tester);
+      expect(tile(tester, 'tile-next-reminder'), contains('Standup'));
+    });
+
+    testWidgets('cancelling the box keeps what was typed; the cursor is at '
+        'the end', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await tester.enterText(
+        find.byKey(const Key('overview-capture')),
+        'Long thought',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      final box = tester
+          .widget<TextField>(find.byKey(const Key('capture-field')))
+          .controller!;
+      expect(box.selection, const TextSelection.collapsed(offset: 12));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('overview-capture')))
+            .controller!
+            .text,
+        'Long thought',
+      );
+    });
   });
 }

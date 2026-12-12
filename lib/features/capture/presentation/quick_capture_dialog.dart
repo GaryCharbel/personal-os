@@ -21,19 +21,23 @@ final _openIn = Expando<bool>('quick capture open');
 /// Opens the quick capture box (Ctrl+Space in the app, Ctrl+Shift+Space
 /// anywhere, the tray menu, the Overview's field). Does nothing if it's
 /// already open. [initialText] pre-fills it (typed on the Overview).
-Future<void> showQuickCapture(
+///
+/// Returns true when something was added (false when cancelled, or when a
+/// box was already open).
+Future<bool> showQuickCapture(
   BuildContext context, {
   String initialText = '',
 }) async {
   final navigator = Navigator.of(context, rootNavigator: true);
-  if (_openIn[navigator] == true) return;
+  if (_openIn[navigator] == true) return false;
   _openIn[navigator] = true;
   try {
-    await showDialog<void>(
+    final added = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
       builder: (_) => QuickCaptureDialog(initialText: initialText),
     );
+    return added ?? false;
   } finally {
     _openIn[navigator] = null;
   }
@@ -52,7 +56,13 @@ class QuickCaptureDialog extends ConsumerStatefulWidget {
 }
 
 class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
-  late final _controller = TextEditingController(text: widget.initialText);
+  // The cursor starts after the pre-filled text, ready to keep typing.
+  late final _controller = TextEditingController.fromValue(
+    TextEditingValue(
+      text: widget.initialText,
+      selection: TextSelection.collapsed(offset: widget.initialText.length),
+    ),
+  );
   final _focus = FocusNode();
   late String _text = widget.initialText;
 
@@ -112,7 +122,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
     if (!mounted) return;
     if (id != null) {
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } else {
       setState(() => _saving = false);
       // The field was disabled while saving: give it the keyboard back.

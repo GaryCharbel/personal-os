@@ -27,6 +27,7 @@ void main() {
       TaskStatus status = TaskStatus.todo,
       DateTime? dueAt,
       String? myDayDate,
+      bool timed = false,
     }) {
       n++;
       return Task(
@@ -38,7 +39,7 @@ void main() {
         status: status,
         priority: Priority.none,
         dueAt: dueAt,
-        hasDueTime: false,
+        hasDueTime: timed,
         myDayDate: myDayDate,
         sortOrder: n.toDouble(),
         createdAt: DateTime(2026, 12, 1),
@@ -68,6 +69,36 @@ void main() {
     test('nothing today: 0%, not a division error', () {
       final s = todayStatsOf(const [], today);
       expect((s.completed, s.remaining, s.overdue, s.percent), (0, 0, 0, 0));
+    });
+  });
+
+  group('review regressions', () {
+    final now = DateTime(2026, 12, 12, 15);
+    var n = 100;
+    Task timed(DateTime due) {
+      n++;
+      return Task(
+        id: 't$n',
+        title: 't$n',
+        description: '',
+        notes: '',
+        environment: LifeEnvironment.work,
+        status: TaskStatus.todo,
+        priority: Priority.none,
+        dueAt: due,
+        hasDueTime: true,
+        sortOrder: n.toDouble(),
+        createdAt: DateTime(2026, 12, 1),
+        updatedAt: DateTime(2026, 12, 1),
+      );
+    }
+
+    test('a timed task past its time today is overdue, like in Tasks', () {
+      final s = todayStatsOf([
+        timed(DateTime(2026, 12, 12, 9)),
+        timed(DateTime(2026, 12, 12, 18)),
+      ], now);
+      expect((s.overdue, s.remaining), (1, 1));
     });
   });
 }

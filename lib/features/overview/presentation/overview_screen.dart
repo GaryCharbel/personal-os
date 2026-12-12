@@ -75,9 +75,12 @@ class _CaptureFieldState extends State<_CaptureField> {
   }
 
   Future<void> _open() async {
-    final text = _controller.text;
-    _controller.clear();
-    await showQuickCapture(context, initialText: text);
+    final added = await showQuickCapture(
+      context,
+      initialText: _controller.text,
+    );
+    // Cancelled (or a box was already open): keep what was typed.
+    if (added && mounted) _controller.clear();
   }
 
   @override
@@ -169,14 +172,19 @@ class _TodayTiles extends ConsumerWidget {
             footnote: next?.title,
             icon: Icons.notifications_active_rounded,
           ),
-          StatTile(
-            key: const Key('tile-percent'),
-            label: 'Today done',
-            value: '${s.percent}%',
-            footnote: s.completed + s.remaining + s.overdue == 0
-                ? 'Nothing due today'
-                : '${s.completed} of ${s.completed + s.remaining + s.overdue}',
-            icon: Icons.donut_large_rounded,
+          Tooltip(
+            message:
+                'Completed today, out of everything due today, overdue or '
+                'on My Day (My Day’s own progress counts only its list)',
+            child: StatTile(
+              key: const Key('tile-percent'),
+              label: 'Today’s work',
+              value: '${s.percent}%',
+              footnote: s.completed + s.remaining + s.overdue == 0
+                  ? 'Nothing due today'
+                  : '${s.completed} of ${s.completed + s.remaining + s.overdue}',
+              icon: Icons.donut_large_rounded,
+            ),
           ),
         ];
         // As many per row as fit (no horizontal scroll at 1100x700).
