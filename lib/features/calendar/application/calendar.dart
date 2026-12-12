@@ -5,6 +5,7 @@ import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/event_repository.dart';
 import '../../../data/repositories/task_repository.dart';
+import '../../../domain/models/recurrence_rule.dart';
 import '../../overview/application/schedule.dart';
 
 /// What the calendar shows on a day.
@@ -52,6 +53,39 @@ class CalendarItem {
   final String? taskId;
 
   final Event? event;
+}
+
+/// Every occurrence in [from, to) of [repeating] reminders (their own,
+/// not an event's or task's), as calendar reminders: ones before [now] as
+/// sent, the rest ahead. [shown] (the queue's rows, already on the
+/// calendar) aren't repeated. Pure.
+List<DayReminder> repeatingOccurrences(
+  List<Reminder> repeating,
+  List<DayReminder> shown,
+  DateTime from,
+  DateTime to,
+  DateTime now,
+) {
+  final already = {for (final r in shown) '${r.reminderId}|${r.at.toLocal()}'};
+  return [
+    for (final r in repeating)
+      if (RecurrenceRule.decode(r.recurrence) case final rule?)
+        for (final at in rule.between(
+          (r.seriesStart ?? r.remindAt).toLocal(),
+          from,
+          to,
+        ))
+          if (!already.contains('${r.id}|$at'))
+            (
+              reminderId: r.id,
+              title: r.title,
+              at: at,
+              taskId: null,
+              eventId: null,
+              environment: r.environment,
+              delivered: at.isBefore(now),
+            ),
+  ];
 }
 
 /// The 42 days (six weeks) shown for [month], starting on [weekStart].
@@ -122,14 +156,15 @@ Map<String, List<CalendarItem>> itemsByDay({
   }
   // A snoozed reminder has a row for when it went off and one ahead: show
   // only the one ahead (as the Overview does).
+  // (on the same day: a repeating reminder is pending on other days too)
   final stillPending = {
     for (final r in reminders)
-      if (!r.delivered) r.reminderId,
+      if (!r.delivered) '${r.reminderId}|${dayKey(r.at.toLocal())}',
   };
   for (final r in reminders) {
     final at = r.at.toLocal();
     final key = dayKey(at);
-    if (r.delivered && stillPending.contains(r.reminderId)) continue;
+    if (r.delivered && stillPending.contains('${r.reminderId}|$key')) continue;
     if (r.taskId != null && onDay.contains('$key|${r.taskId}')) continue;
     if (r.eventId != null && onDay.contains('$key|${r.eventId}')) continue;
     add(
@@ -367,17 +402,43 @@ final _tasksProvider = StreamProvider.autoDispose.family<List<Task>, DateTime>(
       ),
 );
 
-final _remindersProvider = StreamProvider.autoDispose
-    .family<List<DayReminder>, DateTime>((ref, start) {
-      final env = ref.watch(environmentFilterProvider).environment;
-      return ref
+final _queuedRemindersProvider = StreamProvider.autoDispose
+    .family<List<DayReminder>, DateTime>(
+      (ref, start) => ref
           .watch(reminderRepositoryProvider)
-          .watchDayReminders(start, start.addDays(42))
-          .map(
-            (list) => env == null
-                ? list
-                : list.where((r) => r.environment == env).toList(),
-          );
+          .watchDayReminders(start, start.addDays(42)),
+    );
+
+final _repeatingRemindersProvider = StreamProvider.autoDispose<List<Reminder>>(
+  (ref) => ref.watch(reminderRepositoryProvider).watchStandaloneRepeating(),
+);
+
+/// The reminders on the calendar: what's queued (or went off) in the
+/// window, plus every occurrence of repeating reminders of their own.
+final _remindersProvider = Provider.autoDispose
+    .family<AsyncValue<List<DayReminder>>, DateTime>((ref, start) {
+      final env = ref.watch(environmentFilterProvider).environment;
+      final queued = ref.watch(_queuedRemindersProvider(start));
+      final repeating = ref.watch(_repeatingRemindersProvider);
+      if (queued.hasError) return AsyncError(queued.error!, queued.stackTrace!);
+      if (repeating.hasError) {
+        return AsyncError(repeating.error!, repeating.stackTrace!);
+      }
+      final q = queued.value, rep = repeating.value;
+      if (q == null || rep == null) return const AsyncLoading();
+      final all = [
+        ...q,
+        ...repeatingOccurrences(
+          rep,
+          q,
+          start,
+          start.addDays(42),
+          ref.watch(todayProvider),
+        ),
+      ];
+      return AsyncData(
+        env == null ? all : all.where((r) => r.environment == env).toList(),
+      );
     });
 
 /// What's on each day of the six weeks starting [gridStart], in the
@@ -412,5 +473,6 @@ final calendarItemsProvider = Provider.autoDispose
 void retryCalendar(WidgetRef ref, DateTime gridStart) {
   ref.invalidate(_eventsProvider(gridStart));
   ref.invalidate(_tasksProvider(gridStart));
-  ref.invalidate(_remindersProvider(gridStart));
+  ref.invalidate(_queuedRemindersProvider(gridStart));
+  ref.invalidate(_repeatingRemindersProvider);
 }

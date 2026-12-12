@@ -149,6 +149,16 @@ Future<DateTime> _seed(AppDatabase db) async {
     );
   }
   await reminders.create(
+    title: 'Water plants',
+    environment: LifeEnvironment.personal,
+    // Every week on the weekday the month starts on.
+    remindAt: on(1, 8),
+    recurrence: RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [on(1).weekday],
+    ),
+  );
+  await reminders.create(
     title: 'Call mum',
     environment: LifeEnvironment.personal,
     remindAt: today.add(const Duration(days: 1, hours: 19)),

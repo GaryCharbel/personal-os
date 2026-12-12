@@ -1100,4 +1100,19 @@ void main() {
       expect(e.startAt.toLocal(), at(mid.addDays(1), 18));
     });
   });
+
+  testWidgets('a daily reminder shows on every day, not just its next one', (
+    tester,
+  ) async {
+    await reminders.create(
+      title: 'Stretch',
+      environment: LifeEnvironment.personal,
+      remindAt: DateTime(mid.year, mid.month, mid.day, 15),
+      recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+    );
+    await open(tester);
+    for (final d in [mid, mid.addDays(1), mid.addDays(2)]) {
+      expect(inDay(d, find.text('Stretch')), findsOneWidget, reason: '$d');
+    }
+  });
 }

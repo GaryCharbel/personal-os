@@ -607,6 +607,20 @@ class ReminderRepository {
     );
   }
 
+  /// Active repeating reminders of their own (not an event's or a task's:
+  /// those show with their event or task), for the calendar to show at
+  /// every occurrence.
+  Stream<List<Reminder>> watchStandaloneRepeating() =>
+      (_db.select(_r)..where(
+            (r) =>
+                r.deletedAt.isNull() &
+                r.status.equalsValue(ReminderStatus.active) &
+                r.recurrence.isNotNull() &
+                r.eventId.isNull() &
+                r.taskId.isNull(),
+          ))
+          .watch();
+
   /// Earliest pending delivery (lets the scheduler sleep precisely).
   Future<DateTime?> nextPendingAt() async {
     final min = _db.notificationQueue.fireAt.min();

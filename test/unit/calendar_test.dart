@@ -334,4 +334,65 @@ void main() {
       '22 Dec – 18 Jan 2027',
     );
   });
+
+  group('repeating reminders', () {
+    Reminder daily(String id, DateTime first) => Reminder(
+      id: id,
+      title: 'Stretch',
+      notes: '',
+      environment: LifeEnvironment.personal,
+      type: ReminderType.custom,
+      status: ReminderStatus.active,
+      remindAt: first,
+      recurrence: const RecurrenceRule(
+        frequency: RecurrenceFrequency.daily,
+      ).encode(),
+      seriesStart: first,
+      createdAt: first,
+      updatedAt: first,
+    );
+
+    test('every occurrence in the window; past ones as sent; the queued '
+        'one not twice', () {
+      final r = daily('r', DateTime(2026, 12, 1, 15));
+      final queued = (
+        reminderId: 'r',
+        title: 'Stretch',
+        at: DateTime(2026, 12, 15, 15),
+        taskId: null,
+        eventId: null,
+        environment: LifeEnvironment.personal,
+        delivered: false,
+      );
+      final occ = repeatingOccurrences(
+        [r],
+        [queued],
+        DateTime(2026, 12, 13),
+        DateTime(2026, 12, 20),
+        DateTime(2026, 12, 14, 16),
+      );
+      expect(occ.map((o) => o.at.day), [13, 14, 16, 17, 18, 19]);
+      expect(occ.where((o) => o.delivered).map((o) => o.at.day), [13, 14]);
+    });
+
+    test('past occurrences stay on the calendar (a snooze hides only the '
+        "same day's)", () {
+      DayReminder at(int day, {required bool sent}) => (
+        reminderId: 'r',
+        title: 'Stretch',
+        at: DateTime(2026, 12, day, 15),
+        taskId: null,
+        eventId: null,
+        environment: LifeEnvironment.personal,
+        delivered: sent,
+      );
+      final days = itemsByDay(
+        events: const [],
+        tasks: const [],
+        reminders: [at(13, sent: true), at(14, sent: false)],
+      );
+      expect(days[dayKey(DateTime(2026, 12, 13))], hasLength(1));
+      expect(days[dayKey(DateTime(2026, 12, 14))], hasLength(1));
+    });
+  });
 }
