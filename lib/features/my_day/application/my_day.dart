@@ -41,8 +41,8 @@ final myDaySuggestionsProvider = StreamProvider<List<MyDaySuggestion>>((ref) {
 });
 
 /// How today is going: [done] of [total] tasks on the list, and the
-/// estimated minutes left on the unfinished ones (null when none of them
-/// has an estimate).
+/// estimated minutes left on the unfinished ones you can work on (Waiting
+/// tasks are on someone else; null when none has an estimate).
 typedef MyDayProgress = ({int done, int total, int? minutesLeft});
 
 MyDayProgress myDayProgressOf(List<Task> list) {
@@ -51,14 +51,16 @@ MyDayProgress myDayProgressOf(List<Task> list) {
   for (final t in list) {
     if (t.status == TaskStatus.completed) {
       done++;
-    } else if (t.estimatedMinutes case final m?) {
+    } else if (t.status != TaskStatus.waiting && t.estimatedMinutes != null) {
+      final m = t.estimatedMinutes!;
       left = (left ?? 0) + m;
     }
   }
   return (done: done, total: list.length, minutesLeft: left);
 }
 
-/// Today's progress in the current view (for My Day and the Overview).
+/// Today's progress in the current Work/Personal view, like the list (the
+/// Overview shows it for whichever view is selected).
 final myDayProgressProvider = Provider<MyDayProgress?>((ref) {
   final list = ref.watch(myDayTasksProvider).value;
   return list == null ? null : myDayProgressOf(list);

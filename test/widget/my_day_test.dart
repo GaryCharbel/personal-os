@@ -8,6 +8,7 @@ import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -266,6 +267,44 @@ void main() {
       await settleApp(tester);
       expect(label(tester), 'All done for today');
       expect(find.byKey(const Key('my-day-time-left')), findsNothing);
+    });
+  });
+
+  group('progress (review regressions)', () {
+    String label(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const Key('my-day-progress-label')))
+        .data!;
+
+    testWidgets('follows the Work/Personal view', (tester) async {
+      for (final (t, env) in [
+        ('Work one', LifeEnvironment.work),
+        ('Work two', LifeEnvironment.work),
+        ('Home', LifeEnvironment.personal),
+      ]) {
+        final id = await repo.create(title: t, environment: env);
+        await repo.setMyDay([id], today());
+      }
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(label(tester), '0 of 3 done');
+      await tester.tap(find.text('PERSONAL').first);
+      await settleApp(tester);
+      expect(label(tester), '0 of 1 done');
+    });
+
+    testWidgets("completing a repeating task doesn't add its next copy", (
+      tester,
+    ) async {
+      final id = await repo.create(
+        title: 'Daily standup',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now(),
+        recurrence: RecurrenceRule.daily,
+      );
+      await repo.setMyDay([id], today());
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await repo.toggleComplete(id);
+      await settleApp(tester);
+      expect(label(tester), 'All done for today');
     });
   });
 }

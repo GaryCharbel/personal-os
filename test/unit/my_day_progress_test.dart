@@ -40,4 +40,15 @@ void main() {
     final p = myDayProgressOf(const []);
     expect((p.done, p.total, p.minutesLeft), (0, 0, null));
   });
+
+  test(
+    "Waiting tasks' estimates aren't time left (they're on someone else)",
+    () {
+      final p = myDayProgressOf([
+        task(minutes: 30),
+        task(minutes: 120, status: TaskStatus.waiting),
+      ]);
+      expect((p.done, p.total, p.minutesLeft), (0, 2, 30));
+    },
+  );
 }

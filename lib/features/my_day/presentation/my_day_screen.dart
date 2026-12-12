@@ -319,62 +319,93 @@ class _Progress extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(myDayProgressProvider);
-    if (p == null || p.total == 0) return const SizedBox.shrink();
+    // Slides in/out instead of pushing the list down in one jump.
+    return AnimatedSize(
+      duration: context.motion(Motion.medium),
+      curve: Motion.curve,
+      alignment: Alignment.topCenter,
+      child: p == null || p.total == 0
+          ? const SizedBox(width: double.infinity)
+          : _ProgressRow(p: p),
+    );
+  }
+}
+
+class _ProgressRow extends StatelessWidget {
+  const _ProgressRow({required this.p});
+  final MyDayProgress p;
+
+  @override
+  Widget build(BuildContext context) {
     final g = context.glass;
     final allDone = p.done == p.total;
     final left = p.minutesLeft;
-    return Padding(
-      key: const Key('my-day-progress'),
-      padding: const EdgeInsets.fromLTRB(Insets.xxl, 0, Insets.xxl, Insets.md),
-      child: Row(
-        children: [
-          Icon(
-            allDone
-                ? Icons.check_circle_rounded
-                : Icons.radio_button_checked_rounded,
-            size: 18,
-            color: allDone ? AppPalette.success : g.accent,
-          ),
-          const SizedBox(width: Insets.sm),
-          Text(
-            allDone ? 'All done for today' : '${p.done} of ${p.total} done',
-            key: const Key('my-day-progress-label'),
-            style: context.text.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w800,
+    final spoken = allDone
+        ? 'Today: all done'
+        : 'Today: ${p.done} of ${p.total} done'
+              '${left == null ? '' : ', about ${formatMinutes(left)} left'}';
+    return Semantics(
+      container: true,
+      label: spoken,
+      excludeSemantics: true,
+      child: Padding(
+        key: const Key('my-day-progress'),
+        padding: const EdgeInsets.fromLTRB(
+          Insets.xxl,
+          0,
+          Insets.xxl,
+          Insets.md,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              allDone
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_checked_rounded,
+              size: 18,
+              color: allDone ? AppPalette.success : g.accent,
             ),
-          ),
-          const SizedBox(width: Insets.md),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(Radii.sm),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(end: p.done / p.total),
-                duration: context.motion(Motion.medium),
-                curve: Motion.curve,
-                builder: (_, v, _) => LinearProgressIndicator(
-                  value: v,
-                  minHeight: 6,
-                  backgroundColor: g.surfaceStrong,
-                  color: allDone ? AppPalette.success : g.accent,
-                ),
+            const SizedBox(width: Insets.sm),
+            Text(
+              allDone ? 'All done for today' : '${p.done} of ${p.total} done',
+              key: const Key('my-day-progress-label'),
+              style: context.text.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
             ),
-          ),
-          if (left != null && !allDone) ...[
             const SizedBox(width: Insets.md),
-            Tooltip(
-              message: 'Added up from the estimates of the unfinished tasks',
-              child: Text(
-                '≈ ${formatMinutes(left)} left',
-                key: const Key('my-day-time-left'),
-                style: context.text.bodySmall?.copyWith(
-                  color: g.textSecondary,
-                  fontWeight: FontWeight.w700,
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(Radii.sm),
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: p.done / p.total),
+                  duration: context.motion(Motion.medium),
+                  curve: Motion.curve,
+                  builder: (_, v, _) => LinearProgressIndicator(
+                    value: v,
+                    minHeight: 6,
+                    backgroundColor: g.surfaceStrong,
+                    color: allDone ? AppPalette.success : g.accent,
+                  ),
                 ),
               ),
             ),
+            if (left != null && !allDone) ...[
+              const SizedBox(width: Insets.md),
+              Tooltip(
+                message: 'Added up from the estimates of the unfinished tasks',
+                child: Text(
+                  '≈ ${formatMinutes(left)} left',
+                  key: const Key('my-day-time-left'),
+                  style: context.text.bodySmall?.copyWith(
+                    color: g.textSecondary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
