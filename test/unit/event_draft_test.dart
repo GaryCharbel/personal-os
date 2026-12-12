@@ -17,13 +17,18 @@ void main() {
       (other.start, other.end),
       (DateTime(2026, 12, 20, 9), DateTime(2026, 12, 20, 10)),
     );
-    // Too late for a whole hour today: 9 to 10.
+    // Late at night: the day's last hour, ending at midnight (not 9 AM,
+    // already past).
     final late = EventDraft.on(
       DateTime(2026, 12, 12),
       work,
       now: DateTime(2026, 12, 12, 22, 30),
     );
-    expect(late.start.hour, 9);
+    expect(
+      (late.start, late.end),
+      (DateTime(2026, 12, 12, 23), DateTime(2026, 12, 13)),
+    );
+    expect(late.validate(), contains('title'), reason: 'times are valid');
   });
 
   test('all-day events end at the midnight after their last day', () {
@@ -102,5 +107,29 @@ void main() {
     expect(c.title.value, 'Standup');
     expect(c.category.value, isNull);
     expect(c.location.value, 'Room 4');
+  });
+
+  test('moving a multi-day all-day event counts calendar days', () {
+    // Spans the late-March clock change in many zones.
+    final d = EventDraft(
+      environment: work,
+      allDay: true,
+      startDay: DateTime(2030, 3, 24),
+      endDay: DateTime(2030, 3, 31),
+    ).withStart(DateTime(2030, 4, 1), 0, 0);
+    expect(d.endDay, DateTime(2030, 4, 8));
+  });
+
+  test('turning all-day off gives it real times', () {
+    final d = EventDraft(
+      environment: work,
+      allDay: true,
+      startDay: DateTime(2026, 12, 21),
+      endDay: DateTime(2026, 12, 23),
+    ).withAllDay(false);
+    expect(
+      (d.start, d.end),
+      (DateTime(2026, 12, 21, 9), DateTime(2026, 12, 21, 10)),
+    );
   });
 }

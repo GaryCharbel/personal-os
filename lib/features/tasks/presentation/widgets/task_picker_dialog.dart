@@ -15,9 +15,13 @@ class TaskPickerDialog extends ConsumerStatefulWidget {
     super.key,
     required this.environment,
     required this.exclude,
+    this.title = 'Blocked by which task?',
   });
   final LifeEnvironment environment;
   final Set<String> exclude;
+
+  /// What the pick is for (a dependency by default).
+  final String title;
 
   @override
   ConsumerState<TaskPickerDialog> createState() => _TaskPickerDialogState();
@@ -36,7 +40,7 @@ class _TaskPickerDialogState extends ConsumerState<TaskPickerDialog> {
       limit: 60,
     );
     return AlertDialog(
-      title: const Text('Blocked by which task?'),
+      title: Text(widget.title),
       content: SizedBox(
         width: 420,
         height: 360,

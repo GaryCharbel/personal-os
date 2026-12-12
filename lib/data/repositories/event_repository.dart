@@ -177,7 +177,9 @@ class EventRepository {
     String? log = 'updated',
   }) => _db.transaction(() async {
     final e = await getEvent(id);
-    if (e == null) return;
+    if (e == null) {
+      throw StateError('it was deleted for good in the meantime');
+    }
     final start = changes.startAt.present ? changes.startAt.value : e.startAt;
     final end = changes.endAt.present ? changes.endAt.value : e.endAt;
     if (!end.isAfter(start)) {

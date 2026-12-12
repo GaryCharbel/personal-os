@@ -50,6 +50,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         const SingleActivator(LogicalKeyboardKey.home): months.today,
         const SingleActivator(LogicalKeyboardKey.keyN): () =>
             showEventEditor(context),
+        // Ctrl+N adds elsewhere in the app; here too.
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            showEventEditor(context),
       },
       child: Focus(
         autofocus: true,
@@ -93,7 +96,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 ),
                 const SizedBox(width: Insets.sm),
                 Tooltip(
-                  message: 'New event (N)',
+                  message: 'New event (N or Ctrl+N)',
                   child: FilledButton.icon(
                     key: const Key('calendar-new-event'),
                     onPressed: () => showEventEditor(context),

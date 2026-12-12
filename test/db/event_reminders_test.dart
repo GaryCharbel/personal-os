@@ -199,4 +199,125 @@ void main() {
       );
     });
   });
+
+  group('review regressions', () {
+    test('a weekday event\'s "1 day before" follows the event, not its own '
+        'time', () async {
+      // Mon 7 Jan 2030, 9:00, every weekday; reminders a day before.
+      final id = await event(
+        at: DateTime(2030, 1, 7, 9),
+        remind: 1440,
+        repeat: const RecurrenceRule(
+          frequency: RecurrenceFrequency.weekly,
+          weekdays: [1, 2, 3, 4, 5],
+        ),
+      );
+      final fired = <DateTime>[];
+      var r = (await live(id)).single;
+      for (var i = 0; i < 6; i++) {
+        final at = r.remindAt.toLocal();
+        fired.add(at);
+        final due = (await reminders.dueAt(at)).single;
+        await reminders.markDelivered(due, at);
+        r = (await live(id)).single;
+      }
+      expect(fired.map((d) => (d.day, d.hour)), [
+        (6, 9), // Sun, for Mon
+        (7, 9), // Mon, for Tue
+        (8, 9),
+        (9, 9),
+        (10, 9), // Thu, for Fri
+        (13, 9), // Sun again, for Mon (not Fri 11 for a Saturday)
+      ]);
+    });
+
+    test('editing an event keeps a dismissed reminder dismissed', () async {
+      final id = await event(at: DateTime(2030, 1, 7, 9));
+      final r = (await live(id)).single;
+      await reminders.update(
+        r.id,
+        const RemindersCompanion(status: Value(ReminderStatus.dismissed)),
+      );
+      await events.update(id, const EventsCompanion(title: Value('Renamed')));
+      final after = (await live(id)).single;
+      expect(after.title, 'Renamed');
+      expect(after.status, ReminderStatus.dismissed);
+      expect(await pending(r.id), isEmpty, reason: "doesn't come back");
+    });
+
+    test('editing keeps a reminder that went off or is snoozed', () async {
+      final id = await event(at: DateTime(2030, 1, 7, 9));
+      final r = (await live(id)).single;
+      final snooze = DateTime(2030, 1, 7, 8, 55);
+      await (db.update(db.reminders)..where((x) => x.id.equals(r.id))).write(
+        RemindersCompanion(
+          lastFiredAt: Value(r.remindAt),
+          snoozedUntil: Value(snooze),
+        ),
+      );
+      await events.update(id, const EventsCompanion(description: Value('x')));
+      final after = (await live(id)).single;
+      expect(after.snoozedUntil, snooze);
+      expect(after.lastFiredAt, r.remindAt);
+      // Changing the time does re-arm it.
+      await events.update(
+        id,
+        EventsCompanion(
+          startAt: Value(DateTime(2030, 1, 8, 9)),
+          endAt: Value(DateTime(2030, 1, 8, 10)),
+        ),
+      );
+      final moved = (await live(id)).single;
+      expect(moved.snoozedUntil, isNull);
+      expect(moved.remindAt.toLocal(), DateTime(2030, 1, 8, 8, 45));
+    });
+
+    test('delete and Undo, twice: one reminder, no leftovers', () async {
+      final id = await event(at: DateTime(2030, 1, 7, 9));
+      for (var i = 0; i < 2; i++) {
+        await events.softDelete(id);
+        await events.restore(id);
+      }
+      final all = await (db.select(
+        db.reminders,
+      )..where((r) => r.eventId.equals(id))).get();
+      expect(all, hasLength(1));
+      expect(all.single.deletedAt, isNull);
+      expect(await pending(all.single.id), hasLength(1));
+    });
+
+    test(
+      'events saved before reminders were armed get them at startup',
+      () async {
+        final unsynced = EventRepository(db, ActivityRepository(db));
+        final id = await unsynced.create(
+          title: 'Old event',
+          environment: LifeEnvironment.work,
+          startAt: DateTime(2030, 1, 7, 9),
+          endAt: DateTime(2030, 1, 7, 10),
+          reminderMinutesBefore: 10,
+        );
+        expect(await live(id), isEmpty);
+        await reminders.resyncAll();
+        expect(
+          (await live(id)).single.remindAt.toLocal(),
+          DateTime(2030, 1, 7, 8, 50),
+        );
+        // Running it again changes nothing.
+        await reminders.resyncAll();
+        expect(await live(id), hasLength(1));
+      },
+    );
+
+    test('day leads count calendar days', () {
+      expect(
+        ReminderRepository.reminderBefore(DateTime(2030, 3, 31, 9), 1440),
+        DateTime(2030, 3, 30, 9),
+      );
+      expect(
+        ReminderRepository.reminderBefore(DateTime(2030, 3, 31, 9), 30),
+        DateTime(2030, 3, 31, 8, 30),
+      );
+    });
+  });
 }

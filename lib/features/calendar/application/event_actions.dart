@@ -35,22 +35,24 @@ class EventDraft {
     this.description = '',
   });
 
-  /// A new event on [day]: the next whole hour when it's today (and there's
-  /// still a whole hour left), otherwise 9 to 10.
+  /// A new event on [day]: an hour from the next whole hour when it's today,
+  /// otherwise 9 to 10.
   factory EventDraft.on(
     DateTime day,
     LifeEnvironment environment, {
     required DateTime now,
   }) {
     final d = day.startOfDay;
-    var hour = 9;
-    if (d.isSameDay(now) && now.hour + 1 <= 22) hour = now.hour + 1;
+    // Today: the next whole hour (late at night, the day's last hour,
+    // ending at midnight); other days 9 to 10.
+    final hour = d.isSameDay(now) ? (now.hour + 1).clamp(9, 23) : 9;
+    final end = DateTime(d.year, d.month, d.day, hour + 1);
     return EventDraft(
       environment: environment,
       startDay: d,
       startHour: hour,
-      endDay: d,
-      endHour: hour + 1,
+      endDay: end.startOfDay,
+      endHour: end.hour,
     );
   }
 
@@ -171,13 +173,32 @@ class EventDraft {
     description: description ?? this.description,
   );
 
+  /// Switches between all-day and timed. An all-day event turned timed
+  /// gets 9 to 10 on its first day (its midnights would read 00:00–00:00).
+  EventDraft withAllDay(bool value) {
+    if (value == allDay) return this;
+    if (value) return copyWith(allDay: true);
+    return copyWith(
+      allDay: false,
+      startHour: 9,
+      startMinute: 0,
+      endDay: startDay,
+      endHour: 10,
+      endMinute: 0,
+    );
+  }
+
   /// Moving the start keeps the length (as calendars do): a 1-hour event
   /// moved to 3 PM ends at 4 PM.
   EventDraft withStart(DateTime day, int hour, int minute) {
     final length = end.difference(start);
     final next = copyWith(startDay: day, startHour: hour, startMinute: minute);
     if (allDay) {
-      final days = endDay.startOfDay.difference(startDay.startOfDay).inDays;
+      // Counted in calendar days (UTC dates), so a clock change between
+      // them doesn't lose or add one.
+      final days = DateTime.utc(endDay.year, endDay.month, endDay.day)
+          .difference(DateTime.utc(startDay.year, startDay.month, startDay.day))
+          .inDays;
       return next.copyWith(endDay: day.startOfDay.addDays(days));
     }
     final e = next.start.add(length);
@@ -226,10 +247,16 @@ class EventActions {
       return await op();
     } on Object catch (e, st) {
       log.error('event action failed: $what', e, st);
+      // The repository's own reasons read as sentences, not exceptions.
+      final why = switch (e) {
+        ArgumentError(:final message) => '$message',
+        StateError(:final message) => message,
+        _ => '$e',
+      };
       if (_messenger.mounted) {
         Toast.errorOn(
           _messenger,
-          "Couldn't $what: $e. Nothing was changed. Try again; if it keeps "
+          "Couldn't $what: $why. Nothing was changed. Try again; if it keeps "
           'failing, restart Personal OS and check Settings → Data.',
         );
       }

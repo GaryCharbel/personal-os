@@ -209,7 +209,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     Switch(
                       key: const Key('event-all-day'),
                       value: d.allDay,
-                      onChanged: (v) => _set(d.copyWith(allDay: v)),
+                      onChanged: (v) => _set(d.withAllDay(v)),
                     ),
                   ],
                 ),
@@ -409,7 +409,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
               onPressed: _delete,
               style: TextButton.styleFrom(foregroundColor: AppPalette.danger),
               icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              label: Text(repeating ? 'Delete all' : 'Delete'),
+              label: Text(repeating ? 'Delete series' : 'Delete'),
             ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -490,7 +490,9 @@ class _ColorChoice extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     Widget dot(int? value, Color color, String tooltip, Key key) {
-      final selected = draft.color == value;
+      // Stored colours may lack alpha: compare opaque.
+      final selected =
+          (draft.color == null ? null : draft.color! | 0xFF000000) == value;
       return Tooltip(
         message: tooltip,
         child: Semantics(
@@ -535,7 +537,12 @@ class _ColorChoice extends StatelessWidget {
           const Key('event-color-auto'),
         ),
         for (final (i, c) in AppPalette.swatches.indexed)
-          dot(c.toARGB32(), c, 'Colour ${i + 1}', Key('event-color-$i')),
+          dot(
+            c.toARGB32(),
+            c,
+            AppPalette.swatchNames[i],
+            Key('event-color-$i'),
+          ),
       ],
     );
   }
@@ -606,6 +613,7 @@ class _TaskChoice extends ConsumerWidget {
                   builder: (_) => TaskPickerDialog(
                     environment: draft.environment,
                     exclude: {?id},
+                    title: 'Link which task?',
                   ),
                 );
                 if (picked != null) {

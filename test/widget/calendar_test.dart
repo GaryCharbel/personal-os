@@ -230,15 +230,20 @@ void main() {
 
     testWidgets('New event: add one with a reminder', (tester) async {
       await open(tester);
-      await tester.tap(find.byKey(const Key('calendar-new-event')));
+      // Tomorrow (always on the grid): 9 to 10, so any short reminder is
+      // ahead whatever time the test runs.
+      final add = find.byKey(
+        ValueKey('calendar-add-${dayKey(today.addDays(1))}'),
+      );
+      await tester.tap(add);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(add);
       await settleApp(tester);
       expect(find.byKey(const Key('event-editor')), findsOneWidget);
       await type(tester, const Key('event-title'), 'Design review');
       await tester.tap(find.byKey(const Key('event-reminder')));
       await settleApp(tester);
-      // "When it starts": always ahead for a new event (the next whole
-      // hour), whatever time the test runs.
-      await tester.tap(find.text('When it starts').last);
+      await tester.tap(find.text('15 minutes before').last);
       await settleApp(tester);
       await save(tester);
 
@@ -248,7 +253,7 @@ void main() {
         () => (db.select(db.events)).get(),
       ))!.single;
       expect(e.title, 'Design review');
-      expect(e.reminderMinutesBefore, 0);
+      expect(e.reminderMinutesBefore, 15);
       expect(
         inDay(e.startAt.toLocal(), find.text('Design review')),
         findsOneWidget,
