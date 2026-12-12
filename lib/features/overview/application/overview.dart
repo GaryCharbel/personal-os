@@ -142,6 +142,13 @@ final upcomingProvider =
       final start = DateTime(today.year, today.month, today.day + 1);
       final end = DateTime(today.year, today.month, today.day + 8);
       final env = ref.watch(environmentFilterProvider).environment;
+      // Not repeated: tasks already in Priority tasks (My Day picks due
+      // later).
+      final shown = <String>{
+        for (final t
+            in ref.watch(priorityTasksProvider).value ?? const <Task>[])
+          t.id,
+      };
       return ref
           .watch(taskRepositoryProvider)
           .watchOpenDueBetween(start, end)
@@ -150,6 +157,7 @@ final upcomingProvider =
               env == null
                   ? list
                   : list.where((t) => t.environment == env).toList(),
+              exclude: shown,
             ),
           );
     });

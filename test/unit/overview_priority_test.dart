@@ -82,4 +82,24 @@ void main() {
     expect(g.map((d) => d.day.day), [14, 17]);
     expect(g.last.tasks.map((t) => t.title), ['Thu high', 'Thu low']);
   });
+
+  test('ties keep a stable order (created, then id)', () {
+    final a = task('B task', dueAt: DateTime(2026, 12, 12));
+    final b = task('A task', dueAt: DateTime(2026, 12, 12));
+    expect(priorityTasksOf([b, a], now).map((t) => t.title), [
+      'B task',
+      'A task',
+    ], reason: 'created first comes first, whatever the input order');
+  });
+
+  test('upcoming leaves out what Priority tasks already shows', () {
+    final g = groupByDay(
+      [
+        task('Shown above', dueAt: DateTime(2026, 12, 14)),
+        task('Only here', dueAt: DateTime(2026, 12, 14)),
+      ],
+      exclude: {'Shown above'},
+    );
+    expect(g.single.tasks.map((t) => t.title), ['Only here']);
+  });
 }

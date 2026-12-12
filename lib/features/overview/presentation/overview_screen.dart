@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -483,6 +485,20 @@ class _PriorityRow extends ConsumerWidget {
     final due = task.dueAt;
     final overdue = groupFor(task, now) == TaskGroup.overdue;
 
+    // Moving keeps the time of day of a timed task (3 PM stays 3 PM).
+    Future<void> moveTo(DateTime? day) {
+      final at = due?.toLocal();
+      if (day == null) return actions.setDueMany([task], null);
+      if (task.hasDueTime && at != null) {
+        return actions.setDueMany(
+          [task],
+          DateTime(day.year, day.month, day.day, at.hour, at.minute),
+          hasTime: true,
+        );
+      }
+      return actions.setDueMany([task], day);
+    }
+
     Future<void> pickDue() async {
       final picked = await showDatePicker(
         context: context,
@@ -490,7 +506,7 @@ class _PriorityRow extends ConsumerWidget {
         firstDate: DateTime(2000),
         lastDate: DateTime(2100),
       );
-      if (picked != null) await actions.setDueMany([task], picked);
+      if (picked != null) await moveTo(picked);
     }
 
     return Padding(
@@ -523,7 +539,7 @@ class _PriorityRow extends ConsumerWidget {
                 ),
             ],
             child: Padding(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(11),
               child: PriorityDot(priority: task.priority),
             ),
           ),
@@ -545,45 +561,65 @@ class _PriorityRow extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: Insets.sm),
-          PopupMenuButton<String>(
-            key: ValueKey('priority-due-${task.id}'),
-            tooltip: 'Change the deadline',
-            onSelected: (v) => switch (v) {
-              'today' => actions.setDueMany([task], today),
-              'tomorrow' => actions.setDueMany([
-                task,
-              ], today.add(const Duration(days: 1))),
-              'week' => actions.setDueMany([
-                task,
-              ], today.add(const Duration(days: 7))),
-              'none' => actions.setDueMany([task], null),
-              _ => pickDue(),
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'today', child: Text('Today')),
-              PopupMenuItem(value: 'tomorrow', child: Text('Tomorrow')),
-              PopupMenuItem(value: 'week', child: Text('In a week')),
-              PopupMenuItem(value: 'pick', child: Text('Pick a date…')),
-              PopupMenuDivider(),
-              PopupMenuItem(value: 'none', child: Text('No date')),
-            ],
-            child: Pill(
-              icon: Icons.event_rounded,
-              label: due == null
-                  ? 'No date'
-                  : formats.due(due, hasTime: task.hasDueTime),
-              color: overdue ? AppPalette.danger : null,
+          if (task.recurrence != null)
+            // A quick move would restart the whole series: change it in
+            // the task's details, where that's explained.
+            Tooltip(
+              message: 'Repeating task: change its deadline in its details',
+              child: InkWell(
+                key: ValueKey('priority-due-${task.id}'),
+                borderRadius: BorderRadius.circular(Radii.sm),
+                onTap: () =>
+                    ref.read(selectedTaskProvider.notifier).select(task.id),
+                child: Pill(
+                  icon: Icons.repeat_rounded,
+                  label: due == null
+                      ? 'No date'
+                      : formats.due(due, hasTime: task.hasDueTime),
+                  color: overdue ? AppPalette.danger : null,
+                ),
+              ),
+            )
+          else
+            PopupMenuButton<String>(
+              key: ValueKey('priority-due-${task.id}'),
+              tooltip: 'Change the deadline',
+              onSelected: (v) => switch (v) {
+                // Calendar days, not 24h steps (right across clock changes).
+                'today' => moveTo(today),
+                'tomorrow' => moveTo(today.addDays(1)),
+                'week' => moveTo(today.addDays(7)),
+                'none' => moveTo(null),
+                _ => pickDue(),
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'today', child: Text('Today')),
+                PopupMenuItem(value: 'tomorrow', child: Text('Tomorrow')),
+                PopupMenuItem(value: 'week', child: Text('In a week')),
+                PopupMenuItem(value: 'pick', child: Text('Pick a date…')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: 'none', child: Text('No date')),
+              ],
+              child: Pill(
+                icon: Icons.event_rounded,
+                label: due == null
+                    ? 'No date'
+                    : formats.due(due, hasTime: task.hasDueTime),
+                color: overdue ? AppPalette.danger : null,
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-/// The next 7 days of deadlines, by day.
+/// The next 7 days of deadlines, by day (the top few per day; the rest in
+/// Tasks).
 class _Upcoming extends ConsumerWidget {
   const _Upcoming();
+
+  static const _perDay = 5;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -627,7 +663,7 @@ class _Upcoming extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    for (final t in d.tasks)
+                    for (final t in d.tasks.take(_Upcoming._perDay))
                       InkWell(
                         key: ValueKey('upcoming-${t.id}'),
                         borderRadius: BorderRadius.circular(Radii.sm),
@@ -661,6 +697,17 @@ class _Upcoming extends ConsumerWidget {
                                   ),
                                 ),
                             ],
+                          ),
+                        ),
+                      ),
+                    if (d.tasks.length > _Upcoming._perDay)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          key: ValueKey('upcoming-more-${d.day.day}'),
+                          onPressed: () => context.go('/tasks'),
+                          child: Text(
+                            '+${d.tasks.length - _Upcoming._perDay} more in Tasks',
                           ),
                         ),
                       ),

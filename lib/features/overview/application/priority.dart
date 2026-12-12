@@ -21,20 +21,26 @@ List<Task> priorityTasksOf(List<Task> tasks, DateTime now, {int limit = 5}) {
     final p = b.priority.weight.compareTo(a.priority.weight);
     if (p != 0) return p;
     final da = a.dueAt, db = b.dueAt;
-    if (da != null && db != null) return da.compareTo(db);
-    if (da != null || db != null) return da == null ? 1 : -1;
-    return a.createdAt.compareTo(b.createdAt);
+    if (da != null && db != null && da != db) return da.compareTo(db);
+    if ((da == null) != (db == null)) return da == null ? 1 : -1;
+    // Stable: the list doesn't reshuffle between updates.
+    final c = a.createdAt.compareTo(b.createdAt);
+    return c != 0 ? c : a.id.compareTo(b.id);
   });
   return today.take(limit).toList();
 }
 
-/// [tasks] (due after today) grouped by local day, in order; days without
-/// tasks are left out. Pure.
-List<({DateTime day, List<Task> tasks})> groupByDay(List<Task> tasks) {
+/// [tasks] (due after today) grouped by local day, in order, leaving out
+/// [exclude] (already shown elsewhere) and days without tasks; within a
+/// day highest priority first, then due time. Pure.
+List<({DateTime day, List<Task> tasks})> groupByDay(
+  List<Task> tasks, {
+  Set<String> exclude = const {},
+}) {
   final byDay = <String, ({DateTime day, List<Task> tasks})>{};
   for (final t in tasks) {
     final due = t.dueAt?.toLocal();
-    if (due == null) continue;
+    if (due == null || exclude.contains(t.id)) continue;
     final day = DateTime(due.year, due.month, due.day);
     byDay.putIfAbsent(dayKey(day), () => (day: day, tasks: <Task>[]));
     byDay[dayKey(day)]!.tasks.add(t);
@@ -43,7 +49,9 @@ List<({DateTime day, List<Task> tasks})> groupByDay(List<Task> tasks) {
   for (final d in days) {
     d.tasks.sort((a, b) {
       final p = b.priority.weight.compareTo(a.priority.weight);
-      return p != 0 ? p : a.dueAt!.compareTo(b.dueAt!);
+      if (p != 0) return p;
+      final d = a.dueAt!.compareTo(b.dueAt!);
+      return d != 0 ? d : a.id.compareTo(b.id);
     });
   }
   return days;

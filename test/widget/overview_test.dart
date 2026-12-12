@@ -11,6 +11,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
@@ -464,6 +465,80 @@ void main() {
         size: const Size(1100, 700),
       );
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('priority & week (review regressions)', () {
+    Future<void> reveal(WidgetTester tester, Finder finder) =>
+        tester.scrollUntilVisible(
+          finder,
+          200,
+          scrollable: find
+              .ancestor(
+                of: find.byKey(const Key('today-tiles')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets('moving a timed task to tomorrow keeps its time', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final at = DateTime(now.year, now.month, now.day, 23, 45);
+      final id = await repo.create(
+        title: 'Late call',
+        environment: LifeEnvironment.work,
+        dueAt: at,
+        hasDueTime: true,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-due-$id')));
+      await tester.tap(find.byKey(ValueKey('priority-due-$id')));
+      await settleApp(tester);
+      await tester.tap(find.text('Tomorrow').last);
+      await settleApp(tester);
+      final t = (await repo.getTask(id))!;
+      final due = t.dueAt!.toLocal();
+      final tomorrow = DateTime(now.year, now.month, now.day + 1);
+      expect(
+        (due.year, due.month, due.day),
+        (tomorrow.year, tomorrow.month, tomorrow.day),
+      );
+      expect((due.hour, due.minute, t.hasDueTime), (23, 45, true));
+    });
+
+    testWidgets("a repeating task's deadline chip opens its details", (
+      tester,
+    ) async {
+      final id = await repo.create(
+        title: 'Daily standup',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now(),
+        recurrence: RecurrenceRule.daily,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-due-$id')));
+      await tester.tap(find.byKey(ValueKey('priority-due-$id')));
+      await settleApp(tester);
+      expect(find.text('Tomorrow'), findsNothing, reason: 'no quick menu');
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+
+    testWidgets('a busy day shows the top five and "+N more"', (tester) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, now.day + 2);
+      for (var i = 0; i < 7; i++) {
+        await repo.create(
+          title: 'Busy $i',
+          environment: LifeEnvironment.work,
+          dueAt: day,
+        );
+      }
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      final more = find.byKey(ValueKey('upcoming-more-${day.day}'));
+      await reveal(tester, more);
+      expect(find.text('+2 more in Tasks'), findsOneWidget);
     });
   });
 }
