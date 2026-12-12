@@ -95,14 +95,31 @@ class EventRepository {
   }
 
   /// The occurrences left out of [e]'s series.
-  static Set<String> skippedOf(Event e) {
-    final raw = e.skipped;
+  static Set<String> skippedOf(Event e) => _decodeSkipped(e.skipped);
+
+  static Set<String> _decodeSkipped(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
     try {
       return {...(jsonDecode(raw) as List).cast<String>()};
     } on Object {
       return const {}; // unreadable: skip none rather than fail
     }
+  }
+
+  /// [raw] skipped occurrences moved by [days] calendar days and
+  /// [minutes] of the clock (the series moved). Pure.
+  static String? shiftSkipped(String? raw, int days, int minutes) {
+    final keys = <String>{};
+    for (final k in _decodeSkipped(raw)) {
+      final t = DateTime.tryParse(k);
+      if (t == null) continue;
+      keys.add(
+        occurrenceKey(
+          DateTime(t.year, t.month, t.day + days, t.hour, t.minute + minutes),
+        ),
+      );
+    }
+    return _encodeSkipped(keys);
   }
 
   static String? _encodeSkipped(Set<String> keys) =>
@@ -152,6 +169,13 @@ class EventRepository {
   ) => _db.transaction(() async {
     await _db.dismissRemindersWhere((r) => r.eventId.equals(detachedId));
     await purge(detachedId); // its reminder rows go with it (cascade)
+    // So does its history (activity has no foreign key).
+    await (_db.delete(_db.activityLogs)..where(
+          (a) =>
+              a.entityType.equalsValue(EntityType.event) &
+              a.entityId.equals(detachedId),
+        ))
+        .go();
     await unskipOccurrence(seriesId, occurrenceStart);
   });
 
@@ -290,8 +314,32 @@ class EventRepository {
     if (!end.isAfter(start)) {
       throw ArgumentError('The event must end after it starts.');
     }
+    // The series moved: occurrences left out of it move with it (they're
+    // named by their start), or they'd come back beside their copies.
+    var write = changes;
+    if (changes.startAt.present &&
+        !changes.skipped.present &&
+        e.skipped != null) {
+      final from = e.startAt.toLocal(), to = start.toLocal();
+      final days = DateTime.utc(
+        to.year,
+        to.month,
+        to.day,
+      ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+      final minutes =
+          (to.hour * 60 + to.minute) - (from.hour * 60 + from.minute);
+      if (days != 0 || minutes != 0) {
+        write = write.copyWith(
+          skipped: Value(shiftSkipped(e.skipped, days, minutes)),
+        );
+      }
+    }
+    // No longer repeating: nothing to skip.
+    if (changes.recurrence.present && changes.recurrence.value == null) {
+      write = write.copyWith(skipped: const Value(null));
+    }
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
-      changes.copyWith(updatedAt: Value(DateTime.now())),
+      write.copyWith(updatedAt: Value(DateTime.now())),
     );
     if (log != null) {
       await _activity.log(

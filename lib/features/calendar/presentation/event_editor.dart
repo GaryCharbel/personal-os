@@ -195,6 +195,11 @@ class _EventEditorState extends ConsumerState<EventEditor> {
     final actions = EventActions.of(context);
     final navigator = Navigator.of(context);
     final series = widget.event, occurrence = widget.occurrence;
+    // Nothing changed: nothing to save (and no question to ask).
+    if (series != null && !_edited) {
+      navigator.pop();
+      return;
+    }
     // One occurrence of a repeating event: this one, or all of them?
     OccurrenceScope? scope;
     if (series != null && occurrence != null) {

@@ -386,6 +386,22 @@ void main() {
       },
     );
 
+    test('moving the series moves what it skipped (no duplicates)', () async {
+      final id = await event(at: first, remind: null, repeat: weekly);
+      await events.skipOccurrence(id, DateTime(2030, 1, 14, 9));
+      // The whole series a day later and an hour later.
+      await events.reschedule(id, DateTime(2030, 1, 8, 10));
+      final days = (await starts(id)).map((d) => (d.day, d.hour)).toList();
+      expect(days, [(8, 10), (22, 10), (29, 10)], reason: 'the 15th stays out');
+    });
+
+    test('no longer repeating: nothing skipped is kept', () async {
+      final id = await event(at: first, remind: null, repeat: weekly);
+      await events.skipOccurrence(id, DateTime(2030, 1, 14, 9));
+      await events.update(id, const EventsCompanion(recurrence: Value(null)));
+      expect((await events.getEvent(id))!.skipped, isNull);
+    });
+
     test("the series' reminder skips a skipped occurrence", () async {
       final id = await event(at: first, remind: 10, repeat: weekly);
       expect(

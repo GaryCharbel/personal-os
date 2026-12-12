@@ -1332,6 +1332,21 @@ void main() {
       expect(find.text('Sync (moved)'), findsNothing);
     });
 
+    testWidgets('saving an unchanged occurrence just closes (no question, '
+        'no copy)', (tester) async {
+      final id = await weekly();
+      await open(tester);
+      await openOccurrence(tester, id, next);
+      await tester.tap(find.byKey(const Key('event-save')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('occurrence-scope')), findsNothing);
+      expect(find.byKey(const Key('event-editor')), findsNothing);
+      expect(
+        await tester.runAsync(() => db.select(db.events).get()),
+        hasLength(1),
+      );
+    });
+
     testWidgets('delete only one occurrence', (tester) async {
       final id = await weekly();
       await open(tester);
