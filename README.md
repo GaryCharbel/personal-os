@@ -112,7 +112,7 @@ tested, and green in CI. No placeholder screens.
 | | Module | What it covers |
 |:-:|---|---|
 | ✅ | **Foundation** | Design system, app shell, SQLite schema & migrations, reminder engine, backups & recovery, tray & window persistence, settings |
-| ⏳ | **Tasks & Overview** | ✅ Task list, Kanban board, calendar and timeline views, details editor (filters, subtasks, checklist, tags, projects), bulk actions and dependencies, repeat and reminders, attachments, quick capture. Next: *My Day* and the daily dashboard |
+| ⏳ | **Tasks & Overview** | ✅ Task list, Kanban board, calendar and timeline views, details editor (filters, subtasks, checklist, tags, projects), bulk actions and dependencies, repeat and reminders, attachments, quick capture, *My Day* (the app opens on today's list). Next: the daily dashboard |
 | 🗓️ | Calendar · Reminders · Projects | Day / week / month / agenda, drag-to-reschedule, milestones and project progress |
 | 🗓️ | Notes · Habits · Analytics · Command palette | Markdown notes, streaks and heatmaps, real productivity stats, `Ctrl+K` everything |
 | 🗓️ | Focus · Inbox · Planner · Finance | Pomodoro and time tracking, universal inbox, daily planning and reviews, budgets |

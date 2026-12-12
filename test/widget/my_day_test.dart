@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/utils/dates.dart';
@@ -110,5 +111,36 @@ void main() {
       size: const Size(1100, 700),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selecting rows shows the bulk bar; it doesn’t follow you to '
+      'Tasks', (tester) async {
+    for (final t in ['First', 'Second']) {
+      final id = await repo.create(title: t, environment: LifeEnvironment.work);
+      await repo.setMyDay([id], today());
+    }
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(find.text('First'));
+    await tester.tap(find.text('Second'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settleApp(tester);
+    expect(find.byKey(const Key('bulk-bar')), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('bulk-bar')), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(find.text('First'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settleApp(tester);
+    expect(find.byKey(const Key('bulk-bar')), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2); // Tasks
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settleApp(tester);
+    expect(find.byKey(const Key('add-task-field')), findsOneWidget);
+    expect(find.byKey(const Key('bulk-bar')), findsNothing);
   });
 }

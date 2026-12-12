@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +10,7 @@ import '../../../core/widgets/common.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../../tasks/presentation/tasks_screen.dart';
+import '../../tasks/presentation/widgets/bulk_bar.dart';
 import '../../tasks/presentation/widgets/task_row.dart';
 import '../application/my_day.dart';
 
@@ -24,10 +27,16 @@ class _MyDayScreenState extends ConsumerState<MyDayScreen>
     with TaskDetailsHost {
   final _addFocus = FocusNode(debugLabel: 'add to my day');
 
+  late final MultiSelection _selection;
+
   @override
   void initState() {
     super.initState();
     initTaskDetails();
+    // A selection belongs to the screen it was made on: one made in Tasks
+    // doesn't carry over (and Tasks clears ours when it opens).
+    _selection = ref.read(multiSelectionProvider.notifier);
+    scheduleMicrotask(_selection.clear);
   }
 
   @override
@@ -40,12 +49,14 @@ class _MyDayScreenState extends ConsumerState<MyDayScreen>
   @override
   Widget build(BuildContext context) {
     listenTaskDetails();
+    ref.listen(environmentFilterProvider, (_, _) => _selection.clear());
     final today = ref.watch(todayProvider);
     final formats = ref.watch(dateFormatsProvider);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
             _addFocus.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.escape): _selection.clear,
       },
       child: Focus(
         autofocus: true,
@@ -86,6 +97,8 @@ class _MyDayList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(myDayTasksProvider);
     return tasks.when(
+      // Switching Work/Personal reloads: keep the list, don't flash.
+      skipLoadingOnReload: true,
       loading: () => const LoadingState(),
       error: (e, _) => ErrorState(
         error: e,
@@ -110,7 +123,13 @@ class _MyDayList extends ConsumerWidget {
         final now = ref.watch(nowProvider);
         final showEnv =
             ref.watch(environmentFilterProvider).environment == null;
-        return ListView.separated(
+        final multi = ref.watch(multiSelectionProvider);
+        final picked = [
+          for (final t in list)
+            if (multi.contains(t.id)) t,
+        ];
+        final order = [for (final t in list) t.id];
+        final rows = ListView.separated(
           padding: const EdgeInsets.fromLTRB(
             Insets.xxl,
             0,
@@ -130,8 +149,25 @@ class _MyDayList extends ConsumerWidget {
               project: t.projectId == null ? null : projects[t.projectId],
               selected: t.id == selected,
               showEnvironment: showEnv,
+              order: order,
             );
           },
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (picked.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Insets.xxl,
+                  0,
+                  Insets.xxl,
+                  Insets.sm,
+                ),
+                child: BulkBar(tasks: picked),
+              ),
+            Expanded(child: rows),
+          ],
         );
       },
     );

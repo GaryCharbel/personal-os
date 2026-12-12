@@ -375,7 +375,10 @@ class TaskActions {
   /// Puts [task] on today's My Day list, or takes it off.
   Future<void> toggleMyDay(Task task) async {
     final today = dayKey(_container.read(todayProvider));
-    final adding = task.myDayDate != today;
+    // The row may be a moment old: decide from what's saved now.
+    final current = await _repo.getTask(task.id) ?? task;
+    final before = current.myDayDate;
+    final adding = before != today;
     final ok = await _guard(
       adding ? 'add the task to My Day' : 'remove the task from My Day',
       () async {
@@ -391,10 +394,8 @@ class TaskActions {
           : 'Removed “${task.title}” from My Day.',
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () => _guard(
-          'undo',
-          () => _repo.setMyDay([task.id], adding ? task.myDayDate : today),
-        ),
+        onPressed: () =>
+            _guard('undo', () => _repo.setMyDay([task.id], before)),
       ),
     );
   }

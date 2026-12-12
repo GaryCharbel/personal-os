@@ -71,6 +71,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
   void initState() {
     super.initState();
     initTaskDetails();
+    // A selection made on another screen (My Day) doesn't carry over.
+    final selection = ref.read(multiSelectionProvider.notifier);
+    scheduleMicrotask(selection.clear);
   }
 
   @override

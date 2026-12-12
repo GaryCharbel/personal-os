@@ -600,19 +600,14 @@ class TaskRepository {
         return spawned;
       });
 
-  /// Gives each task its own priority, in one transaction (undoing a bulk
-  /// priority change).
   /// Puts tasks on the My Day list of [day] (a `yyyy-MM-dd` key), or takes
   /// them off with null. A task is on at most one day's list; yesterday's
   /// picks simply aren't today's (nothing to reset).
   Future<void> setMyDay(Iterable<String> ids, String? day) =>
       _db.transaction(() async {
         for (final id in ids) {
-          await update(
-            id,
-            TasksCompanion(myDayDate: Value(day)),
-            activity: day == null ? 'removed from My Day' : 'added to My Day',
-          );
+          // Planning, not an edit: no activity entry.
+          await update(id, TasksCompanion(myDayDate: Value(day)));
         }
       });
 
@@ -644,6 +639,8 @@ class TaskRepository {
     return a.createdAt.compareTo(b.createdAt);
   }
 
+  /// Gives each task its own priority, in one transaction (undoing a bulk
+  /// priority change).
   Future<void> setPriorities(Map<String, Priority> priorities) =>
       _db.transaction(() async {
         for (final MapEntry(key: id, value: p) in priorities.entries) {
