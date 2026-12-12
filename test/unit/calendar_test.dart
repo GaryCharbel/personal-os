@@ -5,6 +5,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/calendar/application/calendar.dart';
+import 'package:personal_os/features/calendar/presentation/calendar_screen.dart';
 import 'package:personal_os/features/overview/application/schedule.dart';
 
 void main() {
@@ -288,5 +289,49 @@ void main() {
       (DateTime(2026, 12, 14), DateTime(2026, 12, 20)),
     );
     expect(daysShown(CalendarView.day, focus, DateTime.monday), [focus]);
+  });
+
+  test('the agenda: four weeks, only days with something, in order', () {
+    final focus = DateTime(2026, 12, 12);
+    final days = daysShown(CalendarView.agenda, focus, DateTime.monday);
+    expect(
+      (days.length, days.first, days.last),
+      (28, focus, DateTime(2027, 1, 8)),
+    );
+    CalendarItem item(String id, DateTime d) => CalendarItem(
+      kind: CalendarItemKind.event,
+      id: id,
+      title: id,
+      environment: LifeEnvironment.work,
+      start: d,
+    );
+    final byDay = {
+      dayKey(DateTime(2026, 12, 20)): [item('b', DateTime(2026, 12, 20, 9))],
+      dayKey(DateTime(2026, 12, 13)): [item('a', DateTime(2026, 12, 13, 9))],
+      dayKey(DateTime(2026, 12, 14)): <CalendarItem>[],
+      // Outside the four weeks.
+      dayKey(DateTime(2027, 1, 20)): [item('c', DateTime(2027, 1, 20, 9))],
+    };
+    expect(agendaOf(byDay, days).map((d) => d.items.single.id), ['a', 'b']);
+    // Today (the focus here) is always listed, even with nothing on it.
+    final withToday = agendaOf(byDay, days, always: focus);
+    expect(withToday.first.day, focus);
+    expect(withToday.first.items, isEmpty);
+    expect(withToday, hasLength(3));
+  });
+
+  test('period labels stay short', () {
+    List<DateTime> days(DateTime a, int n) => [
+      for (var i = 0; i < n; i++) a.addDays(i),
+    ];
+    final w = days(DateTime(2026, 12, 14), 7);
+    expect(periodLabel(CalendarView.week, w.first, w), '14 – 20 Dec 2026');
+    final x = days(DateTime(2026, 12, 28), 7);
+    expect(periodLabel(CalendarView.week, x.first, x), '28 Dec – 3 Jan 2027');
+    final ag = days(DateTime(2026, 12, 22), 28);
+    expect(
+      periodLabel(CalendarView.agenda, ag.first, ag),
+      '22 Dec – 18 Jan 2027',
+    );
   });
 }
