@@ -326,4 +326,26 @@ void main() {
       expect(events, greaterThan(0));
     });
   });
+
+  test(
+    'standalone repeating reminders: own ones only, active, repeating',
+    () async {
+      const daily = RecurrenceRule(frequency: RecurrenceFrequency.daily);
+      final mine = await reminders.create(
+        title: 'Stretch',
+        environment: LifeEnvironment.personal,
+        remindAt: due,
+        recurrence: daily,
+      );
+      await reminders.create(
+        title: 'Once',
+        environment: LifeEnvironment.personal,
+        remindAt: due,
+      );
+      final taskId = await taskWithReminder(repeat: daily);
+      expect(taskId, isNotEmpty);
+      final list = await reminders.watchStandaloneRepeating().first;
+      expect(list.map((r) => r.id), [mine]);
+    },
+  );
 }

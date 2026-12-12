@@ -167,6 +167,16 @@ Future<DateTime> _seed(AppDatabase db) async {
     taskId: planning.id,
   );
   await reminders.create(
+    title: 'Water plants',
+    environment: LifeEnvironment.personal,
+    // Every week on the weekday the month starts on.
+    remindAt: on(1, 8),
+    recurrence: RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [on(1).weekday],
+    ),
+  );
+  await reminders.create(
     title: 'Call mum',
     environment: LifeEnvironment.personal,
     remindAt: today.add(const Duration(days: 1, hours: 19)),
@@ -282,7 +292,8 @@ Future<void> main() async {
       await shot('editor_category');
       await tester.tap(find.text('Cancel'));
       await settle();
-      await tester.tap(find.text('Design review').first);
+      // (whatever fits the cell at this size)
+      await tester.tap(find.text('Team standup').first);
       await shot('editor_edit');
       await tester.tap(find.text('Cancel'));
       await settle();
