@@ -391,6 +391,101 @@ class ReminderRepository {
     ];
   }
 
+  /// The next reminder that will notify (title and time), live: changes
+  /// to the queue, reminders or their tasks update it. Only [environment]'s
+  /// when given. Null when none.
+  Stream<({String title, DateTime at})?> watchNextPending({
+    LifeEnvironment? environment,
+  }) {
+    final q =
+        _db.select(_db.notificationQueue).join([
+            innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+            leftOuterJoin(
+              _db.tasks,
+              _db.tasks.id.equalsExp(_r.taskId),
+              useColumns: false,
+            ),
+          ])
+          ..where(
+            _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
+                _r.status.equalsValue(ReminderStatus.active) &
+                _r.deletedAt.isNull() &
+                _taskStillOpen &
+                (environment == null
+                    ? const Constant(true)
+                    : _r.environment.equalsValue(environment)),
+          )
+          ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)])
+          ..limit(1);
+    return q.watchSingleOrNull().map(
+      (row) => row == null
+          ? null
+          : (
+              title: row.readTable(_r).title,
+              at: row.readTable(_db.notificationQueue).fireAt,
+            ),
+    );
+  }
+
+  /// Reminders that notify (or notified) during [start]..[end): title,
+  /// time, the task they belong to, environment and whether it was already
+  /// delivered. Live. Pending ones only while the reminder is active and
+  /// its task still open (as deliveries); delivered ones stay (shown as
+  /// done) even once the reminder was completed or dismissed. Deleted
+  /// reminders are left out.
+  Stream<
+    List<
+      ({
+        String reminderId,
+        String title,
+        DateTime at,
+        String? taskId,
+        LifeEnvironment environment,
+        bool delivered,
+      })
+    >
+  >
+  watchDayReminders(DateTime start, DateTime end) {
+    final q =
+        _db.select(_db.notificationQueue).join([
+            innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+            leftOuterJoin(
+              _db.tasks,
+              _db.tasks.id.equalsExp(_r.taskId),
+              useColumns: false,
+            ),
+          ])
+          ..where(
+            _db.notificationQueue.fireAt.isBiggerOrEqualValue(start) &
+                _db.notificationQueue.fireAt.isSmallerThanValue(end) &
+                _r.deletedAt.isNull() &
+                ((_db.notificationQueue.status.equalsValue(
+                          QueueStatus.pending,
+                        ) &
+                        _r.status.equalsValue(ReminderStatus.active) &
+                        _taskStillOpen) |
+                    _db.notificationQueue.status.equalsValue(
+                      QueueStatus.delivered,
+                    )),
+          )
+          ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)]);
+    return q.watch().map(
+      (rows) => [
+        for (final row in rows)
+          (
+            reminderId: row.readTable(_r).id,
+            title: row.readTable(_r).title,
+            at: row.readTable(_db.notificationQueue).fireAt,
+            taskId: row.readTable(_r).taskId,
+            environment: row.readTable(_r).environment,
+            delivered:
+                row.readTable(_db.notificationQueue).status ==
+                QueueStatus.delivered,
+          ),
+      ],
+    );
+  }
+
   /// Earliest pending delivery (lets the scheduler sleep precisely).
   Future<DateTime?> nextPendingAt() async {
     final min = _db.notificationQueue.fireAt.min();

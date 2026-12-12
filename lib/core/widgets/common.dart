@@ -41,25 +41,33 @@ class PageHeader extends StatelessWidget {
           Row(
             children: [
               if (leading != null) ...[leading!, const SizedBox(width: 12)],
-              Flexible(
-                child: Text(
-                  title,
-                  style: context.text.headlineMedium,
-                  overflow: TextOverflow.ellipsis,
+              // The title (and its info icon) gets all the room up to the
+              // actions; it only shortens when it really doesn't fit.
+              // (A Flexible title next to a Spacer was capped at half.)
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: context.text.headlineMedium,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (info != null) ...[
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: info!,
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          size: 18,
+                          color: context.glass.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              if (info != null) ...[
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: info!,
-                  child: Icon(
-                    Icons.info_outline_rounded,
-                    size: 18,
-                    color: context.glass.textSecondary,
-                  ),
-                ),
-              ],
-              const Spacer(),
               ...actions.expand((a) => [const SizedBox(width: 8), a]),
             ],
           ),

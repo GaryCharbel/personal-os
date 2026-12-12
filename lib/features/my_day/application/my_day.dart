@@ -59,8 +59,9 @@ MyDayProgress myDayProgressOf(List<Task> list) {
   return (done: done, total: list.length, minutesLeft: left);
 }
 
-/// Today's progress in the current Work/Personal view, like the list (the
-/// Overview shows it for whichever view is selected).
+/// Today's progress on the My Day list in the current Work/Personal view.
+/// (The Overview's "Today's work" is wider: everything due today, overdue
+/// or on My Day.)
 final myDayProgressProvider = Provider<MyDayProgress?>((ref) {
   final list = ref.watch(myDayTasksProvider).value;
   return list == null ? null : myDayProgressOf(list);

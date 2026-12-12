@@ -638,6 +638,48 @@ class TaskRepository {
           ))
           .watch();
 
+  /// Open tasks due in [start]..[end) (not deleted or archived), by due
+  /// time: the Overview's "next 7 days".
+  Stream<List<Task>> watchOpenDueBetween(DateTime start, DateTime end) =>
+      (_db.select(_t)
+            ..where(
+              (t) =>
+                  t.deletedAt.isNull() &
+                  t.status.isInValues([
+                    TaskStatus.inbox,
+                    TaskStatus.todo,
+                    TaskStatus.inProgress,
+                    TaskStatus.waiting,
+                  ]) &
+                  t.dueAt.isBiggerOrEqualValue(start) &
+                  t.dueAt.isSmallerThanValue(end),
+            )
+            ..orderBy([(t) => OrderingTerm.asc(t.dueAt)]))
+          .watch();
+
+  /// The tasks that make up a day [start]..[end) (local day bounds): open
+  /// ones due before [end] (today's and overdue) or on [day]'s My Day list,
+  /// and the ones completed during it. Not deleted or archived.
+  Stream<List<Task>> watchDayTasks(DateTime start, DateTime end, String day) {
+    const open = [
+      TaskStatus.inbox,
+      TaskStatus.todo,
+      TaskStatus.inProgress,
+      TaskStatus.waiting,
+    ];
+    return (_db.select(_t)..where(
+          (t) =>
+              t.deletedAt.isNull() &
+              ((t.status.isInValues(open) &
+                      (t.dueAt.isSmallerThanValue(end) |
+                          t.myDayDate.equals(day))) |
+                  (t.status.equalsValue(TaskStatus.completed) &
+                      t.completedAt.isBiggerOrEqualValue(start) &
+                      t.completedAt.isSmallerThanValue(end))),
+        ))
+        .watch();
+  }
+
   /// Undoes adding tasks to [today]'s list in one transaction: each task
   /// still on today's list gets back its previous day; tasks changed since
   /// (removed, moved to another day) are left as they are.
