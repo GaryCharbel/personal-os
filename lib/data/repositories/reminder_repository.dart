@@ -427,6 +427,52 @@ class ReminderRepository {
     );
   }
 
+  /// Reminders that notify (or notified) during [start]..[end): title,
+  /// time, the task they belong to, environment and whether it was already
+  /// delivered. Live. Inactive or deleted reminders are left out.
+  Stream<
+    List<
+      ({
+        String title,
+        DateTime at,
+        String? taskId,
+        LifeEnvironment environment,
+        bool delivered,
+      })
+    >
+  >
+  watchDayReminders(DateTime start, DateTime end) {
+    final q =
+        _db.select(_db.notificationQueue).join([
+            innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+          ])
+          ..where(
+            _db.notificationQueue.fireAt.isBiggerOrEqualValue(start) &
+                _db.notificationQueue.fireAt.isSmallerThanValue(end) &
+                _db.notificationQueue.status.isInValues([
+                  QueueStatus.pending,
+                  QueueStatus.delivered,
+                ]) &
+                _r.deletedAt.isNull() &
+                _r.status.equalsValue(ReminderStatus.active),
+          )
+          ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)]);
+    return q.watch().map(
+      (rows) => [
+        for (final row in rows)
+          (
+            title: row.readTable(_r).title,
+            at: row.readTable(_db.notificationQueue).fireAt,
+            taskId: row.readTable(_r).taskId,
+            environment: row.readTable(_r).environment,
+            delivered:
+                row.readTable(_db.notificationQueue).status ==
+                QueueStatus.delivered,
+          ),
+      ],
+    );
+  }
+
   /// Earliest pending delivery (lets the scheduler sleep precisely).
   Future<DateTime?> nextPendingAt() async {
     final min = _db.notificationQueue.fireAt.min();

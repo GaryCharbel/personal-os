@@ -9,6 +9,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -48,8 +49,9 @@ void main() {
       tester,
       db: db,
       dataDir: tmp,
-      settings: const AppSettings(userName: 'Sam'),
+      settings: const AppSettings(userName: 'Sam  Smith'),
     );
+    // First name only, so it fits.
     expect(find.textContaining(', Sam.'), findsOneWidget);
     expect(find.byKey(const Key('overview-date')), findsOneWidget);
     expect(find.byKey(const Key('overview-capture')), findsOneWidget);
@@ -187,6 +189,51 @@ void main() {
             .text,
         'Long thought',
       );
+    });
+  });
+
+  group("today's schedule", () {
+    testWidgets('nothing today: says so', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(find.byKey(const Key('schedule-empty')), findsOneWidget);
+    });
+
+    testWidgets('timed tasks and reminders in order; a task opens', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, now.day);
+      await repo.create(
+        title: 'Late meeting prep',
+        environment: LifeEnvironment.work,
+        dueAt: day.add(const Duration(hours: 23)),
+        hasDueTime: true,
+      );
+      await ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Night stretch',
+        environment: LifeEnvironment.work,
+        remindAt: day.add(const Duration(hours: 23, minutes: 30)),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      final schedule = find.byKey(const Key('today-schedule'));
+      final prep = find.descendant(
+        of: schedule,
+        matching: find.text('Late meeting prep'),
+      );
+      final stretch = find.descendant(
+        of: schedule,
+        matching: find.text('Night stretch'),
+      );
+      expect(prep, findsOneWidget);
+      expect(stretch, findsOneWidget);
+      expect(
+        tester.getTopLeft(prep).dy < tester.getTopLeft(stretch).dy,
+        isTrue,
+        reason: 'in time order',
+      );
+      await tester.tap(prep);
+      await settleApp(tester);
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
     });
   });
 }

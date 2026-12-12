@@ -6,21 +6,45 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../capture/presentation/quick_capture_dialog.dart';
+import '../../tasks/application/task_list.dart';
+import '../../tasks/presentation/task_details_host.dart';
 import '../application/overview.dart';
+import '../application/schedule.dart';
 
 /// The home screen: what's happening today at a glance.
-class OverviewScreen extends ConsumerWidget {
+class OverviewScreen extends ConsumerStatefulWidget {
   const OverviewScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<OverviewScreen> createState() => _OverviewScreenState();
+}
+
+class _OverviewScreenState extends ConsumerState<OverviewScreen>
+    with TaskDetailsHost {
+  @override
+  void initState() {
+    super.initState();
+    initTaskDetails();
+  }
+
+  @override
+  void dispose() {
+    disposeTaskDetails();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    listenTaskDetails();
     final now = ref.watch(nowProvider);
     final formats = ref.watch(dateFormatsProvider);
     final name = ref.watch(settingsProvider.select((s) => s.userName)).trim();
-    // The default name ("You") would read oddly in a greeting.
-    final greeting = name.isEmpty || name == 'You'
+    // First name only ("Good morning, Gary."); the default name ("You")
+    // would read oddly in a greeting.
+    final first = name.split(RegExp(r'\s+')).first;
+    final greeting = first.isEmpty || first == 'You'
         ? '${greetingFor(now)}.'
-        : '${greetingFor(now)}, $name.';
+        : '${greetingFor(now)}, $first.';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -49,6 +73,8 @@ class OverviewScreen extends ConsumerWidget {
               _CaptureField(),
               SizedBox(height: Insets.lg),
               _TodayTiles(),
+              SizedBox(height: Insets.lg),
+              _TodaySchedule(),
             ],
           ),
         ),
@@ -201,6 +227,158 @@ class _TodayTiles extends ConsumerWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// Today in time order: timed tasks and reminders, all-day deadlines on
+/// top, past items dimmed, a line at the current time.
+class _TodaySchedule extends ConsumerWidget {
+  const _TodaySchedule();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final schedule = ref.watch(todayScheduleProvider);
+    final now = ref.watch(nowProvider);
+    return SectionCard(
+      key: const Key('today-schedule'),
+      title: 'Today’s schedule',
+      info:
+          'Tasks due today (at their time, or all day) and reminders going '
+          'off today. Click a task to open it. Meetings join when the '
+          'calendar arrives.',
+      child: schedule.when(
+        skipLoadingOnReload: true,
+        loading: () => const SizedBox(height: 80, child: LoadingState()),
+        error: (e, _) => ErrorState(
+          error: e,
+          what: "Couldn't load today's schedule.",
+          onRetry: () => ref.invalidate(todayScheduleProvider),
+        ),
+        data: (entries) {
+          if (entries.isEmpty) {
+            return const EmptyState(
+              key: Key('schedule-empty'),
+              compact: true,
+              icon: Icons.event_available_rounded,
+              title: 'Nothing scheduled today',
+              message: 'Tasks with a time today and reminders show up here.',
+            );
+          }
+          // The "now" line goes before the first timed entry still ahead.
+          final nowIndex = entries.indexWhere(
+            (e) => e.at != null && !e.at!.isBefore(now),
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < entries.length; i++) ...[
+                if (i == nowIndex) _NowLine(now: now),
+                _ScheduleRow(entry: entries[i], now: now),
+              ],
+              if (nowIndex == -1 && entries.any((e) => e.at != null))
+                _NowLine(now: now),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ScheduleRow extends ConsumerWidget {
+  const _ScheduleRow({required this.entry, required this.now});
+  final ScheduleEntry entry;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final at = entry.at;
+    final past = entry.done || (at != null && at.isBefore(now));
+    final isTask = entry.kind == ScheduleKind.task;
+    final taskId = entry.taskId;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: Insets.sm),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 78,
+            child: Text(
+              at == null ? 'All day' : formats.time(at),
+              style: context.text.bodySmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: past ? g.textSecondary : g.textPrimary,
+              ),
+            ),
+          ),
+          Icon(
+            isTask
+                ? (entry.done
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded)
+                : Icons.notifications_rounded,
+            size: 18,
+            color: past ? g.textSecondary : g.accent,
+          ),
+          const SizedBox(width: Insets.sm),
+          Expanded(
+            child: Text(
+              entry.title,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: past ? g.textSecondary : g.textPrimary,
+                decoration: entry.done && isTask
+                    ? TextDecoration.lineThrough
+                    : null,
+              ),
+            ),
+          ),
+          if (!isTask)
+            Text(
+              'Reminder',
+              style: context.text.labelSmall?.copyWith(color: g.textSecondary),
+            ),
+        ],
+      ),
+    );
+    if (taskId == null) return row;
+    return InkWell(
+      borderRadius: BorderRadius.circular(Radii.sm),
+      onTap: () => ref.read(selectedTaskProvider.notifier).select(taskId),
+      child: row,
+    );
+  }
+}
+
+class _NowLine extends ConsumerWidget {
+  const _NowLine({required this.now});
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    return Padding(
+      key: const Key('schedule-now'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 78 + Insets.sm,
+            child: Text(
+              'Now ${formats.time(now)}',
+              style: context.text.labelSmall?.copyWith(
+                color: g.accent,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          Expanded(child: Container(height: 2, color: g.accent)),
+        ],
+      ),
     );
   }
 }

@@ -4,6 +4,7 @@ import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
 import '../../tasks/application/task_list.dart';
+import 'schedule.dart';
 
 /// "Good morning" … "Good night", by the hour of [now].
 String greetingFor(DateTime now) {
@@ -73,3 +74,29 @@ final nextReminderProvider = StreamProvider<({String title, DateTime at})?>(
         environment: ref.watch(environmentFilterProvider).environment,
       ),
 );
+
+/// Today's schedule in the current Work/Personal view.
+final todayScheduleProvider = StreamProvider<List<ScheduleEntry>>((ref) {
+  final today = ref.watch(todayProvider);
+  final end = DateTime(today.year, today.month, today.day + 1);
+  final env = ref.watch(environmentFilterProvider).environment;
+  final tasks = ref.watch(taskRepositoryProvider);
+  final reminders = ref.watch(reminderRepositoryProvider);
+  return tasks
+      .watchDayTasks(today, end, dayKey(today))
+      .asyncExpand(
+        (taskList) => reminders
+            .watchDayReminders(today, end)
+            .map(
+              (rem) => scheduleFor(
+                env == null
+                    ? taskList
+                    : taskList.where((t) => t.environment == env).toList(),
+                env == null
+                    ? rem
+                    : rem.where((r) => r.environment == env).toList(),
+                today,
+              ),
+            ),
+      );
+});
