@@ -1,0 +1,114 @@
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+
+import '../helpers/app_harness.dart';
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late Directory tmp;
+  late TaskRepository repo;
+
+  setUp(() async {
+    db = newTestDatabase();
+    repo = TaskRepository(db, ActivityRepository(db));
+    tmp = await Directory.systemTemp.createTemp('pos_my_day_test');
+  });
+  tearDown(() async {
+    await db.close();
+    await tmp.delete(recursive: true);
+  });
+
+  String today() => dayKey(DateTime.now());
+
+  Future<Task> byTitle(String title) async =>
+      (await db.select(db.tasks).get()).firstWhere((t) => t.title == title);
+
+  testWidgets('the app opens on My Day; an empty day says what to do', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    expect(find.byKey(const Key('my-day-empty')), findsOneWidget);
+    expect(find.byKey(const Key('my-day-date')), findsOneWidget);
+  });
+
+  testWidgets('a task added here goes on today’s list', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await tester.enterText(
+      find.byKey(const Key('add-task-field')),
+      'Plan the week',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
+    expect(find.text('Plan the week'), findsOneWidget);
+    expect((await byTitle('Plan the week')).myDayDate, today());
+    expect(find.byKey(const Key('my-day-empty')), findsNothing);
+  });
+
+  testWidgets("only today's picks show; yesterday's stay in Tasks", (
+    tester,
+  ) async {
+    final old = await repo.create(
+      title: 'Picked yesterday',
+      environment: LifeEnvironment.work,
+    );
+    await repo.setMyDay([
+      old,
+    ], dayKey(DateTime.now().subtract(const Duration(days: 1))));
+    final now = await repo.create(
+      title: 'Picked today',
+      environment: LifeEnvironment.work,
+    );
+    await repo.setMyDay([now], today());
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    expect(find.text('Picked today'), findsOneWidget);
+    expect(find.text('Picked yesterday'), findsNothing);
+  });
+
+  testWidgets('Add to My Day from a task’s menu in Tasks, and remove it', (
+    tester,
+  ) async {
+    await repo.create(
+      title: 'Call the bank',
+      environment: LifeEnvironment.work,
+    );
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+
+    Future<void> menu(String item) async {
+      await tester.tap(
+        find.text('Call the bank'),
+        buttons: kSecondaryMouseButton,
+      );
+      await settleApp(tester);
+      await tester.tap(find.text(item).last);
+      await settleApp(tester);
+    }
+
+    await menu('Add to My Day');
+    expect((await byTitle('Call the bank')).myDayDate, today());
+    await menu('Remove from My Day');
+    expect((await byTitle('Call the bank')).myDayDate, isNull);
+  });
+
+  testWidgets('fits the smallest window', (tester) async {
+    final id = await repo.create(
+      title: 'A rather long task title to check that the row wraps nicely',
+      environment: LifeEnvironment.work,
+    );
+    await repo.setMyDay([id], today());
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+    );
+    expect(tester.takeException(), isNull);
+  });
+}

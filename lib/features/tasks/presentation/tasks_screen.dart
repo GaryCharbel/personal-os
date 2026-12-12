@@ -12,7 +12,7 @@ import '../../../data/db/app_database.dart';
 import '../../capture/presentation/quick_capture_dialog.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
-import 'task_detail_panel.dart';
+import 'task_details_host.dart';
 import 'widgets/bulk_bar.dart';
 import 'widgets/task_board.dart';
 import 'widgets/task_calendar.dart';
@@ -63,71 +63,26 @@ class TasksScreen extends ConsumerStatefulWidget {
   ConsumerState<TasksScreen> createState() => _TasksScreenState();
 }
 
-class _TasksScreenState extends ConsumerState<TasksScreen> {
+class _TasksScreenState extends ConsumerState<TasksScreen>
+    with TaskDetailsHost {
   final _addFocus = FocusNode(debugLabel: 'add task');
-  late final RightPanelOverride _panel;
-
-  /// What this screen put in the side panel (cleared only by this screen).
-  Widget? _shown;
 
   @override
   void initState() {
     super.initState();
-    _panel = ref.read(rightPanelOverrideProvider.notifier);
-    // Reopening the screen keeps the task that was open.
-    final open = ref.read(selectedTaskProvider);
-    if (open != null) {
-      _shown = TaskDetailPanel(taskId: open);
-      scheduleMicrotask(() => _panel.show(_shown));
-    }
+    initTaskDetails();
   }
 
   @override
   void dispose() {
     _addFocus.dispose();
-    // The details belong to this screen: leaving it restores the normal
-    // panel. Providers can't change while the tree is being torn down.
-    final shown = _shown;
-    scheduleMicrotask(() => _panel.clearIf(shown));
+    disposeTaskDetails();
     super.dispose();
-  }
-
-  /// True when opening a task's details is what opened the floating panel
-  /// (narrow windows): closing the details closes it again.
-  bool _openedOverlay = false;
-
-  void _showDetails(String? id) {
-    _shown = id == null ? null : TaskDetailPanel(taskId: id);
-    _panel.show(_shown);
-    if (id == null) {
-      if (_openedOverlay) {
-        _openedOverlay = false;
-        ref.read(panelOverlayProvider.notifier).close();
-      }
-      return;
-    }
-    // Make sure the panel is visible.
-    final width = MediaQuery.sizeOf(context).width;
-    if (width >= panelDockMinWidth) {
-      if (!ref.read(settingsProvider).rightPanelOpen) {
-        ref
-            .read(settingsProvider.notifier)
-            .update((s) => s.copyWith(rightPanelOpen: true));
-      }
-    } else if (!ref.read(panelOverlayProvider)) {
-      ref.read(panelOverlayProvider.notifier).toggle();
-      _openedOverlay = true;
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(selectedTaskProvider, (_, id) => _showDetails(id));
-    // Closed by hand (its own button, or the window got wide): it's no
-    // longer ours to close.
-    ref.listen(panelOverlayProvider, (_, open) {
-      if (!open) _openedOverlay = false;
-    });
+    listenTaskDetails();
     final view = ref.watch(taskViewProvider);
     // A selection belongs to what's on screen: switching view or
     // environment drops it.
@@ -258,8 +213,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
 /// The always-visible "type a task, press Enter" field.
 class AddTaskBar extends ConsumerStatefulWidget {
-  const AddTaskBar({super.key, required this.focusNode});
+  const AddTaskBar({super.key, required this.focusNode, this.myDay = false});
   final FocusNode focusNode;
+
+  /// New tasks also go on today's My Day list (the bar on My Day).
+  final bool myDay;
 
   @override
   ConsumerState<AddTaskBar> createState() => _AddTaskBarState();
@@ -288,7 +246,7 @@ class _AddTaskBarState extends ConsumerState<AddTaskBar> {
     setState(() => _busy = true);
     final id = await TaskActions.of(
       context,
-    ).create(context, _controller.text, _environment);
+    ).create(context, _controller.text, _environment, myDay: widget.myDay);
     if (!mounted) return;
     setState(() => _busy = false);
     if (id != null) {
