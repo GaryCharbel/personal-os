@@ -3,8 +3,13 @@ name: PR metadata
 # Keeps pull request metadata complete:
 # area: labels from changed paths, type: label from the Conventional Commit
 # title, and a reminder when the milestone or linked issue is missing.
+#
+# pull_request, not pull_request_target: GitHub blocks pull_request_target in
+# public repositories by default (since 2026-12-02), and this workflow doesn't
+# need it. For PRs from this repo's branches the token below can label;
+# fork PRs get a read-only token, so the job is skipped for them.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -14,8 +19,8 @@ permissions:
 
 jobs:
   label:
-    # Only PRs from branches of this repo: forks (public repo) don't get the
-    # write token used for labels and assignees.
+    # Only PRs from branches of this repo: fork PRs only get a read-only
+    # token, so labelling would fail.
     if: github.event.pull_request.head.repo.full_name == github.repository
     name: Label and check metadata
     runs-on: ubuntu-latest
