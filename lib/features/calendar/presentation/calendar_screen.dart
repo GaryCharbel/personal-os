@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -508,7 +510,14 @@ class _DayNumber extends StatelessWidget {
 /// An event, deadline or reminder on a day: coloured by its own colour or
 /// its environment; tasks and reminders carry an icon. Opens its task.
 class _ItemChip extends ConsumerWidget {
-  const _ItemChip({required this.item, required this.day});
+  const _ItemChip({
+    required this.item,
+    required this.day,
+    this.draggable = true,
+  });
+
+  /// False where there's nowhere to drop it (the day's list dialog).
+  final bool draggable;
 
   final CalendarItem item;
 
@@ -612,7 +621,7 @@ class _ItemChip extends ConsumerWidget {
         if (item.event?.location.isNotEmpty ?? false) item.event!.location,
         if (isEvent) 'Click to edit',
         if (opensTask) 'Click to open the task',
-        if (_canDrag(item)) 'Drag to another day to move it',
+        if (draggable && _canDrag(item)) 'Drag to another day to move it',
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 400),
       child: Semantics(
@@ -630,7 +639,7 @@ class _ItemChip extends ConsumerWidget {
           child: LayoutBuilder(
             builder: (context, box) {
               final chip = chipFor(showTime && box.maxWidth >= _timeMinWidth);
-              if (!_canDrag(item)) return chip;
+              if (!draggable || !_canDrag(item)) return chip;
               return Draggable<_DragData>(
                 data: (item: item, from: day),
                 feedback: _DragFeedback(
@@ -716,7 +725,9 @@ Future<void> _drop(
   final task = await repo.getTask(item.taskId!);
   final due = task?.dueAt?.toLocal();
   if (task == null || due == null) return;
-  if (minute != null && task.recurrence == null) {
+  // A time only for a timed, one-off deadline (one without a time stays
+  // date-only; a repeating one moves by days).
+  if (minute != null && task.recurrence == null && task.hasDueTime) {
     final at = DateTime(day.year, day.month, day.day, 0, minute);
     if (task.hasDueTime && at.isAtSameMomentAs(due)) return;
     await actions.setDueMany([task], at, hasTime: true);
@@ -747,7 +758,7 @@ Future<void> _showDay(
             for (final item in items)
               Padding(
                 padding: const EdgeInsets.only(bottom: _DayCell._gap + 2),
-                child: _ItemChip(item: item, day: day),
+                child: _ItemChip(item: item, day: day, draggable: false),
               ),
           ],
         ),

@@ -60,8 +60,49 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
 
   @override
   void dispose() {
+    _autoScroll?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  // Dragging near the top or bottom of the hours scrolls them, so any hour
+  // can be reached in one drag.
+  final _hoursKey = GlobalKey();
+  Timer? _autoScroll;
+  int _autoDirection = 0;
+
+  /// A drag is over the hours at [global] (the dragged item's top-left).
+  void _dragAt(Offset global) {
+    final box = _hoursKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !_scroll.hasClients) return;
+    final y = box.globalToLocal(global).dy;
+    const edge = 48.0;
+    final direction = y < edge
+        ? -1
+        : y > box.size.height - edge
+        ? 1
+        : 0;
+    if (direction == _autoDirection) return;
+    _autoDirection = direction;
+    _autoScroll?.cancel();
+    _autoScroll = direction == 0
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 30), (_) {
+            final p = _scroll.position;
+            final to = (p.pixels + 14 * _autoDirection).clamp(
+              0.0,
+              p.maxScrollExtent,
+            );
+            if (to == p.pixels) return;
+            _scroll.jumpTo(to);
+          });
+  }
+
+  /// The drag left the hours, or was dropped.
+  void _dragDone() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    _autoDirection = 0;
   }
 
   @override
@@ -162,24 +203,29 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
               Expanded(
                 child: Stack(
                   children: [
-                    SingleChildScrollView(
-                      key: const Key('calendar-hours'),
-                      controller: _scroll,
-                      child: SizedBox(
-                        height: 24 * hourHeight,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const _HourLabels(),
-                            for (final d in days)
-                              Expanded(
-                                child: _DayColumn(
-                                  day: d,
-                                  items: on(d),
-                                  isToday: d.isSameDay(today),
+                    KeyedSubtree(
+                      key: _hoursKey,
+                      child: SingleChildScrollView(
+                        key: const Key('calendar-hours'),
+                        controller: _scroll,
+                        child: SizedBox(
+                          height: 24 * hourHeight,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const _HourLabels(),
+                              for (final d in days)
+                                Expanded(
+                                  child: _DayColumn(
+                                    day: d,
+                                    items: on(d),
+                                    isToday: d.isSameDay(today),
+                                    onDragAt: _dragAt,
+                                    onDragDone: _dragDone,
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -367,11 +413,17 @@ class _DayColumn extends ConsumerWidget {
     required this.day,
     required this.items,
     required this.isToday,
+    required this.onDragAt,
+    required this.onDragDone,
   });
 
   final DateTime day;
   final List<CalendarItem> items;
   final bool isToday;
+
+  /// Something is being dragged over this day (for auto-scrolling).
+  final ValueChanged<Offset> onDragAt;
+  final VoidCallback onDragDone;
 
   static const _h = _TimeGridState.hourHeight;
 
@@ -383,7 +435,10 @@ class _DayColumn extends ConsumerWidget {
     // A drop here moves the item to the time under its top edge, snapped
     // to 15 minutes.
     return DragTarget<_DragData>(
+      onMove: (d) => onDragAt(d.offset),
+      onLeave: (_) => onDragDone(),
       onAcceptWithDetails: (d) {
+        onDragDone();
         final box = context.findRenderObject()! as RenderBox;
         final y = box.globalToLocal(d.offset).dy;
         final minute = ((y / _h * 60) / 15).round() * 15;

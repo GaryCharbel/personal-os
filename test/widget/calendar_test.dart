@@ -952,6 +952,126 @@ void main() {
       expect(t.hasDueTime, isTrue);
     });
 
+    testWidgets('a Mon/Wed series dragged a day becomes Tue/Thu', (
+      tester,
+    ) async {
+      // The Monday of the week holding the 15th.
+      final monday = mid.startOfWeek(DateTime.monday);
+      final id = await events.create(
+        title: 'Class',
+        environment: LifeEnvironment.personal,
+        startAt: at(monday, 18),
+        endAt: at(monday, 19),
+        recurrence: const RecurrenceRule(
+          frequency: RecurrenceFrequency.weekly,
+          weekdays: [1, 3],
+        ),
+      );
+      await open(tester);
+      final chip = find.descendant(
+        of: find.byKey(ValueKey('calendar-day-${dayKey(monday)}')),
+        matching: find.byKey(ValueKey('calendar-item-event-$id')),
+      );
+      final target = find.byKey(
+        ValueKey('calendar-day-${dayKey(monday.addDays(1))}'),
+      );
+      await tester.drag(
+        chip,
+        tester.getCenter(target) - tester.getCenter(chip),
+      );
+      await settleApp(tester);
+      final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(e.startAt.toLocal(), at(monday.addDays(1), 18));
+      expect(RecurrenceRule.decode(e.recurrence)!.weekdays, [2, 4]);
+      // It's on Tuesday and Thursday now, not Monday or Wednesday.
+      for (final (offset, there) in [
+        (0, false),
+        (1, true),
+        (2, false),
+        (3, true),
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byKey(
+              ValueKey('calendar-day-${dayKey(monday.addDays(offset))}'),
+            ),
+            matching: find.text('Class'),
+          ),
+          there ? findsOneWidget : findsNothing,
+          reason: 'day +$offset',
+        );
+      }
+    });
+
+    testWidgets('a deadline without a time stays without one on the grid', (
+      tester,
+    ) async {
+      final id = await tasks.create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.personal,
+        dueAt: today,
+      );
+      await events.create(
+        title: 'Anchor',
+        environment: LifeEnvironment.work,
+        startAt: at(today, 6),
+        endAt: at(today, 7),
+        allDay: true,
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settleApp(tester);
+      final days = daysShown(CalendarView.week, today, DateTime.monday);
+      final other = days.firstWhere((d) => !d.isSameDay(today));
+      final chip = find.byKey(ValueKey('calendar-item-task-$id'));
+      final col = find.byKey(ValueKey('calendar-column-${dayKey(other)}'));
+      await tester.drag(
+        chip,
+        Offset(
+          tester.getCenter(col).dx - tester.getCenter(chip).dx,
+          tester.getCenter(col).dy - tester.getCenter(chip).dy,
+        ),
+      );
+      await settleApp(tester);
+      final t = (await tester.runAsync<Task?>(() => tasks.getTask(id)))!;
+      expect(t.hasDueTime, isFalse, reason: 'still date-only');
+      expect(dayKey(t.dueAt!.toLocal()), dayKey(other));
+    });
+
+    testWidgets('dragging near the bottom scrolls the hours', (tester) async {
+      final id = await events.create(
+        title: 'Review',
+        environment: LifeEnvironment.work,
+        startAt: at(today, 9),
+        endAt: at(today, 10),
+      );
+      await open(tester, size: const Size(1100, 700));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(const Key('calendar-hours')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      final before = scroll.position.pixels;
+      final block = find.byKey(ValueKey('calendar-block-$id-${dayKey(today)}'));
+      final hours = tester.getRect(find.byKey(const Key('calendar-hours')));
+      // Where it is before the drag (while dragging there's also its
+      // lifted copy).
+      final start = tester.getCenter(block);
+      final g = await tester.startGesture(start);
+      await g.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await g.moveTo(Offset(start.dx, hours.bottom - 10));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(scroll.position.pixels, greaterThan(before + 100));
+      await g.up();
+      await settleApp(tester);
+    });
+
     testWidgets('a repeating event moves as a series, and says so', (
       tester,
     ) async {
