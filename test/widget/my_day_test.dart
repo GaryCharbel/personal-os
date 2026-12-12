@@ -70,7 +70,19 @@ void main() {
     await repo.setMyDay([now], today());
     await pumpPersonalOs(tester, db: db, dataDir: tmp);
     expect(find.text('Picked today'), findsOneWidget);
-    expect(find.text('Picked yesterday'), findsNothing);
+    // Not on today's list; offered to carry over instead.
+    final suggestions = find.byKey(const Key('my-day-suggestions'));
+    expect(
+      find.descendant(of: suggestions, matching: find.text('Picked yesterday')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: suggestions,
+        matching: find.text('From an earlier day'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Add to My Day from a task’s menu in Tasks, and remove it', (
@@ -142,5 +154,70 @@ void main() {
     await settleApp(tester);
     expect(find.byKey(const Key('add-task-field')), findsOneWidget);
     expect(find.byKey(const Key('bulk-bar')), findsNothing);
+  });
+
+  group('suggestions', () {
+    testWidgets('overdue work is suggested; + adds it to today', (
+      tester,
+    ) async {
+      final id = await repo.create(
+        title: 'Send the invoice',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().subtract(const Duration(days: 2)),
+      );
+      await repo.create(
+        title: 'Someday idea',
+        environment: LifeEnvironment.work,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      final suggestions = find.byKey(const Key('my-day-suggestions'));
+      expect(
+        find.descendant(of: suggestions, matching: find.text('Overdue')),
+        findsOneWidget,
+      );
+      expect(find.text('Someday idea'), findsNothing, reason: 'not pressing');
+
+      await tester.tap(find.byKey(ValueKey('suggestion-add-$id')));
+      await settleApp(tester);
+      expect((await byTitle('Send the invoice')).myDayDate, today());
+      expect(find.byKey(const Key('my-day-suggestions')), findsNothing);
+      expect(find.text('Send the invoice'), findsOneWidget, reason: 'on list');
+    });
+
+    testWidgets('Add all puts every suggestion on today’s list', (
+      tester,
+    ) async {
+      for (final t in ['A', 'B', 'C']) {
+        await repo.create(
+          title: t,
+          environment: LifeEnvironment.work,
+          priority: Priority.high,
+        );
+      }
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await tester.tap(find.byKey(const Key('my-day-add-all')));
+      await settleApp(tester);
+      for (final t in ['A', 'B', 'C']) {
+        expect((await byTitle(t)).myDayDate, today());
+      }
+      expect(find.byKey(const Key('my-day-suggestions')), findsNothing);
+    });
+
+    testWidgets('fits the smallest window with suggestions', (tester) async {
+      await repo.create(
+        title: 'A long overdue task title to check the suggestion row fits',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now().subtract(const Duration(days: 1)),
+        priority: Priority.critical,
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+      );
+      expect(find.byKey(const Key('my-day-suggestions')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

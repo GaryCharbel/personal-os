@@ -400,6 +400,31 @@ class TaskActions {
     );
   }
 
+  /// Puts several tasks on today's My Day list at once (suggestions' Add
+  /// all), with one Undo that restores what each had before.
+  Future<void> addAllToMyDay(List<Task> tasks) async {
+    if (tasks.isEmpty) return;
+    final today = dayKey(_container.read(todayProvider));
+    final before = {for (final t in tasks) t.id: t.myDayDate};
+    final ok = await _guard('add the tasks to My Day', () async {
+      await _repo.setMyDay(before.keys, today);
+      return true;
+    });
+    if (ok != true || !_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      'Added ${tasks.length} tasks to My Day.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _guard('undo', () async {
+          for (final MapEntry(key: id, value: day) in before.entries) {
+            await _repo.setMyDay([id], day);
+          }
+        }),
+      ),
+    );
+  }
+
   Future<void> duplicate(BuildContext context, Task task) async {
     final id = await _guard(
       'duplicate the task',

@@ -623,6 +623,22 @@ class TaskRepository {
           .watch()
           .map((list) => list..sort(_myDayOrder));
 
+  /// Open tasks that aren't on [day]'s My Day list (not deleted): the pool
+  /// My Day suggestions are picked from.
+  Stream<List<Task>> watchMyDayCandidates(String day) =>
+      (_db.select(_t)..where(
+            (t) =>
+                t.deletedAt.isNull() &
+                t.status.isInValues([
+                  TaskStatus.inbox,
+                  TaskStatus.todo,
+                  TaskStatus.inProgress,
+                  TaskStatus.waiting,
+                ]) &
+                (t.myDayDate.isNull() | t.myDayDate.equals(day).not()),
+          ))
+          .watch();
+
   static int _myDayOrder(Task a, Task b) {
     final doneA = a.status == TaskStatus.completed ? 1 : 0;
     final doneB = b.status == TaskStatus.completed ? 1 : 0;

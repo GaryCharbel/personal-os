@@ -7,12 +7,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../core/widgets/glass.dart';
+import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../../tasks/presentation/tasks_screen.dart';
 import '../../tasks/presentation/widgets/bulk_bar.dart';
 import '../../tasks/presentation/widgets/task_row.dart';
 import '../application/my_day.dart';
+import '../application/suggestions.dart';
 
 /// Today's short list: the tasks picked for today (☀ "Add to My Day" on any
 /// task, or added here). Each day starts empty; nothing has to be cleared.
@@ -106,7 +109,9 @@ class _MyDayList extends ConsumerWidget {
         onRetry: () => ref.invalidate(myDayTasksProvider),
       ),
       data: (list) {
-        if (list.isEmpty) {
+        final suggestions =
+            ref.watch(myDaySuggestionsProvider).value ?? const [];
+        if (list.isEmpty && suggestions.isEmpty) {
           return const EmptyState(
             key: Key('my-day-empty'),
             icon: Icons.wb_sunny_outlined,
@@ -129,29 +134,41 @@ class _MyDayList extends ConsumerWidget {
             if (multi.contains(t.id)) t,
         ];
         final order = [for (final t in list) t.id];
-        final rows = ListView.separated(
+        final rows = ListView(
           padding: const EdgeInsets.fromLTRB(
             Insets.xxl,
             0,
             Insets.xxl,
             Insets.xxl,
           ),
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const SizedBox(height: Insets.sm),
-          itemBuilder: (context, i) {
-            final t = list[i];
-            return TaskRow(
-              key: ValueKey(t.id),
-              task: t,
-              group: groupFor(t, now),
-              tags: tags[t.id] ?? const [],
-              progress: progress[t.id],
-              project: t.projectId == null ? null : projects[t.projectId],
-              selected: t.id == selected,
-              showEnvironment: showEnv,
-              order: order,
-            );
-          },
+          children: [
+            if (list.isEmpty)
+              const EmptyState(
+                key: Key('my-day-empty'),
+                compact: true,
+                icon: Icons.wb_sunny_outlined,
+                title: 'Nothing planned for today yet',
+                message: 'Pick from the suggestions below, or add a task.',
+              ),
+            for (final t in list) ...[
+              TaskRow(
+                key: ValueKey(t.id),
+                task: t,
+                group: groupFor(t, now),
+                tags: tags[t.id] ?? const [],
+                progress: progress[t.id],
+                project: t.projectId == null ? null : projects[t.projectId],
+                selected: t.id == selected,
+                showEnvironment: showEnv,
+                order: order,
+              ),
+              const SizedBox(height: Insets.sm),
+            ],
+            if (suggestions.isNotEmpty) ...[
+              const SizedBox(height: Insets.lg),
+              _Suggestions(suggestions: suggestions),
+            ],
+          ],
         );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -170,6 +187,117 @@ class _MyDayList extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// "Suggested for today": what's pressing and not on the list yet, each
+/// one click away.
+class _Suggestions extends ConsumerWidget {
+  const _Suggestions({required this.suggestions});
+  final List<MyDaySuggestion> suggestions;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final actions = TaskActions.of(context);
+    return Column(
+      key: const Key('my-day-suggestions'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.lightbulb_outline_rounded, size: 18, color: g.accent),
+            const SizedBox(width: Insets.sm),
+            Text(
+              'Suggested for today',
+              style: context.text.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(width: Insets.sm),
+            Tooltip(
+              message:
+                  'Overdue, due today, picked on an earlier day and not '
+                  'finished, or high priority, and not on today’s list yet.',
+              child: Icon(
+                Icons.info_outline_rounded,
+                size: 16,
+                color: g.textSecondary,
+              ),
+            ),
+            const Spacer(),
+            TextButton.icon(
+              key: const Key('my-day-add-all'),
+              onPressed: () =>
+                  actions.addAllToMyDay([for (final s in suggestions) s.task]),
+              icon: const Icon(Icons.playlist_add_rounded, size: 18),
+              label: Text('Add all (${suggestions.length})'),
+            ),
+          ],
+        ),
+        const SizedBox(height: Insets.sm),
+        for (final s in suggestions) ...[
+          _SuggestionRow(suggestion: s),
+          const SizedBox(height: Insets.xs),
+        ],
+      ],
+    );
+  }
+}
+
+class _SuggestionRow extends ConsumerWidget {
+  const _SuggestionRow({required this.suggestion});
+  final MyDaySuggestion suggestion;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final t = suggestion.task;
+    final reason = suggestion.reason;
+    final formats = ref.watch(dateFormatsProvider);
+    final due = t.dueAt;
+    return GlassCard(
+      key: ValueKey('suggestion-${t.id}'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Insets.md,
+        vertical: Insets.sm,
+      ),
+      onTap: () => ref.read(selectedTaskProvider.notifier).select(t.id),
+      child: Row(
+        children: [
+          PriorityDot(priority: t.priority),
+          const SizedBox(width: Insets.sm),
+          Expanded(
+            child: Text(
+              t.title,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (due != null) ...[
+            const SizedBox(width: Insets.sm),
+            Text(
+              formats.due(due, hasTime: t.hasDueTime),
+              style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+            ),
+          ],
+          const SizedBox(width: Insets.sm),
+          Pill(
+            label: reason.label,
+            color: reason == SuggestionReason.overdue
+                ? AppPalette.danger
+                : null,
+          ),
+          const SizedBox(width: Insets.xs),
+          IconButton(
+            key: ValueKey('suggestion-add-${t.id}'),
+            tooltip: 'Add to My Day',
+            onPressed: () => TaskActions.of(context).toggleMyDay(t),
+            icon: Icon(Icons.add_circle_outline_rounded, color: g.accent),
+          ),
+        ],
+      ),
     );
   }
 }
