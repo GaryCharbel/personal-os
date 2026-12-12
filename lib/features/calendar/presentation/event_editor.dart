@@ -10,6 +10,7 @@ import '../../../data/db/app_database.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/widgets/repeat_dialog.dart';
 import '../../tasks/presentation/widgets/task_picker_dialog.dart';
+import '../application/calendar.dart';
 import '../application/event_actions.dart';
 
 /// Opens the event editor: [event] to edit it, otherwise a new event at
@@ -328,7 +329,18 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                 ),
                 _Row(
                   label: 'Colour',
-                  children: [_ColorChoice(draft: d, onChanged: _set)],
+                  children: [
+                    _ColorChoice(
+                      draft: d,
+                      category: _category.text,
+                      onChanged: _set,
+                    ),
+                  ],
+                ),
+                _CategoryColorOffer(
+                  category: _category.text,
+                  draft: d,
+                  onSaved: () => _set(d.copyWith(color: () => null)),
                 ),
                 _Row(
                   label: 'Where',
@@ -352,6 +364,8 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                       child: TextField(
                         key: const Key('event-category'),
                         controller: _category,
+                        // Its colour (if it has one) shows as you type.
+                        onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
                           hintText: 'e.g. Meeting, Travel',
                           isDense: true,
@@ -489,15 +503,26 @@ class _ValueButton extends StatelessWidget {
 }
 
 /// "Auto" (its Work/Personal colour) or one of the swatches.
-class _ColorChoice extends StatelessWidget {
-  const _ColorChoice({required this.draft, required this.onChanged});
+class _ColorChoice extends ConsumerWidget {
+  const _ColorChoice({
+    required this.draft,
+    required this.category,
+    required this.onChanged,
+  });
 
   final EventDraft draft;
+
+  /// As typed in the editor (its colour is the automatic one, if set).
+  final String category;
   final ValueChanged<EventDraft> onChanged;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
+    final key = categoryKey(category);
+    final categoryColor = ref.watch(
+      settingsProvider.select((s) => s.categoryColors[key]),
+    );
     Widget dot(int? value, Color color, String tooltip, Key key) {
       // Stored colours may lack alpha: compare opaque.
       final selected =
@@ -541,8 +566,12 @@ class _ColorChoice extends StatelessWidget {
       children: [
         dot(
           null,
-          AppPalette.environment(draft.environment),
-          'Automatic: the ${draft.environment.label} colour',
+          categoryColor != null
+              ? Color(categoryColor | 0xFF000000)
+              : AppPalette.environment(draft.environment),
+          categoryColor != null
+              ? 'Automatic: the “${category.trim()}” colour'
+              : 'Automatic: the ${draft.environment.label} colour',
           const Key('event-color-auto'),
         ),
         for (final (i, c) in AppPalette.swatches.indexed)
@@ -553,6 +582,58 @@ class _ColorChoice extends StatelessWidget {
             Key('event-color-$i'),
           ),
       ],
+    );
+  }
+}
+
+/// With a category and a colour picked: make it the colour of every event
+/// in that category (this one then follows the category).
+class _CategoryColorOffer extends ConsumerWidget {
+  const _CategoryColorOffer({
+    required this.category,
+    required this.draft,
+    required this.onSaved,
+  });
+
+  final String category;
+  final EventDraft draft;
+  final VoidCallback onSaved;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final key = categoryKey(category);
+    final color = draft.color;
+    final current = ref.watch(
+      settingsProvider.select((s) => s.categoryColors[key]),
+    );
+    if (key == null || color == null || current == color) {
+      return const SizedBox.shrink();
+    }
+    final name = category.trim();
+    return Padding(
+      padding: const EdgeInsets.only(left: 84),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: const Key('event-category-color'),
+          icon: const Icon(Icons.palette_outlined, size: 16),
+          label: Text(
+            current == null
+                ? 'Use this colour for all “$name” events'
+                : 'Make this the colour of all “$name” events',
+          ),
+          onPressed: () async {
+            await ref
+                .read(settingsProvider.notifier)
+                .update(
+                  (s) => s.copyWith(
+                    categoryColors: {...s.categoryColors, key: color},
+                  ),
+                );
+            onSaved();
+          },
+        ),
+      ),
     );
   }
 }

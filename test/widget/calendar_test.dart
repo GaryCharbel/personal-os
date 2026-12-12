@@ -2,9 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/core/theme/app_colors.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -1099,5 +1102,50 @@ void main() {
       final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
       expect(e.startAt.toLocal(), at(mid.addDays(1), 18));
     });
+  });
+
+  testWidgets('a colour for a whole category colours all its events', (
+    tester,
+  ) async {
+    DateTime at(int h) => DateTime(mid.year, mid.month, mid.day, h);
+    final a = await events.create(
+      title: 'Standup',
+      environment: LifeEnvironment.work,
+      category: 'Meeting',
+      startAt: at(9),
+      endAt: at(10),
+    );
+    final b = await events.create(
+      title: 'Review',
+      environment: LifeEnvironment.work,
+      category: 'meeting',
+      startAt: at(11),
+      endAt: at(12),
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('calendar-item-event-$a')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('event-category-color')), findsNothing);
+    await tester.tap(find.byKey(const Key('event-color-3'))); // green
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('event-category-color')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('event-save')));
+    await settleApp(tester);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CalendarScreen)),
+    );
+    expect(
+      container.read(settingsProvider).categoryColors['meeting'],
+      AppPalette.swatches[3].toARGB32(),
+    );
+    final saved = (await tester.runAsync<Event?>(() => events.getEvent(a)))!;
+    expect(saved.color, isNull, reason: 'follows its category now');
+    // The other Meeting event, never edited, has the colour too.
+    final grid = monthGrid(mid, DateTime.monday).first;
+    final items = container.read(calendarItemsProvider(grid)).value!;
+    final other = items[dayKey(mid)]!.firstWhere((i) => i.id == b);
+    expect(other.color, AppPalette.swatches[3].toARGB32());
   });
 }

@@ -54,6 +54,17 @@ class CalendarItem {
   final Event? event;
 }
 
+/// The key a category's colour is kept under: trimmed, case-insensitive.
+String? categoryKey(String? category) {
+  final k = category?.trim().toLowerCase();
+  return k == null || k.isEmpty ? null : k;
+}
+
+/// An event's colour (ARGB): its own, else its category's, else null (its
+/// Work/Personal colour). Pure.
+int? eventColor(Event e, Map<String, int> categoryColors) =>
+    e.color ?? categoryColors[categoryKey(e.category)];
+
 /// The 42 days (six weeks) shown for [month], starting on [weekStart].
 List<DateTime> monthGrid(DateTime month, int weekStart) {
   final first = DateTime(month.year, month.month).startOfWeek(weekStart);
@@ -68,6 +79,9 @@ Map<String, List<CalendarItem>> itemsByDay({
   required List<EventOccurrence> events,
   required List<Task> tasks,
   required List<DayReminder> reminders,
+
+  /// Colours of event categories (see [eventColor]).
+  Map<String, int> categoryColors = const {},
 }) {
   final days = <String, List<CalendarItem>>{};
   // What's already on each day ('day|id'), so a reminder isn't shown again
@@ -88,7 +102,7 @@ Map<String, List<CalendarItem>> itemsByDay({
       start: o.start,
       end: o.end,
       allDay: e.allDay,
-      color: e.color,
+      color: eventColor(e, categoryColors),
       taskId: e.taskId,
       event: e,
     );
@@ -404,6 +418,9 @@ final calendarItemsProvider = Provider.autoDispose
           events: e.value! as List<EventOccurrence>,
           tasks: t.value! as List<Task>,
           reminders: r.value! as List<DayReminder>,
+          categoryColors: ref.watch(
+            settingsProvider.select((s) => s.categoryColors),
+          ),
         ),
       );
     });
