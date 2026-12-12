@@ -4,6 +4,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/test_db.dart';
@@ -319,5 +320,21 @@ void main() {
         DateTime(2030, 3, 31, 8, 30),
       );
     });
+  });
+
+  test("a task's events: linked, not deleted, soonest first", () async {
+    final later = await event(at: DateTime(2030, 1, 9, 9), remind: null);
+    final sooner = await event(at: DateTime(2030, 1, 8, 9), remind: null);
+    final gone = await event(at: DateTime(2030, 1, 7, 9), remind: null);
+    final task = await TaskRepository(
+      db,
+      ActivityRepository(db),
+    ).create(title: 'Slides', environment: LifeEnvironment.work);
+    for (final id in [later, sooner, gone]) {
+      await events.update(id, EventsCompanion(taskId: Value(task)));
+    }
+    await events.softDelete(gone);
+    final list = await events.watchForTask(task).first;
+    expect(list.map((e) => e.id), [sooner, later]);
   });
 }
