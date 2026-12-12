@@ -114,19 +114,34 @@ class TaskActions {
       completing ? 'complete the task' : 'reopen the task',
       () => _repo.toggleComplete(task.id),
     );
-    if (spawned != null) await _reportNext(spawned);
+    // Reopening is its own undo; completing says so and offers Undo.
+    if (completing) await _reportCompleted(task, spawned);
   }
 
-  /// Completing a recurring task created its next copy: say when it's due.
-  Future<void> _reportNext(String spawnedId) async {
+  /// [task] was just completed (making [spawned], its next copy, if it
+  /// repeats): say so, with when the next one is due, and offer Undo.
+  Future<void> _reportCompleted(Task task, String? spawned) async {
     if (!_messenger.mounted) return;
-    final next = await _repo.getTask(spawnedId);
-    if (!_messenger.mounted || next?.dueAt == null) return;
+    // A failed completion was already reported, and returns null like a
+    // task without a next copy: check it really is completed.
+    final saved = await _repo.getTask(task.id);
+    if (saved?.status != TaskStatus.completed || !_messenger.mounted) return;
+    final next = spawned == null ? null : await _repo.getTask(spawned);
+    if (!_messenger.mounted) return;
     final formats = _container.read(dateFormatsProvider);
     Toast.successOn(
       _messenger,
-      'Done. Next “${next!.title}”: '
-      '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
+      next?.dueAt == null
+          ? 'Completed “${task.title}”.'
+          : 'Done. Next “${next!.title}”: '
+                '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _guard('undo completing the task', () async {
+          await _repo.undoComplete({task.id: task.status}, [?spawned]);
+          return true;
+        }),
+      ),
     );
   }
 
@@ -188,6 +203,10 @@ class TaskActions {
     );
     if (spawned == null) return;
     _container.read(multiSelectionProvider.notifier).clear();
+    final before = {
+      for (final t in tasks)
+        if (ids.contains(t.id)) t.id: t.status,
+    };
     Toast.successOn(
       _messenger,
       [
@@ -200,6 +219,17 @@ class TaskActions {
               ? 'Its next occurrence was added.'
               : '${spawned.length} next occurrences were added.',
       ].join(' '),
+      // Completing can be undone (back to how they were, without the next
+      // copies); reopening is undone by completing again.
+      action: done
+          ? SnackBarAction(
+              label: 'Undo',
+              onPressed: () => _guard('undo completing the tasks', () async {
+                await _repo.undoComplete(before, spawned);
+                return true;
+              }),
+            )
+          : null,
     );
   }
 
@@ -368,8 +398,10 @@ class TaskActions {
         ),
       ),
     );
-    final spawned = result?.spawned;
-    if (spawned != null) await _reportNext(spawned);
+    if (result == null) return;
+    if (to == TaskStatus.completed && task.status != TaskStatus.completed) {
+      await _reportCompleted(task, result.spawned);
+    }
   }
 
   /// Puts [task] on today's My Day list, or takes it off.

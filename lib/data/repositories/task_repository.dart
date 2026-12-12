@@ -591,6 +591,23 @@ class TaskRepository {
 
   /// Sets [status] on many tasks in one transaction. Returns the ids of the
   /// next copies created by completing recurring tasks.
+  /// Undoes completing: each task in [before] goes back to the status it
+  /// had, and the next copies of repeating ones that completing made
+  /// ([spawned]) are removed with their reminders and checklist.
+  Future<void> undoComplete(
+    Map<String, TaskStatus> before,
+    Iterable<String> spawned,
+  ) => _db.transaction(() async {
+    final copies = spawned.toList();
+    for (final copy in copies) {
+      await _db.dismissRemindersWhere((r) => r.taskId.equals(copy));
+    }
+    if (copies.isNotEmpty) await purge(copies);
+    for (final e in before.entries) {
+      await setStatus(e.key, e.value);
+    }
+  });
+
   Future<List<String>> setStatusMany(Iterable<String> ids, TaskStatus status) =>
       _db.transaction(() async {
         final spawned = <String>[];

@@ -637,14 +637,17 @@ class AnimatedCheck extends StatelessWidget {
                 color: checked ? c : c.withValues(alpha: 0.7),
                 width: 1.8,
               ),
-              boxShadow: checked
-                  ? [
-                      BoxShadow(
-                        color: c.withValues(alpha: 0.45),
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : null,
+              // Always one shadow, faded rather than removed: the bouncy
+              // curve overshoots, and shrinking a shadow to nothing past
+              // its end gives a negative blur (an error when unticking).
+              boxShadow: [
+                BoxShadow(
+                  color: checked
+                      ? c.withValues(alpha: 0.45)
+                      : c.withValues(alpha: 0),
+                  blurRadius: 10,
+                ),
+              ],
             ),
             child: AnimatedSwitcher(
               duration: context.motion(Motion.fast),

@@ -720,4 +720,42 @@ void main() {
       expect((await tasks.getTask(id))!.completedAt, isNull);
     });
   });
+
+  test(
+    'undoing a completion restores the status and drops the next copy',
+    () async {
+      final id = await tasks.create(
+        title: 'Water plants',
+        environment: LifeEnvironment.personal,
+        dueAt: DateTime.now().add(const Duration(hours: 2)),
+        hasDueTime: true,
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      await tasks.addSubtask(id, 'Balcony');
+      await tasks.setStatus(id, TaskStatus.inProgress);
+      final spawned = await tasks.setStatus(id, TaskStatus.completed);
+      expect(spawned, isNotNull);
+
+      await tasks.undoComplete({id: TaskStatus.inProgress}, [spawned!]);
+
+      final back = (await tasks.getTask(id))!;
+      expect(
+        back.status,
+        TaskStatus.inProgress,
+        reason: 'as it was, not To do',
+      );
+      expect(back.completedAt, isNull);
+      expect(await tasks.getTask(spawned), isNull, reason: 'next copy removed');
+      expect(await tasks.watchSubtasks(spawned).first, isEmpty);
+      expect(
+        (await tasks.watchSubtasks(id).first).single.title,
+        'Balcony',
+        reason: "the original's checklist is untouched",
+      );
+      // Completing again makes exactly one next copy.
+      await tasks.setStatus(id, TaskStatus.completed);
+      final open = await tasks.fetch(const TaskQuery());
+      expect(open.where((t) => t.title == 'Water plants'), hasLength(2));
+    },
+  );
 }
