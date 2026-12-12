@@ -91,9 +91,24 @@ class _EventEditorState extends ConsumerState<EventEditor> {
 
   /// Shown once a save was tried with something to fix.
   String? _problem;
+
+  /// Anything changed since it opened (picked values or typed text).
+  bool _edited = false;
   bool _saving = false;
 
   bool get _editing => widget.event != null;
+
+  @override
+  void initState() {
+    super.initState();
+    // Typing counts as a change too (text, not the cursor moving).
+    for (final c in [_title, _location, _category, _notes]) {
+      final initial = c.text;
+      c.addListener(() {
+        if (!_edited && c.text != initial) setState(() => _edited = true);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -113,6 +128,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
 
   void _set(EventDraft d) => setState(() {
     _d = d;
+    _edited = true;
     if (_problem != null) _problem = _current.validate();
   });
 
@@ -387,7 +403,11 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                   label: 'Task',
                   children: [
                     Expanded(
-                      child: _TaskChoice(draft: d, onChanged: _set),
+                      child: _TaskChoice(
+                        draft: d,
+                        onChanged: _set,
+                        edited: _edited,
+                      ),
                     ),
                   ],
                 ),
@@ -610,15 +630,28 @@ class _ProjectChoice extends ConsumerWidget {
   }
 }
 
+/// The linked task, or null once it's deleted (in the trash too: the
+/// event keeps the link, and gets it back if the task is restored).
 final _linkedTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
-  (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
+  (ref, id) => ref
+      .watch(taskRepositoryProvider)
+      .watchTask(id)
+      .map((t) => t?.deletedAt == null ? t : null),
 );
 
 class _TaskChoice extends ConsumerWidget {
-  const _TaskChoice({required this.draft, required this.onChanged});
+  const _TaskChoice({
+    required this.draft,
+    required this.onChanged,
+    required this.edited,
+  });
 
   final EventDraft draft;
   final ValueChanged<EventDraft> onChanged;
+
+  /// Unsaved changes in the editor: opening the task (which closes it)
+  /// waits until they're saved.
+  final bool edited;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -654,13 +687,17 @@ class _TaskChoice extends ConsumerWidget {
         if (id != null && task != null)
           IconButton(
             key: const Key('event-task-open'),
-            tooltip: 'Open the task',
+            tooltip: edited
+                ? 'Save or cancel your changes first, then open the task'
+                : 'Open the task',
             icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            onPressed: () {
-              // Close the editor, then show the task's details.
-              Navigator.of(context).pop();
-              ref.read(selectedTaskProvider.notifier).select(id);
-            },
+            onPressed: edited
+                ? null
+                : () {
+                    // Close the editor, then show the task's details.
+                    Navigator.of(context).pop();
+                    ref.read(selectedTaskProvider.notifier).select(id);
+                  },
           ),
         if (id != null)
           IconButton(

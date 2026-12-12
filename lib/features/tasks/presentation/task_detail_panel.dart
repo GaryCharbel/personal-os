@@ -1479,7 +1479,6 @@ class _RepeatButton extends ConsumerWidget {
   }
 }
 
-/// What the repeat dialog returns: a rule, or null to stop repeating.
 // ------------------------------------------------------------------ events
 
 final _taskEventsProvider = StreamProvider.autoDispose
@@ -1553,17 +1552,22 @@ class _LinkedEvents extends ConsumerWidget {
                               ),
                             ),
                           ),
-                          Text(
-                            // A repeating one by how it repeats (its first
-                            // date may be long past).
-                            RecurrenceRule.decode(e.recurrence)?.describe() ??
-                                (e.allDay
-                                    ? formats.shortDate(e.startAt)
-                                    : '${formats.shortDate(e.startAt)} '
-                                          '${formats.compactTime(e.startAt)}'),
-                            style: context.text.labelMedium?.copyWith(
-                              color: g.textSecondary,
-                              fontWeight: FontWeight.w700,
+                          const SizedBox(width: Insets.sm),
+                          Flexible(
+                            child: Text(
+                              // A repeating one by how it repeats (its first
+                              // date may be long past).
+                              RecurrenceRule.decode(e.recurrence)?.describe() ??
+                                  (e.allDay
+                                      ? formats.shortDate(e.startAt)
+                                      : '${formats.shortDate(e.startAt)} '
+                                            '${formats.compactTime(e.startAt)}'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelMedium?.copyWith(
+                                color: g.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],

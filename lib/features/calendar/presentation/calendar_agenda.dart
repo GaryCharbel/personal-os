@@ -203,7 +203,9 @@ class _AgendaRow extends ConsumerWidget {
         Icons.notifications_rounded,
       ),
     };
-    final project = ref.watch(projectNamesProvider)[item.event?.projectId];
+    final project = ref.watch(
+      projectNamesProvider.select((m) => m.value?[item.event?.projectId]),
+    );
     final details = [
       kind,
       ?project,

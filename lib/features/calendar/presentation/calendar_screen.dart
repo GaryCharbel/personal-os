@@ -619,7 +619,12 @@ class _ItemChip extends ConsumerWidget {
         item.title,
         '$kind · $when',
         if (item.event?.location.isNotEmpty ?? false) item.event!.location,
-        if (ref.watch(projectNamesProvider)[item.event?.projectId]
+        // Rebuilds only when this event's project name changes.
+        if (ref.watch(
+              projectNamesProvider.select(
+                (m) => m.value?[item.event?.projectId],
+              ),
+            )
             case final project?)
           'Project: $project',
         if (isEvent) 'Click to edit',

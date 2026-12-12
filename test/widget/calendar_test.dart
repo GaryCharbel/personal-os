@@ -1179,6 +1179,69 @@ void main() {
       expect(all.firstWhere((e) => e.title == 'Rehearsal').taskId, taskId);
     });
 
+    testWidgets("a deleted linked task isn't offered; unsaved edits keep "
+        'the editor open', (tester) async {
+      final gone = await tasks.create(
+        title: 'Old task',
+        environment: LifeEnvironment.work,
+      );
+      final kept = await tasks.create(
+        title: 'Live task',
+        environment: LifeEnvironment.work,
+      );
+      final a = await events.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        startAt: at(mid, 9),
+        endAt: at(mid, 10),
+        taskId: gone,
+      );
+      final b = await events.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        startAt: at(mid, 11),
+        endAt: at(mid, 12),
+        taskId: kept,
+      );
+      await tasks.softDelete([gone]);
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('calendar-item-event-$a')));
+      await settleApp(tester);
+      expect(find.text('A deleted task'), findsOneWidget);
+      expect(find.byKey(const Key('event-task-open')), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await settleApp(tester);
+
+      await tester.tap(find.byKey(ValueKey('calendar-item-event-$b')));
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('event-title')), 'B2');
+      await tester.pump();
+      final button = tester.widget<IconButton>(
+        find.byKey(const Key('event-task-open')),
+      );
+      expect(button.onPressed, isNull, reason: 'would lose the edit');
+    });
+
+    testWidgets("an archived project's name still shows", (tester) async {
+      final projects = ProjectRepository(db, ActivityRepository(db));
+      final project = await projects.create(
+        name: 'Old relaunch',
+        environment: LifeEnvironment.work,
+      );
+      await events.create(
+        title: 'Retro',
+        environment: LifeEnvironment.work,
+        startAt: at(today.addDays(1), 10),
+        endAt: at(today.addDays(1), 11),
+        projectId: project,
+      );
+      await projects.setStatus(project, ProjectStatus.archived);
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await settleApp(tester);
+      expect(find.textContaining('Old relaunch'), findsOneWidget);
+    });
+
     testWidgets("an event's project shows in the agenda", (tester) async {
       final project = await ProjectRepository(
         db,
