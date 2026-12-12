@@ -14,3 +14,4 @@ These frames are rendered from the app on made-up sample data (`tool/review/`), 
 | 08 | `08-calendar-day.png` | The Day view opens right where your day starts. | #47 |
 | 09 | `09-calendar-agenda.png` | The Agenda: the next four weeks, day by day. | #49 |
 | 10 | `10-drag-to-reschedule.png` | Plans change: drag anything to a new day or time. | #51 |
+| 11 | `11-task-events.png` | Events and tasks, linked both ways. | #54 |
