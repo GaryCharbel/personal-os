@@ -15,3 +15,4 @@ These frames are rendered from the app on made-up sample data (`tool/review/`), 
 | 09 | `09-calendar-agenda.png` | The Agenda: the next four weeks, day by day. | #49 |
 | 10 | `10-drag-to-reschedule.png` | Plans change: drag anything to a new day or time. | #51 |
 | 11 | `11-task-events.png` | Events and tasks, linked both ways. | #54 |
+| 12 | `12-category-colours.png` | One colour for every Meeting: give a category its colour once. | #56 |
