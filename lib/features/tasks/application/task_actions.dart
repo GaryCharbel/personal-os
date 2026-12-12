@@ -405,7 +405,10 @@ class TaskActions {
   Future<void> addAllToMyDay(List<Task> tasks) async {
     if (tasks.isEmpty) return;
     final today = dayKey(_container.read(todayProvider));
-    final before = {for (final t in tasks) t.id: t.myDayDate};
+    // The suggestions may be a moment old: remember what's saved now.
+    final before = <String, String?>{
+      for (final t in tasks) t.id: (await _repo.getTask(t.id))?.myDayDate,
+    };
     final ok = await _guard('add the tasks to My Day', () async {
       await _repo.setMyDay(before.keys, today);
       return true;
@@ -416,11 +419,8 @@ class TaskActions {
       'Added ${tasks.length} tasks to My Day.',
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () => _guard('undo', () async {
-          for (final MapEntry(key: id, value: day) in before.entries) {
-            await _repo.setMyDay([id], day);
-          }
-        }),
+        onPressed: () =>
+            _guard('undo', () => _repo.restoreMyDay(before, today)),
       ),
     );
   }

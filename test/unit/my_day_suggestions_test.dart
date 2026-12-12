@@ -11,6 +11,7 @@ void main() {
     DateTime? dueAt,
     Priority priority = Priority.none,
     String? myDayDate,
+    DateTime? startDate,
   }) {
     n++;
     return Task(
@@ -24,6 +25,7 @@ void main() {
       dueAt: dueAt,
       hasDueTime: dueAt != null,
       myDayDate: myDayDate,
+      startDate: startDate,
       sortOrder: n.toDouble(),
       createdAt: DateTime(2026, 12, 1, 0, n),
       updatedAt: DateTime(2026, 12, 1),
@@ -96,5 +98,51 @@ void main() {
       ], today),
       isEmpty,
     );
+  });
+
+  group('review regressions', () {
+    test('blocked tasks are never suggested', () {
+      final b = task('Blocked overdue', dueAt: DateTime(2026, 12, 1));
+      final s = suggestForMyDay([b], today, blocked: {b.id});
+      expect(s, isEmpty);
+    });
+
+    test('a task that only starts later is not for today (unless overdue)', () {
+      final s = suggestForMyDay([
+        task(
+          'Starts next week',
+          priority: Priority.high,
+          startDate: DateTime(2026, 12, 19),
+        ),
+        task(
+          'Overdue though',
+          dueAt: DateTime(2026, 12, 1),
+          startDate: DateTime(2026, 12, 19),
+        ),
+        task(
+          'Started',
+          priority: Priority.high,
+          startDate: DateTime(2026, 12, 10),
+        ),
+      ], today);
+      expect(titles(s), ['Overdue though:overdue', 'Started:highPriority']);
+    });
+
+    test('high priority only within a week or with no due date', () {
+      final s = suggestForMyDay([
+        task(
+          'Due in 3 months',
+          priority: Priority.critical,
+          dueAt: DateTime(2027, 3, 12),
+        ),
+        task(
+          'Due in 5 days',
+          priority: Priority.high,
+          dueAt: DateTime(2026, 12, 17),
+        ),
+        task('No date', priority: Priority.high),
+      ], today);
+      expect(titles(s), ['Due in 5 days:highPriority', 'No date:highPriority']);
+    });
   });
 }

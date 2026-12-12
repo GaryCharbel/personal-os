@@ -109,8 +109,14 @@ class _MyDayList extends ConsumerWidget {
         onRetry: () => ref.invalidate(myDayTasksProvider),
       ),
       data: (list) {
-        final suggestions =
-            ref.watch(myDaySuggestionsProvider).value ?? const [];
+        final suggestionsAsync = ref.watch(myDaySuggestionsProvider);
+        // Don't flash "nothing planned" while suggestions are still coming.
+        if (list.isEmpty &&
+            suggestionsAsync.isLoading &&
+            !suggestionsAsync.hasValue) {
+          return const LoadingState();
+        }
+        final suggestions = suggestionsAsync.value ?? const [];
         if (list.isEmpty && suggestions.isEmpty) {
           return const EmptyState(
             key: Key('my-day-empty'),
@@ -232,7 +238,7 @@ class _Suggestions extends ConsumerWidget {
               onPressed: () =>
                   actions.addAllToMyDay([for (final s in suggestions) s.task]),
               icon: const Icon(Icons.playlist_add_rounded, size: 18),
-              label: Text('Add all (${suggestions.length})'),
+              label: Text('Add these (${suggestions.length})'),
             ),
           ],
         ),
@@ -263,6 +269,7 @@ class _SuggestionRow extends ConsumerWidget {
         horizontal: Insets.md,
         vertical: Insets.sm,
       ),
+      selected: ref.watch(selectedTaskProvider) == t.id,
       onTap: () => ref.read(selectedTaskProvider.notifier).select(t.id),
       child: Row(
         children: [

@@ -14,20 +14,31 @@ enum SuggestionReason {
 
 typedef MyDaySuggestion = ({Task task, SuggestionReason reason});
 
-/// Picks what to suggest for [today]'s My Day from [open] tasks (already
-/// not on today's list): overdue, due today, picked on an earlier day and
-/// unfinished, then high or critical priority. Most pressing first, then
-/// by priority and due time; at most [limit]. Pure: no clock, no database.
+/// Picks what to suggest for [today]'s My Day from [open] tasks you can act
+/// on (already not on today's list): overdue, due today, picked on an
+/// earlier day and unfinished, then high or critical priority that's due
+/// within [highPriorityHorizon] days or has no due date. Never [blocked]
+/// tasks, nor ones that only start later (unless overdue). Most pressing
+/// first, then by priority and due time; at most [limit]. Pure: no clock,
+/// no database.
 List<MyDaySuggestion> suggestForMyDay(
   List<Task> open,
   DateTime today, {
+  Set<String> blocked = const {},
   int limit = 8,
+  int highPriorityHorizon = 7,
 }) {
   final start = DateTime(today.year, today.month, today.day);
   final tomorrow = DateTime(today.year, today.month, today.day + 1);
+  final horizon = DateTime(
+    today.year,
+    today.month,
+    today.day + highPriorityHorizon + 1,
+  );
   final todayKey = dayKey(start);
 
   SuggestionReason? reasonFor(Task t) {
+    if (blocked.contains(t.id)) return null; // can't be started yet
     final due = t.dueAt?.toLocal();
     if (due != null) {
       // Due before today: overdue. Due any time today (even a time that has
@@ -35,11 +46,16 @@ List<MyDaySuggestion> suggestForMyDay(
       if (due.isBefore(start)) return SuggestionReason.overdue;
       if (due.isBefore(tomorrow)) return SuggestionReason.dueToday;
     }
+    // Planned to start later: not for today.
+    final starts = t.startDate?.toLocal();
+    if (starts != null && !starts.isBefore(tomorrow)) return null;
     final picked = t.myDayDate;
     if (picked != null && picked.compareTo(todayKey) < 0) {
       return SuggestionReason.carriedOver;
     }
-    if (t.priority == Priority.high || t.priority == Priority.critical) {
+    final important =
+        t.priority == Priority.high || t.priority == Priority.critical;
+    if (important && (due == null || due.isBefore(horizon))) {
       return SuggestionReason.highPriority;
     }
     return null;

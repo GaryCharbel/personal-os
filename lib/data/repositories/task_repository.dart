@@ -623,8 +623,8 @@ class TaskRepository {
           .watch()
           .map((list) => list..sort(_myDayOrder));
 
-  /// Open tasks that aren't on [day]'s My Day list (not deleted): the pool
-  /// My Day suggestions are picked from.
+  /// Open tasks you can act on (not Waiting) that aren't on [day]'s My Day
+  /// list (not deleted): the pool My Day suggestions are picked from.
   Stream<List<Task>> watchMyDayCandidates(String day) =>
       (_db.select(_t)..where(
             (t) =>
@@ -633,11 +633,23 @@ class TaskRepository {
                   TaskStatus.inbox,
                   TaskStatus.todo,
                   TaskStatus.inProgress,
-                  TaskStatus.waiting,
                 ]) &
                 (t.myDayDate.isNull() | t.myDayDate.equals(day).not()),
           ))
           .watch();
+
+  /// Undoes adding tasks to [today]'s list in one transaction: each task
+  /// still on today's list gets back its previous day; tasks changed since
+  /// (removed, moved to another day) are left as they are.
+  Future<void> restoreMyDay(Map<String, String?> previous, String today) =>
+      _db.transaction(() async {
+        for (final MapEntry(key: id, value: day) in previous.entries) {
+          final t = await getTask(id);
+          if (t != null && t.myDayDate == today) {
+            await update(id, TasksCompanion(myDayDate: Value(day)));
+          }
+        }
+      });
 
   static int _myDayOrder(Task a, Task b) {
     final doneA = a.status == TaskStatus.completed ? 1 : 0;
