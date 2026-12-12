@@ -236,6 +236,20 @@ Future<void> main() async {
       await settle();
       GoRouter.of(tester.element(find.byType(AppShell))).go('/calendar');
       await shot('month');
+      // The editor: a new event, then an existing one.
+      await tester.tap(find.byKey(const Key('calendar-new-event')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('event-title')),
+        'Lunch with Sam',
+      );
+      await shot('editor_new');
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      await tester.tap(find.text('Design review').first);
+      await shot('editor_edit');
+      await tester.tap(find.text('Cancel'));
+      await settle();
       final more = find.byKey(ValueKey('calendar-more-${dayKey(busy)}'));
       if (more.evaluate().isNotEmpty) {
         await tester.tap(more);
