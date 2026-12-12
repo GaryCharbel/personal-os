@@ -4,6 +4,7 @@ import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
 import '../../tasks/application/task_list.dart';
+import 'priority.dart';
 import 'schedule.dart';
 
 /// "Good morning" … "Good night", by the hour of [now].
@@ -119,3 +120,44 @@ void retryTodaySchedule(WidgetRef ref) {
   ref.invalidate(_dayTasksProvider);
   ref.invalidate(_dayRemindersProvider);
 }
+
+/// Today's most important open tasks in the current Work/Personal view.
+final priorityTasksProvider = Provider<AsyncValue<List<Task>>>((ref) {
+  final tasks = ref.watch(_dayTasksProvider);
+  final now = ref.watch(nowProvider);
+  final env = ref.watch(environmentFilterProvider).environment;
+  return tasks.whenData(
+    (list) => priorityTasksOf(
+      env == null ? list : list.where((t) => t.environment == env).toList(),
+      now,
+    ),
+  );
+});
+
+/// Open tasks due over the next 7 days (after today), grouped by day, in
+/// the current Work/Personal view.
+final upcomingProvider =
+    StreamProvider<List<({DateTime day, List<Task> tasks})>>((ref) {
+      final today = ref.watch(todayProvider);
+      final start = DateTime(today.year, today.month, today.day + 1);
+      final end = DateTime(today.year, today.month, today.day + 8);
+      final env = ref.watch(environmentFilterProvider).environment;
+      // Not repeated: tasks already in Priority tasks (My Day picks due
+      // later).
+      final shown = <String>{
+        for (final t
+            in ref.watch(priorityTasksProvider).value ?? const <Task>[])
+          t.id,
+      };
+      return ref
+          .watch(taskRepositoryProvider)
+          .watchOpenDueBetween(start, end)
+          .map(
+            (list) => groupByDay(
+              env == null
+                  ? list
+                  : list.where((t) => t.environment == env).toList(),
+              exclude: shown,
+            ),
+          );
+    });

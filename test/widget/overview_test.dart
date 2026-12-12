@@ -11,6 +11,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
@@ -366,6 +367,178 @@ void main() {
       await repo.toggleComplete(taskId);
       await pumpPersonalOs(tester, db: db, dataDir: tmp);
       expect(find.byKey(const Key('schedule-empty')), findsOneWidget);
+    });
+  });
+
+  group('priority tasks and the coming week', () {
+    /// The Overview is a lazily built list: scroll it until [finder] is
+    /// built and visible.
+    Future<void> reveal(WidgetTester tester, Finder finder) =>
+        tester.scrollUntilVisible(
+          finder,
+          200,
+          scrollable: find
+              .ancestor(
+                of: find.byKey(const Key('today-tiles')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets('nothing pressing / nothing this week: says so', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(const Key('priority-empty')));
+      expect(find.byKey(const Key('priority-empty')), findsOneWidget);
+      await reveal(tester, find.byKey(const Key('upcoming-empty')));
+      expect(find.byKey(const Key('upcoming-empty')), findsOneWidget);
+    });
+
+    testWidgets('complete, change the priority and the deadline in place', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final id = await repo.create(
+        title: 'Ship the build',
+        environment: LifeEnvironment.work,
+        dueAt: today,
+        priority: Priority.low,
+      );
+      final other = await repo.create(
+        title: 'Reply to email',
+        environment: LifeEnvironment.work,
+        dueAt: today,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-level-$id')));
+      final section = find.byKey(const Key('priority-tasks'));
+      expect(
+        find.descendant(of: section, matching: find.text('Ship the build')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(ValueKey('priority-level-$id')));
+      await settleApp(tester);
+      await tester.tap(find.text('Critical').last);
+      await settleApp(tester);
+      expect((await repo.getTask(id))!.priority, Priority.critical);
+
+      await tester.tap(find.byKey(ValueKey('priority-due-$id')));
+      await settleApp(tester);
+      await tester.tap(find.text('Tomorrow').last);
+      await settleApp(tester);
+      final due = (await repo.getTask(id))!.dueAt!.toLocal();
+      expect(
+        DateTime(due.year, due.month, due.day),
+        today.add(const Duration(days: 1)),
+      );
+      // Moved out of today and into the coming week.
+      await reveal(tester, find.byKey(ValueKey('upcoming-$id')));
+      expect(find.byKey(ValueKey('upcoming-$id')), findsOneWidget);
+
+      await reveal(tester, find.byKey(ValueKey('priority-complete-$other')));
+      await tester.tap(find.byKey(ValueKey('priority-complete-$other')));
+      await settleApp(tester);
+      expect((await repo.getTask(other))!.status, TaskStatus.completed);
+      await reveal(tester, find.byKey(const Key('priority-empty')));
+      expect(find.byKey(const Key('priority-empty')), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window with everything filled in', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      for (var i = 0; i < 5; i++) {
+        await repo.create(
+          title: 'A long task title number $i that has to ellipsize nicely',
+          environment: LifeEnvironment.work,
+          dueAt: now.add(Duration(days: i)),
+          priority: Priority.high,
+        );
+      }
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('priority & week (review regressions)', () {
+    Future<void> reveal(WidgetTester tester, Finder finder) =>
+        tester.scrollUntilVisible(
+          finder,
+          200,
+          scrollable: find
+              .ancestor(
+                of: find.byKey(const Key('today-tiles')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+
+    testWidgets('moving a timed task to tomorrow keeps its time', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final at = DateTime(now.year, now.month, now.day, 23, 45);
+      final id = await repo.create(
+        title: 'Late call',
+        environment: LifeEnvironment.work,
+        dueAt: at,
+        hasDueTime: true,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-due-$id')));
+      await tester.tap(find.byKey(ValueKey('priority-due-$id')));
+      await settleApp(tester);
+      await tester.tap(find.text('Tomorrow').last);
+      await settleApp(tester);
+      final t = (await repo.getTask(id))!;
+      final due = t.dueAt!.toLocal();
+      final tomorrow = DateTime(now.year, now.month, now.day + 1);
+      expect(
+        (due.year, due.month, due.day),
+        (tomorrow.year, tomorrow.month, tomorrow.day),
+      );
+      expect((due.hour, due.minute, t.hasDueTime), (23, 45, true));
+    });
+
+    testWidgets("a repeating task's deadline chip opens its details", (
+      tester,
+    ) async {
+      final id = await repo.create(
+        title: 'Daily standup',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime.now(),
+        recurrence: RecurrenceRule.daily,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await reveal(tester, find.byKey(ValueKey('priority-due-$id')));
+      await tester.tap(find.byKey(ValueKey('priority-due-$id')));
+      await settleApp(tester);
+      expect(find.text('Tomorrow'), findsNothing, reason: 'no quick menu');
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+
+    testWidgets('a busy day shows the top five and "+N more"', (tester) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, now.day + 2);
+      for (var i = 0; i < 7; i++) {
+        await repo.create(
+          title: 'Busy $i',
+          environment: LifeEnvironment.work,
+          dueAt: day,
+        );
+      }
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      final more = find.byKey(ValueKey('upcoming-more-${day.day}'));
+      await reveal(tester, more);
+      expect(find.text('+2 more in Tasks'), findsOneWidget);
     });
   });
 }
