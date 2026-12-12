@@ -590,6 +590,14 @@ class _TimedBlock extends ConsumerWidget {
         item.title,
         range,
         if (item.event?.location.isNotEmpty ?? false) item.event!.location,
+        // Rebuilds only when this event's project name changes.
+        if (ref.watch(
+              projectNamesProvider.select(
+                (m) => m.value?[item.event?.projectId],
+              ),
+            )
+            case final project?)
+          'Project: $project',
         'Click to edit; drag to move it',
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 400),

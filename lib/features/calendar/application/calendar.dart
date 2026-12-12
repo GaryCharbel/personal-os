@@ -65,6 +65,15 @@ String? categoryKey(String? category) {
 int? eventColor(Event e, Map<String, int> categoryColors) =>
     e.color ?? categoryColors[categoryKey(e.category)];
 
+/// Project names by id (archived ones too: an event keeps its project),
+/// for showing which project an event belongs to.
+final projectNamesProvider = StreamProvider.autoDispose<Map<String, String>>(
+  (ref) => ref
+      .watch(projectRepositoryProvider)
+      .watchAll(includeArchived: true)
+      .map((list) => {for (final p in list) p.id: p.name}),
+);
+
 /// The 42 days (six weeks) shown for [month], starting on [weekStart].
 List<DateTime> monthGrid(DateTime month, int weekStart) {
   final first = DateTime(month.year, month.month).startOfWeek(weekStart);

@@ -23,31 +23,42 @@ Future<void> showEventEditor(
 
   /// A start time picked on the time grid (instead of [day]'s default).
   DateTime? at,
+
+  /// A new event for this task (added from its details): linked to it, on
+  /// its side (Work or Personal).
+  Task? forTask,
+
+  /// The app's theme, when opened from an area that re-themes its
+  /// contents (the task details panel).
+  ThemeData? theme,
 }) {
   final container = ProviderScope.containerOf(context, listen: false);
   final now = DateTime.now();
   final env =
+      forTask?.environment ??
       container.read(environmentFilterProvider).environment ??
       LifeEnvironment.work;
   final draft = event != null
       ? EventDraft.of(event)
       : at != null
       ? EventDraft.at(at, env)
-      : EventDraft.on(
-          day ?? now,
-          container.read(environmentFilterProvider).environment ??
-              LifeEnvironment.work,
-          now: now,
-        );
+      // (a task's own side when it's for a task)
+      : EventDraft.on(day ?? now, env, now: now);
   // A new timed event starts with the default reminder (Settings); an
   // all-day one with none.
   final defaultReminder = container.read(settingsProvider).defaultEventReminder;
-  final initial = event == null && !draft.allDay
+  final withReminder = event == null && !draft.allDay
       ? draft.copyWith(reminderMinutes: () => defaultReminder)
       : draft;
+  final initial = forTask == null
+      ? withReminder
+      : withReminder.copyWith(taskId: () => forTask.id);
   return showDialog<void>(
     context: context,
-    builder: (_) => EventEditor(initial: initial, event: event),
+    builder: (_) {
+      final editor = EventEditor(initial: initial, event: event);
+      return theme == null ? editor : Theme(data: theme, child: editor);
+    },
   );
 }
 
@@ -83,9 +94,24 @@ class _EventEditorState extends ConsumerState<EventEditor> {
 
   /// Shown once a save was tried with something to fix.
   String? _problem;
+
+  /// Anything changed since it opened (picked values or typed text).
+  bool _edited = false;
   bool _saving = false;
 
   bool get _editing => widget.event != null;
+
+  @override
+  void initState() {
+    super.initState();
+    // Typing counts as a change too (text, not the cursor moving).
+    for (final c in [_title, _location, _category, _notes]) {
+      final initial = c.text;
+      c.addListener(() {
+        if (!_edited && c.text != initial) setState(() => _edited = true);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -105,6 +131,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
 
   void _set(EventDraft d) => setState(() {
     _d = d;
+    _edited = true;
     if (_problem != null) _problem = _current.validate();
   });
 
@@ -411,7 +438,11 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                   label: 'Task',
                   children: [
                     Expanded(
-                      child: _TaskChoice(draft: d, onChanged: _set),
+                      child: _TaskChoice(
+                        draft: d,
+                        onChanged: _set,
+                        edited: _edited,
+                      ),
                     ),
                   ],
                 ),
@@ -773,15 +804,28 @@ class _ProjectChoice extends ConsumerWidget {
   }
 }
 
+/// The linked task, or null once it's deleted (in the trash too: the
+/// event keeps the link, and gets it back if the task is restored).
 final _linkedTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
-  (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
+  (ref, id) => ref
+      .watch(taskRepositoryProvider)
+      .watchTask(id)
+      .map((t) => t?.deletedAt == null ? t : null),
 );
 
 class _TaskChoice extends ConsumerWidget {
-  const _TaskChoice({required this.draft, required this.onChanged});
+  const _TaskChoice({
+    required this.draft,
+    required this.onChanged,
+    required this.edited,
+  });
 
   final EventDraft draft;
   final ValueChanged<EventDraft> onChanged;
+
+  /// Unsaved changes in the editor: opening the task (which closes it)
+  /// waits until they're saved.
+  final bool edited;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -814,6 +858,21 @@ class _TaskChoice extends ConsumerWidget {
             ),
           ),
         ),
+        if (id != null && task != null)
+          IconButton(
+            key: const Key('event-task-open'),
+            tooltip: edited
+                ? 'Save or cancel your changes first, then open the task'
+                : 'Open the task',
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            onPressed: edited
+                ? null
+                : () {
+                    // Close the editor, then show the task's details.
+                    Navigator.of(context).pop();
+                    ref.read(selectedTaskProvider.notifier).select(id);
+                  },
+          ),
         if (id != null)
           IconButton(
             key: const Key('event-task-clear'),

@@ -48,6 +48,13 @@ class EventRepository {
     return s.watch();
   }
 
+  /// Events linked to task [taskId] (not deleted), soonest first.
+  Stream<List<Event>> watchForTask(String taskId) =>
+      (_db.select(_e)
+            ..where((e) => e.taskId.equals(taskId) & e.deletedAt.isNull())
+            ..orderBy([(e) => OrderingTerm.asc(e.startAt)]))
+          .watch();
+
   Future<Event?> getEvent(String id) =>
       (_db.select(_e)..where((e) => e.id.equals(id))).getSingleOrNull();
 
