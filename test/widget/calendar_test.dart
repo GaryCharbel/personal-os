@@ -1173,4 +1173,46 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets("a category's colour can be removed, and that can be undone", (
+    tester,
+  ) async {
+    DateTime at(int h) => DateTime(mid.year, mid.month, mid.day, h);
+    final a = await events.create(
+      title: 'Standup',
+      environment: LifeEnvironment.work,
+      category: 'Meeting',
+      startAt: at(9),
+      endAt: at(10),
+    );
+    await open(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CalendarScreen)),
+    );
+    final green = AppPalette.swatches[3].toARGB32();
+    await container
+        .read(settingsProvider.notifier)
+        .update((s) => s.copyWith(categoryColors: {'meeting': green}));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('calendar-item-event-$a')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('event-category-color-remove')));
+    await settleApp(tester);
+    expect(container.read(settingsProvider).categoryColors, isEmpty);
+    expect(
+      find.textContaining('Work or Personal colour again'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('event-category-color-undo')));
+    await settleApp(tester);
+    expect(container.read(settingsProvider).categoryColors['meeting'], green);
+
+    // Picking the category's own colour for the event: it just follows it.
+    await tester.tap(find.byKey(const Key('event-color-3')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('event-save')));
+    await settleApp(tester);
+    final saved = (await tester.runAsync<Event?>(() => events.getEvent(a)))!;
+    expect(saved.color, isNull);
+  });
 }
