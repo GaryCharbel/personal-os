@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/task_repository.dart';
@@ -66,6 +67,9 @@ class TaskActions {
     String title,
     LifeEnvironment environment, {
     TaskStatus status = TaskStatus.todo,
+
+    /// Also put it on today's My Day list (adding from My Day).
+    bool myDay = false,
   }) {
     final clean = title.trim();
     if (clean.isEmpty) return Future.value();
@@ -79,10 +83,15 @@ class TaskActions {
     }
     return _guard(
       'add the task',
-      () =>
-          _repo.create(title: clean, environment: environment, status: status),
+      () => _repo.create(
+        title: clean,
+        environment: environment,
+        status: status,
+        myDayDate: myDay ? dayKey(_container.read(todayProvider)) : null,
+      ),
     ).then((id) async {
-      if (id != null) await _noticeIfHidden(id, clean);
+      // On My Day the list filters don't apply.
+      if (id != null && !myDay) await _noticeIfHidden(id, clean);
       return id;
     });
   }
@@ -361,6 +370,34 @@ class TaskActions {
     );
     final spawned = result?.spawned;
     if (spawned != null) await _reportNext(spawned);
+  }
+
+  /// Puts [task] on today's My Day list, or takes it off.
+  Future<void> toggleMyDay(Task task) async {
+    final today = dayKey(_container.read(todayProvider));
+    // The row may be a moment old: decide from what's saved now.
+    final current = await _repo.getTask(task.id) ?? task;
+    final before = current.myDayDate;
+    final adding = before != today;
+    final ok = await _guard(
+      adding ? 'add the task to My Day' : 'remove the task from My Day',
+      () async {
+        await _repo.setMyDay([task.id], adding ? today : null);
+        return true;
+      },
+    );
+    if (ok != true || !_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      adding
+          ? 'Added “${task.title}” to My Day.'
+          : 'Removed “${task.title}” from My Day.',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () =>
+            _guard('undo', () => _repo.setMyDay([task.id], before)),
+      ),
+    );
   }
 
   Future<void> duplicate(BuildContext context, Task task) async {

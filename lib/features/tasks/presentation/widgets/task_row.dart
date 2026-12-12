@@ -204,6 +204,7 @@ Future<void> showTaskMenu(
       ? LifeEnvironment.personal
       : LifeEnvironment.work;
   final archived = task.status == TaskStatus.archived;
+  final onMyDay = task.myDayDate == dayKey(container.read(todayProvider));
   final choice = await showMenu<String>(
     context: context,
     position: RelativeRect.fromLTRB(
@@ -225,6 +226,11 @@ Future<void> showTaskMenu(
             value: 'status:${s.name}',
             child: Text('Move to ${s.label}'),
           ),
+      if (!archived)
+        PopupMenuItem(
+          value: 'myday',
+          child: Text(onMyDay ? 'Remove from My Day' : 'Add to My Day'),
+        ),
       const PopupMenuDivider(),
       const PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
       PopupMenuItem(value: 'move', child: Text('Move to ${other.label}')),
@@ -250,6 +256,8 @@ Future<void> showTaskMenu(
       container.read(selectedTaskProvider.notifier).select(task.id);
     case 'complete':
       await actions.toggleComplete(context, task);
+    case 'myday':
+      await actions.toggleMyDay(task);
     case 'duplicate':
       await actions.duplicate(context, task);
     case 'move':
