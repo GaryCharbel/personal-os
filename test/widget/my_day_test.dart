@@ -220,4 +220,52 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('progress', () {
+    Future<String> picked(
+      String title, {
+      int? minutes,
+      TaskStatus status = TaskStatus.todo,
+    }) async {
+      final id = await repo.create(
+        title: title,
+        environment: LifeEnvironment.work,
+        estimatedMinutes: minutes,
+        status: status,
+      );
+      await repo.setMyDay([id], today());
+      return id;
+    }
+
+    String label(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const Key('my-day-progress-label')))
+        .data!;
+
+    testWidgets('nothing on the list: no progress row', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(find.byKey(const Key('my-day-progress')), findsNothing);
+    });
+
+    testWidgets('counts done and adds up the time left', (tester) async {
+      await picked('Write', minutes: 90);
+      await picked('Review', minutes: 30);
+      await picked('Done already', minutes: 60, status: TaskStatus.completed);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(label(tester), '1 of 3 done');
+      expect(
+        tester.widget<Text>(find.byKey(const Key('my-day-time-left'))).data,
+        '≈ 2h left',
+      );
+    });
+
+    testWidgets('completing the last one says all done', (tester) async {
+      final id = await picked('Only task');
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(label(tester), '0 of 1 done');
+      await repo.toggleComplete(id);
+      await settleApp(tester);
+      expect(label(tester), 'All done for today');
+      expect(find.byKey(const Key('my-day-time-left')), findsNothing);
+    });
+  });
 }

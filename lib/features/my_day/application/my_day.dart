@@ -39,3 +39,27 @@ final myDaySuggestionsProvider = StreamProvider<List<MyDaySuggestion>>((ref) {
         ),
       );
 });
+
+/// How today is going: [done] of [total] tasks on the list, and the
+/// estimated minutes left on the unfinished ones (null when none of them
+/// has an estimate).
+typedef MyDayProgress = ({int done, int total, int? minutesLeft});
+
+MyDayProgress myDayProgressOf(List<Task> list) {
+  var done = 0;
+  int? left;
+  for (final t in list) {
+    if (t.status == TaskStatus.completed) {
+      done++;
+    } else if (t.estimatedMinutes case final m?) {
+      left = (left ?? 0) + m;
+    }
+  }
+  return (done: done, total: list.length, minutesLeft: left);
+}
+
+/// Today's progress in the current view (for My Day and the Overview).
+final myDayProgressProvider = Provider<MyDayProgress?>((ref) {
+  final list = ref.watch(myDayTasksProvider).value;
+  return list == null ? null : myDayProgressOf(list);
+});
