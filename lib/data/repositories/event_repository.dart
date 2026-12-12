@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'reminder_repository.dart';
 
 /// One concrete appearance of an event on the calendar (recurring events
 /// expand into many occurrences).
@@ -23,9 +24,18 @@ class EventOccurrence {
 }
 
 class EventRepository {
-  EventRepository(this._db, this._activity);
+  EventRepository(this._db, this._activity, {ReminderRepository? reminders})
+    : _reminders = reminders;
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  /// Keeps each event's reminder ("N minutes before") in step with it.
+  final ReminderRepository? _reminders;
+
+  Future<void> _syncReminder(String id) async {
+    final e = await getEvent(id);
+    if (e != null) await _reminders?.syncEventReminder(e);
+  }
 
   $EventsTable get _e => _db.events;
 
@@ -125,41 +135,72 @@ class EventRepository {
       throw ArgumentError('The event must end after it starts.');
     }
     final id = newId();
-    await _db
-        .into(_e)
-        .insert(
-          EventsCompanion.insert(
-            id: Value(id),
-            title: title.trim(),
-            environment: environment,
-            startAt: startAt,
-            endAt: endAt,
-            allDay: Value(allDay),
-            description: Value(description),
-            location: Value(location),
-            category: Value(category),
-            color: Value(color),
-            recurrence: Value(recurrence?.encode()),
-            projectId: Value(projectId),
-            taskId: Value(taskId),
-            reminderMinutesBefore: Value(reminderMinutesBefore),
-          ),
-        );
-    await _activity.log(
-      EntityType.event,
-      id,
-      'created',
-      details: title,
-      projectId: projectId,
-    );
+    await _db.transaction(() async {
+      await _db
+          .into(_e)
+          .insert(
+            EventsCompanion.insert(
+              id: Value(id),
+              title: title.trim(),
+              environment: environment,
+              startAt: startAt,
+              endAt: endAt,
+              allDay: Value(allDay),
+              description: Value(description),
+              location: Value(location),
+              category: Value(category),
+              color: Value(color),
+              recurrence: Value(recurrence?.encode()),
+              projectId: Value(projectId),
+              taskId: Value(taskId),
+              reminderMinutesBefore: Value(reminderMinutesBefore),
+            ),
+          );
+      await _activity.log(
+        EntityType.event,
+        id,
+        'created',
+        details: title,
+        projectId: projectId,
+      );
+      await _syncReminder(id);
+    });
     return id;
   }
 
-  Future<void> update(String id, EventsCompanion changes) async {
+  /// Saves [changes]; the event must still end after it starts. Its
+  /// reminder follows. [log] names the change in the activity history
+  /// (null: not logged, e.g. internal moves that log their own).
+  Future<void> update(
+    String id,
+    EventsCompanion changes, {
+    String? log = 'updated',
+  }) => _db.transaction(() async {
+    final e = await getEvent(id);
+    if (e == null) {
+      throw StateError('it was deleted for good in the meantime');
+    }
+    final start = changes.startAt.present ? changes.startAt.value : e.startAt;
+    final end = changes.endAt.present ? changes.endAt.value : e.endAt;
+    if (!end.isAfter(start)) {
+      throw ArgumentError('The event must end after it starts.');
+    }
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
       changes.copyWith(updatedAt: Value(DateTime.now())),
     );
-  }
+    if (log != null) {
+      await _activity.log(
+        EntityType.event,
+        id,
+        log,
+        details: changes.title.present ? changes.title.value : e.title,
+        projectId: changes.projectId.present
+            ? changes.projectId.value
+            : e.projectId,
+      );
+    }
+    await _syncReminder(id);
+  });
 
   /// Drag-and-drop reschedule: shifts the series/event keeping its duration.
   Future<void> reschedule(
@@ -176,13 +217,7 @@ class EventRepository {
     await update(
       id,
       EventsCompanion(startAt: Value(newStart), endAt: Value(end)),
-    );
-    await _activity.log(
-      EntityType.event,
-      id,
-      'rescheduled',
-      details: e.title,
-      projectId: e.projectId,
+      log: 'rescheduled',
     );
   }
 
@@ -206,17 +241,22 @@ class EventRepository {
     );
   }
 
-  Future<void> softDelete(String id) async {
+  Future<void> softDelete(String id) => _db.transaction(() async {
     final now = DateTime.now();
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
       EventsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
     );
     await _db.dismissRemindersWhere((r) => r.eventId.equals(id));
+    await _syncReminder(id);
     await _activity.log(EntityType.event, id, 'deleted');
-  }
+  });
 
-  Future<void> restore(String id) =>
-      update(id, const EventsCompanion(deletedAt: Value(null)));
+  /// Undeletes (Undo, or from the Archive); its reminder comes back too.
+  Future<void> restore(String id) => update(
+    id,
+    const EventsCompanion(deletedAt: Value(null)),
+    log: 'restored',
+  );
 
   Future<void> purge(String id) =>
       (_db.delete(_e)..where((e) => e.id.equals(id))).go();

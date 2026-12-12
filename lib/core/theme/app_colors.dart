@@ -44,6 +44,18 @@ abstract final class AppPalette {
     Color(0xFF64748B),
   ];
 
+  /// Names for [swatches], in order (tooltips, screen readers).
+  static const swatchNames = <String>[
+    'Blue',
+    'Violet',
+    'Cyan',
+    'Green',
+    'Amber',
+    'Red',
+    'Pink',
+    'Slate',
+  ];
+
   static Color priority(Priority p) => switch (p) {
     Priority.critical => const Color(0xFFF43F5E),
     Priority.high => const Color(0xFFF59E0B),

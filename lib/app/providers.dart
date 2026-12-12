@@ -68,6 +68,8 @@ final eventRepositoryProvider = Provider(
   (ref) => EventRepository(
     ref.watch(databaseProvider),
     ref.watch(activityRepositoryProvider),
+    // An event's reminder moves, repeats and goes with it.
+    reminders: ref.watch(reminderRepositoryProvider),
   ),
 );
 final reminderRepositoryProvider = Provider(

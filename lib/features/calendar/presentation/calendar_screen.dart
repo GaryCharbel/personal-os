@@ -11,6 +11,7 @@ import '../../../core/widgets/glass.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../application/calendar.dart';
+import 'event_editor.dart';
 
 /// The calendar: a month of events, task deadlines and reminders together,
 /// in the current Work/Personal view.
@@ -47,6 +48,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
         const SingleActivator(LogicalKeyboardKey.pageUp): months.previous,
         const SingleActivator(LogicalKeyboardKey.pageDown): months.next,
         const SingleActivator(LogicalKeyboardKey.home): months.today,
+        const SingleActivator(LogicalKeyboardKey.keyN): () =>
+            showEventEditor(context),
+        // Ctrl+N adds elsewhere in the app; here too.
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            showEventEditor(context),
       },
       child: Focus(
         autofocus: true,
@@ -58,7 +64,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
               info:
                   'Events, task deadlines and reminders together. Follows '
                   'the Work/Personal view. Page Up / Page Down change the '
-                  'month, Home comes back to this month. Click a task to '
+                  'month, Home comes back to this month. N or double-click a '
+                  'day adds an event; click an event to edit it, a task to '
                   'open it.',
               actions: [
                 Text(
@@ -86,6 +93,16 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                   key: const Key('calendar-today'),
                   onPressed: showingToday ? null : months.today,
                   child: const Text('Today'),
+                ),
+                const SizedBox(width: Insets.sm),
+                Tooltip(
+                  message: 'New event (N or Ctrl+N)',
+                  child: FilledButton.icon(
+                    key: const Key('calendar-new-event'),
+                    onPressed: () => showEventEditor(context),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('New event'),
+                  ),
                 ),
               ],
             ),
@@ -250,73 +267,90 @@ class _DayCell extends StatelessWidget {
               : g.border.withValues(alpha: inMonth ? 0.6 : 0.25),
         ),
       ),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          const numberHeight = 22.0;
-          final room = ((box.maxHeight - numberHeight) / (_chipHeight + _gap))
-              .floor()
-              .clamp(0, 99);
-          // Every line goes to items; what doesn't fit is counted next to
-          // the date ("+2"), which opens the whole day.
-          final shown = items.length.clamp(0, room);
-          final more = items.length - shown;
-          return Opacity(
-            key: ValueKey('calendar-day-${dayKey(day)}'),
-            opacity: inMonth ? 1 : 0.5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: numberHeight,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DayNumber(day: day, isToday: isToday),
-                      const Spacer(),
-                      if (more > 0)
-                        Tooltip(
-                          message:
-                              '$more more – show all ${items.length} '
-                              'on ${DateFormat('d MMMM').format(day)}',
-                          child: InkWell(
-                            key: ValueKey('calendar-more-${dayKey(day)}'),
-                            borderRadius: BorderRadius.circular(Radii.sm),
-                            onTap: () => _showDay(context, day, items),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: g.accent.withValues(alpha: 0.18),
+      child: Stack(
+        children: [
+          // Behind the chips: a double-click on a day's free space adds an
+          // event on it (chips keep instant single clicks).
+          Positioned.fill(
+            child: GestureDetector(
+              key: ValueKey('calendar-add-${dayKey(day)}'),
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: () => showEventEditor(context, day: day),
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, box) {
+              const numberHeight = 22.0;
+              final room =
+                  ((box.maxHeight - numberHeight) / (_chipHeight + _gap))
+                      .floor()
+                      .clamp(0, 99);
+              // Every line goes to items; what doesn't fit is counted next to
+              // the date ("+2"), which opens the whole day.
+              final shown = items.length.clamp(0, room);
+              final more = items.length - shown;
+              return Opacity(
+                key: ValueKey('calendar-day-${dayKey(day)}'),
+                opacity: inMonth ? 1 : 0.5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      height: numberHeight,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DayNumber(day: day, isToday: isToday),
+                          const Spacer(),
+                          if (more > 0)
+                            Tooltip(
+                              message:
+                                  '$more more – show all ${items.length} '
+                                  'on ${DateFormat('d MMMM').format(day)}',
+                              child: InkWell(
+                                key: ValueKey('calendar-more-${dayKey(day)}'),
                                 borderRadius: BorderRadius.circular(Radii.sm),
-                              ),
-                              child: Text(
-                                '+$more',
-                                style: context.text.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  color: g.textPrimary,
+                                onTap: () => _showDay(context, day, items),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: g.accent.withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(
+                                      Radii.sm,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '+$more',
+                                    style: context.text.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: g.textPrimary,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                    ],
-                  ),
+                        ],
+                      ),
+                    ),
+                    for (final item in items.take(shown))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: _gap),
+                        child: _ItemChip(item: item, day: day),
+                      ),
+                  ],
                 ),
-                for (final item in items.take(shown))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: _gap),
-                    child: _ItemChip(item: item, day: day),
-                  ),
-              ],
-            ),
-          );
-        },
+              );
+            },
+          ),
+        ],
       ),
     );
     return Semantics(
       container: true,
+      onTapHint: 'double-click to add an event',
       label:
           '${DateFormat('EEEE d MMMM').format(day)}'
           '${isToday ? ', today' : ''}: '
@@ -406,7 +440,10 @@ class _ItemChip extends ConsumerWidget {
       CalendarItemKind.task => item.done ? 'Task (done)' : 'Task deadline',
       CalendarItemKind.reminder => item.done ? 'Reminder (sent)' : 'Reminder',
     };
-    final opens = item.taskId != null;
+    // An event opens its editor; a deadline (or a task's reminder) its
+    // task.
+    final opensTask = !isEvent && item.taskId != null;
+    final opens = isEvent || opensTask;
     Widget chipFor(bool withTime) => Container(
       height: _DayCell._chipHeight,
       padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -454,7 +491,8 @@ class _ItemChip extends ConsumerWidget {
         item.title,
         '$kind · $when',
         if (item.event?.location.isNotEmpty ?? false) item.event!.location,
-        if (opens) 'Click to open the task',
+        if (isEvent) 'Click to edit',
+        if (opensTask) 'Click to open the task',
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 400),
       child: Semantics(
@@ -464,7 +502,9 @@ class _ItemChip extends ConsumerWidget {
         child: InkWell(
           key: ValueKey('calendar-item-${item.kind.name}-${item.id}'),
           borderRadius: BorderRadius.circular(5),
-          onTap: opens
+          onTap: isEvent && item.event != null
+              ? () => showEventEditor(context, event: item.event)
+              : opensTask
               ? () =>
                     ref.read(selectedTaskProvider.notifier).select(item.taskId)
               : null,
