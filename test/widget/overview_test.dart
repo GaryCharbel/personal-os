@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -187,6 +188,47 @@ void main() {
             .text,
         'Long thought',
       );
+    });
+  });
+
+  group('layout', () {
+    testWidgets('the greeting is not cut off when there is room', (
+      tester,
+    ) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        // Test fonts draw every glyph as a wide block: keep it short and
+        // the window wide so it fits when the title gets its full room
+        // (before the fix it was capped at half and cut off anyway).
+        settings: const AppSettings(userName: 'Al'),
+        size: const Size(1800, 900),
+      );
+      final title = find.textContaining(', Al.');
+      expect(title, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: title, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse, reason: 'not ellipsized');
+    });
+
+    testWidgets('tiles in a row match in height; the last row fills', (
+      tester,
+    ) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+      );
+      final next = tester.getRect(find.byKey(const Key('tile-next-reminder')));
+      final work = tester.getRect(find.byKey(const Key('tile-percent')));
+      final all = tester.getRect(find.byKey(const Key('today-tiles')));
+      expect(next.top, work.top, reason: 'same row');
+      expect(next.height, work.height);
+      expect(next.left, closeTo(all.left, 0.5));
+      expect(work.right, closeTo(all.right, 0.5), reason: 'row fills width');
     });
   });
 }

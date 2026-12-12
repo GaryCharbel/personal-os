@@ -187,16 +187,32 @@ class _TodayTiles extends ConsumerWidget {
             ),
           ),
         ];
-        // As many per row as fit (no horizontal scroll at 1100x700).
+        // As many per row as fit (no horizontal scroll at 1100x700); each
+        // row fills the width (a shorter last row stretches) and its tiles
+        // share one height.
         return LayoutBuilder(
           builder: (context, c) {
             const gap = Insets.md;
             final perRow = (c.maxWidth / 220).floor().clamp(1, tiles.length);
-            final w = (c.maxWidth - gap * (perRow - 1)) / perRow;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [for (final t in tiles) SizedBox(width: w, child: t)],
+            return Column(
+              key: const Key('today-tiles'),
+              children: [
+                for (var i = 0; i < tiles.length; i += perRow) ...[
+                  if (i > 0) const SizedBox(height: gap),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (j, t)
+                            in tiles.skip(i).take(perRow).indexed) ...[
+                          if (j > 0) const SizedBox(width: gap),
+                          Expanded(child: t),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             );
           },
         );
