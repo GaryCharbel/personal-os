@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/calendar/application/event_actions.dart';
 
 void main() {
@@ -131,5 +132,23 @@ void main() {
       (d.start, d.end),
       (DateTime(2026, 12, 21, 9), DateTime(2026, 12, 21, 10)),
     );
+  });
+
+  test('moving a series moves its weekdays and end date with it', () {
+    final rule = RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: const [1, 3],
+      until: DateTime(2027, 1, 29),
+    );
+    final r = shiftRule(rule, 1);
+    expect(r.weekdays, [2, 4]);
+    expect(r.until, DateTime(2027, 1, 30));
+    // Across the week's end: Fri/Sun + 2 = Sun/Tue.
+    expect(shiftRule(rule.copyWith(weekdays: const [5, 7]), 2).weekdays, [
+      2,
+      7,
+    ]);
+    expect(shiftRule(rule, -1).weekdays, [2, 7]);
+    expect(shiftRule(rule, 0), rule);
   });
 }
