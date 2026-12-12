@@ -128,17 +128,23 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                     onPressed: cal.next,
                   ),
                   const SizedBox(width: Insets.sm),
-                  Flexible(
-                    child: Text(
-                      periodLabel(view, focus, days),
-                      key: const Key('calendar-month'),
-                      overflow: TextOverflow.ellipsis,
-                      style: context.text.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
+                  // Always the whole period: in a narrow window it gets a
+                  // little smaller rather than cut off.
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        periodLabel(view, focus, days),
+                        key: const Key('calendar-month'),
+                        maxLines: 1,
+                        style: context.text.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: Insets.md),
                   SegmentToggle<CalendarView>(
                     key: const Key('calendar-view'),
                     value: view,

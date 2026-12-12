@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
@@ -818,5 +819,25 @@ void main() {
       await settleApp(tester);
       expect(find.text('Edit event'), findsOneWidget);
     });
+  });
+
+  testWidgets('the period always shows in full at 1100x700', (tester) async {
+    await open(tester, size: const Size(1100, 700));
+    for (final k in [
+      LogicalKeyboardKey.keyM,
+      LogicalKeyboardKey.keyW,
+      LogicalKeyboardKey.keyD,
+      LogicalKeyboardKey.keyA,
+    ]) {
+      await tester.sendKeyEvent(k);
+      await settleApp(tester);
+      final label = find.byKey(const Key('calendar-month'));
+      final text = tester.widget<Text>(label).data!;
+      final p = tester.renderObject<RenderParagraph>(label);
+      expect(p.didExceedMaxLines, isFalse, reason: text);
+      // Its painted width holds the whole text (not ellipsized).
+      expect(p.text.toPlainText(), text);
+      expect(tester.takeException(), isNull);
+    }
   });
 }
