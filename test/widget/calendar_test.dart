@@ -198,4 +198,22 @@ void main() {
     expect(find.byType(LoadingState), findsNothing);
     await settleApp(tester);
   });
+
+  testWidgets('a narrow day keeps the title; the time shows when it fits', (
+    tester,
+  ) async {
+    await events.create(
+      title: 'Standup',
+      environment: LifeEnvironment.work,
+      startAt: mid.add(const Duration(hours: 9)),
+      endAt: mid.add(const Duration(hours: 10)),
+    );
+    await open(tester, size: const Size(1100, 700));
+    expect(inDay(mid, find.text('Standup')), findsOneWidget);
+    expect(inDay(mid, find.text('9am')), findsNothing);
+
+    await open(tester, size: const Size(2400, 1200));
+    expect(inDay(mid, find.text('Standup')), findsOneWidget);
+    expect(inDay(mid, find.text('9am')), findsOneWidget);
+  });
 }

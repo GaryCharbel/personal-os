@@ -215,8 +215,8 @@ class _MonthViewState extends ConsumerState<_MonthView> {
   }
 }
 
-/// One day of the month: its number and as many items as fit, then
-/// "+N more" (which lists the whole day).
+/// One day of the month: its number and as many items as fit; how many
+/// more there are sits next to the number ("+2") and lists the whole day.
 class _DayCell extends StatelessWidget {
   const _DayCell({
     required this.day,
@@ -256,10 +256,9 @@ class _DayCell extends StatelessWidget {
           final room = ((box.maxHeight - numberHeight) / (_chipHeight + _gap))
               .floor()
               .clamp(0, 99);
-          // Everything fits, or keep the last line for "+N more".
-          final shown = items.length <= room
-              ? items.length
-              : (room - 1).clamp(0, items.length);
+          // Every line goes to items; what doesn't fit is counted next to
+          // the date ("+2"), which opens the whole day.
+          final shown = items.length.clamp(0, room);
           final more = items.length - shown;
           return Opacity(
             key: ValueKey('calendar-day-${dayKey(day)}'),
@@ -269,35 +268,46 @@ class _DayCell extends StatelessWidget {
               children: [
                 SizedBox(
                   height: numberHeight,
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: _DayNumber(day: day, isToday: isToday),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _DayNumber(day: day, isToday: isToday),
+                      const Spacer(),
+                      if (more > 0)
+                        Tooltip(
+                          message:
+                              '$more more – show all ${items.length} '
+                              'on ${DateFormat('d MMMM').format(day)}',
+                          child: InkWell(
+                            key: ValueKey('calendar-more-${dayKey(day)}'),
+                            borderRadius: BorderRadius.circular(Radii.sm),
+                            onTap: () => _showDay(context, day, items),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: g.accent.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(Radii.sm),
+                              ),
+                              child: Text(
+                                '+$more',
+                                style: context.text.labelSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: g.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 for (final item in items.take(shown))
                   Padding(
                     padding: const EdgeInsets.only(bottom: _gap),
                     child: _ItemChip(item: item, day: day),
-                  ),
-                if (more > 0 && room >= 1)
-                  SizedBox(
-                    height: _chipHeight,
-                    child: TextButton(
-                      key: ValueKey('calendar-more-${dayKey(day)}'),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        minimumSize: Size.zero,
-                        alignment: Alignment.centerLeft,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: () => _showDay(context, day, items),
-                      child: Text(
-                        '+$more more',
-                        style: context.text.labelSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
                   ),
               ],
             ),
@@ -357,6 +367,9 @@ class _ItemChip extends ConsumerWidget {
   /// The day this chip is drawn on (a multi-day event shows on several).
   final DateTime day;
 
+  /// Narrower than this, a chip shows only its title.
+  static const _timeMinWidth = 120.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
@@ -394,7 +407,7 @@ class _ItemChip extends ConsumerWidget {
       CalendarItemKind.reminder => item.done ? 'Reminder (sent)' : 'Reminder',
     };
     final opens = item.taskId != null;
-    final chip = Container(
+    Widget chipFor(bool withTime) => Container(
       height: _DayCell._chipHeight,
       padding: const EdgeInsets.symmetric(horizontal: 5),
       decoration: BoxDecoration(
@@ -408,18 +421,13 @@ class _ItemChip extends ConsumerWidget {
             Icon(icon, size: 11, color: color),
             const SizedBox(width: 3),
           ],
-          if (showTime) ...[
-            // Gives way before the title disappears entirely in a very
-            // narrow cell.
-            Flexible(
-              child: Text(
-                formats.compactTime(item.start),
-                maxLines: 1,
-                overflow: TextOverflow.clip,
-                style: context.text.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: g.textSecondary,
-                ),
+          if (withTime) ...[
+            Text(
+              formats.compactTime(item.start),
+              maxLines: 1,
+              style: context.text.labelSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: g.textSecondary,
               ),
             ),
             const SizedBox(width: 3),
@@ -460,7 +468,12 @@ class _ItemChip extends ConsumerWidget {
               ? () =>
                     ref.read(selectedTaskProvider.notifier).select(item.taskId)
               : null,
-          child: chip,
+          // The time only when there's room for it and a readable title
+          // (it's in the tooltip either way).
+          child: LayoutBuilder(
+            builder: (context, box) =>
+                chipFor(showTime && box.maxWidth >= _timeMinWidth),
+          ),
         ),
       ),
     );

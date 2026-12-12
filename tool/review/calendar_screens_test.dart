@@ -1,0 +1,247 @@
+// Renders the Calendar from the REAL widget tree to PNGs for visual review
+// (and PR screenshots). Not part of the test suite.
+// Run:  flutter test tool/review/calendar_screens_test.dart
+// Output: build/review_frames/calendar_*.png
+//
+// Uses an in-memory database with made-up events, tasks and reminders: no
+// personal data.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/app/app.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
+
+const outDir = 'build/review_frames';
+
+Future<void> _loadFont(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  for (final f in files) {
+    final bytes = File(f).readAsBytesSync();
+    loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+}
+
+/// A believable month around today.
+Future<DateTime> _seed(AppDatabase db) async {
+  final activity = ActivityRepository(db);
+  final tasks = TaskRepository(db, activity);
+  final events = EventRepository(db, activity);
+  final reminders = ReminderRepository(db, activity);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final m = DateTime(today.year, today.month);
+  DateTime on(int day, [int h = 0, int min = 0]) =>
+      DateTime(m.year, m.month, day, h, min);
+
+  Future<void> event(
+    String title,
+    DateTime start,
+    DateTime end, {
+    LifeEnvironment env = LifeEnvironment.work,
+    bool allDay = false,
+    int? color,
+    RecurrenceRule? recurrence,
+  }) => events
+      .create(
+        title: title,
+        environment: env,
+        startAt: start,
+        endAt: end,
+        allDay: allDay,
+        color: color,
+        recurrence: recurrence,
+      )
+      .then((_) {});
+
+  await event(
+    'Team standup',
+    on(1, 9, 30),
+    on(1, 9, 45),
+    recurrence: const RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [1, 3, 5],
+    ),
+  );
+  await event('Design review', on(8, 14), on(8, 15), color: 0xFF14B8A6);
+  await event('Acme offsite', on(16), on(18), allDay: true, color: 0xFFF59E0B);
+  await event('Dentist', on(11, 16), on(11, 17), env: LifeEnvironment.personal);
+  await event(
+    'Weekend trip',
+    on(19, 10),
+    on(21, 18),
+    env: LifeEnvironment.personal,
+  );
+  await event(
+    'Gym',
+    on(2, 18, 30),
+    on(2, 19, 30),
+    env: LifeEnvironment.personal,
+    recurrence: const RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [2, 4],
+    ),
+  );
+  for (final (title, day, env, timed) in [
+    ('Send invoice', 5, LifeEnvironment.work, false),
+    ('Ship release 1.2', 10, LifeEnvironment.work, true),
+    ('Renew car insurance', 14, LifeEnvironment.personal, false),
+    ('Quarterly report', 24, LifeEnvironment.work, false),
+    ('Pay rent', 1, LifeEnvironment.personal, false),
+  ]) {
+    await tasks.create(
+      title: title,
+      environment: env,
+      dueAt: timed ? on(day, 17) : on(day),
+      hasDueTime: timed,
+    );
+  }
+  final done = await tasks.create(
+    title: 'Book flights',
+    environment: LifeEnvironment.personal,
+    dueAt: on(3),
+  );
+  await tasks.setStatus(done, TaskStatus.completed);
+  // A busy day: "+N more".
+  for (var i = 0; i < 6; i++) {
+    await tasks.create(
+      title: [
+        'Fix login bug',
+        'Review PRs',
+        'Write docs',
+        'Call client',
+        'Plan sprint',
+        'Update roadmap',
+      ][i],
+      environment: LifeEnvironment.work,
+      dueAt: on(22, 9 + i),
+      hasDueTime: true,
+    );
+  }
+  await reminders.create(
+    title: 'Call mum',
+    environment: LifeEnvironment.personal,
+    remindAt: today.add(const Duration(days: 1, hours: 19)),
+  );
+  return on(22);
+}
+
+Future<void> main() async {
+  var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
+      root.parent.path != root.path) {
+    root = root.parent;
+  }
+
+  setUpAll(() async {
+    await _loadFont('Inter', [
+      for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold'])
+        'assets/fonts/Inter-$w.ttf',
+    ]);
+    await _loadFont('MaterialIcons', [
+      p.join(
+        root.path,
+        'bin',
+        'cache',
+        'artifacts',
+        'material_fonts',
+        'materialicons-regular.otf',
+      ),
+    ]);
+    Directory(outDir).createSync(recursive: true);
+  });
+
+  for (final (name, size) in [
+    ('dark_1600', const Size(1600, 1000)),
+    ('dark_min_1100', const Size(1100, 700)),
+  ]) {
+    testWidgets('calendar $name', (tester) async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      final busy = (await tester.runAsync(() => _seed(db)))!;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                const AppSettings(userName: 'Alex Doe'),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'calendar_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/calendar');
+      await shot('month');
+      final more = find.byKey(ValueKey('calendar-more-${dayKey(busy)}'));
+      if (more.evaluate().isNotEmpty) {
+        await tester.tap(more);
+        await shot('day');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+    });
+  }
+}
