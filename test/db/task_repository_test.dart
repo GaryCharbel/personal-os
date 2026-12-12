@@ -426,7 +426,7 @@ void main() {
         weekly,
       ], TaskStatus.completed);
       expect(spawned, hasLength(1));
-      expect((await tasks.getTask(spawned.single))!.title, 'Weekly');
+      expect((await tasks.getTask(spawned[weekly]!))!.title, 'Weekly');
     });
 
     test('setPriorities restores each task its own priority', () async {
@@ -721,10 +721,14 @@ void main() {
     });
   });
 
-  test(
-    'undoing a completion restores the status and drops the next copy',
-    () async {
-      final id = await tasks.create(
+  group('undo completing', () {
+    late String id;
+    late Task before;
+
+    /// Completes a repeating, In progress task with a checklist; returns
+    /// the next copy as undo needs it.
+    Future<Map<String, ({String id, String fingerprint})>> complete() async {
+      id = await tasks.create(
         title: 'Water plants',
         environment: LifeEnvironment.personal,
         dueAt: DateTime.now().add(const Duration(hours: 2)),
@@ -733,29 +737,97 @@ void main() {
       );
       await tasks.addSubtask(id, 'Balcony');
       await tasks.setStatus(id, TaskStatus.inProgress);
-      final spawned = await tasks.setStatus(id, TaskStatus.completed);
-      expect(spawned, isNotNull);
+      before = (await tasks.getTask(id))!;
+      final copy = (await tasks.setStatusMany([id], TaskStatus.completed))[id]!;
+      return {id: (id: copy, fingerprint: await tasks.fingerprint(copy))};
+    }
 
-      await tasks.undoComplete({id: TaskStatus.inProgress}, [spawned!]);
+    Future<List<Task>> series() async => (await tasks.fetch(
+      const TaskQuery(),
+    )).where((t) => t.title == 'Water plants').toList();
+
+    test('restores status, completion date and place; drops the next copy, '
+        'its checklist and history', () async {
+      final spawned = await complete();
+      final copy = spawned[id]!.id;
+      await tasks.update(id, const TasksCompanion(sortOrder: Value(99)));
+
+      expect(await tasks.undoComplete([before], spawned), 0);
 
       final back = (await tasks.getTask(id))!;
-      expect(
-        back.status,
-        TaskStatus.inProgress,
-        reason: 'as it was, not To do',
-      );
+      expect(back.status, TaskStatus.inProgress, reason: 'not To do');
       expect(back.completedAt, isNull);
-      expect(await tasks.getTask(spawned), isNull, reason: 'next copy removed');
-      expect(await tasks.watchSubtasks(spawned).first, isEmpty);
+      expect(back.sortOrder, before.sortOrder, reason: 'back in its place');
+      expect(await tasks.getTask(copy), isNull);
+      expect(await tasks.watchSubtasks(copy).first, isEmpty);
       expect(
-        (await tasks.watchSubtasks(id).first).single.title,
-        'Balcony',
-        reason: "the original's checklist is untouched",
+        await (db.select(
+          db.activityLogs,
+        )..where((a) => a.entityId.equals(copy))).get(),
+        isEmpty,
       );
+      expect((await tasks.watchSubtasks(id).first).single.title, 'Balcony');
       // Completing again makes exactly one next copy.
       await tasks.setStatus(id, TaskStatus.completed);
-      final open = await tasks.fetch(const TaskQuery());
-      expect(open.where((t) => t.title == 'Water plants'), hasLength(2));
-    },
-  );
+      expect(await series(), hasLength(2));
+    });
+
+    test('keeps a next copy that was changed meanwhile', () async {
+      final spawned = await complete();
+      final copy = spawned[id]!.id;
+      await tasks.addSubtask(copy, 'Kitchen');
+
+      expect(await tasks.undoComplete([before], spawned), 1);
+
+      expect((await tasks.getTask(id))!.status, TaskStatus.inProgress);
+      expect(
+        (await tasks.watchSubtasks(copy).first).map((s) => s.title),
+        containsAll(['Balcony', 'Kitchen']),
+      );
+    });
+
+    test('leaves a task archived meanwhile alone, and its next copy', () async {
+      final spawned = await complete();
+      await tasks.archive([id]);
+
+      expect(await tasks.undoComplete([before], spawned), 1);
+
+      expect((await tasks.getTask(id))!.status, TaskStatus.archived);
+      expect(await tasks.getTask(spawned[id]!.id), isNotNull);
+    });
+
+    test('bulk: only the copies of tasks actually reopened go', () async {
+      final spawned = await complete();
+      final other = await tasks.create(
+        title: 'Stretch',
+        environment: LifeEnvironment.personal,
+        dueAt: DateTime.now().add(const Duration(hours: 1)),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+      );
+      final otherBefore = (await tasks.getTask(other))!;
+      final otherCopy = (await tasks.setStatusMany([
+        other,
+      ], TaskStatus.completed))[other]!;
+      await tasks.softDelete([id]);
+
+      await tasks.undoComplete(
+        [before, otherBefore],
+        {
+          ...spawned,
+          other: (
+            id: otherCopy,
+            fingerprint: await tasks.fingerprint(otherCopy),
+          ),
+        },
+      );
+
+      expect((await tasks.getTask(other))!.status, TaskStatus.todo);
+      expect(await tasks.getTask(otherCopy), isNull);
+      expect(
+        await tasks.getTask(spawned[id]!.id),
+        isNotNull,
+        reason: "the deleted task wasn't reopened, so its series keeps it",
+      );
+    });
+  });
 }

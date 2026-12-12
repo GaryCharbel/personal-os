@@ -702,10 +702,13 @@ abstract final class Toast {
   /// For code that outlives the widget that started it (an action that
   /// closes its own panel): capture `ScaffoldMessenger.of(context)` first,
   /// then report through it after any await.
+  /// [undo]: the action undoes what was just done, so the toast stays
+  /// long enough to notice it and reach the button.
   static void successOn(
     ScaffoldMessengerState messenger,
     String message, {
     SnackBarAction? action,
+    bool undo = false,
   }) {
     if (!messenger.mounted) return;
     _present(
@@ -714,7 +717,7 @@ abstract final class Toast {
       Icons.check_circle_rounded,
       AppPalette.success,
       action,
-      const Duration(seconds: 3),
+      Duration(seconds: undo ? 6 : 3),
     );
   }
 
