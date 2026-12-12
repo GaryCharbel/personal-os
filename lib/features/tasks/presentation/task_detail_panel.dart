@@ -16,6 +16,7 @@ import '../../../data/repositories/attachment_repository.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
+import '../../calendar/application/calendar.dart';
 import '../../calendar/presentation/event_editor.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
@@ -1497,6 +1498,9 @@ class _LinkedEvents extends ConsumerWidget {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
     final events = ref.watch(_taskEventsProvider(task.id)).value ?? const [];
+    final categoryColors = ref.watch(
+      settingsProvider.select((s) => s.categoryColors),
+    );
     // The editor is a dialog: it gets the app's theme, not the panel's.
     final appTheme = context.getInheritedWidgetOfExactType<_AppTheme>()?.data;
     return _Section(
@@ -1537,9 +1541,10 @@ class _LinkedEvents extends ConsumerWidget {
                                 ? Icons.event_repeat_rounded
                                 : Icons.event_rounded,
                             size: 16,
-                            color: e.color != null
-                                ? Color(e.color! | 0xFF000000)
-                                : AppPalette.environment(e.environment),
+                            color: switch (eventColor(e, categoryColors)) {
+                              final c? => Color(c | 0xFF000000),
+                              null => AppPalette.environment(e.environment),
+                            },
                           ),
                           const SizedBox(width: Insets.sm),
                           Expanded(

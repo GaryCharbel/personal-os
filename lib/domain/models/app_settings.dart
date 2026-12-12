@@ -49,6 +49,10 @@ abstract class AppSettings with _$AppSettings {
     /// Default minutes-before for new event reminders (null = none).
     @Default(10) int? defaultEventReminder,
 
+    /// Colours of event categories (lower-case name -> ARGB): an event
+    /// without its own colour takes its category's.
+    @Default(<String, int>{}) Map<String, int> categoryColors,
+
     // Startup & system
     @Default(false) bool launchAtStartup,
     @Default(false) bool startMinimized,
