@@ -16,8 +16,12 @@ import '../../../data/repositories/attachment_repository.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
+import '../../calendar/application/calendar.dart';
+import '../../calendar/presentation/event_editor.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
+import 'widgets/repeat_dialog.dart';
+import 'widgets/task_picker_dialog.dart';
 
 final _taskProvider = StreamProvider.family<Task?, String>(
   (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
@@ -306,6 +310,8 @@ class _Editor extends ConsumerWidget {
             ),
             const SizedBox(height: Insets.md),
             _RemindersEditor(task: task),
+            const SizedBox(height: Insets.md),
+            _LinkedEvents(task: task),
             const SizedBox(height: Insets.md),
             _ItemsEditor(task: task, kind: SubtaskKind.subtask),
             const SizedBox(height: Insets.md),
@@ -1328,7 +1334,7 @@ class _DependenciesEditor extends ConsumerWidget {
       context: context,
       builder: (_) => _withAppTheme(
         context,
-        _TaskPickerDialog(
+        TaskPickerDialog(
           environment: task.environment,
           exclude: {task.id, ...current.map((t) => t.id)},
         ),
@@ -1420,100 +1426,6 @@ class _DependenciesEditor extends ConsumerWidget {
 }
 
 /// Pick another open task in the same environment.
-class _TaskPickerDialog extends ConsumerStatefulWidget {
-  const _TaskPickerDialog({required this.environment, required this.exclude});
-  final LifeEnvironment environment;
-  final Set<String> exclude;
-
-  @override
-  ConsumerState<_TaskPickerDialog> createState() => _TaskPickerDialogState();
-}
-
-class _TaskPickerDialogState extends ConsumerState<_TaskPickerDialog> {
-  String _search = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final query = TaskQuery(
-      environment: widget.environment,
-      statuses: TaskStatus.values.where((s) => s.isOpen).toSet(),
-      search: _search.trim().isEmpty ? null : _search.trim(),
-      sort: TaskSort.deadline,
-      limit: 60,
-    );
-    return AlertDialog(
-      title: const Text('Blocked by which task?'),
-      content: SizedBox(
-        width: 420,
-        height: 360,
-        child: Column(
-          children: [
-            TextField(
-              key: const Key('dependency-search'),
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Search tasks',
-                prefixIcon: Icon(Icons.search_rounded, size: 18),
-              ),
-              onChanged: (v) => setState(() => _search = v),
-            ),
-            const SizedBox(height: Insets.sm),
-            Expanded(
-              child: StreamBuilder<List<Task>>(
-                stream: ref.watch(taskRepositoryProvider).watch(query),
-                builder: (context, snap) {
-                  final tasks = [
-                    for (final t in snap.data ?? const <Task>[])
-                      if (!widget.exclude.contains(t.id)) t,
-                  ];
-                  if (snap.hasError) {
-                    return Text(
-                      "Tasks couldn't be loaded (${snap.error}). Close and "
-                      'try again.',
-                    );
-                  }
-                  if (!snap.hasData) return const LoadingState();
-                  if (tasks.isEmpty) {
-                    return const EmptyState(
-                      compact: true,
-                      icon: Icons.search_off_rounded,
-                      title: 'No matching open tasks',
-                      message:
-                          'Only unfinished tasks in the same environment can '
-                          'block this one.',
-                    );
-                  }
-                  return ListView(
-                    children: [
-                      for (final t in tasks)
-                        ListTile(
-                          dense: true,
-                          leading: PriorityDot(priority: t.priority),
-                          title: Text(
-                            t.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: () => Navigator.of(context).pop(t),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-      ],
-    );
-  }
-}
-
 // ------------------------------------------------------------------ repeat
 
 class _RepeatButton extends ConsumerWidget {
@@ -1535,11 +1447,11 @@ class _RepeatButton extends ConsumerWidget {
             ? () async {
                 final messenger = ScaffoldMessenger.of(context);
                 final repo = ref.read(taskRepositoryProvider);
-                final result = await showDialog<_RepeatResult>(
+                final result = await showDialog<RepeatResult>(
                   context: context,
                   builder: (_) => _withAppTheme(
                     context,
-                    _RepeatDialog(
+                    RepeatDialog(
                       initial: rule,
                       starts: (task.dueAt ?? task.startDate)!.toLocal(),
                     ),
@@ -1568,272 +1480,107 @@ class _RepeatButton extends ConsumerWidget {
   }
 }
 
-/// What the repeat dialog returns: a rule, or null to stop repeating.
-class _RepeatResult {
-  const _RepeatResult(this.rule);
-  final RecurrenceRule? rule;
-}
+// ------------------------------------------------------------------ events
 
-enum _Ends { never, after, on }
+final _taskEventsProvider = StreamProvider.autoDispose
+    .family<List<Event>, String>(
+      (ref, taskId) => ref.watch(eventRepositoryProvider).watchForTask(taskId),
+    );
 
-class _RepeatDialog extends StatefulWidget {
-  const _RepeatDialog({required this.initial, required this.starts});
-  final RecurrenceRule? initial;
-
-  /// The series' first date: an end date can't be before it.
-  final DateTime starts;
+/// The events linked to this task (meetings about it, time blocked for
+/// it), soonest first: open one, or add one already linked.
+class _LinkedEvents extends ConsumerWidget {
+  const _LinkedEvents({required this.task});
+  final Task task;
 
   @override
-  State<_RepeatDialog> createState() => _RepeatDialogState();
-}
-
-class _RepeatDialogState extends State<_RepeatDialog> {
-  late RecurrenceFrequency _frequency =
-      widget.initial?.frequency ?? RecurrenceFrequency.weekly;
-  late int _interval = widget.initial?.interval ?? 1;
-  late final Set<int> _weekdays = {...?widget.initial?.weekdays};
-  late _Ends _ends = widget.initial?.count != null
-      ? _Ends.after
-      : widget.initial?.until != null
-      ? _Ends.on
-      : _Ends.never;
-  late int _count = widget.initial?.count ?? 10;
-  late DateTime _until =
-      widget.initial?.until ?? widget.starts.startOfDay.addDays(90);
-
-  /// What's typed in the number fields (validated, never silently ignored).
-  late String _intervalText = '$_interval';
-  late String _countText = '$_count';
-
-  static int? _parse(String text, int max) {
-    final n = int.tryParse(text.trim());
-    return n != null && n >= 1 && n <= max ? n : null;
-  }
-
-  String? get _intervalError =>
-      _parse(_intervalText, 99) == null ? '1–99' : null;
-  String? get _countError =>
-      _ends == _Ends.after && _parse(_countText, 999) == null ? '1–999' : null;
-  String? get _untilError =>
-      _ends == _Ends.on && _until.isBefore(widget.starts.startOfDay)
-      ? 'Before the first date'
-      : null;
-  bool get _valid =>
-      _intervalError == null && _countError == null && _untilError == null;
-
-  RecurrenceRule get _rule => RecurrenceRule(
-    frequency: _frequency,
-    interval: _interval,
-    weekdays: _frequency == RecurrenceFrequency.weekly
-        ? (_weekdays.toList()..sort())
-        : const [],
-    count: _ends == _Ends.after ? _count : null,
-    until: _ends == _Ends.on
-        ? DateTime(_until.year, _until.month, _until.day, 23, 59, 59)
-        // A rule made elsewhere with both limits keeps its end date.
-        : _ends == _Ends.after && widget.initial?.count != null
-        ? widget.initial?.until
-        : null,
-  );
-
-  static const _unit = {
-    RecurrenceFrequency.daily: ('day', 'days'),
-    RecurrenceFrequency.weekly: ('week', 'weeks'),
-    RecurrenceFrequency.monthly: ('month', 'months'),
-    RecurrenceFrequency.yearly: ('year', 'years'),
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Repeat'),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Text('Every'),
-                const SizedBox(width: Insets.sm),
-                SizedBox(
-                  width: 64,
-                  child: TextFormField(
-                    key: const Key('repeat-interval'),
-                    initialValue: '$_interval',
-                    keyboardType: TextInputType.number,
-                    textAlign: TextAlign.center,
-                    decoration: InputDecoration(errorText: _intervalError),
-                    onChanged: (v) => setState(() {
-                      _intervalText = v;
-                      _interval = _parse(v, 99) ?? _interval;
-                    }),
-                  ),
-                ),
-                const SizedBox(width: Insets.sm),
-                DropdownButton<RecurrenceFrequency>(
-                  value: _frequency,
-                  onChanged: (f) => setState(() => _frequency = f!),
-                  items: [
-                    for (final f in RecurrenceFrequency.values)
-                      DropdownMenuItem(
-                        value: f,
-                        child: Text(
-                          _interval == 1 ? _unit[f]!.$1 : _unit[f]!.$2,
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-            if (_frequency == RecurrenceFrequency.weekly) ...[
-              const SizedBox(height: Insets.md),
-              const Text('On'),
-              const SizedBox(height: Insets.xs),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (var d = 1; d <= 7; d++)
-                    FilterChip(
-                      label: Text(
-                        const [
-                          'Mon',
-                          'Tue',
-                          'Wed',
-                          'Thu',
-                          'Fri',
-                          'Sat',
-                          'Sun',
-                        ][d - 1],
-                      ),
-                      selected: _weekdays.contains(d),
-                      onSelected: (on) => setState(
-                        () => on ? _weekdays.add(d) : _weekdays.remove(d),
-                      ),
-                    ),
-                ],
-              ),
-              Text(
-                'None picked: the same weekday as the due date.',
-                style: context.text.bodySmall?.copyWith(
-                  color: context.glass.textSecondary,
-                ),
-              ),
-            ],
-            const SizedBox(height: Insets.md),
-            const Text('Ends'),
-            RadioGroup<_Ends>(
-              groupValue: _ends,
-              onChanged: (e) => setState(() => _ends = e!),
-              child: Column(
-                children: [
-                  const RadioListTile<_Ends>(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: _Ends.never,
-                    title: Text('Never'),
-                  ),
-                  RadioListTile<_Ends>(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: _Ends.after,
-                    title: Row(
-                      children: [
-                        const Text('After'),
-                        const SizedBox(width: Insets.sm),
-                        SizedBox(
-                          width: 56,
-                          child: TextFormField(
-                            initialValue: '$_count',
-                            enabled: _ends == _Ends.after,
-                            keyboardType: TextInputType.number,
-                            textAlign: TextAlign.center,
-                            decoration: InputDecoration(errorText: _countError),
-                            onChanged: (v) => setState(() {
-                              _countText = v;
-                              _count = _parse(v, 999) ?? _count;
-                            }),
-                          ),
-                        ),
-                        const SizedBox(width: Insets.sm),
-                        const Text('times'),
-                      ],
-                    ),
-                  ),
-                  RadioListTile<_Ends>(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: _Ends.on,
-                    title: Row(
-                      children: [
-                        const Text('On'),
-                        const SizedBox(width: Insets.sm),
-                        TextButton(
-                          onPressed: _ends != _Ends.on
-                              ? null
-                              : () async {
-                                  final first = widget.starts.startOfDay;
-                                  final d = await showDatePicker(
-                                    context: context,
-                                    initialDate: _until.isBefore(first)
-                                        ? first
-                                        : _until,
-                                    // Not before the series starts.
-                                    firstDate: first,
-                                    lastDate: DateTime(2100),
-                                  );
-                                  if (d != null) setState(() => _until = d);
-                                },
-                          child: Text(
-                            '${_until.year}-${_until.month.toString().padLeft(2, '0')}-${_until.day.toString().padLeft(2, '0')}',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Insets.sm),
-            if (_untilError != null)
-              Text(
-                'The end date is before the first date '
-                '(${widget.starts.year}-${widget.starts.month.toString().padLeft(2, '0')}-${widget.starts.day.toString().padLeft(2, '0')}): '
-                'pick a later one.',
-                style: context.text.bodySmall?.copyWith(
-                  color: AppPalette.danger,
-                ),
-              ),
-            Text(
-              _rule.describe(),
-              key: const Key('repeat-preview'),
-              style: context.text.titleSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final events = ref.watch(_taskEventsProvider(task.id)).value ?? const [];
+    final categoryColors = ref.watch(
+      settingsProvider.select((s) => s.categoryColors),
+    );
+    // The editor is a dialog: it gets the app's theme, not the panel's.
+    final appTheme = context.getInheritedWidgetOfExactType<_AppTheme>()?.data;
+    return _Section(
+      title: 'Events',
+      trailing: Tooltip(
+        message: 'Add an event for this task',
+        child: TextButton.icon(
+          key: const Key('task-add-event'),
+          onPressed: () =>
+              showEventEditor(context, forTask: task, theme: appTheme),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: const Text('Add'),
         ),
       ),
-      actions: [
-        if (widget.initial != null)
-          TextButton(
-            onPressed: () =>
-                Navigator.of(context).pop(const _RepeatResult(null)),
-            child: const Text('Stop repeating'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          // Fix the highlighted fields first.
-          onPressed: _valid
-              ? () => Navigator.of(context).pop(_RepeatResult(_rule))
-              : null,
-          child: const Text('Save'),
-        ),
-      ],
+      child: events.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                'None linked',
+                style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final e in events)
+                  InkWell(
+                    key: ValueKey('task-event-${e.id}'),
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                    onTap: () =>
+                        showEventEditor(context, event: e, theme: appTheme),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            e.recurrence != null
+                                ? Icons.event_repeat_rounded
+                                : Icons.event_rounded,
+                            size: 16,
+                            color: switch (eventColor(e, categoryColors)) {
+                              final c? => Color(c | 0xFF000000),
+                              null => AppPalette.environment(e.environment),
+                            },
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Expanded(
+                            child: Text(
+                              e.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Flexible(
+                            child: Text(
+                              // A repeating one by how it repeats (its first
+                              // date may be long past).
+                              RecurrenceRule.decode(e.recurrence)?.describe() ??
+                                  (e.allDay
+                                      ? formats.shortDate(e.startAt)
+                                      : '${formats.shortDate(e.startAt)} '
+                                            '${formats.compactTime(e.startAt)}'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelMedium?.copyWith(
+                                color: g.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }

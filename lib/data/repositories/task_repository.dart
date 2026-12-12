@@ -589,16 +589,94 @@ class TaskRepository {
     _db.taskTags,
   )..where((t) => t.taskId.equals(taskId))).get()).map((e) => e.tagId).toList();
 
-  /// Sets [status] on many tasks in one transaction. Returns the ids of the
-  /// next copies created by completing recurring tasks.
-  Future<List<String>> setStatusMany(Iterable<String> ids, TaskStatus status) =>
-      _db.transaction(() async {
-        final spawned = <String>[];
-        for (final id in ids) {
-          if (await setStatus(id, status) case final copy?) spawned.add(copy);
-        }
-        return spawned;
-      });
+  /// What a task looks like right now, for telling later whether anyone
+  /// touched it: its row, checklist, reminders, tags and attachments.
+  Future<String> fingerprint(String id) async {
+    final t = await getTask(id);
+    if (t == null) return '';
+    final subtasks = await (_db.select(
+      _db.subtasks,
+    )..where((x) => x.taskId.equals(id))).get();
+    final reminders = await (_db.select(
+      _db.reminders,
+    )..where((x) => x.taskId.equals(id))).get();
+    final attachments =
+        await (_db.select(_db.attachments)..where(
+              (x) =>
+                  x.ownerType.equalsValue(EntityType.task) &
+                  x.ownerId.equals(id),
+            ))
+            .get();
+    return [
+      t.status.name,
+      t.updatedAt.toIso8601String(),
+      '${t.deletedAt}',
+      for (final x in subtasks) '${x.id}/${x.title}/${x.isDone}/${x.sortOrder}',
+      for (final x in reminders) '${x.id}/${x.updatedAt.toIso8601String()}',
+      ...(await _tagIdsFor(id))..sort(),
+      'files:${attachments.length}',
+    ].join('|');
+  }
+
+  /// Undoes completing [before] (the tasks as they were): each goes back to
+  /// its status and place, and the next copies completing made ([spawned]:
+  /// task id -> (its copy's id, the copy's [fingerprint] when made)) are
+  /// removed with their reminders, checklist and history.
+  ///
+  /// Only what is still as completing left it is undone: a task completed
+  /// and then archived or deleted stays so, and a next copy someone has
+  /// already changed (edited, ticked, given a file) is kept. A copy is also
+  /// kept when its task can't be reopened, so a series never ends up with
+  /// neither. Returns how many next copies were kept.
+  Future<int> undoComplete(
+    List<Task> before,
+    Map<String, ({String id, String fingerprint})> spawned,
+  ) => _db.transaction(() async {
+    final reopened = <String>{};
+    for (final was in before) {
+      final now = await getTask(was.id);
+      if (now == null ||
+          now.deletedAt != null ||
+          now.status != TaskStatus.completed) {
+        continue;
+      }
+      await setStatus(was.id, was.status);
+      await update(was.id, TasksCompanion(sortOrder: Value(was.sortOrder)));
+      reopened.add(was.id);
+    }
+    final remove = [
+      for (final MapEntry(key: of, value: copy) in spawned.entries)
+        if (reopened.contains(of) &&
+            await fingerprint(copy.id) == copy.fingerprint)
+          copy.id,
+    ];
+    for (final copy in remove) {
+      await _db.dismissRemindersWhere((r) => r.taskId.equals(copy));
+    }
+    if (remove.isNotEmpty) {
+      await purge(remove);
+      await (_db.delete(_db.activityLogs)..where(
+            (a) =>
+                a.entityType.equalsValue(EntityType.task) &
+                a.entityId.isIn(remove),
+          ))
+          .go();
+    }
+    return spawned.length - remove.length;
+  });
+
+  /// Sets [status] on many tasks in one transaction. Returns the next
+  /// copies created by completing recurring tasks: task id -> its copy's id.
+  Future<Map<String, String>> setStatusMany(
+    Iterable<String> ids,
+    TaskStatus status,
+  ) => _db.transaction(() async {
+    final spawned = <String, String>{};
+    for (final id in ids) {
+      if (await setStatus(id, status) case final copy?) spawned[id] = copy;
+    }
+    return spawned;
+  });
 
   /// Puts tasks on the My Day list of [day] (a `yyyy-MM-dd` key), or takes
   /// them off with null. A task is on at most one day's list; yesterday's

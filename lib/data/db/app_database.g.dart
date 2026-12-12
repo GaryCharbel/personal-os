@@ -5912,6 +5912,17 @@ class $EventsTable extends Events with TableInfo<$EventsTable, Event> {
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _skippedMeta = const VerificationMeta(
+    'skipped',
+  );
+  @override
+  late final GeneratedColumn<String> skipped = GeneratedColumn<String>(
+    'skipped',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -5931,6 +5942,7 @@ class $EventsTable extends Events with TableInfo<$EventsTable, Event> {
     projectId,
     taskId,
     reminderMinutesBefore,
+    skipped,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -6049,6 +6061,12 @@ class $EventsTable extends Events with TableInfo<$EventsTable, Event> {
         ),
       );
     }
+    if (data.containsKey('skipped')) {
+      context.handle(
+        _skippedMeta,
+        skipped.isAcceptableOrUnknown(data['skipped']!, _skippedMeta),
+      );
+    }
     return context;
   }
 
@@ -6128,6 +6146,10 @@ class $EventsTable extends Events with TableInfo<$EventsTable, Event> {
         DriftSqlType.int,
         data['${effectivePrefix}reminder_minutes_before'],
       ),
+      skipped: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}skipped'],
+      ),
     );
   }
 
@@ -6165,6 +6187,11 @@ class Event extends DataClass implements Insertable<Event> {
 
   /// Minutes before start to remind; null = no reminder.
   final int? reminderMinutesBefore;
+
+  /// Occurrences left out of a repeating series ("only this one" deleted,
+  /// moved or changed): a JSON list of their local starts,
+  /// "yyyy-MM-ddTHH:mm". Null when none.
+  final String? skipped;
   const Event({
     required this.id,
     required this.createdAt,
@@ -6183,6 +6210,7 @@ class Event extends DataClass implements Insertable<Event> {
     this.projectId,
     this.taskId,
     this.reminderMinutesBefore,
+    this.skipped,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -6222,6 +6250,9 @@ class Event extends DataClass implements Insertable<Event> {
     if (!nullToAbsent || reminderMinutesBefore != null) {
       map['reminder_minutes_before'] = Variable<int>(reminderMinutesBefore);
     }
+    if (!nullToAbsent || skipped != null) {
+      map['skipped'] = Variable<String>(skipped);
+    }
     return map;
   }
 
@@ -6258,6 +6289,9 @@ class Event extends DataClass implements Insertable<Event> {
       reminderMinutesBefore: reminderMinutesBefore == null && nullToAbsent
           ? const Value.absent()
           : Value(reminderMinutesBefore),
+      skipped: skipped == null && nullToAbsent
+          ? const Value.absent()
+          : Value(skipped),
     );
   }
 
@@ -6288,6 +6322,7 @@ class Event extends DataClass implements Insertable<Event> {
       reminderMinutesBefore: serializer.fromJson<int?>(
         json['reminderMinutesBefore'],
       ),
+      skipped: serializer.fromJson<String?>(json['skipped']),
     );
   }
   @override
@@ -6313,6 +6348,7 @@ class Event extends DataClass implements Insertable<Event> {
       'projectId': serializer.toJson<String?>(projectId),
       'taskId': serializer.toJson<String?>(taskId),
       'reminderMinutesBefore': serializer.toJson<int?>(reminderMinutesBefore),
+      'skipped': serializer.toJson<String?>(skipped),
     };
   }
 
@@ -6334,6 +6370,7 @@ class Event extends DataClass implements Insertable<Event> {
     Value<String?> projectId = const Value.absent(),
     Value<String?> taskId = const Value.absent(),
     Value<int?> reminderMinutesBefore = const Value.absent(),
+    Value<String?> skipped = const Value.absent(),
   }) => Event(
     id: id ?? this.id,
     createdAt: createdAt ?? this.createdAt,
@@ -6354,6 +6391,7 @@ class Event extends DataClass implements Insertable<Event> {
     reminderMinutesBefore: reminderMinutesBefore.present
         ? reminderMinutesBefore.value
         : this.reminderMinutesBefore,
+    skipped: skipped.present ? skipped.value : this.skipped,
   );
   Event copyWithCompanion(EventsCompanion data) {
     return Event(
@@ -6382,6 +6420,7 @@ class Event extends DataClass implements Insertable<Event> {
       reminderMinutesBefore: data.reminderMinutesBefore.present
           ? data.reminderMinutesBefore.value
           : this.reminderMinutesBefore,
+      skipped: data.skipped.present ? data.skipped.value : this.skipped,
     );
   }
 
@@ -6404,7 +6443,8 @@ class Event extends DataClass implements Insertable<Event> {
           ..write('recurrence: $recurrence, ')
           ..write('projectId: $projectId, ')
           ..write('taskId: $taskId, ')
-          ..write('reminderMinutesBefore: $reminderMinutesBefore')
+          ..write('reminderMinutesBefore: $reminderMinutesBefore, ')
+          ..write('skipped: $skipped')
           ..write(')'))
         .toString();
   }
@@ -6428,6 +6468,7 @@ class Event extends DataClass implements Insertable<Event> {
     projectId,
     taskId,
     reminderMinutesBefore,
+    skipped,
   );
   @override
   bool operator ==(Object other) =>
@@ -6449,7 +6490,8 @@ class Event extends DataClass implements Insertable<Event> {
           other.recurrence == this.recurrence &&
           other.projectId == this.projectId &&
           other.taskId == this.taskId &&
-          other.reminderMinutesBefore == this.reminderMinutesBefore);
+          other.reminderMinutesBefore == this.reminderMinutesBefore &&
+          other.skipped == this.skipped);
 }
 
 class EventsCompanion extends UpdateCompanion<Event> {
@@ -6470,6 +6512,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
   final Value<String?> projectId;
   final Value<String?> taskId;
   final Value<int?> reminderMinutesBefore;
+  final Value<String?> skipped;
   final Value<int> rowid;
   const EventsCompanion({
     this.id = const Value.absent(),
@@ -6489,6 +6532,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
     this.projectId = const Value.absent(),
     this.taskId = const Value.absent(),
     this.reminderMinutesBefore = const Value.absent(),
+    this.skipped = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   EventsCompanion.insert({
@@ -6509,6 +6553,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
     this.projectId = const Value.absent(),
     this.taskId = const Value.absent(),
     this.reminderMinutesBefore = const Value.absent(),
+    this.skipped = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : title = Value(title),
        environment = Value(environment),
@@ -6532,6 +6577,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
     Expression<String>? projectId,
     Expression<String>? taskId,
     Expression<int>? reminderMinutesBefore,
+    Expression<String>? skipped,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -6553,6 +6599,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
       if (taskId != null) 'task_id': taskId,
       if (reminderMinutesBefore != null)
         'reminder_minutes_before': reminderMinutesBefore,
+      if (skipped != null) 'skipped': skipped,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -6575,6 +6622,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
     Value<String?>? projectId,
     Value<String?>? taskId,
     Value<int?>? reminderMinutesBefore,
+    Value<String?>? skipped,
     Value<int>? rowid,
   }) {
     return EventsCompanion(
@@ -6596,6 +6644,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
       taskId: taskId ?? this.taskId,
       reminderMinutesBefore:
           reminderMinutesBefore ?? this.reminderMinutesBefore,
+      skipped: skipped ?? this.skipped,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -6658,6 +6707,9 @@ class EventsCompanion extends UpdateCompanion<Event> {
         reminderMinutesBefore.value,
       );
     }
+    if (skipped.present) {
+      map['skipped'] = Variable<String>(skipped.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -6684,6 +6736,7 @@ class EventsCompanion extends UpdateCompanion<Event> {
           ..write('projectId: $projectId, ')
           ..write('taskId: $taskId, ')
           ..write('reminderMinutesBefore: $reminderMinutesBefore, ')
+          ..write('skipped: $skipped, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -24385,6 +24438,7 @@ typedef $$EventsTableCreateCompanionBuilder =
       Value<String?> projectId,
       Value<String?> taskId,
       Value<int?> reminderMinutesBefore,
+      Value<String?> skipped,
       Value<int> rowid,
     });
 typedef $$EventsTableUpdateCompanionBuilder =
@@ -24406,6 +24460,7 @@ typedef $$EventsTableUpdateCompanionBuilder =
       Value<String?> projectId,
       Value<String?> taskId,
       Value<int?> reminderMinutesBefore,
+      Value<String?> skipped,
       Value<int> rowid,
     });
 
@@ -24548,6 +24603,11 @@ class $$EventsTableFilterComposer
 
   ColumnFilters<int> get reminderMinutesBefore => $composableBuilder(
     column: $table.reminderMinutesBefore,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get skipped => $composableBuilder(
+    column: $table.skipped,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -24707,6 +24767,11 @@ class $$EventsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get skipped => $composableBuilder(
+    column: $table.skipped,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ProjectsTableOrderingComposer get projectId {
     final $$ProjectsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -24816,6 +24881,9 @@ class $$EventsTableAnnotationComposer
     column: $table.reminderMinutesBefore,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get skipped =>
+      $composableBuilder(column: $table.skipped, builder: (column) => column);
 
   $$ProjectsTableAnnotationComposer get projectId {
     final $$ProjectsTableAnnotationComposer composer = $composerBuilder(
@@ -24938,6 +25006,7 @@ class $$EventsTableTableManager
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> taskId = const Value.absent(),
                 Value<int?> reminderMinutesBefore = const Value.absent(),
+                Value<String?> skipped = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => EventsCompanion(
                 id: id,
@@ -24957,6 +25026,7 @@ class $$EventsTableTableManager
                 projectId: projectId,
                 taskId: taskId,
                 reminderMinutesBefore: reminderMinutesBefore,
+                skipped: skipped,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -24978,6 +25048,7 @@ class $$EventsTableTableManager
                 Value<String?> projectId = const Value.absent(),
                 Value<String?> taskId = const Value.absent(),
                 Value<int?> reminderMinutesBefore = const Value.absent(),
+                Value<String?> skipped = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => EventsCompanion.insert(
                 id: id,
@@ -24997,6 +25068,7 @@ class $$EventsTableTableManager
                 projectId: projectId,
                 taskId: taskId,
                 reminderMinutesBefore: reminderMinutesBefore,
+                skipped: skipped,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

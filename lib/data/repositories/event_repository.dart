@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../domain/models/recurrence_rule.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'reminder_repository.dart';
 
 /// One concrete appearance of an event on the calendar (recurring events
 /// expand into many occurrences).
@@ -23,9 +26,18 @@ class EventOccurrence {
 }
 
 class EventRepository {
-  EventRepository(this._db, this._activity);
+  EventRepository(this._db, this._activity, {ReminderRepository? reminders})
+    : _reminders = reminders;
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  /// Keeps each event's reminder ("N minutes before") in step with it.
+  final ReminderRepository? _reminders;
+
+  Future<void> _syncReminder(String id) async {
+    final e = await getEvent(id);
+    if (e != null) await _reminders?.syncEventReminder(e);
+  }
 
   $EventsTable get _e => _db.events;
 
@@ -37,6 +49,13 @@ class EventRepository {
     s.orderBy([(e) => OrderingTerm.asc(e.startAt)]);
     return s.watch();
   }
+
+  /// Events linked to task [taskId] (not deleted), soonest first.
+  Stream<List<Event>> watchForTask(String taskId) =>
+      (_db.select(_e)
+            ..where((e) => e.taskId.equals(taskId) & e.deletedAt.isNull())
+            ..orderBy([(e) => OrderingTerm.asc(e.startAt)]))
+          .watch();
 
   Future<Event?> getEvent(String id) =>
       (_db.select(_e)..where((e) => e.id.equals(id))).getSingleOrNull();
@@ -67,6 +86,124 @@ class EventRepository {
     return s.watch().map((events) => expand(events, from, to));
   }
 
+  /// How an occurrence is named in [Event.skipped]: its local start to the
+  /// minute ("2026-12-14T09:30").
+  static String occurrenceKey(DateTime localStart) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${localStart.year}-${two(localStart.month)}-${two(localStart.day)}'
+        'T${two(localStart.hour)}:${two(localStart.minute)}';
+  }
+
+  /// The occurrences left out of [e]'s series.
+  static Set<String> skippedOf(Event e) => _decodeSkipped(e.skipped);
+
+  static Set<String> _decodeSkipped(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      return {...(jsonDecode(raw) as List).cast<String>()};
+    } on Object {
+      return const {}; // unreadable: skip none rather than fail
+    }
+  }
+
+  /// [raw] skipped occurrences moved by [days] calendar days and
+  /// [minutes] of the clock (the series moved). Pure.
+  static String? shiftSkipped(String? raw, int days, int minutes) {
+    final keys = <String>{};
+    for (final k in _decodeSkipped(raw)) {
+      final t = DateTime.tryParse(k);
+      if (t == null) continue;
+      keys.add(
+        occurrenceKey(
+          DateTime(t.year, t.month, t.day + days, t.hour, t.minute + minutes),
+        ),
+      );
+    }
+    return _encodeSkipped(keys);
+  }
+
+  static String? _encodeSkipped(Set<String> keys) =>
+      keys.isEmpty ? null : jsonEncode((keys.toList()..sort()));
+
+  /// Leaves the occurrence of [id] starting at [occurrenceStart] (local) out
+  /// of its series ("only this one" deleted, moved or changed). Its
+  /// reminder skips it too.
+  Future<void> skipOccurrence(String id, DateTime occurrenceStart) =>
+      _setSkipped(id, occurrenceStart, skip: true);
+
+  /// "Only this one": leaves the occurrence of [seriesId] starting at
+  /// [occurrenceStart] out of its series and saves [values] (its new title,
+  /// time, ...; not repeating) as an event of its own, in one go. Returns
+  /// the new event's id.
+  Future<String> detachOccurrence(
+    String seriesId,
+    DateTime occurrenceStart,
+    EventsCompanion values,
+  ) => _db.transaction(() async {
+    final id = await create(
+      title: values.title.value,
+      environment: values.environment.value,
+      startAt: values.startAt.value,
+      endAt: values.endAt.value,
+      allDay: values.allDay.present ? values.allDay.value : false,
+      description: values.description.present ? values.description.value : '',
+      location: values.location.present ? values.location.value : '',
+      category: values.category.present ? values.category.value : null,
+      color: values.color.present ? values.color.value : null,
+      projectId: values.projectId.present ? values.projectId.value : null,
+      taskId: values.taskId.present ? values.taskId.value : null,
+      reminderMinutesBefore: values.reminderMinutesBefore.present
+          ? values.reminderMinutesBefore.value
+          : null,
+    );
+    await skipOccurrence(seriesId, occurrenceStart);
+    return id;
+  });
+
+  /// Undoes [detachOccurrence]: the stand-alone event goes (with its
+  /// reminder) and the occurrence is back in its series.
+  Future<void> reattachOccurrence(
+    String seriesId,
+    DateTime occurrenceStart,
+    String detachedId,
+  ) => _db.transaction(() async {
+    await _db.dismissRemindersWhere((r) => r.eventId.equals(detachedId));
+    await purge(detachedId); // its reminder rows go with it (cascade)
+    // So does its history (activity has no foreign key).
+    await (_db.delete(_db.activityLogs)..where(
+          (a) =>
+              a.entityType.equalsValue(EntityType.event) &
+              a.entityId.equals(detachedId),
+        ))
+        .go();
+    await unskipOccurrence(seriesId, occurrenceStart);
+  });
+
+  /// Puts a skipped occurrence back (Undo).
+  Future<void> unskipOccurrence(String id, DateTime occurrenceStart) =>
+      _setSkipped(id, occurrenceStart, skip: false);
+
+  Future<void> _setSkipped(
+    String id,
+    DateTime occurrenceStart, {
+    required bool skip,
+  }) => _db.transaction(() async {
+    final e = await getEvent(id);
+    if (e == null) return;
+    final keys = {...skippedOf(e)};
+    final key = occurrenceKey(occurrenceStart.toLocal());
+    final changed = skip ? keys.add(key) : keys.remove(key);
+    if (!changed) return;
+    await update(
+      id,
+      EventsCompanion(skipped: Value(_encodeSkipped(keys))),
+      log: skip ? 'skipped one occurrence' : 'restored one occurrence',
+    );
+    // The reminder may have been armed for that very occurrence.
+    final now = await getEvent(id);
+    if (now != null) await _reminders?.rearmEventReminder(now);
+  });
+
   /// Pure expansion helper (also used in tests).
   static List<EventOccurrence> expand(
     List<Event> events,
@@ -86,8 +223,16 @@ class EventRepository {
       }
       // Include occurrences that started before the window but still overlap.
       final lookBack = from.subtract(duration);
+      // An all-day event lasts whole days: counted in days, not hours, so a
+      // day that's 23 or 25 hours long (a clock change) doesn't make it end
+      // an hour into the next day or the evening before.
+      final days = (duration.inHours / 24).round();
+      final skipped = skippedOf(e);
       for (final s in rule.between(start, lookBack, to)) {
-        final end = s.add(duration);
+        if (skipped.contains(occurrenceKey(s))) continue;
+        final end = e.allDay
+            ? DateTime(s.year, s.month, s.day + days)
+            : s.add(duration);
         if (end.isAfter(from)) {
           result.add(EventOccurrence(event: e, start: s, end: end));
         }
@@ -119,41 +264,96 @@ class EventRepository {
       throw ArgumentError('The event must end after it starts.');
     }
     final id = newId();
-    await _db
-        .into(_e)
-        .insert(
-          EventsCompanion.insert(
-            id: Value(id),
-            title: title.trim(),
-            environment: environment,
-            startAt: startAt,
-            endAt: endAt,
-            allDay: Value(allDay),
-            description: Value(description),
-            location: Value(location),
-            category: Value(category),
-            color: Value(color),
-            recurrence: Value(recurrence?.encode()),
-            projectId: Value(projectId),
-            taskId: Value(taskId),
-            reminderMinutesBefore: Value(reminderMinutesBefore),
-          ),
-        );
-    await _activity.log(
-      EntityType.event,
-      id,
-      'created',
-      details: title,
-      projectId: projectId,
-    );
+    await _db.transaction(() async {
+      await _db
+          .into(_e)
+          .insert(
+            EventsCompanion.insert(
+              id: Value(id),
+              title: title.trim(),
+              environment: environment,
+              startAt: startAt,
+              endAt: endAt,
+              allDay: Value(allDay),
+              description: Value(description),
+              location: Value(location),
+              category: Value(category),
+              color: Value(color),
+              recurrence: Value(recurrence?.encode()),
+              projectId: Value(projectId),
+              taskId: Value(taskId),
+              reminderMinutesBefore: Value(reminderMinutesBefore),
+            ),
+          );
+      await _activity.log(
+        EntityType.event,
+        id,
+        'created',
+        details: title,
+        projectId: projectId,
+      );
+      await _syncReminder(id);
+    });
     return id;
   }
 
-  Future<void> update(String id, EventsCompanion changes) async {
+  /// Saves [changes]; the event must still end after it starts. Its
+  /// reminder follows. [log] names the change in the activity history
+  /// (null: not logged, e.g. internal moves that log their own).
+  Future<void> update(
+    String id,
+    EventsCompanion changes, {
+    String? log = 'updated',
+  }) => _db.transaction(() async {
+    final e = await getEvent(id);
+    if (e == null) {
+      throw StateError('it was deleted for good in the meantime');
+    }
+    final start = changes.startAt.present ? changes.startAt.value : e.startAt;
+    final end = changes.endAt.present ? changes.endAt.value : e.endAt;
+    if (!end.isAfter(start)) {
+      throw ArgumentError('The event must end after it starts.');
+    }
+    // The series moved: occurrences left out of it move with it (they're
+    // named by their start), or they'd come back beside their copies.
+    var write = changes;
+    if (changes.startAt.present &&
+        !changes.skipped.present &&
+        e.skipped != null) {
+      final from = e.startAt.toLocal(), to = start.toLocal();
+      final days = DateTime.utc(
+        to.year,
+        to.month,
+        to.day,
+      ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+      final minutes =
+          (to.hour * 60 + to.minute) - (from.hour * 60 + from.minute);
+      if (days != 0 || minutes != 0) {
+        write = write.copyWith(
+          skipped: Value(shiftSkipped(e.skipped, days, minutes)),
+        );
+      }
+    }
+    // No longer repeating: nothing to skip.
+    if (changes.recurrence.present && changes.recurrence.value == null) {
+      write = write.copyWith(skipped: const Value(null));
+    }
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
-      changes.copyWith(updatedAt: Value(DateTime.now())),
+      write.copyWith(updatedAt: Value(DateTime.now())),
     );
-  }
+    if (log != null) {
+      await _activity.log(
+        EntityType.event,
+        id,
+        log,
+        details: changes.title.present ? changes.title.value : e.title,
+        projectId: changes.projectId.present
+            ? changes.projectId.value
+            : e.projectId,
+      );
+    }
+    await _syncReminder(id);
+  });
 
   /// Drag-and-drop reschedule: shifts the series/event keeping its duration.
   Future<void> reschedule(
@@ -170,13 +370,7 @@ class EventRepository {
     await update(
       id,
       EventsCompanion(startAt: Value(newStart), endAt: Value(end)),
-    );
-    await _activity.log(
-      EntityType.event,
-      id,
-      'rescheduled',
-      details: e.title,
-      projectId: e.projectId,
+      log: 'rescheduled',
     );
   }
 
@@ -200,17 +394,22 @@ class EventRepository {
     );
   }
 
-  Future<void> softDelete(String id) async {
+  Future<void> softDelete(String id) => _db.transaction(() async {
     final now = DateTime.now();
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
       EventsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
     );
     await _db.dismissRemindersWhere((r) => r.eventId.equals(id));
+    await _syncReminder(id);
     await _activity.log(EntityType.event, id, 'deleted');
-  }
+  });
 
-  Future<void> restore(String id) =>
-      update(id, const EventsCompanion(deletedAt: Value(null)));
+  /// Undeletes (Undo, or from the Archive); its reminder comes back too.
+  Future<void> restore(String id) => update(
+    id,
+    const EventsCompanion(deletedAt: Value(null)),
+    log: 'restored',
+  );
 
   Future<void> purge(String id) =>
       (_db.delete(_e)..where((e) => e.id.equals(id))).go();

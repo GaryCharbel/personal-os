@@ -114,20 +114,60 @@ class TaskActions {
       completing ? 'complete the task' : 'reopen the task',
       () => _repo.toggleComplete(task.id),
     );
-    if (spawned != null) await _reportNext(spawned);
+    // Reopening is its own undo; completing says so and offers Undo.
+    if (completing) await _reportCompleted(task, spawned);
   }
 
-  /// Completing a recurring task created its next copy: say when it's due.
-  Future<void> _reportNext(String spawnedId) async {
+  /// [task] was just completed (making [spawned], its next copy, if it
+  /// repeats): say so, with when the next one is due, and offer Undo.
+  Future<void> _reportCompleted(Task task, String? spawned) async {
     if (!_messenger.mounted) return;
-    final next = await _repo.getTask(spawnedId);
-    if (!_messenger.mounted || next?.dueAt == null) return;
+    // A failed completion was already reported, and returns null like a
+    // task without a next copy: check it really is completed.
+    final saved = await _repo.getTask(task.id);
+    if (saved?.status != TaskStatus.completed || !_messenger.mounted) return;
+    final next = spawned == null ? null : await _repo.getTask(spawned);
+    // Taken now, so Undo can tell if the next copy is touched meanwhile.
+    final copy = spawned == null
+        ? null
+        : (id: spawned, fingerprint: await _repo.fingerprint(spawned));
+    if (!_messenger.mounted) return;
     final formats = _container.read(dateFormatsProvider);
     Toast.successOn(
       _messenger,
-      'Done. Next “${next!.title}”: '
-      '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
+      next?.dueAt == null
+          ? 'Completed “${task.title}”.'
+          : 'Done. Next “${next!.title}”: '
+                '${formats.due(next.dueAt!, hasTime: next.hasDueTime)}.',
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _undoComplete([task], {task.id: ?copy}),
+      ),
     );
+  }
+
+  /// Undo for completing: says when a next copy was kept because it was
+  /// changed meanwhile (see [TaskRepository.undoComplete]).
+  Future<void> _undoComplete(
+    List<Task> before,
+    Map<String, ({String id, String fingerprint})> spawned,
+  ) async {
+    final kept = await _guard(
+      before.length == 1
+          ? 'undo completing the task'
+          : 'undo completing the tasks',
+      () => _repo.undoComplete(before, spawned),
+    );
+    if (kept != null && kept > 0 && _messenger.mounted) {
+      Toast.successOn(
+        _messenger,
+        kept == 1
+            ? 'Reopened. Its next occurrence was kept: it had been changed.'
+            : 'Reopened. $kept next occurrences were kept: they had been '
+                  'changed.',
+      );
+    }
   }
 
   /// A calendar drop: moves the task to [day], keeping its time of day and
@@ -174,10 +214,14 @@ class TaskActions {
 
   /// Completes (or reopens) every selected task.
   Future<void> completeMany(List<Task> tasks, {required bool done}) async {
-    final ids = [
+    // Decided from what's saved now (the list may be a moment old), and
+    // kept as it was for Undo.
+    final current = [
       for (final t in tasks)
-        if (t.status.isOpen == done) t.id,
+        if (await _repo.getTask(t.id) case final saved?)
+          if (saved.status.isOpen == done) saved,
     ];
+    final ids = [for (final t in current) t.id];
     if (ids.isEmpty) return;
     final spawned = await _guard(
       done ? 'complete the tasks' : 'reopen the tasks',
@@ -188,6 +232,11 @@ class TaskActions {
     );
     if (spawned == null) return;
     _container.read(multiSelectionProvider.notifier).clear();
+    final before = current;
+    final copies = {
+      for (final MapEntry(key: of, value: id) in spawned.entries)
+        of: (id: id, fingerprint: await _repo.fingerprint(id)),
+    };
     Toast.successOn(
       _messenger,
       [
@@ -200,6 +249,15 @@ class TaskActions {
               ? 'Its next occurrence was added.'
               : '${spawned.length} next occurrences were added.',
       ].join(' '),
+      // Completing can be undone (back to how they were, without the next
+      // copies); reopening is undone by completing again.
+      undo: done,
+      action: done
+          ? SnackBarAction(
+              label: 'Undo',
+              onPressed: () => _undoComplete(before, copies),
+            )
+          : null,
     );
   }
 
@@ -368,8 +426,10 @@ class TaskActions {
         ),
       ),
     );
-    final spawned = result?.spawned;
-    if (spawned != null) await _reportNext(spawned);
+    if (result == null) return;
+    if (to == TaskStatus.completed && task.status != TaskStatus.completed) {
+      await _reportCompleted(task, result.spawned);
+    }
   }
 
   /// Puts [task] on today's My Day list, or takes it off.

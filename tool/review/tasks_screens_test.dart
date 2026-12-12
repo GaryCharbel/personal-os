@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
@@ -211,6 +212,16 @@ Future<void> main() async {
       }
 
       await shot('list');
+      // Completing says so, with Undo (then undone, so the rest is as
+      // before).
+      final check = find.byType(AnimatedCheck);
+      if (check.evaluate().isNotEmpty) {
+        await tester.tap(check.first);
+        await tester.pump(const Duration(milliseconds: 300));
+        await shot('completed_undo');
+        await tester.tap(find.text('Undo'));
+        await settle();
+      }
       // Two tasks Ctrl-selected: the bulk bar.
       for (final t in ['Boxing session', 'Groceries for the week']) {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -227,7 +238,9 @@ Future<void> main() async {
       await shot('details_closed');
       await tester.tap(find.bySemanticsLabel('Board'));
       await shot('board');
-      await tester.tap(find.bySemanticsLabel('Calendar'));
+      // The sidebar has a Calendar section too: the view switch is the
+      // later one.
+      await tester.tap(find.bySemanticsLabel('Calendar').last);
       await shot('calendar');
       await tester.tap(find.bySemanticsLabel('Timeline'));
       await shot('timeline');

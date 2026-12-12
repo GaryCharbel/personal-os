@@ -6,6 +6,7 @@ import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'event_repository.dart';
 
 enum SnoozeOption {
   min5('5 minutes', Duration(minutes: 5)),
@@ -261,11 +262,72 @@ class ReminderRepository {
   Stream<List<Reminder>> watchDeleted() =>
       (_db.select(_r)..where((r) => r.deletedAt.isNotNull())).watch();
 
-  /// Keeps an event's reminder in step with the event (minutes-before).
-  Future<void> syncEventReminder(Event e) => _db.transaction(() async {
-    final existing = await (_db.select(
-      _r,
-    )..where((r) => r.eventId.equals(e.id) & r.deletedAt.isNull())).get();
+  /// [start] less a reminder's lead of [minutes]. Whole days count by the
+  /// calendar ("1 day before" a 9:00 event is 9:00 the day before, also
+  /// across a clock change); shorter leads by the clock.
+  static DateTime reminderBefore(DateTime start, int minutes) {
+    if (minutes > 0 && minutes % 1440 == 0) {
+      return DateTime(
+        start.year,
+        start.month,
+        start.day - minutes ~/ 1440,
+        start.hour,
+        start.minute,
+      );
+    }
+    return start.subtract(Duration(minutes: minutes));
+  }
+
+  /// When [e]'s reminder should next go off after [now]: its lead before
+  /// the next start whose reminder is still ahead. Occurrences come from
+  /// the event's own repeat, so weekdays and month ends follow the event,
+  /// not the reminder time (a weekday event's "1 day before" stays the day
+  /// before each weekday). An old repeating event arms its next occurrence,
+  /// never one in the past, which would fire at once as "missed". Null
+  /// without a reminder, once a one-off event's reminder time has passed,
+  /// or when the series has ended. Pure.
+  static DateTime? nextEventReminderAt(Event e, DateTime now) {
+    final minutes = e.reminderMinutesBefore;
+    if (minutes == null || e.deletedAt != null) return null;
+    final start = e.startAt.toLocal();
+    final rule = RecurrenceRule.decode(e.recurrence);
+    if (rule == null) {
+      final at = reminderBefore(start, minutes);
+      return at.isAfter(now) ? at : null;
+    }
+    // A start's reminder is ahead only if the start is ahead too: begin at
+    // the first start after now (or the very first one) and step on until
+    // its reminder is (a lead never spans more than a couple of repeats).
+    // Occurrences left out of the series ("only this one") don't remind.
+    final skipped = EventRepository.skippedOf(e);
+    var s = reminderBefore(start, minutes).isAfter(now)
+        ? start
+        : rule.nextAfter(start, now);
+    while (s != null &&
+        (!reminderBefore(s, minutes).isAfter(now) ||
+            skipped.contains(EventRepository.occurrenceKey(s)))) {
+      s = rule.nextAfter(start, s);
+    }
+    return s == null ? null : reminderBefore(s, minutes);
+  }
+
+  /// Keeps an event's reminder in step with the event: its title and Work
+  /// or Personal always; its time ([nextEventReminderAt]) only when how it
+  /// was set up changed (the event's time, the lead or the repeat), so an
+  /// edit elsewhere doesn't bring back a reminder the user dismissed, nor
+  /// remove one that already went off or is snoozed. Removed when the event
+  /// has no reminder or is deleted; a restored event gets its old reminder
+  /// back rather than a new one.
+  Future<void> syncEventReminder(
+    Event e, {
+    DateTime? now,
+  }) => _db.transaction(() async {
+    Future<List<Reminder>> live() =>
+        (_db.select(_r)
+              ..where((r) => r.eventId.equals(e.id) & r.deletedAt.isNull())
+              ..orderBy([(r) => OrderingTerm.asc(r.createdAt)]))
+            .get();
+    var existing = await live();
     final minutes = e.reminderMinutesBefore;
     if (minutes == null || e.deletedAt != null) {
       for (final r in existing) {
@@ -273,38 +335,123 @@ class ReminderRepository {
       }
       return;
     }
-    final fireAt = e.startAt.subtract(Duration(minutes: minutes));
-    final title = e.title;
+    final at = nextEventReminderAt(e, now ?? DateTime.now());
+    final rule = RecurrenceRule.decode(e.recurrence);
+    final start = e.startAt.toLocal();
+    // Repeats count from the event's own first start (so "10 times"
+    // means the event's ten), whichever occurrence is armed now.
+    final seriesStart = rule == null ? null : reminderBefore(start, minutes);
+    final notes = minutes == 0
+        ? 'Starting now'
+        : 'Starts in ${formatMinutes(minutes)}';
+
+    // A reminder brought back with its event re-arms from the event (its
+    // old time may have passed meanwhile).
+    var restored = false;
+    if (existing.isEmpty && at != null) {
+      // Restored with its event: bring the same reminder back.
+      final gone =
+          await (_db.select(_r)
+                ..where((r) => r.eventId.equals(e.id) & r.deletedAt.isNotNull())
+                ..orderBy([(r) => OrderingTerm.desc(r.deletedAt)])
+                ..limit(1))
+              .getSingleOrNull();
+      if (gone != null) {
+        await (_db.update(_r)..where((r) => r.id.equals(gone.id))).write(
+          const RemindersCompanion(
+            deletedAt: Value(null),
+            status: Value(ReminderStatus.active),
+          ),
+        );
+        existing = await live();
+        restored = true;
+      }
+    }
     if (existing.isEmpty) {
-      await create(
-        title: title,
+      if (at == null) return;
+      final id = await create(
+        title: e.title,
         environment: e.environment,
-        remindAt: fireAt,
-        recurrence: RecurrenceRule.decode(e.recurrence),
+        remindAt: at,
+        recurrence: rule,
         eventId: e.id,
         type: ReminderType.event,
-        notes: minutes == 0
-            ? 'Starting now'
-            : 'Starts in ${formatMinutes(minutes)}',
+        notes: notes,
       );
-    } else {
+      await (_db.update(_r)..where((r) => r.id.equals(id))).write(
+        RemindersCompanion(seriesStart: Value(seriesStart)),
+      );
+      return;
+    }
+    // One reminder per event: extras (from older versions) go.
+    for (final extra in existing.skip(1)) {
+      await softDelete(extra.id);
+    }
+    final r = existing.first;
+    final sameSetup =
+        !restored &&
+        r.notes == notes &&
+        r.recurrence == e.recurrence &&
+        (rule == null
+            ? r.remindAt.isAtSameMomentAs(reminderBefore(start, minutes))
+            : (r.seriesStart?.isAtSameMomentAs(seriesStart!) ?? false));
+    if (sameSetup) {
+      // Only what it says changed: keep its state (dismissed, snoozed,
+      // already gone off) and its time.
       await update(
-        existing.first.id,
+        r.id,
         RemindersCompanion(
-          title: Value(title),
+          title: Value(e.title),
           environment: Value(e.environment),
-          remindAt: Value(fireAt),
-          recurrence: Value(e.recurrence),
-          notes: Value(
-            minutes == 0
-                ? 'Starting now'
-                : 'Starts in ${formatMinutes(minutes)}',
-          ),
-          status: const Value(ReminderStatus.active),
         ),
       );
+      return;
     }
+    if (at == null) {
+      // Moved to a time whose reminder has already passed.
+      await softDelete(r.id);
+      return;
+    }
+    await update(
+      r.id,
+      RemindersCompanion(
+        title: Value(e.title),
+        environment: Value(e.environment),
+        remindAt: Value(at),
+        recurrence: Value(e.recurrence),
+        notes: Value(notes),
+        status: const Value(ReminderStatus.active),
+      ),
+    );
+    // update() re-anchors a repeat on a new time; keep the event's own
+    // anchor (the queue depends only on the time, already synced).
+    await (_db.update(_r)..where((x) => x.id.equals(r.id))).write(
+      RemindersCompanion(seriesStart: Value(seriesStart)),
+    );
   });
+
+  /// Re-times [e]'s reminder to its next occurrence ahead (after one was
+  /// left out of the series or put back, which the reminder may have been
+  /// armed for); removed when nothing is ahead.
+  Future<void> rearmEventReminder(Event e, {DateTime? now}) =>
+      _db.transaction(() async {
+        final r =
+            await (_db.select(_r)
+                  ..where((x) => x.eventId.equals(e.id) & x.deletedAt.isNull())
+                  ..limit(1))
+                .getSingleOrNull();
+        if (r == null) return;
+        final at = nextEventReminderAt(e, now ?? DateTime.now());
+        if (at == null) {
+          await softDelete(r.id);
+        } else if (!at.isAtSameMomentAs(r.remindAt)) {
+          await update(r.id, RemindersCompanion(remindAt: Value(at)));
+          // update() re-anchors a repeat; keep the event's own anchor.
+          await (_db.update(_r)..where((x) => x.id.equals(r.id))).write(
+            RemindersCompanion(seriesStart: Value(r.seriesStart)),
+          );
+        }
+      });
 
   // ------------------------------------------------------------ scheduling
 
@@ -440,6 +587,7 @@ class ReminderRepository {
         String title,
         DateTime at,
         String? taskId,
+        String? eventId,
         LifeEnvironment environment,
         bool delivered,
       })
@@ -477,6 +625,7 @@ class ReminderRepository {
             title: row.readTable(_r).title,
             at: row.readTable(_db.notificationQueue).fireAt,
             taskId: row.readTable(_r).taskId,
+            eventId: row.readTable(_r).eventId,
             environment: row.readTable(_r).environment,
             delivered:
                 row.readTable(_db.notificationQueue).status ==
@@ -485,6 +634,20 @@ class ReminderRepository {
       ],
     );
   }
+
+  /// Active repeating reminders of their own (not an event's or a task's:
+  /// those show with their event or task), for the calendar to show at
+  /// every occurrence.
+  Stream<List<Reminder>> watchStandaloneRepeating() =>
+      (_db.select(_r)..where(
+            (r) =>
+                r.deletedAt.isNull() &
+                r.status.equalsValue(ReminderStatus.active) &
+                r.recurrence.isNotNull() &
+                r.eventId.isNull() &
+                r.taskId.isNull(),
+          ))
+          .watch();
 
   /// Earliest pending delivery (lets the scheduler sleep precisely).
   Future<DateTime?> nextPendingAt() async {
@@ -535,7 +698,21 @@ class ReminderRepository {
       snoozedUntil: const Value(null),
       updatedAt: Value(now),
     );
-    if (rule != null) {
+    final event = r.eventId == null
+        ? null
+        : await (_db.select(
+            _db.events,
+          )..where((x) => x.id.equals(r.eventId!))).getSingleOrNull();
+    if (rule != null && event != null) {
+      // An event's reminder follows the event's own repeat (weekdays,
+      // month ends), not its own time's.
+      final next = nextEventReminderAt(event, now);
+      await (_db.update(_r)..where((x) => x.id.equals(r.id))).write(
+        next == null
+            ? changes.copyWith(status: const Value(ReminderStatus.completed))
+            : changes.copyWith(remindAt: Value(next)),
+      );
+    } else if (rule != null) {
       final anchor = (r.seriesStart ?? r.remindAt).toLocal();
       final next = rule.nextAfter(anchor, now);
       await (_db.update(_r)..where((x) => x.id.equals(r.id))).write(
@@ -550,7 +727,18 @@ class ReminderRepository {
   });
 
   /// Rebuilds every pending row (startup safety net after crashes/imports).
+  /// First makes sure every event with a reminder has it (events saved
+  /// before event reminders were armed, or restored from a backup);
+  /// reminders already in step are left as they are.
   Future<void> resyncAll() => _db.transaction(() async {
+    final withReminder =
+        await (_db.select(_db.events)..where(
+              (e) => e.deletedAt.isNull() & e.reminderMinutesBefore.isNotNull(),
+            ))
+            .get();
+    for (final e in withReminder) {
+      await syncEventReminder(e);
+    }
     final active =
         await (_db.select(_r)..where(
               (r) =>

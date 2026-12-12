@@ -44,6 +44,18 @@ abstract final class AppPalette {
     Color(0xFF64748B),
   ];
 
+  /// Names for [swatches], in order (tooltips, screen readers).
+  static const swatchNames = <String>[
+    'Blue',
+    'Violet',
+    'Cyan',
+    'Green',
+    'Amber',
+    'Red',
+    'Pink',
+    'Slate',
+  ];
+
   static Color priority(Priority p) => switch (p) {
     Priority.critical => const Color(0xFFF43F5E),
     Priority.high => const Color(0xFFF59E0B),
@@ -95,6 +107,11 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
   final Color background;
   final Color backgroundAlt;
   final Color accent;
+
+  /// [surfaceStrong] made solid (blended onto [background]): for what floats
+  /// over content (dialogs, menus, tooltips, floating panels), so nothing
+  /// behind reads through.
+  Color get solid => Color.alphaBlend(surfaceStrong, background);
   final bool isDark;
 
   factory GlassTokens.build({
