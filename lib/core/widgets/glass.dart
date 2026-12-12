@@ -142,7 +142,8 @@ class GlassPanel extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
 
-  /// Use the more opaque surface (menus, dialogs).
+  /// Solid, for what floats over content (quick capture, the floating
+  /// details panel): nothing behind reads through, so no blur either.
   final bool strong;
   final bool blur;
 
@@ -150,7 +151,7 @@ class GlassPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final shape = BorderRadius.circular(radius);
-    final fill = strong ? g.surfaceStrong : g.surface;
+    final fill = strong ? g.solid : g.surface;
     // Fill and sheen are separate layers: a BoxDecoration ignores its color
     // when a gradient is set.
     Widget content = DecoratedBox(
@@ -168,7 +169,7 @@ class GlassPanel extends StatelessWidget {
         child: Padding(padding: padding, child: child),
       ),
     );
-    if (blur && g.blur > 0.5) {
+    if (blur && !strong && g.blur > 0.5) {
       content = BackdropFilter(
         filter: ImageFilter.blur(sigmaX: g.blur, sigmaY: g.blur),
         child: content,
