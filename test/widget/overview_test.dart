@@ -1,0 +1,142 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+
+import '../helpers/app_harness.dart';
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late Directory tmp;
+  late TaskRepository repo;
+
+  setUp(() async {
+    db = newTestDatabase();
+    repo = TaskRepository(db, ActivityRepository(db));
+    tmp = await Directory.systemTemp.createTemp('pos_overview_test');
+  });
+  tearDown(() async {
+    await db.close();
+    await tmp.delete(recursive: true);
+  });
+
+  String tile(WidgetTester tester, String key) {
+    final texts = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(Key(key)),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((t) => t.data)
+        .toList();
+    return texts.join(' | ');
+  }
+
+  testWidgets('opens on the Overview with a greeting and the date', (
+    tester,
+  ) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: const AppSettings(userName: 'Sam'),
+    );
+    expect(find.textContaining(', Sam.'), findsOneWidget);
+    expect(find.byKey(const Key('overview-date')), findsOneWidget);
+    expect(find.byKey(const Key('overview-capture')), findsOneWidget);
+  });
+
+  testWidgets('the default name is left out of the greeting', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    expect(find.textContaining(', You.'), findsNothing);
+    expect(find.textContaining(RegExp(r'^Good \w+\.$')), findsOneWidget);
+  });
+
+  testWidgets("today's numbers", (tester) async {
+    final now = DateTime.now();
+    final done = await repo.create(
+      title: 'Done',
+      environment: LifeEnvironment.work,
+      dueAt: now,
+    );
+    await repo.toggleComplete(done);
+    await repo.create(
+      title: 'Due today',
+      environment: LifeEnvironment.work,
+      dueAt: DateTime(now.year, now.month, now.day, 23),
+      hasDueTime: true,
+    );
+    await repo.create(
+      title: 'Late',
+      environment: LifeEnvironment.work,
+      dueAt: now.subtract(const Duration(days: 3)),
+    );
+    await repo.create(title: 'Someday', environment: LifeEnvironment.work);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    expect(tile(tester, 'tile-completed'), contains('1'));
+    expect(tile(tester, 'tile-remaining'), contains('1'));
+    expect(tile(tester, 'tile-overdue'), contains('1'));
+    expect(tile(tester, 'tile-percent'), contains('33%'));
+    expect(tile(tester, 'tile-percent'), contains('1 of 3'));
+  });
+
+  testWidgets('next reminder shows its time and title', (tester) async {
+    final reminders = ReminderRepository(db, ActivityRepository(db));
+    await reminders.create(
+      title: 'Call the bank',
+      environment: LifeEnvironment.work,
+      remindAt: DateTime.now().add(const Duration(hours: 2)),
+    );
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    expect(tile(tester, 'tile-next-reminder'), contains('Call the bank'));
+  });
+
+  testWidgets('typing in the capture field opens the box pre-filled', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await tester.enterText(
+      find.byKey(const Key('overview-capture')),
+      'Plan the trip tomorrow',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('capture-field')),
+    );
+    expect(field.controller!.text, 'Plan the trip tomorrow');
+    expect(find.byKey(const Key('capture-preview')), findsOneWidget);
+    // The Overview's field is cleared for the next one.
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('overview-capture')))
+          .controller!
+          .text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('fits the smallest window', (tester) async {
+    await repo.create(
+      title: 'x',
+      environment: LifeEnvironment.work,
+      dueAt: DateTime.now(),
+    );
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+    );
+    expect(tester.takeException(), isNull);
+    expect(dayKey(DateTime.now()), isNotEmpty);
+  });
+}

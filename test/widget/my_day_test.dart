@@ -33,16 +33,14 @@ void main() {
   Future<Task> byTitle(String title) async =>
       (await db.select(db.tasks).get()).firstWhere((t) => t.title == title);
 
-  testWidgets('the app opens on My Day; an empty day says what to do', (
-    tester,
-  ) async {
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+  testWidgets('an empty day says what to do', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
     expect(find.byKey(const Key('my-day-empty')), findsOneWidget);
     expect(find.byKey(const Key('my-day-date')), findsOneWidget);
   });
 
   testWidgets('a task added here goes on today’s list', (tester) async {
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
     await tester.enterText(
       find.byKey(const Key('add-task-field')),
       'Plan the week',
@@ -69,7 +67,7 @@ void main() {
       environment: LifeEnvironment.work,
     );
     await repo.setMyDay([now], today());
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
     expect(find.text('Picked today'), findsOneWidget);
     // Not on today's list; offered to carry over instead.
     final suggestions = find.byKey(const Key('my-day-suggestions'));
@@ -122,6 +120,7 @@ void main() {
       db: db,
       dataDir: tmp,
       size: const Size(1100, 700),
+      location: '/my-day',
     );
     expect(tester.takeException(), isNull);
   });
@@ -132,7 +131,7 @@ void main() {
       final id = await repo.create(title: t, environment: LifeEnvironment.work);
       await repo.setMyDay([id], today());
     }
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.tap(find.text('First'));
     await tester.tap(find.text('Second'));
@@ -150,7 +149,7 @@ void main() {
     await settleApp(tester);
     expect(find.byKey(const Key('bulk-bar')), findsOneWidget);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit2); // Tasks
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit3); // Tasks
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settleApp(tester);
     expect(find.byKey(const Key('add-task-field')), findsOneWidget);
@@ -170,7 +169,7 @@ void main() {
         title: 'Someday idea',
         environment: LifeEnvironment.work,
       );
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       final suggestions = find.byKey(const Key('my-day-suggestions'));
       expect(
         find.descendant(of: suggestions, matching: find.text('Overdue')),
@@ -195,7 +194,7 @@ void main() {
           priority: Priority.high,
         );
       }
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       await tester.tap(find.byKey(const Key('my-day-add-all')));
       await settleApp(tester);
       for (final t in ['A', 'B', 'C']) {
@@ -216,6 +215,7 @@ void main() {
         db: db,
         dataDir: tmp,
         size: const Size(1100, 700),
+        location: '/my-day',
       );
       expect(find.byKey(const Key('my-day-suggestions')), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -243,7 +243,7 @@ void main() {
         .data!;
 
     testWidgets('nothing on the list: no progress row', (tester) async {
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       expect(find.byKey(const Key('my-day-progress')), findsNothing);
     });
 
@@ -251,7 +251,7 @@ void main() {
       await picked('Write', minutes: 90);
       await picked('Review', minutes: 30);
       await picked('Done already', minutes: 60, status: TaskStatus.completed);
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       expect(label(tester), '1 of 3 done');
       expect(
         tester.widget<Text>(find.byKey(const Key('my-day-time-left'))).data,
@@ -261,7 +261,7 @@ void main() {
 
     testWidgets('completing the last one says all done', (tester) async {
       final id = await picked('Only task');
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       expect(label(tester), '0 of 1 done');
       await repo.toggleComplete(id);
       await settleApp(tester);
@@ -284,7 +284,7 @@ void main() {
         final id = await repo.create(title: t, environment: env);
         await repo.setMyDay([id], today());
       }
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       expect(label(tester), '0 of 3 done');
       await tester.tap(find.text('PERSONAL').first);
       await settleApp(tester);
@@ -301,7 +301,7 @@ void main() {
         recurrence: RecurrenceRule.daily,
       );
       await repo.setMyDay([id], today());
-      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');
       await repo.toggleComplete(id);
       await settleApp(tester);
       expect(label(tester), 'All done for today');
