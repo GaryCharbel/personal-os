@@ -201,6 +201,11 @@ class Events extends Table with EntityColumns, SoftDelete {
 
   /// Minutes before start to remind; null = no reminder.
   IntColumn get reminderMinutesBefore => integer().nullable()();
+
+  /// Occurrences left out of a repeating series ("only this one" deleted,
+  /// moved or changed): a JSON list of their local starts,
+  /// "yyyy-MM-ddTHH:mm". Null when none.
+  TextColumn get skipped => text().nullable()();
 }
 
 // ============================================================= reminders

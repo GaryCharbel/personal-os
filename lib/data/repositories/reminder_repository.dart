@@ -6,6 +6,7 @@ import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'event_repository.dart';
 
 enum SnoozeOption {
   min5('5 minutes', Duration(minutes: 5)),
@@ -297,10 +298,14 @@ class ReminderRepository {
     // A start's reminder is ahead only if the start is ahead too: begin at
     // the first start after now (or the very first one) and step on until
     // its reminder is (a lead never spans more than a couple of repeats).
+    // Occurrences left out of the series ("only this one") don't remind.
+    final skipped = EventRepository.skippedOf(e);
     var s = reminderBefore(start, minutes).isAfter(now)
         ? start
         : rule.nextAfter(start, now);
-    while (s != null && !reminderBefore(s, minutes).isAfter(now)) {
+    while (s != null &&
+        (!reminderBefore(s, minutes).isAfter(now) ||
+            skipped.contains(EventRepository.occurrenceKey(s)))) {
       s = rule.nextAfter(start, s);
     }
     return s == null ? null : reminderBefore(s, minutes);
@@ -424,6 +429,29 @@ class ReminderRepository {
       RemindersCompanion(seriesStart: Value(seriesStart)),
     );
   });
+
+  /// Re-times [e]'s reminder to its next occurrence ahead (after one was
+  /// left out of the series or put back, which the reminder may have been
+  /// armed for); removed when nothing is ahead.
+  Future<void> rearmEventReminder(Event e, {DateTime? now}) =>
+      _db.transaction(() async {
+        final r =
+            await (_db.select(_r)
+                  ..where((x) => x.eventId.equals(e.id) & x.deletedAt.isNull())
+                  ..limit(1))
+                .getSingleOrNull();
+        if (r == null) return;
+        final at = nextEventReminderAt(e, now ?? DateTime.now());
+        if (at == null) {
+          await softDelete(r.id);
+        } else if (!at.isAtSameMomentAs(r.remindAt)) {
+          await update(r.id, RemindersCompanion(remindAt: Value(at)));
+          // update() re-anchors a repeat; keep the event's own anchor.
+          await (_db.update(_r)..where((x) => x.id.equals(r.id))).write(
+            RemindersCompanion(seriesStart: Value(r.seriesStart)),
+          );
+        }
+      });
 
   // ------------------------------------------------------------ scheduling
 

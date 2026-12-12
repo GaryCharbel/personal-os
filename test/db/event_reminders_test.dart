@@ -337,4 +337,88 @@ void main() {
     final list = await events.watchForTask(task).first;
     expect(list.map((e) => e.id), [sooner, later]);
   });
+
+  group('only this one', () {
+    const weekly = RecurrenceRule(frequency: RecurrenceFrequency.weekly);
+    final first = DateTime(2030, 1, 7, 9); // a Monday
+
+    Future<List<DateTime>> starts(String id) async {
+      final e = (await events.getEvent(id))!;
+      return EventRepository.expand(
+        [e],
+        DateTime(2030, 1, 1),
+        DateTime(2030, 2, 1),
+      ).map((o) => o.start).toList();
+    }
+
+    test('a skipped occurrence leaves the series; putting it back restores '
+        'it', () async {
+      final id = await event(at: first, remind: null, repeat: weekly);
+      await events.skipOccurrence(id, DateTime(2030, 1, 14, 9));
+      expect((await starts(id)).map((d) => d.day), [7, 21, 28]);
+      await events.unskipOccurrence(id, DateTime(2030, 1, 14, 9));
+      expect((await starts(id)).map((d) => d.day), [7, 14, 21, 28]);
+    });
+
+    test(
+      'detach: one occurrence becomes its own event; reattach undoes it',
+      () async {
+        final id = await event(at: first, remind: null, repeat: weekly);
+        final copy = await events.detachOccurrence(
+          id,
+          DateTime(2030, 1, 14, 9),
+          EventsCompanion(
+            title: const Value('Moved review'),
+            environment: const Value(LifeEnvironment.work),
+            startAt: Value(DateTime(2030, 1, 15, 14)),
+            endAt: Value(DateTime(2030, 1, 15, 15)),
+          ),
+        );
+        expect((await starts(id)).map((d) => d.day), [7, 21, 28]);
+        final c = (await events.getEvent(copy))!;
+        expect(
+          (c.title, c.recurrence, c.startAt.toLocal()),
+          ('Moved review', null, DateTime(2030, 1, 15, 14)),
+        );
+        await events.reattachOccurrence(id, DateTime(2030, 1, 14, 9), copy);
+        expect(await events.getEvent(copy), isNull);
+        expect((await starts(id)).map((d) => d.day), [7, 14, 21, 28]);
+      },
+    );
+
+    test('moving the series moves what it skipped (no duplicates)', () async {
+      final id = await event(at: first, remind: null, repeat: weekly);
+      await events.skipOccurrence(id, DateTime(2030, 1, 14, 9));
+      // The whole series a day later and an hour later.
+      await events.reschedule(id, DateTime(2030, 1, 8, 10));
+      final days = (await starts(id)).map((d) => (d.day, d.hour)).toList();
+      expect(days, [(8, 10), (22, 10), (29, 10)], reason: 'the 15th stays out');
+    });
+
+    test('no longer repeating: nothing skipped is kept', () async {
+      final id = await event(at: first, remind: null, repeat: weekly);
+      await events.skipOccurrence(id, DateTime(2030, 1, 14, 9));
+      await events.update(id, const EventsCompanion(recurrence: Value(null)));
+      expect((await events.getEvent(id))!.skipped, isNull);
+    });
+
+    test("the series' reminder skips a skipped occurrence", () async {
+      final id = await event(at: first, remind: 10, repeat: weekly);
+      expect(
+        (await live(id)).single.remindAt.toLocal(),
+        DateTime(2030, 1, 7, 8, 50),
+      );
+      // Skip the very occurrence it's armed for: it moves to the next.
+      await events.skipOccurrence(id, first);
+      expect(
+        (await live(id)).single.remindAt.toLocal(),
+        DateTime(2030, 1, 14, 8, 50),
+      );
+      await events.unskipOccurrence(id, first);
+      expect(
+        (await live(id)).single.remindAt.toLocal(),
+        DateTime(2030, 1, 7, 8, 50),
+      );
+    });
+  });
 }

@@ -212,7 +212,11 @@ class _AgendaRow extends ConsumerWidget {
       if (item.event?.location.isNotEmpty ?? false) item.event!.location,
     ].join(' · ');
     final onTap = isEvent && item.event != null
-        ? () => showEventEditor(context, event: item.event)
+        ? () => showEventEditor(
+            context,
+            event: item.event,
+            occurrence: item.start,
+          )
         : item.taskId != null
         ? () => ref.read(selectedTaskProvider.notifier).select(item.taskId)
         : null;

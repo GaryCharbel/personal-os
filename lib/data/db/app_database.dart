@@ -54,7 +54,7 @@ class AppDatabase extends _$AppDatabase {
   /// Bump when the schema changes, then run
   /// `dart run drift_dev make-migrations` and add a step below.
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   /// Opens the on-disk database. [directory] overrides the default location
   /// (Settings → Database location).
@@ -90,6 +90,11 @@ class AppDatabase extends _$AppDatabase {
         // Archived tasks remember their status so unarchiving restores it.
         await m.addColumn(schema.tasks, schema.tasks.archivedFrom);
         await customStatement(backfillArchivedFromSql);
+      },
+      from3To4: (m, schema) async {
+        // Repeating events can leave single occurrences out ("only this
+        // one"); existing events skip none.
+        await m.addColumn(schema.events, schema.events.skipped);
       },
     ),
     beforeOpen: (details) async {

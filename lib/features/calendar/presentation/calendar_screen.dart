@@ -610,7 +610,11 @@ class _ItemChip extends ConsumerWidget {
       ),
     );
     final VoidCallback? onTap = isEvent && item.event != null
-        ? () => showEventEditor(context, event: item.event)
+        ? () => showEventEditor(
+            context,
+            event: item.event,
+            occurrence: item.start,
+          )
         : opensTask
         ? () => ref.read(selectedTaskProvider.notifier).select(item.taskId)
         : null;
@@ -722,7 +726,18 @@ Future<void> _drop(
             from.hour,
             from.minute,
           );
-    await EventActions.of(context).move(item.event!, from: from, to: to);
+    final actions = EventActions.of(context);
+    final event = item.event!;
+    if (event.recurrence != null) {
+      // One occurrence of a repeating event: this one, or all of them?
+      final scope = await askOccurrenceScope(context, verb: 'Move');
+      if (scope == null) return;
+      if (scope == OccurrenceScope.one) {
+        await actions.moveOccurrence(event, from: from, to: to);
+        return;
+      }
+    }
+    await actions.move(event, from: from, to: to);
     return;
   }
   final actions = TaskActions.of(context);

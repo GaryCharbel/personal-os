@@ -292,9 +292,14 @@ Future<void> main() async {
       await shot('editor_category');
       await tester.tap(find.text('Cancel'));
       await settle();
-      // (whatever fits the cell at this size)
+      // (a repeating event that fits the cell at any size)
       await tester.tap(find.text('Team standup').first);
       await shot('editor_edit');
+      // A repeating event: "only this one, or all of them?"
+      await tester.tap(find.byKey(const Key('event-delete')));
+      await shot('occurrence_scope');
+      await tester.tap(find.text('Cancel').last);
+      await settle();
       await tester.tap(find.text('Cancel'));
       await settle();
       // Week and day (on the busy day, so they're full).

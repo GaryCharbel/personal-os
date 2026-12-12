@@ -984,6 +984,9 @@ void main() {
         tester.getCenter(target) - tester.getCenter(chip),
       );
       await settleApp(tester);
+      // Every time it repeats (not only this one).
+      await tester.tap(find.byKey(const Key('occurrence-scope-all')));
+      await settleApp(tester);
       final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
       expect(e.startAt.toLocal(), at(monday.addDays(1), 18));
       expect(RecurrenceRule.decode(e.recurrence)!.weekdays, [2, 4]);
@@ -1095,6 +1098,9 @@ void main() {
         chip,
         tester.getCenter(target) - tester.getCenter(chip),
       );
+      await settleApp(tester);
+      // Every time it repeats (not only this one).
+      await tester.tap(find.byKey(const Key('occurrence-scope-all')));
       await settleApp(tester);
       expect(
         find.textContaining('Every time it repeats moved too'),
@@ -1413,6 +1419,142 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await settleApp(tester);
       expect(find.textContaining('Website relaunch'), findsOneWidget);
+    });
+  });
+
+  group('only this one', () {
+    // A weekly event starting the Monday of the week holding the 15th.
+    final monday = mid.startOfWeek(DateTime.monday);
+    DateTime at(DateTime d, int h) => DateTime(d.year, d.month, d.day, h);
+    final next = monday.addDays(7);
+
+    Future<String> weekly() => events.create(
+      title: 'Sync',
+      environment: LifeEnvironment.work,
+      startAt: at(monday, 9),
+      endAt: at(monday, 10),
+      recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+    );
+
+    Finder onDay(DateTime d, String text) => find.descendant(
+      of: find.byKey(ValueKey('calendar-day-${dayKey(d)}')),
+      matching: find.text(text),
+    );
+
+    Future<void> openOccurrence(
+      WidgetTester tester,
+      String id,
+      DateTime d,
+    ) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('calendar-day-${dayKey(d)}')),
+          matching: find.byKey(ValueKey('calendar-item-event-$id')),
+        ),
+      );
+      await settleApp(tester);
+    }
+
+    testWidgets('change only one occurrence; Undo puts it back', (
+      tester,
+    ) async {
+      final id = await weekly();
+      await open(tester);
+      await openOccurrence(tester, id, next);
+      // The editor shows that occurrence's date.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('event-start-date')),
+          matching: find.text(DateFormat('EEE d MMM yyyy').format(next)),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const Key('event-title')),
+        'Sync (moved)',
+      );
+      await tester.tap(find.byKey(const Key('event-save')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('occurrence-scope-one')));
+      await settleApp(tester);
+      expect(onDay(next, 'Sync (moved)'), findsOneWidget);
+      expect(onDay(next, 'Sync'), findsNothing);
+      expect(onDay(monday, 'Sync'), findsOneWidget, reason: 'others unchanged');
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(onDay(next, 'Sync'), findsOneWidget);
+      expect(find.text('Sync (moved)'), findsNothing);
+    });
+
+    testWidgets('saving an unchanged occurrence just closes (no question, '
+        'no copy)', (tester) async {
+      final id = await weekly();
+      await open(tester);
+      await openOccurrence(tester, id, next);
+      await tester.tap(find.byKey(const Key('event-save')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('occurrence-scope')), findsNothing);
+      expect(find.byKey(const Key('event-editor')), findsNothing);
+      expect(
+        await tester.runAsync(() => db.select(db.events).get()),
+        hasLength(1),
+      );
+    });
+
+    testWidgets('delete only one occurrence', (tester) async {
+      final id = await weekly();
+      await open(tester);
+      await openOccurrence(tester, id, next);
+      await tester.tap(find.byKey(const Key('event-delete')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('occurrence-scope-one')));
+      await settleApp(tester);
+      expect(onDay(next, 'Sync'), findsNothing);
+      expect(onDay(monday, 'Sync'), findsOneWidget);
+      expect(onDay(next.addDays(7), 'Sync'), findsOneWidget);
+    });
+
+    testWidgets('change all of them from one occurrence moves the series', (
+      tester,
+    ) async {
+      final id = await weekly();
+      await open(tester);
+      await openOccurrence(tester, id, next);
+      await tester.enterText(
+        find.byKey(const Key('event-title')),
+        'Weekly sync',
+      );
+      await tester.tap(find.byKey(const Key('event-save')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('occurrence-scope-all')));
+      await settleApp(tester);
+      final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(e.title, 'Weekly sync');
+      expect(e.startAt.toLocal(), at(monday, 9), reason: 'series start kept');
+      expect(onDay(monday, 'Weekly sync'), findsOneWidget);
+    });
+
+    testWidgets('drag only one occurrence', (tester) async {
+      final id = await weekly();
+      await open(tester);
+      final chip = find.descendant(
+        of: find.byKey(ValueKey('calendar-day-${dayKey(next)}')),
+        matching: find.byKey(ValueKey('calendar-item-event-$id')),
+      );
+      final target = find.byKey(
+        ValueKey('calendar-day-${dayKey(next.addDays(2))}'),
+      );
+      await tester.drag(
+        chip,
+        tester.getCenter(target) - tester.getCenter(chip),
+      );
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('occurrence-scope-one')));
+      await settleApp(tester);
+      expect(onDay(next, 'Sync'), findsNothing);
+      expect(onDay(next.addDays(2), 'Sync'), findsOneWidget);
+      expect(onDay(monday, 'Sync'), findsOneWidget, reason: 'series unchanged');
     });
   });
 }

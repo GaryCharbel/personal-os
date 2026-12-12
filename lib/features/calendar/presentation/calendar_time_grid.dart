@@ -584,7 +584,11 @@ class _TimedBlock extends ConsumerWidget {
               '${formats.compactTime(item.end!)}';
     final VoidCallback? onTap = item.event == null
         ? null
-        : () => showEventEditor(context, event: item.event);
+        : () => showEventEditor(
+            context,
+            event: item.event,
+            occurrence: item.start,
+          );
     final block = Tooltip(
       message: [
         item.title,
