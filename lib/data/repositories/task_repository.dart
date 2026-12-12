@@ -638,6 +638,25 @@ class TaskRepository {
           ))
           .watch();
 
+  /// Open tasks due in [start]..[end) (not deleted or archived), by due
+  /// time: the Overview's "next 7 days".
+  Stream<List<Task>> watchOpenDueBetween(DateTime start, DateTime end) =>
+      (_db.select(_t)
+            ..where(
+              (t) =>
+                  t.deletedAt.isNull() &
+                  t.status.isInValues([
+                    TaskStatus.inbox,
+                    TaskStatus.todo,
+                    TaskStatus.inProgress,
+                    TaskStatus.waiting,
+                  ]) &
+                  t.dueAt.isBiggerOrEqualValue(start) &
+                  t.dueAt.isSmallerThanValue(end),
+            )
+            ..orderBy([(t) => OrderingTerm.asc(t.dueAt)]))
+          .watch();
+
   /// The tasks that make up a day [start]..[end) (local day bounds): open
   /// ones due before [end] (today's and overdue) or on [day]'s My Day list,
   /// and the ones completed during it. Not deleted or archived.

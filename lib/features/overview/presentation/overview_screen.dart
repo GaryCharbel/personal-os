@@ -5,7 +5,9 @@ import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
+import '../../../data/db/app_database.dart';
 import '../../capture/presentation/quick_capture_dialog.dart';
+import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../application/overview.dart';
@@ -75,6 +77,10 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               _TodayTiles(),
               SizedBox(height: Insets.lg),
               _TodaySchedule(),
+              SizedBox(height: Insets.lg),
+              _PriorityTasks(),
+              SizedBox(height: Insets.lg),
+              _Upcoming(),
             ],
           ),
         ),
@@ -420,6 +426,247 @@ class _NowLine extends ConsumerWidget {
           ),
           Expanded(child: Container(height: 2, color: g.accent)),
         ],
+      ),
+    );
+  }
+}
+
+/// Today's most important open tasks, each one actionable in place.
+class _PriorityTasks extends ConsumerWidget {
+  const _PriorityTasks();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tasks = ref.watch(priorityTasksProvider);
+    return SectionCard(
+      key: const Key('priority-tasks'),
+      title: 'Priority tasks',
+      info:
+          'Today’s most important open tasks (overdue, due today or on My '
+          'Day), highest priority first. Complete, change the priority or '
+          'the deadline right here; click a title to open it.',
+      child: tasks.when(
+        skipLoadingOnReload: true,
+        loading: () => const SizedBox(height: 80, child: LoadingState()),
+        error: (e, _) => ErrorState(
+          error: e,
+          what: "Couldn't load today's tasks.",
+          onRetry: () => retryTodaySchedule(ref),
+        ),
+        data: (list) => list.isEmpty
+            ? const EmptyState(
+                key: Key('priority-empty'),
+                compact: true,
+                icon: Icons.task_alt_rounded,
+                title: 'Nothing pressing today',
+                message:
+                    'Overdue tasks, tasks due today and My Day '
+                    'picks show up here.',
+              )
+            : Column(children: [for (final t in list) _PriorityRow(task: t)]),
+      ),
+    );
+  }
+}
+
+class _PriorityRow extends ConsumerWidget {
+  const _PriorityRow({required this.task});
+  final Task task;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final actions = TaskActions.of(context);
+    final formats = ref.watch(dateFormatsProvider);
+    final now = ref.watch(nowProvider);
+    final today = DateTime(now.year, now.month, now.day);
+    final due = task.dueAt;
+    final overdue = groupFor(task, now) == TaskGroup.overdue;
+
+    Future<void> pickDue() async {
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: due?.toLocal() ?? today,
+        firstDate: DateTime(2000),
+        lastDate: DateTime(2100),
+      );
+      if (picked != null) await actions.setDueMany([task], picked);
+    }
+
+    return Padding(
+      key: ValueKey('priority-${task.id}'),
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          IconButton(
+            key: ValueKey('priority-complete-${task.id}'),
+            tooltip: 'Complete',
+            onPressed: () => actions.toggleComplete(context, task),
+            icon: Icon(Icons.radio_button_unchecked_rounded, color: g.accent),
+          ),
+          PopupMenuButton<Priority>(
+            key: ValueKey('priority-level-${task.id}'),
+            tooltip: 'Priority: ${task.priority.label}. Click to change',
+            initialValue: task.priority,
+            onSelected: (p) => actions.setPriorityMany([task], p),
+            itemBuilder: (_) => [
+              for (final p in Priority.values)
+                PopupMenuItem(
+                  value: p,
+                  child: Row(
+                    children: [
+                      PriorityDot(priority: p),
+                      const SizedBox(width: Insets.sm),
+                      Text(p.label),
+                    ],
+                  ),
+                ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: PriorityDot(priority: task.priority),
+            ),
+          ),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(Radii.sm),
+              onTap: () =>
+                  ref.read(selectedTaskProvider.notifier).select(task.id),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  task.title,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: Insets.sm),
+          PopupMenuButton<String>(
+            key: ValueKey('priority-due-${task.id}'),
+            tooltip: 'Change the deadline',
+            onSelected: (v) => switch (v) {
+              'today' => actions.setDueMany([task], today),
+              'tomorrow' => actions.setDueMany([
+                task,
+              ], today.add(const Duration(days: 1))),
+              'week' => actions.setDueMany([
+                task,
+              ], today.add(const Duration(days: 7))),
+              'none' => actions.setDueMany([task], null),
+              _ => pickDue(),
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'today', child: Text('Today')),
+              PopupMenuItem(value: 'tomorrow', child: Text('Tomorrow')),
+              PopupMenuItem(value: 'week', child: Text('In a week')),
+              PopupMenuItem(value: 'pick', child: Text('Pick a date…')),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'none', child: Text('No date')),
+            ],
+            child: Pill(
+              icon: Icons.event_rounded,
+              label: due == null
+                  ? 'No date'
+                  : formats.due(due, hasTime: task.hasDueTime),
+              color: overdue ? AppPalette.danger : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The next 7 days of deadlines, by day.
+class _Upcoming extends ConsumerWidget {
+  const _Upcoming();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final days = ref.watch(upcomingProvider);
+    final formats = ref.watch(dateFormatsProvider);
+    final now = ref.watch(nowProvider);
+    return SectionCard(
+      key: const Key('upcoming'),
+      title: 'Next 7 days',
+      info:
+          'Open tasks due over the coming week, by day. Events join when '
+          'the calendar arrives.',
+      child: days.when(
+        skipLoadingOnReload: true,
+        loading: () => const SizedBox(height: 80, child: LoadingState()),
+        error: (e, _) => ErrorState(
+          error: e,
+          what: "Couldn't load the coming week.",
+          onRetry: () => ref.invalidate(upcomingProvider),
+        ),
+        data: (list) => list.isEmpty
+            ? const EmptyState(
+                key: Key('upcoming-empty'),
+                compact: true,
+                icon: Icons.date_range_rounded,
+                title: 'Nothing due this week',
+                message: 'Tasks due in the next 7 days show up here.',
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final d in list) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: Insets.sm, bottom: 2),
+                      child: Text(
+                        formats.relativeDay(d.day, now: now),
+                        style: context.text.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: g.accent,
+                        ),
+                      ),
+                    ),
+                    for (final t in d.tasks)
+                      InkWell(
+                        key: ValueKey('upcoming-${t.id}'),
+                        borderRadius: BorderRadius.circular(Radii.sm),
+                        onTap: () => ref
+                            .read(selectedTaskProvider.notifier)
+                            .select(t.id),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 6,
+                            horizontal: Insets.sm,
+                          ),
+                          child: Row(
+                            children: [
+                              PriorityDot(priority: t.priority),
+                              const SizedBox(width: Insets.sm),
+                              Expanded(
+                                child: Text(
+                                  t.title,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (t.hasDueTime && t.dueAt != null)
+                                Text(
+                                  formats.time(t.dueAt!),
+                                  style: context.text.bodySmall?.copyWith(
+                                    color: g.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
       ),
     );
   }
