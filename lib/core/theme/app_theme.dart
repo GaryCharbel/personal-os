@@ -124,7 +124,7 @@ abstract final class AppTheme {
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 450),
         decoration: BoxDecoration(
-          color: tokens.surfaceStrong,
+          color: tokens.solid,
           borderRadius: BorderRadius.circular(Radii.sm),
           border: Border.all(color: tokens.border),
         ),
@@ -187,7 +187,7 @@ abstract final class AppTheme {
         side: BorderSide(color: tokens.textSecondary, width: 1.4),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: tokens.surfaceStrong,
+        color: tokens.solid,
         elevation: 12,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.md),
@@ -197,7 +197,7 @@ abstract final class AppTheme {
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(tokens.surfaceStrong),
+          backgroundColor: WidgetStatePropertyAll(tokens.solid),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(Radii.md),
@@ -206,8 +206,10 @@ abstract final class AppTheme {
           ),
         ),
       ),
+      // What floats over content (dialogs, pickers, menus, tooltips) is
+      // solid: what's behind mustn't read through it.
       dialogTheme: DialogThemeData(
-        backgroundColor: tokens.surfaceStrong,
+        backgroundColor: tokens.solid,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.xl),
           side: BorderSide(color: tokens.border),
@@ -239,13 +241,13 @@ abstract final class AppTheme {
         ),
       ),
       datePickerTheme: DatePickerThemeData(
-        backgroundColor: tokens.surfaceStrong,
+        backgroundColor: tokens.solid,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.xl),
         ),
       ),
       timePickerTheme: TimePickerThemeData(
-        backgroundColor: tokens.surfaceStrong,
+        backgroundColor: tokens.solid,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.xl),
         ),
