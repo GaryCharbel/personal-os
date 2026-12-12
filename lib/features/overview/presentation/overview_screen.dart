@@ -193,7 +193,10 @@ class _TodayTiles extends ConsumerWidget {
         return LayoutBuilder(
           builder: (context, c) {
             const gap = Insets.md;
-            final perRow = (c.maxWidth / 220).floor().clamp(1, tiles.length);
+            // As many as fit, then balanced (5 tiles: 3+2, never 4+1).
+            final fit = (c.maxWidth / 220).floor().clamp(1, tiles.length);
+            final rows = (tiles.length / fit).ceil();
+            final perRow = (tiles.length / rows).ceil();
             return Column(
               key: const Key('today-tiles'),
               children: [

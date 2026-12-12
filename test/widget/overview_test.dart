@@ -221,6 +221,8 @@ void main() {
         db: db,
         dataDir: tmp,
         size: const Size(1100, 700),
+        // Pinned so the row layout the test relies on (3 + 2) can't shift.
+        settings: const AppSettings(sidebarCollapsed: false),
       );
       final next = tester.getRect(find.byKey(const Key('tile-next-reminder')));
       final work = tester.getRect(find.byKey(const Key('tile-percent')));
@@ -230,5 +232,33 @@ void main() {
       expect(next.left, closeTo(all.left, 0.5));
       expect(work.right, closeTo(all.right, 0.5), reason: 'row fills width');
     });
+  });
+
+  testWidgets('wider: tiles stay balanced (3 + 2, not 4 + 1)', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+      settings: const AppSettings(sidebarCollapsed: true),
+    );
+    final first = tester.getRect(find.byKey(const Key('tile-completed')));
+    final fourth = tester.getRect(find.byKey(const Key('tile-next-reminder')));
+    expect(fourth.top, greaterThan(first.top), reason: '4th starts row 2');
+  });
+
+  testWidgets('the Tasks header fits the smallest window; info icon follows '
+      'the title', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+      location: '/tasks',
+    );
+    expect(tester.takeException(), isNull);
+    final title = tester.getRect(find.text('Tasks').last);
+    final info = tester.getRect(find.byIcon(Icons.info_outline_rounded).first);
+    expect(info.left, closeTo(title.right + 8, 1));
   });
 }
