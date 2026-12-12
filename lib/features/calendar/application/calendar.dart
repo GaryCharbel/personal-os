@@ -197,11 +197,21 @@ class CalendarController extends Notifier<CalendarState> {
   void _step(int n) {
     final f = state.focus;
     show(switch (state.view) {
-      // The 1st, so stepping from the 31st never skips a short month.
-      CalendarView.month => DateTime(f.year, f.month + n),
+      CalendarView.month => _monthStep(f, n),
       CalendarView.week => f.addDays(7 * n),
       CalendarView.day => f.addDays(n),
     });
+  }
+
+  /// The same day [n] months on (the 31st becomes the last day of a
+  /// shorter month); today when that month is this month, so switching to
+  /// Week or Day afterwards lands on today.
+  DateTime _monthStep(DateTime f, int n) {
+    final first = DateTime(f.year, f.month + n);
+    final today = ref.read(todayProvider);
+    if (first.year == today.year && first.month == today.month) return today;
+    final last = DateTime(first.year, first.month + 1, 0).day;
+    return DateTime(first.year, first.month, f.day > last ? last : f.day);
   }
 }
 
@@ -210,6 +220,12 @@ final calendarProvider =
     NotifierProvider.autoDispose<CalendarController, CalendarState>(
       CalendarController.new,
     );
+
+/// The first day of the data loaded for a view showing [days]: the month
+/// grid's own start, or two weeks before a week or day, so stepping back
+/// (and forward) for a while is already loaded and nothing flickers.
+DateTime dataWindowStart(CalendarView view, List<DateTime> days) =>
+    view == CalendarView.month ? days.first : days.first.addDays(-14);
 
 /// The days a view shows around [focus]: the month's six-week grid, the
 /// week from [weekStart], or the day itself.
@@ -235,7 +251,8 @@ typedef TimedSlot = ({
 
 /// Lays out [day]'s timed items (all-day ones excluded) for a time grid.
 /// Items shorter than [minMinutes] (deadlines, reminders, quick events) get
-/// that height so they stay readable and clickable; overlapping items share
+/// that height so they stay readable and clickable (past midnight if need
+/// be: [TimedSlot.bottom] can exceed 1440); overlapping items share
 /// the width side by side, each group as wide as it needs. Pure.
 List<TimedSlot> layoutDay(
   List<CalendarItem> items,
@@ -253,10 +270,10 @@ List<TimedSlot> layoutDay(
     // Wall-clock minutes (a clock change doesn't shift the grid).
     final top = s.isSameDay(start) ? s.hour * 60 + s.minute : 0;
     var bottom = e.isSameDay(start) ? e.hour * 60 + e.minute : 1440;
+    // Short items get a readable height; near midnight that may hang past
+    // the day's end (the grid clips it) rather than moving it earlier.
     if (bottom - top < minMinutes) bottom = top + minMinutes;
-    if (bottom > 1440) bottom = 1440;
-    final t = bottom - top < minMinutes ? bottom - minMinutes : top;
-    placed.add((item: i, top: t, bottom: bottom));
+    placed.add((item: i, top: top, bottom: bottom));
   }
   placed.sort((a, b) {
     final t = a.top.compareTo(b.top);

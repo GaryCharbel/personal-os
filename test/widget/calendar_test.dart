@@ -388,13 +388,17 @@ void main() {
     // A day in the middle of this week, and this week's days.
     final weekDay = today;
 
+    /// A wall-clock time on [d] (right on clock-change days too).
+    DateTime at(DateTime d, int h, [int m = 0]) =>
+        DateTime(d.year, d.month, d.day, h, m);
+
     testWidgets('W shows the week: timed events at their hours, all-day on '
         'top', (tester) async {
       final standup = await events.create(
         title: 'Standup',
         environment: LifeEnvironment.work,
-        startAt: weekDay.add(const Duration(hours: 9)),
-        endAt: weekDay.add(const Duration(hours: 10)),
+        startAt: at(weekDay, 9),
+        endAt: at(weekDay, 10),
       );
       await events.create(
         title: 'Holiday',
@@ -466,14 +470,14 @@ void main() {
       final a = await events.create(
         title: 'A',
         environment: LifeEnvironment.work,
-        startAt: weekDay.add(const Duration(hours: 10)),
-        endAt: weekDay.add(const Duration(hours: 11)),
+        startAt: at(weekDay, 10),
+        endAt: at(weekDay, 11),
       );
       final b = await events.create(
         title: 'B',
         environment: LifeEnvironment.work,
-        startAt: weekDay.add(const Duration(hours: 10, minutes: 30)),
-        endAt: weekDay.add(const Duration(hours: 12)),
+        startAt: at(weekDay, 10, 30),
+        endAt: at(weekDay, 12),
       );
       await open(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
@@ -525,8 +529,8 @@ void main() {
       final early = await events.create(
         title: 'Early flight',
         environment: LifeEnvironment.personal,
-        startAt: weekDay.addDays(1).add(const Duration(hours: 5)),
-        endAt: weekDay.addDays(1).add(const Duration(hours: 6)),
+        startAt: at(weekDay.addDays(1), 5),
+        endAt: at(weekDay.addDays(1), 6),
       );
       await open(tester, size: const Size(1100, 700));
       await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
@@ -546,8 +550,8 @@ void main() {
       await events.create(
         title: 'A long event title that has to fit somehow',
         environment: LifeEnvironment.work,
-        startAt: weekDay.add(const Duration(hours: 9)),
-        endAt: weekDay.add(const Duration(hours: 9, minutes: 15)),
+        startAt: at(weekDay, 9),
+        endAt: at(weekDay, 9, 15),
       );
       await open(tester, size: const Size(1100, 700));
       for (final k in [LogicalKeyboardKey.keyW, LogicalKeyboardKey.keyD]) {
@@ -555,6 +559,82 @@ void main() {
         await settleApp(tester);
         expect(tester.takeException(), isNull);
       }
+    });
+
+    testWidgets('paging months keeps the day; W then shows this week', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await settleApp(tester);
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('calendar-today')))
+            .onPressed,
+        isNull,
+        reason: 'back on this month: on today',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settleApp(tester);
+      final week = daysShown(CalendarView.week, today, DateTime.monday);
+      expect(
+        monthIs2(periodLabel(CalendarView.week, today, week)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("paging back doesn't flash 'nothing this week'", (
+      tester,
+    ) async {
+      final last = today.addDays(-7);
+      await events.create(
+        title: 'Last week',
+        environment: LifeEnvironment.work,
+        startAt: at(last, 9),
+        endAt: at(last, 10),
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        expect(find.byKey(const Key('calendar-empty')), findsNothing);
+      }
+      await settleApp(tester);
+      expect(find.text('Last week'), findsOneWidget);
+    });
+
+    testWidgets("an overnight event doesn't make the next day open at "
+        'midnight', (tester) async {
+      final d1 = today.addDays(1), d2 = today.addDays(2);
+      await events.create(
+        title: 'Night shift',
+        environment: LifeEnvironment.work,
+        startAt: at(d1, 22),
+        endAt: at(d2, 6),
+      );
+      final talk = await events.create(
+        title: 'Afternoon talk',
+        environment: LifeEnvironment.work,
+        startAt: at(d2, 15),
+        endAt: at(d2, 16),
+      );
+      await open(tester, size: const Size(1100, 700));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settleApp(tester);
+      final hours = tester.getRect(find.byKey(const Key('calendar-hours')));
+      final r = tester.getRect(
+        find.byKey(ValueKey('calendar-block-$talk-${dayKey(d2)}')),
+      );
+      expect(r.top, greaterThanOrEqualTo(hours.top));
+      expect(r.bottom, lessThanOrEqualTo(hours.bottom));
     });
   });
 }

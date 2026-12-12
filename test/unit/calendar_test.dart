@@ -243,6 +243,20 @@ void main() {
       expect((by['a']!.top, by['a']!.bottom), (540, 600));
     });
 
+    test('a chain of overlaps is one cluster', () {
+      final slots = layoutDay([
+        at('long', h(9), h(12)),
+        at('short', h(9, 30), h(10)),
+        at('later', h(11), h(11, 30)), // overlaps only 'long'
+      ], day);
+      final by = {for (final s in slots) s.item.id: s};
+      expect(
+        (by['long']!.lane, by['short']!.lane, by['later']!.lane),
+        (0, 1, 1),
+      );
+      expect(slots.every((s) => s.lanes == 2), isTrue);
+    });
+
     test('clamped to the day; short items get a readable height', () {
       final slots = layoutDay([
         // From the evening before to 1 AM; and from 11 PM past midnight.
@@ -254,7 +268,11 @@ void main() {
       final by = {for (final s in slots) s.item.id: s};
       expect((by['night']!.top, by['night']!.bottom), (0, 60));
       expect((by['late']!.top, by['late']!.bottom), (1380, 1440));
-      expect((by['due']!.top, by['due']!.bottom), (1410, 1440));
+      expect(
+        (by['due']!.top, by['due']!.bottom),
+        (1430, 1460),
+        reason: 'at its real time, hanging past midnight',
+      );
     });
   });
 

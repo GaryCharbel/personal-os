@@ -3,9 +3,12 @@ part of 'calendar_screen.dart';
 /// Week and Day views: the days side by side, all-day items on top and
 /// timed ones placed at their hours, with a line at the current time.
 class _TimeGrid extends ConsumerStatefulWidget {
-  const _TimeGrid({required this.days});
+  const _TimeGrid({required this.days, required this.window});
 
   final List<DateTime> days;
+
+  /// Where the loaded data starts ([dataWindowStart]).
+  final DateTime window;
 
   @override
   ConsumerState<_TimeGrid> createState() => _TimeGridState();
@@ -40,8 +43,10 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
     var first = 24 * 60;
     for (final d in widget.days) {
       for (final i in byDay[dayKey(d)] ?? const <CalendarItem>[]) {
-        if (i.allDay) continue;
-        final m = i.start.isSameDay(d) ? i.start.hour * 60 + i.start.minute : 0;
+        // An overnight event's next day (it started the day before) isn't
+        // where that day begins.
+        if (i.allDay || !i.start.isSameDay(d)) continue;
+        final m = i.start.hour * 60 + i.start.minute;
         if (m < first) first = m;
       }
       if (d.isSameDay(now)) {
@@ -62,7 +67,7 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
   @override
   Widget build(BuildContext context) {
     final days = widget.days;
-    var items = ref.watch(calendarItemsProvider(days.first));
+    var items = ref.watch(calendarItemsProvider(widget.window));
     // These days' own data is in (not the previous days' kept below).
     final ready = items.hasValue && !items.isLoading;
     if (items.value case final byDay?) {
@@ -80,7 +85,7 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
         error: (e, _) => ErrorState(
           error: e,
           what: "Couldn't load the calendar.",
-          onRetry: () => retryCalendar(ref, days.first),
+          onRetry: () => retryCalendar(ref, widget.window),
         ),
         data: (byDay) {
           // Only on real data for these days (not the previous days' kept
@@ -104,7 +109,9 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
           final allDayLines = allDay.values
               .fold(0, (m, l) => l.length > m ? l.length : m)
               .clamp(0, 3);
-          final empty = days.every((d) => on(d).isEmpty);
+          // Only once these days' data is in (not while the previous
+          // days' are shown).
+          final empty = ready && days.every((d) => on(d).isEmpty);
           return Column(
             children: [
               Row(
@@ -177,16 +184,19 @@ class _TimeGridState extends ConsumerState<_TimeGrid> {
                       ),
                     ),
                     if (empty)
-                      Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Padding(
-                          padding: const EdgeInsets.all(Insets.md),
-                          child: Pill(
-                            key: const Key('calendar-empty'),
-                            icon: Icons.event_available_rounded,
-                            label: days.length == 1
-                                ? 'Nothing on this day yet'
-                                : 'Nothing this week yet',
+                      // Doesn't block double-clicks on the hours beneath.
+                      IgnorePointer(
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: Padding(
+                            padding: const EdgeInsets.all(Insets.md),
+                            child: Pill(
+                              key: const Key('calendar-empty'),
+                              icon: Icons.event_available_rounded,
+                              label: days.length == 1
+                                  ? 'Nothing on this day yet'
+                                  : 'Nothing this week yet',
+                            ),
                           ),
                         ),
                       ),
@@ -404,7 +414,8 @@ class _DayColumn extends ConsumerWidget {
                   top: s.top / 60 * _h + 1,
                   height: (s.bottom - s.top) / 60 * _h - 2,
                   left: width * s.lane / s.lanes + 2,
-                  width: width / s.lanes - 4,
+                  // Never negative, however many overlap.
+                  width: (width / s.lanes - 4).clamp(4, width).toDouble(),
                   child: _TimedBlock(slot: s, day: day),
                 ),
               if (now != null)

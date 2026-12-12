@@ -58,7 +58,14 @@ class EventDraft {
 
   /// A new one-hour event starting at [start] (a time picked on the grid).
   factory EventDraft.at(DateTime start, LifeEnvironment environment) {
-    final end = start.add(const Duration(hours: 1));
+    // An hour by the clock (right on a clock-change day too).
+    final end = DateTime(
+      start.year,
+      start.month,
+      start.day,
+      start.hour + 1,
+      start.minute,
+    );
     return EventDraft(
       environment: environment,
       startDay: start.startOfDay,

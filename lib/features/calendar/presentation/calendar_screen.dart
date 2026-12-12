@@ -54,6 +54,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
       _ => days.any((d) => d.isSameDay(today)),
     };
     final unit = view.label.toLowerCase();
+    // A new event goes on today when it's shown, else on the shown day or
+    // the week's first day (not off-screen today); in Month, today.
+    final newEventDay = view == CalendarView.month || showingToday
+        ? null
+        : days.first;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.pageUp): cal.previous,
@@ -65,16 +70,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
             cal.setView(CalendarView.week),
         const SingleActivator(LogicalKeyboardKey.keyD): () =>
             cal.setView(CalendarView.day),
-        const SingleActivator(LogicalKeyboardKey.keyN): () => showEventEditor(
-          context,
-          day: view == CalendarView.day ? focus : null,
-        ),
+        const SingleActivator(LogicalKeyboardKey.keyN): () =>
+            showEventEditor(context, day: newEventDay),
         // Ctrl+N adds elsewhere in the app; here too.
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-            showEventEditor(
-              context,
-              day: view == CalendarView.day ? focus : null,
-            ),
+            showEventEditor(context, day: newEventDay),
       },
       child: Focus(
         autofocus: true,
@@ -103,10 +103,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                   message: 'New event (N or Ctrl+N)',
                   child: FilledButton.icon(
                     key: const Key('calendar-new-event'),
-                    onPressed: () => showEventEditor(
-                      context,
-                      day: view == CalendarView.day ? focus : null,
-                    ),
+                    onPressed: () => showEventEditor(context, day: newEventDay),
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: const Text('New event'),
                   ),
@@ -165,7 +162,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                 ),
                 child: view == CalendarView.month
                     ? _MonthView(month: focus)
-                    : _TimeGrid(days: days),
+                    : _TimeGrid(
+                        days: days,
+                        window: dataWindowStart(view, days),
+                      ),
               ),
             ),
           ],
