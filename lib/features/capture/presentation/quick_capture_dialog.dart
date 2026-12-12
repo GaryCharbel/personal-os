@@ -19,17 +19,25 @@ import '../application/capture.dart';
 final _openIn = Expando<bool>('quick capture open');
 
 /// Opens the quick capture box (Ctrl+Space in the app, Ctrl+Shift+Space
-/// anywhere, the tray menu). Does nothing if it's already open.
-Future<void> showQuickCapture(BuildContext context) async {
+/// anywhere, the tray menu, the Overview's field). Does nothing if it's
+/// already open. [initialText] pre-fills it (typed on the Overview).
+///
+/// Returns true when something was added (false when cancelled, or when a
+/// box was already open).
+Future<bool> showQuickCapture(
+  BuildContext context, {
+  String initialText = '',
+}) async {
   final navigator = Navigator.of(context, rootNavigator: true);
-  if (_openIn[navigator] == true) return;
+  if (_openIn[navigator] == true) return false;
   _openIn[navigator] = true;
   try {
-    await showDialog<void>(
+    final added = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (_) => const QuickCaptureDialog(),
+      builder: (_) => QuickCaptureDialog(initialText: initialText),
     );
+    return added ?? false;
   } finally {
     _openIn[navigator] = null;
   }
@@ -38,16 +46,25 @@ Future<void> showQuickCapture(BuildContext context) async {
 /// Type a thought; see what it was understood as; Enter adds it. Nothing is
 /// saved before that confirmation.
 class QuickCaptureDialog extends ConsumerStatefulWidget {
-  const QuickCaptureDialog({super.key});
+  const QuickCaptureDialog({super.key, this.initialText = ''});
+
+  /// What's already typed when it opens.
+  final String initialText;
 
   @override
   ConsumerState<QuickCaptureDialog> createState() => _QuickCaptureState();
 }
 
 class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
-  final _controller = TextEditingController();
+  // The cursor starts after the pre-filled text, ready to keep typing.
+  late final _controller = TextEditingController.fromValue(
+    TextEditingValue(
+      text: widget.initialText,
+      selection: TextSelection.collapsed(offset: widget.initialText.length),
+    ),
+  );
   final _focus = FocusNode();
-  String _text = '';
+  late String _text = widget.initialText;
 
   /// The category picked in the preview, and the environment it was picked
   /// in: a pick only counts there (categories never cross environments, so
@@ -105,7 +122,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
     if (!mounted) return;
     if (id != null) {
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } else {
       setState(() => _saving = false);
       // The field was disabled while saving: give it the keyboard back.

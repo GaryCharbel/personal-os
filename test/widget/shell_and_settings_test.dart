@@ -128,7 +128,7 @@ void main() {
   });
 
   testWidgets('switching pages never shows both pages at once', (tester) async {
-    await pumpPersonalOs(tester, db: db, dataDir: tmp);
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
 
     /// How visible [finder]'s widget is: the product of the fades above it.
     double opacityOf(Finder finder) {
@@ -168,6 +168,7 @@ void main() {
       db: db,
       dataDir: tmp,
       settings: const AppSettings(reduceMotion: true),
+      location: '/tasks',
     );
     expect(find.byKey(const Key('add-task-field')), findsOneWidget);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

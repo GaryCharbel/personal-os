@@ -391,6 +391,42 @@ class ReminderRepository {
     ];
   }
 
+  /// The next reminder that will notify (title and time), live: changes
+  /// to the queue, reminders or their tasks update it. Only [environment]'s
+  /// when given. Null when none.
+  Stream<({String title, DateTime at})?> watchNextPending({
+    LifeEnvironment? environment,
+  }) {
+    final q =
+        _db.select(_db.notificationQueue).join([
+            innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+            leftOuterJoin(
+              _db.tasks,
+              _db.tasks.id.equalsExp(_r.taskId),
+              useColumns: false,
+            ),
+          ])
+          ..where(
+            _db.notificationQueue.status.equalsValue(QueueStatus.pending) &
+                _r.status.equalsValue(ReminderStatus.active) &
+                _r.deletedAt.isNull() &
+                _taskStillOpen &
+                (environment == null
+                    ? const Constant(true)
+                    : _r.environment.equalsValue(environment)),
+          )
+          ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)])
+          ..limit(1);
+    return q.watchSingleOrNull().map(
+      (row) => row == null
+          ? null
+          : (
+              title: row.readTable(_r).title,
+              at: row.readTable(_db.notificationQueue).fireAt,
+            ),
+    );
+  }
+
   /// Earliest pending delivery (lets the scheduler sleep precisely).
   Future<DateTime?> nextPendingAt() async {
     final min = _db.notificationQueue.fireAt.min();

@@ -86,11 +86,3 @@ String formatMinutes(int minutes) {
   final m = minutes % 60;
   return m == 0 ? '${h}h' : '${h}h ${m}m';
 }
-
-String greetingFor(DateTime now) {
-  final h = now.hour;
-  if (h < 5) return 'Good night';
-  if (h < 12) return 'Good morning';
-  if (h < 18) return 'Good afternoon';
-  return 'Good evening';
-}
