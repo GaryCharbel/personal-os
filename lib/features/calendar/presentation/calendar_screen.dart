@@ -13,6 +13,8 @@ import '../../tasks/presentation/task_details_host.dart';
 import '../application/calendar.dart';
 import 'event_editor.dart';
 
+part 'calendar_time_grid.dart';
+
 /// The calendar: a month of events, task deadlines and reminders together,
 /// in the current Work/Personal view.
 class CalendarScreen extends ConsumerStatefulWidget {
@@ -39,20 +41,40 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   @override
   Widget build(BuildContext context) {
     listenTaskDetails();
-    final month = ref.watch(calendarMonthProvider);
-    final months = ref.read(calendarMonthProvider.notifier);
+    final state = ref.watch(calendarProvider);
+    final cal = ref.read(calendarProvider.notifier);
     final today = ref.watch(todayProvider);
-    final showingToday = month.year == today.year && month.month == today.month;
+    final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
+    final view = state.view;
+    final focus = state.focus;
+    final days = daysShown(view, focus, weekStart);
+    final showingToday = switch (view) {
+      CalendarView.month =>
+        focus.year == today.year && focus.month == today.month,
+      _ => days.any((d) => d.isSameDay(today)),
+    };
+    final unit = view.label.toLowerCase();
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.pageUp): months.previous,
-        const SingleActivator(LogicalKeyboardKey.pageDown): months.next,
-        const SingleActivator(LogicalKeyboardKey.home): months.today,
-        const SingleActivator(LogicalKeyboardKey.keyN): () =>
-            showEventEditor(context),
+        const SingleActivator(LogicalKeyboardKey.pageUp): cal.previous,
+        const SingleActivator(LogicalKeyboardKey.pageDown): cal.next,
+        const SingleActivator(LogicalKeyboardKey.home): cal.today,
+        const SingleActivator(LogicalKeyboardKey.keyM): () =>
+            cal.setView(CalendarView.month),
+        const SingleActivator(LogicalKeyboardKey.keyW): () =>
+            cal.setView(CalendarView.week),
+        const SingleActivator(LogicalKeyboardKey.keyD): () =>
+            cal.setView(CalendarView.day),
+        const SingleActivator(LogicalKeyboardKey.keyN): () => showEventEditor(
+          context,
+          day: view == CalendarView.day ? focus : null,
+        ),
         // Ctrl+N adds elsewhere in the app; here too.
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-            showEventEditor(context),
+            showEventEditor(
+              context,
+              day: view == CalendarView.day ? focus : null,
+            ),
       },
       child: Focus(
         autofocus: true,
@@ -63,48 +85,75 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
               title: 'Calendar',
               info:
                   'Events, task deadlines and reminders together. Follows '
-                  'the Work/Personal view. Page Up / Page Down change the '
-                  'month, Home comes back to this month. N or double-click a '
-                  'day adds an event; click an event to edit it, a task to '
-                  'open it.',
+                  'the Work/Personal view. M, W, D switch between month, '
+                  'week and day; Page Up / Page Down move, Home comes back '
+                  'to today. N, or a double-click on a day or a time, adds '
+                  'an event; click an event to edit it, a task to open it, '
+                  'a date to see that day.',
               actions: [
-                Text(
-                  DateFormat('MMMM yyyy').format(month),
-                  key: const Key('calendar-month'),
-                  style: context.text.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
+                Tooltip(
+                  message: 'Back to today (Home)',
+                  child: OutlinedButton(
+                    key: const Key('calendar-today'),
+                    onPressed: showingToday ? null : cal.today,
+                    child: const Text('Today'),
                   ),
                 ),
-                const SizedBox(width: Insets.sm),
-                IconButton(
-                  key: const Key('calendar-previous'),
-                  tooltip: 'Previous month (Page Up)',
-                  icon: const Icon(Icons.chevron_left_rounded),
-                  onPressed: months.previous,
-                ),
-                IconButton(
-                  key: const Key('calendar-next'),
-                  tooltip: 'Next month (Page Down)',
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  onPressed: months.next,
-                ),
-                const SizedBox(width: Insets.xs),
-                OutlinedButton(
-                  key: const Key('calendar-today'),
-                  onPressed: showingToday ? null : months.today,
-                  child: const Text('Today'),
-                ),
-                const SizedBox(width: Insets.sm),
                 Tooltip(
                   message: 'New event (N or Ctrl+N)',
                   child: FilledButton.icon(
                     key: const Key('calendar-new-event'),
-                    onPressed: () => showEventEditor(context),
+                    onPressed: () => showEventEditor(
+                      context,
+                      day: view == CalendarView.day ? focus : null,
+                    ),
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: const Text('New event'),
                   ),
                 ),
               ],
+              // Where you are and how you look at it.
+              bottom: Row(
+                children: [
+                  IconButton(
+                    key: const Key('calendar-previous'),
+                    tooltip: 'Previous $unit (Page Up)',
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    onPressed: cal.previous,
+                  ),
+                  IconButton(
+                    key: const Key('calendar-next'),
+                    tooltip: 'Next $unit (Page Down)',
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    onPressed: cal.next,
+                  ),
+                  const SizedBox(width: Insets.sm),
+                  Flexible(
+                    child: Text(
+                      periodLabel(view, focus, days),
+                      key: const Key('calendar-month'),
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  SegmentToggle<CalendarView>(
+                    key: const Key('calendar-view'),
+                    value: view,
+                    options: [
+                      for (final v in CalendarView.values)
+                        SegmentOption(
+                          v,
+                          v.label.toUpperCase(),
+                          tooltip: '${v.label} (${v.key})',
+                        ),
+                    ],
+                    onChanged: cal.setView,
+                  ),
+                ],
+              ),
             ),
             Expanded(
               child: Padding(
@@ -114,13 +163,37 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
                   Insets.xxl,
                   Insets.xxl,
                 ),
-                child: _MonthView(month: month),
+                child: view == CalendarView.month
+                    ? _MonthView(month: focus)
+                    : _TimeGrid(days: days),
               ),
             ),
           ],
         ),
       ),
     );
+  }
+}
+
+/// The header's date: "December 2026", "14 – 20 Dec 2026" (or across a
+/// month or year end) or "Wed 16 Dec 2026".
+String periodLabel(CalendarView view, DateTime focus, List<DateTime> days) {
+  switch (view) {
+    case CalendarView.month:
+      return DateFormat('MMMM yyyy').format(focus);
+    case CalendarView.day:
+      return DateFormat('EEE d MMM yyyy').format(focus);
+    case CalendarView.week:
+      final a = days.first, b = days.last;
+      if (a.year != b.year) {
+        return '${DateFormat('d MMM yyyy').format(a)} – '
+            '${DateFormat('d MMM yyyy').format(b)}';
+      }
+      if (a.month != b.month) {
+        return '${DateFormat('d MMM').format(a)} – '
+            '${DateFormat('d MMM yyyy').format(b)}';
+      }
+      return '${a.day} – ${DateFormat('d MMM yyyy').format(b)}';
   }
 }
 
@@ -300,7 +373,20 @@ class _DayCell extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _DayNumber(day: day, isToday: isToday),
+                          Tooltip(
+                            message:
+                                'Open ${DateFormat('EEEE d MMMM').format(day)}',
+                            waitDuration: const Duration(milliseconds: 500),
+                            child: InkWell(
+                              key: ValueKey('calendar-open-${dayKey(day)}'),
+                              borderRadius: BorderRadius.circular(Radii.sm),
+                              onTap: () => ProviderScope.containerOf(
+                                context,
+                                listen: false,
+                              ).read(calendarProvider.notifier).openDay(day),
+                              child: _DayNumber(day: day, isToday: isToday),
+                            ),
+                          ),
                           const Spacer(),
                           if (more > 0)
                             Tooltip(

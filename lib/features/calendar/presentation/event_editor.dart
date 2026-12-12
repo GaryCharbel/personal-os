@@ -12,17 +12,26 @@ import '../../tasks/presentation/widgets/repeat_dialog.dart';
 import '../../tasks/presentation/widgets/task_picker_dialog.dart';
 import '../application/event_actions.dart';
 
-/// Opens the event editor: [event] to edit it, otherwise a new event on
-/// [day] (today when null) in the current Work/Personal view.
+/// Opens the event editor: [event] to edit it, otherwise a new event at
+/// [at], or on [day] (today when null), in the current Work/Personal view
+/// (Work when showing both).
 Future<void> showEventEditor(
   BuildContext context, {
   Event? event,
   DateTime? day,
+
+  /// A start time picked on the time grid (instead of [day]'s default).
+  DateTime? at,
 }) {
   final container = ProviderScope.containerOf(context, listen: false);
   final now = DateTime.now();
+  final env =
+      container.read(environmentFilterProvider).environment ??
+      LifeEnvironment.work;
   final draft = event != null
       ? EventDraft.of(event)
+      : at != null
+      ? EventDraft.at(at, env)
       : EventDraft.on(
           day ?? now,
           container.read(environmentFilterProvider).environment ??

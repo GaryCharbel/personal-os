@@ -11,6 +11,8 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/features/calendar/application/calendar.dart';
+import 'package:personal_os/features/calendar/presentation/calendar_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
@@ -54,6 +56,11 @@ void main() {
         w is Text &&
         w.key == const Key('calendar-month') &&
         w.data == DateFormat('MMMM yyyy').format(m),
+  );
+
+  /// The header's period label reads [text].
+  Finder monthIs2(String text) => find.byWidgetPredicate(
+    (w) => w is Text && w.key == const Key('calendar-month') && w.data == text,
   );
 
   Finder inDay(DateTime day, Finder f) => find.descendant(
@@ -374,6 +381,180 @@ void main() {
       await settleApp(tester);
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('event-save')), findsOneWidget);
+    });
+  });
+
+  group('week and day', () {
+    // A day in the middle of this week, and this week's days.
+    final weekDay = today;
+
+    testWidgets('W shows the week: timed events at their hours, all-day on '
+        'top', (tester) async {
+      final standup = await events.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        startAt: weekDay.add(const Duration(hours: 9)),
+        endAt: weekDay.add(const Duration(hours: 10)),
+      );
+      await events.create(
+        title: 'Holiday',
+        environment: LifeEnvironment.personal,
+        startAt: weekDay,
+        endAt: weekDay.addDays(1),
+        allDay: true,
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settleApp(tester);
+      expect(find.byKey(const Key('calendar-time-grid')), findsOneWidget);
+      final block = find.byKey(
+        ValueKey('calendar-block-$standup-${dayKey(weekDay)}'),
+      );
+      expect(block, findsOneWidget);
+      // 9 AM on a 48 px/hour grid, inside today's column.
+      final column = find.byKey(ValueKey('calendar-column-${dayKey(weekDay)}'));
+      final top = tester.getTopLeft(block).dy - tester.getTopLeft(column).dy;
+      expect(top, closeTo(9 * 48 + 1, 0.5));
+      expect(find.text('Holiday'), findsOneWidget);
+      expect(find.byKey(const Key('calendar-now-line')), findsOneWidget);
+
+      await tester.tap(block);
+      await settleApp(tester);
+      expect(find.text('Edit event'), findsOneWidget);
+    });
+
+    testWidgets('Page Down moves a week; a date opens its day; Page Down a '
+        'day', (tester) async {
+      await open(tester);
+      await tester.tap(find.text('WEEK'));
+      await settleApp(tester);
+      final days = daysShown(CalendarView.week, today, DateTime.monday);
+      expect(
+        monthIs2(periodLabel(CalendarView.week, today, days)),
+        findsOneWidget,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settleApp(tester);
+      final next = daysShown(
+        CalendarView.week,
+        today.addDays(7),
+        DateTime.monday,
+      );
+      expect(
+        monthIs2(periodLabel(CalendarView.week, today, next)),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(ValueKey('calendar-open-${dayKey(next.first)}')),
+      );
+      await settleApp(tester);
+      expect(
+        monthIs2(DateFormat('EEE d MMM yyyy').format(next.first)),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settleApp(tester);
+      expect(
+        monthIs2(DateFormat('EEE d MMM yyyy').format(next.first.addDays(1))),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('overlapping events sit side by side', (tester) async {
+      final a = await events.create(
+        title: 'A',
+        environment: LifeEnvironment.work,
+        startAt: weekDay.add(const Duration(hours: 10)),
+        endAt: weekDay.add(const Duration(hours: 11)),
+      );
+      final b = await events.create(
+        title: 'B',
+        environment: LifeEnvironment.work,
+        startAt: weekDay.add(const Duration(hours: 10, minutes: 30)),
+        endAt: weekDay.add(const Duration(hours: 12)),
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      final ra = tester.getRect(
+        find.byKey(ValueKey('calendar-block-$a-${dayKey(weekDay)}')),
+      );
+      final rb = tester.getRect(
+        find.byKey(ValueKey('calendar-block-$b-${dayKey(weekDay)}')),
+      );
+      expect(ra.right, lessThanOrEqualTo(rb.left + 1), reason: 'no overlap');
+      expect(ra.width, closeTo(rb.width, 1));
+    });
+
+    testWidgets('double-click a time adds an event then', (tester) async {
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      final slots = find.byKey(ValueKey('calendar-slots-${dayKey(today)}'));
+      // Scroll the hours so 2 PM is in view, then double-click just below
+      // the 2:30 line.
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(const Key('calendar-hours')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      scroll.position.jumpTo(13 * 48);
+      await settleApp(tester);
+      final at = tester.getTopLeft(slots) + const Offset(20, 14.5 * 48 + 6);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(at);
+      await settleApp(tester);
+      expect(find.byKey(const Key('event-editor')), findsOneWidget);
+      const formats = DateFormats();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('event-start-time')),
+          matching: find.text(formats.time(DateTime(2000, 1, 1, 14, 30))),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a day opens where its events are, not at a fixed hour', (
+      tester,
+    ) async {
+      final early = await events.create(
+        title: 'Early flight',
+        environment: LifeEnvironment.personal,
+        startAt: weekDay.addDays(1).add(const Duration(hours: 5)),
+        endAt: weekDay.addDays(1).add(const Duration(hours: 6)),
+      );
+      await open(tester, size: const Size(1100, 700));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown); // tomorrow
+      await settleApp(tester);
+      final block = find.byKey(
+        ValueKey('calendar-block-$early-${dayKey(weekDay.addDays(1))}'),
+      );
+      final hours = tester.getRect(find.byKey(const Key('calendar-hours')));
+      final r = tester.getRect(block);
+      expect(r.top, greaterThanOrEqualTo(hours.top), reason: 'in view');
+      expect(r.bottom, lessThanOrEqualTo(hours.bottom));
+    });
+
+    testWidgets('week and day fit the smallest window', (tester) async {
+      await events.create(
+        title: 'A long event title that has to fit somehow',
+        environment: LifeEnvironment.work,
+        startAt: weekDay.add(const Duration(hours: 9)),
+        endAt: weekDay.add(const Duration(hours: 9, minutes: 15)),
+      );
+      await open(tester, size: const Size(1100, 700));
+      for (final k in [LogicalKeyboardKey.keyW, LogicalKeyboardKey.keyD]) {
+        await tester.sendKeyEvent(k);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 }

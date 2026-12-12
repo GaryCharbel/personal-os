@@ -157,22 +157,150 @@ Map<String, List<CalendarItem>> itemsByDay({
   return days;
 }
 
-/// The month the calendar shows (its first day).
-class CalendarMonthController extends Notifier<DateTime> {
-  @override
-  DateTime build() => ref.read(todayProvider).startOfMonth;
+/// How the calendar shows time.
+enum CalendarView {
+  month('Month', 'M'),
+  week('Week', 'W'),
+  day('Day', 'D');
 
-  void show(DateTime month) => state = DateTime(month.year, month.month);
-  void previous() => state = DateTime(state.year, state.month - 1);
-  void next() => state = DateTime(state.year, state.month + 1);
-  void today() => state = ref.read(todayProvider).startOfMonth;
+  const CalendarView(this.label, this.key);
+  final String label;
+
+  /// Its keyboard shortcut.
+  final String key;
+}
+
+/// What the calendar shows: a [view] around a [focus] day (the month, week
+/// or day containing it).
+typedef CalendarState = ({CalendarView view, DateTime focus});
+
+class CalendarController extends Notifier<CalendarState> {
+  @override
+  CalendarState build() =>
+      (view: CalendarView.month, focus: ref.read(todayProvider));
+
+  void setView(CalendarView view) => state = (view: view, focus: state.focus);
+
+  /// Shows [day] (keeping the view).
+  void show(DateTime day) => state = (view: state.view, focus: day.startOfDay);
+
+  /// Opens [day] in the Day view.
+  void openDay(DateTime day) =>
+      state = (view: CalendarView.day, focus: day.startOfDay);
+
+  void previous() => _step(-1);
+  void next() => _step(1);
+  void today() => show(ref.read(todayProvider));
+
+  /// One month, week or day back or forward (calendar units, so a clock
+  /// change never shifts the day).
+  void _step(int n) {
+    final f = state.focus;
+    show(switch (state.view) {
+      // The 1st, so stepping from the 31st never skips a short month.
+      CalendarView.month => DateTime(f.year, f.month + n),
+      CalendarView.week => f.addDays(7 * n),
+      CalendarView.day => f.addDays(n),
+    });
+  }
 }
 
 /// Back to this month whenever the Calendar is opened again.
-final calendarMonthProvider =
-    NotifierProvider.autoDispose<CalendarMonthController, DateTime>(
-      CalendarMonthController.new,
+final calendarProvider =
+    NotifierProvider.autoDispose<CalendarController, CalendarState>(
+      CalendarController.new,
     );
+
+/// The days a view shows around [focus]: the month's six-week grid, the
+/// week from [weekStart], or the day itself.
+List<DateTime> daysShown(CalendarView view, DateTime focus, int weekStart) =>
+    switch (view) {
+      CalendarView.month => monthGrid(focus, weekStart),
+      CalendarView.week => [
+        for (var i = 0; i < 7; i++) focus.startOfWeek(weekStart).addDays(i),
+      ],
+      CalendarView.day => [focus.startOfDay],
+    };
+
+/// Where a timed item sits in a day's time grid: minutes from midnight to
+/// its top and bottom (clamped to this day for items that cross midnight),
+/// and its lane among the items it overlaps ([lane] of [lanes]).
+typedef TimedSlot = ({
+  CalendarItem item,
+  int top,
+  int bottom,
+  int lane,
+  int lanes,
+});
+
+/// Lays out [day]'s timed items (all-day ones excluded) for a time grid.
+/// Items shorter than [minMinutes] (deadlines, reminders, quick events) get
+/// that height so they stay readable and clickable; overlapping items share
+/// the width side by side, each group as wide as it needs. Pure.
+List<TimedSlot> layoutDay(
+  List<CalendarItem> items,
+  DateTime day, {
+  int minMinutes = 30,
+}) {
+  final start = day.startOfDay;
+  final end = start.addDays(1);
+  final placed = <({CalendarItem item, int top, int bottom})>[];
+  for (final i in items) {
+    if (i.allDay) continue;
+    final s = i.start.isBefore(start) ? start : i.start;
+    final e0 = i.end ?? i.start;
+    final e = e0.isAfter(end) ? end : e0;
+    // Wall-clock minutes (a clock change doesn't shift the grid).
+    final top = s.isSameDay(start) ? s.hour * 60 + s.minute : 0;
+    var bottom = e.isSameDay(start) ? e.hour * 60 + e.minute : 1440;
+    if (bottom - top < minMinutes) bottom = top + minMinutes;
+    if (bottom > 1440) bottom = 1440;
+    final t = bottom - top < minMinutes ? bottom - minMinutes : top;
+    placed.add((item: i, top: t, bottom: bottom));
+  }
+  placed.sort((a, b) {
+    final t = a.top.compareTo(b.top);
+    return t != 0 ? t : b.bottom.compareTo(a.bottom);
+  });
+  // Greedy lanes within each cluster of overlapping items.
+  final result = <TimedSlot>[];
+  var cluster = <({CalendarItem item, int top, int bottom, int lane})>[];
+  var clusterEnd = -1;
+  void flush() {
+    final lanes = cluster.fold(0, (m, c) => c.lane + 1 > m ? c.lane + 1 : m);
+    for (final c in cluster) {
+      result.add((
+        item: c.item,
+        top: c.top,
+        bottom: c.bottom,
+        lane: c.lane,
+        lanes: lanes,
+      ));
+    }
+    cluster = [];
+  }
+
+  for (final p in placed) {
+    // Nothing still running when this starts: a new cluster.
+    if (cluster.isNotEmpty && p.top >= clusterEnd) {
+      flush();
+      clusterEnd = -1;
+    }
+    // The first lane whose items have all ended by this one's start.
+    final busy = <int, int>{};
+    for (final c in cluster) {
+      if (c.bottom > (busy[c.lane] ?? -1)) busy[c.lane] = c.bottom;
+    }
+    var lane = 0;
+    while ((busy[lane] ?? -1) > p.top) {
+      lane++;
+    }
+    cluster.add((item: p.item, top: p.top, bottom: p.bottom, lane: lane));
+    if (p.bottom > clusterEnd) clusterEnd = p.bottom;
+  }
+  if (cluster.isNotEmpty) flush();
+  return result;
+}
 
 // The three sources for the six weeks starting at a grid's first day.
 
