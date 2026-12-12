@@ -10,5 +10,5 @@ These frames are rendered from the app on made-up sample data (`tool/review/`), 
 | 04 | `04-calendar-full-day.png` | A busy day, all of it in one list. | #38 |
 | 05 | `05-new-event.png` | Add events: all-day or timed, repeating, with a reminder, linked to a project or task. | #42 |
 | 06 | `06-edit-event.png` | Click any event to edit it. | #42 |
-| 07 | `07-calendar-week.png` | The Week view: your week's time at a glance, with overlaps side by side. | this PR |
-| 08 | `08-calendar-day.png` | The Day view opens right where your day starts. | this PR |
+| 07 | `07-calendar-week.png` | The Week view: your week's time at a glance, with overlaps side by side. | #47 |
+| 08 | `08-calendar-day.png` | The Day view opens right where your day starts. | #47 |
