@@ -440,6 +440,7 @@ class ReminderRepository {
         String title,
         DateTime at,
         String? taskId,
+        String? eventId,
         LifeEnvironment environment,
         bool delivered,
       })
@@ -477,6 +478,7 @@ class ReminderRepository {
             title: row.readTable(_r).title,
             at: row.readTable(_db.notificationQueue).fireAt,
             taskId: row.readTable(_r).taskId,
+            eventId: row.readTable(_r).eventId,
             environment: row.readTable(_r).environment,
             delivered:
                 row.readTable(_db.notificationQueue).status ==

@@ -86,8 +86,14 @@ class EventRepository {
       }
       // Include occurrences that started before the window but still overlap.
       final lookBack = from.subtract(duration);
+      // An all-day event lasts whole days: counted in days, not hours, so a
+      // day that's 23 or 25 hours long (a clock change) doesn't make it end
+      // an hour into the next day or the evening before.
+      final days = (duration.inHours / 24).round();
       for (final s in rule.between(start, lookBack, to)) {
-        final end = s.add(duration);
+        final end = e.allDay
+            ? DateTime(s.year, s.month, s.day + days)
+            : s.add(duration);
         if (end.isAfter(from)) {
           result.add(EventOccurrence(event: e, start: s, end: end));
         }

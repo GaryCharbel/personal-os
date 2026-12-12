@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
 import '../features/settings/settings_screen.dart';
@@ -60,6 +61,14 @@ final List<AppSection> appSections = [
     path: '/tasks',
     usesEnvironment: true,
     builder: (context, state) => const TasksScreen(),
+  ),
+  AppSection(
+    id: 'calendar',
+    label: 'Calendar',
+    icon: Icons.calendar_month_rounded,
+    path: '/calendar',
+    usesEnvironment: true,
+    builder: (context, state) => const CalendarScreen(),
   ),
   AppSection(
     id: 'settings',

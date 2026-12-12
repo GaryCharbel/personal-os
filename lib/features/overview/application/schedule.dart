@@ -17,6 +17,9 @@ typedef DayReminder = ({
   String title,
   DateTime at,
   String? taskId,
+
+  /// The event it reminds of (an event's reminder), if any.
+  String? eventId,
   LifeEnvironment environment,
   bool delivered,
 });
