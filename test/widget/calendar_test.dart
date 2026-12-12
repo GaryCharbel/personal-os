@@ -1148,4 +1148,29 @@ void main() {
     final other = items[dayKey(mid)]!.firstWhere((i) => i.id == b);
     expect(other.color, AppPalette.swatches[3].toARGB32());
   });
+
+  testWidgets('a new event starts with the default reminder; all day none', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('calendar-new-event')));
+    await settleApp(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('event-reminder')),
+        matching: find.text('10 minutes before'),
+      ),
+      findsOneWidget,
+      reason: 'the Settings default (10)',
+    );
+    await tester.tap(find.byKey(const Key('event-all-day')));
+    await settleApp(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('event-reminder')),
+        matching: find.text('No reminder'),
+      ),
+      findsOneWidget,
+    );
+  });
 }

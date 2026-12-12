@@ -39,9 +39,15 @@ Future<void> showEventEditor(
               LifeEnvironment.work,
           now: now,
         );
+  // A new timed event starts with the default reminder (Settings); an
+  // all-day one with none.
+  final defaultReminder = container.read(settingsProvider).defaultEventReminder;
+  final initial = event == null && !draft.allDay
+      ? draft.copyWith(reminderMinutes: () => defaultReminder)
+      : draft;
   return showDialog<void>(
     context: context,
-    builder: (_) => EventEditor(initial: draft, event: event),
+    builder: (_) => EventEditor(initial: initial, event: event),
   );
 }
 
@@ -219,7 +225,18 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     Switch(
                       key: const Key('event-all-day'),
                       value: d.allDay,
-                      onChanged: (v) => _set(d.withAllDay(v)),
+                      onChanged: (v) {
+                        var next = d.withAllDay(v);
+                        // A new event made all-day drops the default
+                        // reminder (minutes before midnight mean nothing).
+                        if (v &&
+                            !_editing &&
+                            next.reminderMinutes ==
+                                widget.initial.reminderMinutes) {
+                          next = next.copyWith(reminderMinutes: () => null);
+                        }
+                        _set(next);
+                      },
                     ),
                   ],
                 ),
