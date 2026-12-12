@@ -107,16 +107,31 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen>
   }
 }
 
-class _MonthView extends ConsumerWidget {
+class _MonthView extends ConsumerStatefulWidget {
   const _MonthView({required this.month});
 
   final DateTime month;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_MonthView> createState() => _MonthViewState();
+}
+
+class _MonthViewState extends ConsumerState<_MonthView> {
+  /// The last month's items, kept on screen while a new month loads (each
+  /// month is a fresh source, so it would otherwise flash a spinner).
+  Map<String, List<CalendarItem>>? _last;
+
+  @override
+  Widget build(BuildContext context) {
+    final month = widget.month;
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final days = monthGrid(month, weekStart);
-    final items = ref.watch(calendarItemsProvider(days.first));
+    var items = ref.watch(calendarItemsProvider(days.first));
+    if (items.value case final byDay?) {
+      _last = byDay;
+    } else if (items.isLoading && _last != null) {
+      items = AsyncData(_last!);
+    }
     final today = ref.watch(todayProvider);
     return GlassCard(
       key: const Key('calendar-month-grid'),
@@ -149,23 +164,45 @@ class _MonthView extends ConsumerWidget {
                 what: "Couldn't load the calendar.",
                 onRetry: () => retryCalendar(ref, days.first),
               ),
-              data: (byDay) => Column(
+              data: (byDay) => Stack(
                 children: [
-                  for (var w = 0; w < 6; w++)
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final d in days.skip(w * 7).take(7))
-                            Expanded(
-                              child: _DayCell(
-                                day: d,
-                                inMonth: d.month == month.month,
-                                isToday: d.isSameDay(today),
-                                items: byDay[dayKey(d)] ?? const [],
-                              ),
-                            ),
-                        ],
+                  Column(
+                    children: [
+                      for (var w = 0; w < 6; w++)
+                        Expanded(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final d in days.skip(w * 7).take(7))
+                                Expanded(
+                                  child: _DayCell(
+                                    day: d,
+                                    inMonth: d.month == month.month,
+                                    isToday: d.isSameDay(today),
+                                    items: byDay[dayKey(d)] ?? const [],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (!days.any(
+                    (d) =>
+                        d.month == month.month &&
+                        (byDay[dayKey(d)]?.isNotEmpty ?? false),
+                  ))
+                    Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.all(Insets.md),
+                        child: Pill(
+                          key: const Key('calendar-empty'),
+                          icon: Icons.event_available_rounded,
+                          label:
+                              'Nothing in ${DateFormat('MMMM').format(month)}'
+                              ' yet',
+                        ),
                       ),
                     ),
                 ],
@@ -199,8 +236,7 @@ class _DayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    return Container(
-      key: ValueKey('calendar-day-${dayKey(day)}'),
+    final cell = Container(
       margin: const EdgeInsets.all(1.5),
       padding: const EdgeInsets.all(Insets.xs),
       decoration: BoxDecoration(
@@ -226,6 +262,7 @@ class _DayCell extends StatelessWidget {
               : (room - 1).clamp(0, items.length);
           final more = items.length - shown;
           return Opacity(
+            key: ValueKey('calendar-day-${dayKey(day)}'),
             opacity: inMonth ? 1 : 0.5,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -242,7 +279,7 @@ class _DayCell extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: _gap),
                     child: _ItemChip(item: item, day: day),
                   ),
-                if (more > 0)
+                if (more > 0 && room >= 1)
                   SizedBox(
                     height: _chipHeight,
                     child: TextButton(
@@ -268,6 +305,15 @@ class _DayCell extends StatelessWidget {
         },
       ),
     );
+    return Semantics(
+      container: true,
+      label:
+          '${DateFormat('EEEE d MMMM').format(day)}'
+          '${isToday ? ', today' : ''}: '
+          '${items.isEmpty ? 'nothing' : '${items.length} '
+                    '${items.length == 1 ? 'item' : 'items'}'}',
+      child: cell,
+    );
   }
 }
 
@@ -284,7 +330,9 @@ class _DayNumber extends StatelessWidget {
       '${day.day}',
       style: context.text.labelMedium?.copyWith(
         fontWeight: FontWeight.w800,
-        color: isToday ? Colors.white : g.textPrimary,
+        color: isToday
+            ? Theme.of(context).colorScheme.onPrimary
+            : g.textPrimary,
       ),
     );
     if (!isToday) return Padding(padding: const EdgeInsets.all(2), child: text);
@@ -313,8 +361,9 @@ class _ItemChip extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
+    // Stored colours may lack alpha (0xRRGGBB): always opaque.
     final color = item.color != null
-        ? Color(item.color!)
+        ? Color(item.color! | 0xFF000000)
         : AppPalette.environment(item.environment);
     final isEvent = item.kind == CalendarItemKind.event;
     // A timed item shows its time on the day it starts.
@@ -325,8 +374,16 @@ class _ItemChip extends ConsumerWidget {
         item.done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
       CalendarItemKind.reminder => Icons.notifications_rounded,
     };
+    final lastDay = item.end
+        ?.subtract(const Duration(microseconds: 1))
+        .startOfDay;
     final when = item.allDay
-        ? (isEvent ? 'All day' : 'Due ${formats.shortDate(item.start)}')
+        ? (!isEvent
+              ? 'Due ${formats.shortDate(item.start)}'
+              : lastDay != null && lastDay.isAfter(item.start.startOfDay)
+              ? 'All day, ${formats.shortDate(item.start)} – '
+                    '${formats.shortDate(lastDay)}'
+              : 'All day, ${formats.shortDate(item.start)}')
         : item.end != null && item.end!.isAfter(item.start)
         ? '${formats.shortDate(item.start)} ${formats.time(item.start)} – '
               '${item.end!.isSameDay(item.start) ? formats.time(item.end!) : '${formats.shortDate(item.end!)} ${formats.time(item.end!)}'}'
@@ -352,11 +409,17 @@ class _ItemChip extends ConsumerWidget {
             const SizedBox(width: 3),
           ],
           if (showTime) ...[
-            Text(
-              formats.compactTime(item.start),
-              style: context.text.labelSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: g.textSecondary,
+            // Gives way before the title disappears entirely in a very
+            // narrow cell.
+            Flexible(
+              child: Text(
+                formats.compactTime(item.start),
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: context.text.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: g.textSecondary,
+                ),
               ),
             ),
             const SizedBox(width: 3),

@@ -62,15 +62,21 @@ List<DateTime> monthGrid(DateTime month, int weekStart) {
 
 /// Everything on each local day (`yyyy-MM-dd` key): all-day items first,
 /// then by time, events before tasks before reminders at the same time.
-/// Pure.
+/// A reminder isn't shown on a day that already shows its task or event,
+/// nor at the time it went off when it was snoozed to later. Pure.
 Map<String, List<CalendarItem>> itemsByDay({
   required List<EventOccurrence> events,
   required List<Task> tasks,
   required List<DayReminder> reminders,
 }) {
   final days = <String, List<CalendarItem>>{};
-  void add(DateTime day, CalendarItem item) =>
-      days.putIfAbsent(dayKey(day), () => []).add(item);
+  // What's already on each day ('day|id'), so a reminder isn't shown again
+  // next to the event or task it belongs to.
+  final onDay = <String>{};
+  void add(DateTime day, CalendarItem item) {
+    days.putIfAbsent(dayKey(day), () => []).add(item);
+    onDay.add('${dayKey(day)}|${item.id}');
+  }
 
   for (final o in events) {
     final e = o.event;
@@ -114,8 +120,18 @@ Map<String, List<CalendarItem>> itemsByDay({
       ),
     );
   }
+  // A snoozed reminder has a row for when it went off and one ahead: show
+  // only the one ahead (as the Overview does).
+  final stillPending = {
+    for (final r in reminders)
+      if (!r.delivered) r.reminderId,
+  };
   for (final r in reminders) {
     final at = r.at.toLocal();
+    final key = dayKey(at);
+    if (r.delivered && stillPending.contains(r.reminderId)) continue;
+    if (r.taskId != null && onDay.contains('$key|${r.taskId}')) continue;
+    if (r.eventId != null && onDay.contains('$key|${r.eventId}')) continue;
     add(
       at,
       CalendarItem(
@@ -152,8 +168,9 @@ class CalendarMonthController extends Notifier<DateTime> {
   void today() => state = ref.read(todayProvider).startOfMonth;
 }
 
+/// Back to this month whenever the Calendar is opened again.
 final calendarMonthProvider =
-    NotifierProvider<CalendarMonthController, DateTime>(
+    NotifierProvider.autoDispose<CalendarMonthController, DateTime>(
       CalendarMonthController.new,
     );
 

@@ -1,8 +1,11 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/calendar/application/calendar.dart';
+import 'package:personal_os/features/overview/application/schedule.dart';
 
 void main() {
   Event event(
@@ -100,6 +103,7 @@ void main() {
           title: 'Stretch',
           at: DateTime(2026, 12, 14, 9),
           taskId: null,
+          eventId: null,
           environment: LifeEnvironment.personal,
           delivered: false,
         ),
@@ -117,5 +121,89 @@ void main() {
     expect(f12.compactTime(DateTime(2026, 1, 1, 9)), '9am');
     expect(f12.compactTime(DateTime(2026, 1, 1, 21, 30)), '9:30pm');
     expect(f24.compactTime(DateTime(2026, 1, 1, 21, 30)), '21:30');
+  });
+
+  test("a reminder isn't shown again next to its task or event", () {
+    DayReminder rem(
+      String id,
+      DateTime at, {
+      String? taskId,
+      String? eventId,
+      bool delivered = false,
+    }) => (
+      reminderId: id,
+      title: id,
+      at: at,
+      taskId: taskId,
+      eventId: eventId,
+      environment: LifeEnvironment.work,
+      delivered: delivered,
+    );
+    final days = itemsByDay(
+      events: [
+        occ(
+          event(
+            'Standup',
+            DateTime(2026, 12, 14, 9),
+            DateTime(2026, 12, 14, 10),
+          ),
+        ),
+        occ(
+          event(
+            'Holiday',
+            DateTime(2026, 12, 15),
+            DateTime(2026, 12, 16),
+            allDay: true,
+          ),
+        ),
+      ],
+      tasks: [task('Report', DateTime(2026, 12, 14))],
+      reminders: [
+        rem(
+          'standup-reminder',
+          DateTime(2026, 12, 14, 8, 50),
+          eventId: 'Standup',
+        ),
+        rem('report-reminder', DateTime(2026, 12, 14, 8), taskId: 'Report'),
+        // The day before its all-day event: shown (nothing else that day).
+        rem('holiday-reminder', DateTime(2026, 12, 14, 18), eventId: 'Holiday'),
+        // Snoozed: went off at 7, comes back at 12 – only the 12 o'clock.
+        rem('snoozed', DateTime(2026, 12, 14, 7), delivered: true),
+        rem('snoozed', DateTime(2026, 12, 14, 12)),
+      ],
+    );
+    final day = days[dayKey(DateTime(2026, 12, 14))]!;
+    expect(day.map((i) => i.id), [
+      'Report',
+      'Standup',
+      'snoozed',
+      'holiday-reminder',
+    ]);
+    expect(day.firstWhere((i) => i.id == 'snoozed').start.hour, 12);
+  });
+
+  test('a repeating all-day event stays on its day across a clock change', () {
+    // Whatever the machine's zone, a day of 23 or 25 hours must not make a
+    // one-day event spill over: it lasts exactly one calendar day.
+    final e =
+        event(
+          'Birthday',
+          DateTime(2026, 1, 1),
+          DateTime(2026, 1, 2),
+          allDay: true,
+        ).copyWith(
+          recurrence: Value(
+            const RecurrenceRule(frequency: RecurrenceFrequency.daily).encode(),
+          ),
+        );
+    final occ = EventRepository.expand(
+      [e],
+      DateTime(2026, 1, 1),
+      DateTime(2027, 1, 1),
+    );
+    expect(occ, isNotEmpty);
+    for (final o in occ) {
+      expect(o.end, DateTime(o.start.year, o.start.month, o.start.day + 1));
+    }
   });
 }

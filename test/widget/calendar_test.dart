@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
@@ -176,5 +177,25 @@ void main() {
     await tester.tap(find.byKey(ValueKey('calendar-item-task-$id')));
     await settleApp(tester);
     expect(find.byType(TaskDetailPanel), findsOneWidget);
+  });
+
+  testWidgets('an empty month says so', (tester) async {
+    await open(tester);
+    expect(find.byKey(const Key('calendar-empty')), findsOneWidget);
+    await tasks.create(
+      title: 'Something',
+      environment: LifeEnvironment.work,
+      dueAt: mid,
+    );
+    await settleApp(tester);
+    expect(find.byKey(const Key('calendar-empty')), findsNothing);
+  });
+
+  testWidgets('changing month keeps the grid (no spinner)', (tester) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('calendar-next')));
+    await tester.pump();
+    expect(find.byType(LoadingState), findsNothing);
+    await settleApp(tester);
   });
 }
