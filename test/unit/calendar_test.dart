@@ -404,4 +404,27 @@ void main() {
       expect(days[dayKey(DateTime(2026, 12, 14))], hasLength(1));
     });
   });
+
+  test("an event's colour: its own, else its category's", () {
+    Event e({int? color, String? category}) => Event(
+      id: 'e',
+      title: 'e',
+      description: '',
+      environment: LifeEnvironment.work,
+      location: '',
+      category: category,
+      color: color,
+      startAt: DateTime(2026),
+      endAt: DateTime(2026, 1, 1, 1),
+      allDay: false,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    const colors = {'meeting': 0xFF14B8A6};
+    expect(eventColor(e(category: ' Meeting '), colors), 0xFF14B8A6);
+    expect(eventColor(e(category: 'meeting', color: 1), colors), 1);
+    expect(eventColor(e(category: 'Travel'), colors), isNull);
+    expect(eventColor(e(), colors), isNull);
+    expect(categoryKey('  '), isNull);
+  });
 }

@@ -89,6 +89,17 @@ List<DayReminder> repeatingOccurrences(
           ),
 ];
 
+/// The key a category's colour is kept under: trimmed, case-insensitive.
+String? categoryKey(String? category) {
+  final k = category?.trim().toLowerCase();
+  return k == null || k.isEmpty ? null : k;
+}
+
+/// An event's colour (ARGB): its own, else its category's, else null (its
+/// Work/Personal colour). Pure.
+int? eventColor(Event e, Map<String, int> categoryColors) =>
+    e.color ?? categoryColors[categoryKey(e.category)];
+
 /// Project names by id (archived ones too: an event keeps its project),
 /// for showing which project an event belongs to.
 final projectNamesProvider = StreamProvider.autoDispose<Map<String, String>>(
@@ -112,6 +123,9 @@ Map<String, List<CalendarItem>> itemsByDay({
   required List<EventOccurrence> events,
   required List<Task> tasks,
   required List<DayReminder> reminders,
+
+  /// Colours of event categories (see [eventColor]).
+  Map<String, int> categoryColors = const {},
 }) {
   final days = <String, List<CalendarItem>>{};
   // What's already on each day ('day|id'), so a reminder isn't shown again
@@ -132,7 +146,7 @@ Map<String, List<CalendarItem>> itemsByDay({
       start: o.start,
       end: o.end,
       allDay: e.allDay,
-      color: e.color,
+      color: eventColor(e, categoryColors),
       taskId: e.taskId,
       event: e,
     );
@@ -472,6 +486,9 @@ final calendarItemsProvider = Provider.autoDispose
           events: e.value! as List<EventOccurrence>,
           tasks: t.value! as List<Task>,
           reminders: r.value! as List<DayReminder>,
+          categoryColors: ref.watch(
+            settingsProvider.select((s) => s.categoryColors),
+          ),
         ),
       );
     });

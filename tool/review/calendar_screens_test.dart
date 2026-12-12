@@ -283,6 +283,13 @@ Future<void> main() async {
         'Lunch with Sam',
       );
       await shot('editor_new');
+      // A category and a colour: the offer to colour the whole category.
+      await tester.enterText(
+        find.byKey(const Key('event-category')),
+        'Meeting',
+      );
+      await tester.tap(find.byKey(const Key('event-color-3')));
+      await shot('editor_category');
       await tester.tap(find.text('Cancel'));
       await settle();
       // (whatever fits the cell at this size)

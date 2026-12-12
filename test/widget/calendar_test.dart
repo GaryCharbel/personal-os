@@ -2,9 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/core/theme/app_colors.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -1119,6 +1122,118 @@ void main() {
     }
   });
 
+  testWidgets('a colour for a whole category colours all its events', (
+    tester,
+  ) async {
+    DateTime at(int h) => DateTime(mid.year, mid.month, mid.day, h);
+    final a = await events.create(
+      title: 'Standup',
+      environment: LifeEnvironment.work,
+      category: 'Meeting',
+      startAt: at(9),
+      endAt: at(10),
+    );
+    final b = await events.create(
+      title: 'Review',
+      environment: LifeEnvironment.work,
+      category: 'meeting',
+      startAt: at(11),
+      endAt: at(12),
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('calendar-item-event-$a')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('event-category-color')), findsNothing);
+    await tester.tap(find.byKey(const Key('event-color-3'))); // green
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('event-category-color')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('event-save')));
+    await settleApp(tester);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CalendarScreen)),
+    );
+    expect(
+      container.read(settingsProvider).categoryColors['meeting'],
+      AppPalette.swatches[3].toARGB32(),
+    );
+    final saved = (await tester.runAsync<Event?>(() => events.getEvent(a)))!;
+    expect(saved.color, isNull, reason: 'follows its category now');
+    // The other Meeting event, never edited, has the colour too.
+    final grid = monthGrid(mid, DateTime.monday).first;
+    final items = container.read(calendarItemsProvider(grid)).value!;
+    final other = items[dayKey(mid)]!.firstWhere((i) => i.id == b);
+    expect(other.color, AppPalette.swatches[3].toARGB32());
+  });
+
+  testWidgets('a new event starts with the default reminder; all day none', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('calendar-new-event')));
+    await settleApp(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('event-reminder')),
+        matching: find.text('10 minutes before'),
+      ),
+      findsOneWidget,
+      reason: 'the Settings default (10)',
+    );
+    await tester.tap(find.byKey(const Key('event-all-day')));
+    await settleApp(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('event-reminder')),
+        matching: find.text('No reminder'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("a category's colour can be removed, and that can be undone", (
+    tester,
+  ) async {
+    DateTime at(int h) => DateTime(mid.year, mid.month, mid.day, h);
+    final a = await events.create(
+      title: 'Standup',
+      environment: LifeEnvironment.work,
+      category: 'Meeting',
+      startAt: at(9),
+      endAt: at(10),
+    );
+    await open(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CalendarScreen)),
+    );
+    final green = AppPalette.swatches[3].toARGB32();
+    await container
+        .read(settingsProvider.notifier)
+        .update((s) => s.copyWith(categoryColors: {'meeting': green}));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('calendar-item-event-$a')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('event-category-color-remove')));
+    await settleApp(tester);
+    expect(container.read(settingsProvider).categoryColors, isEmpty);
+    expect(
+      find.textContaining('Work or Personal colour again'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('event-category-color-undo')));
+    await settleApp(tester);
+    expect(container.read(settingsProvider).categoryColors['meeting'], green);
+
+    // Picking the category's own colour for the event: it just follows it.
+    await tester.tap(find.byKey(const Key('event-color-3')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('event-save')));
+    await settleApp(tester);
+    final saved = (await tester.runAsync<Event?>(() => events.getEvent(a)))!;
+    expect(saved.color, isNull);
+  });
+
   group('event and task links', () {
     DateTime at(DateTime d, int h) => DateTime(d.year, d.month, d.day, h);
 
@@ -1257,6 +1372,29 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await settleApp(tester);
       expect(find.textContaining('Old relaunch'), findsOneWidget);
+    });
+
+    testWidgets('an event added for a Personal task is Personal', (
+      tester,
+    ) async {
+      final taskId = await tasks.create(
+        title: 'Plan the trip',
+        environment: LifeEnvironment.personal,
+        dueAt: mid,
+      );
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('calendar-item-task-$taskId')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('task-add-event')));
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('event-title')), 'Book it');
+      await tester.tap(find.byKey(const Key('event-save')));
+      await settleApp(tester);
+      final e = (await tester.runAsync(
+        () => db.select(db.events).get(),
+      ))!.single;
+      expect(e.environment, LifeEnvironment.personal);
+      expect(e.taskId, taskId);
     });
 
     testWidgets("an event's project shows in the agenda", (tester) async {
