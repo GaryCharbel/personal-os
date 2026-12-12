@@ -55,38 +55,39 @@ class CalendarItem {
   final Event? event;
 }
 
-/// Every occurrence in [from, to) of [repeating] reminders (their own,
-/// not an event's or task's), as calendar reminders: ones before [now] as
-/// sent, the rest ahead. [shown] (the queue's rows, already on the
-/// calendar) aren't repeated. Pure.
+/// The coming occurrences in [from, to) of [repeating] reminders (their
+/// own, not an event's or task's), as calendar reminders: those after the
+/// one already armed ([Reminder.remindAt], or a snooze, which the queue
+/// shows) and after [now]. Only what will really go off: past days come
+/// from the queue's deliveries (occurrences missed while the app was
+/// closed are skipped by the scheduler, so they aren't shown as sent).
+/// Pure.
 List<DayReminder> repeatingOccurrences(
   List<Reminder> repeating,
-  List<DayReminder> shown,
   DateTime from,
   DateTime to,
   DateTime now,
-) {
-  final already = {for (final r in shown) '${r.reminderId}|${r.at.toLocal()}'};
-  return [
-    for (final r in repeating)
-      if (RecurrenceRule.decode(r.recurrence) case final rule?)
-        for (final at in rule.between(
-          (r.seriesStart ?? r.remindAt).toLocal(),
-          from,
-          to,
-        ))
-          if (!already.contains('${r.id}|$at'))
-            (
-              reminderId: r.id,
-              title: r.title,
-              at: at,
-              taskId: null,
-              eventId: null,
-              environment: r.environment,
-              delivered: at.isBefore(now),
-            ),
-  ];
-}
+) => [
+  for (final r in repeating)
+    if (RecurrenceRule.decode(r.recurrence) case final rule?)
+      for (final at in rule.between(
+        (r.seriesStart ?? r.remindAt).toLocal(),
+        from,
+        to,
+      ))
+        if (at.isAfter(now) &&
+            at.isAfter(r.remindAt.toLocal()) &&
+            (r.snoozedUntil == null || at.isAfter(r.snoozedUntil!.toLocal())))
+          (
+            reminderId: r.id,
+            title: r.title,
+            at: at,
+            taskId: null,
+            eventId: null,
+            environment: r.environment,
+            delivered: false,
+          ),
+];
 
 /// The 42 days (six weeks) shown for [month], starting on [weekStart].
 List<DateTime> monthGrid(DateTime month, int weekStart) {
@@ -413,8 +414,9 @@ final _repeatingRemindersProvider = StreamProvider.autoDispose<List<Reminder>>(
   (ref) => ref.watch(reminderRepositoryProvider).watchStandaloneRepeating(),
 );
 
-/// The reminders on the calendar: what's queued (or went off) in the
-/// window, plus every occurrence of repeating reminders of their own.
+/// The reminders on the calendar: what's queued or went off in the window
+/// (the queue), plus the coming occurrences of repeating reminders of
+/// their own.
 final _remindersProvider = Provider.autoDispose
     .family<AsyncValue<List<DayReminder>>, DateTime>((ref, start) {
       final env = ref.watch(environmentFilterProvider).environment;
@@ -426,15 +428,11 @@ final _remindersProvider = Provider.autoDispose
       }
       final q = queued.value, rep = repeating.value;
       if (q == null || rep == null) return const AsyncLoading();
+      // Whole minutes are enough to tell what's still ahead.
+      final now = ref.watch(nowProvider);
       final all = [
         ...q,
-        ...repeatingOccurrences(
-          rep,
-          q,
-          start,
-          start.addDays(42),
-          ref.watch(todayProvider),
-        ),
+        ...repeatingOccurrences(rep, start, start.addDays(42), now),
       ];
       return AsyncData(
         env == null ? all : all.where((r) => r.environment == env).toList(),

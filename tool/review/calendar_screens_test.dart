@@ -267,7 +267,8 @@ Future<void> main() async {
       await shot('editor_new');
       await tester.tap(find.text('Cancel'));
       await settle();
-      await tester.tap(find.text('Design review').first);
+      // (whatever fits the cell at this size)
+      await tester.tap(find.text('Team standup').first);
       await shot('editor_edit');
       await tester.tap(find.text('Cancel'));
       await settle();
