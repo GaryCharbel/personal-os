@@ -245,15 +245,15 @@ class _TodaySchedule extends ConsumerWidget {
       title: 'Today’s schedule',
       info:
           'Tasks due today (at their time, or all day) and reminders going '
-          'off today. Click a task to open it. Meetings join when the '
-          'calendar arrives.',
+          'off today (a repeating reminder shows its next time). Click a '
+          'task to open it. Meetings join when the calendar arrives.',
       child: schedule.when(
         skipLoadingOnReload: true,
         loading: () => const SizedBox(height: 80, child: LoadingState()),
         error: (e, _) => ErrorState(
           error: e,
           what: "Couldn't load today's schedule.",
-          onRetry: () => ref.invalidate(todayScheduleProvider),
+          onRetry: () => retryTodaySchedule(ref),
         ),
         data: (entries) {
           if (entries.isEmpty) {
@@ -298,18 +298,25 @@ class _ScheduleRow extends ConsumerWidget {
     final at = entry.at;
     final past = entry.done || (at != null && at.isBefore(now));
     final isTask = entry.kind == ScheduleKind.task;
+    // A reminder whose time passed without going off (app was closed).
+    final missed = !isTask && !entry.done && at != null && at.isBefore(now);
     final taskId = entry.taskId;
+    final timeText = at == null ? 'All day' : formats.time(at);
     final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: Insets.sm),
       child: Row(
         children: [
           SizedBox(
             width: 78,
-            child: Text(
-              at == null ? 'All day' : formats.time(at),
-              style: context.text.bodySmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: past ? g.textSecondary : g.textPrimary,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                timeText,
+                style: context.text.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: past ? g.textSecondary : g.textPrimary,
+                ),
               ),
             ),
           ),
@@ -338,17 +345,33 @@ class _ScheduleRow extends ConsumerWidget {
           ),
           if (!isTask)
             Text(
-              'Reminder',
-              style: context.text.labelSmall?.copyWith(color: g.textSecondary),
+              missed ? 'Missed' : 'Reminder',
+              style: context.text.labelSmall?.copyWith(
+                color: missed ? AppPalette.warning : g.textSecondary,
+                fontWeight: missed ? FontWeight.w800 : null,
+              ),
             ),
         ],
       ),
     );
-    if (taskId == null) return row;
+    // One line for screen readers: "Task, 3:00 PM, Write report, done".
+    final spoken = [
+      isTask ? 'Task' : (missed ? 'Missed reminder' : 'Reminder'),
+      timeText,
+      entry.title,
+      if (entry.done) 'done',
+    ].join(', ');
+    final labelled = Semantics(
+      label: spoken,
+      excludeSemantics: true,
+      button: taskId != null,
+      child: row,
+    );
+    if (taskId == null) return labelled;
     return InkWell(
       borderRadius: BorderRadius.circular(Radii.sm),
       onTap: () => ref.read(selectedTaskProvider.notifier).select(taskId),
-      child: row,
+      child: labelled,
     );
   }
 }

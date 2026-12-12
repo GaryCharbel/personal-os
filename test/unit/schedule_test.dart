@@ -34,7 +34,9 @@ void main() {
     DateTime at, {
     String? taskId,
     bool delivered = false,
+    String? id,
   }) => (
+    reminderId: id ?? title,
     title: title,
     at: at,
     taskId: taskId,
@@ -101,5 +103,13 @@ void main() {
       '7:0 reminder Went off (done)',
       '8:0 task Finished (done)',
     ]);
+  });
+
+  test('a snoozed reminder is listed once, at its new time', () {
+    final s = scheduleFor(const [], [
+      reminder('Stretch', DateTime(2026, 12, 12, 9), delivered: true),
+      reminder('Stretch', DateTime(2026, 12, 12, 9, 15)),
+    ], today);
+    expect(lines(s), ['9:15 reminder Stretch']);
   });
 }

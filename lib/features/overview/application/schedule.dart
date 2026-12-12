@@ -13,6 +13,7 @@ typedef ScheduleEntry = ({
 
 /// A reminder going off today (see ReminderRepository.watchDayReminders).
 typedef DayReminder = ({
+  String reminderId,
   String title,
   DateTime at,
   String? taskId,
@@ -23,7 +24,8 @@ typedef DayReminder = ({
 /// Today's schedule: tasks due today (timed ones at their time, dated ones
 /// as all-day deadlines, completed ones kept and marked done) and reminders
 /// going off today. A task's own reminder isn't listed again when the task
-/// is. All-day first, then by time. Pure.
+/// is; a reminder that still has a time ahead (snoozed) isn't also listed
+/// at the time it already went off. All-day first, then by time. Pure.
 List<ScheduleEntry> scheduleFor(
   List<Task> tasks,
   List<DayReminder> reminders,
@@ -45,8 +47,13 @@ List<ScheduleEntry> scheduleFor(
       taskId: t.id,
     ));
   }
+  final stillPending = {
+    for (final r in reminders)
+      if (!r.delivered) r.reminderId,
+  };
   for (final r in reminders) {
     if (r.taskId != null && shown.contains(r.taskId)) continue;
+    if (r.delivered && stillPending.contains(r.reminderId)) continue;
     entries.add((
       kind: ScheduleKind.reminder,
       title: r.title,

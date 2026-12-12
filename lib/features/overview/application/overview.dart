@@ -75,28 +75,47 @@ final nextReminderProvider = StreamProvider<({String title, DateTime at})?>(
       ),
 );
 
-/// Today's schedule in the current Work/Personal view.
-final todayScheduleProvider = StreamProvider<List<ScheduleEntry>>((ref) {
+/// Today's tasks (due today or overdue, on My Day, completed today).
+final _dayTasksProvider = StreamProvider<List<Task>>((ref) {
   final today = ref.watch(todayProvider);
   final end = DateTime(today.year, today.month, today.day + 1);
-  final env = ref.watch(environmentFilterProvider).environment;
-  final tasks = ref.watch(taskRepositoryProvider);
-  final reminders = ref.watch(reminderRepositoryProvider);
-  return tasks
-      .watchDayTasks(today, end, dayKey(today))
-      .asyncExpand(
-        (taskList) => reminders
-            .watchDayReminders(today, end)
-            .map(
-              (rem) => scheduleFor(
-                env == null
-                    ? taskList
-                    : taskList.where((t) => t.environment == env).toList(),
-                env == null
-                    ? rem
-                    : rem.where((r) => r.environment == env).toList(),
-                today,
-              ),
-            ),
-      );
+  return ref
+      .watch(taskRepositoryProvider)
+      .watchDayTasks(today, end, dayKey(today));
 });
+
+/// Reminders going off today.
+final _dayRemindersProvider = StreamProvider<List<DayReminder>>((ref) {
+  final today = ref.watch(todayProvider);
+  final end = DateTime(today.year, today.month, today.day + 1);
+  return ref.watch(reminderRepositoryProvider).watchDayReminders(today, end);
+});
+
+/// Today's schedule in the current Work/Personal view. Two live sources
+/// combined: a change to either (a task ticked off, a reminder snoozed)
+/// updates it.
+final todayScheduleProvider = Provider<AsyncValue<List<ScheduleEntry>>>((ref) {
+  final tasks = ref.watch(_dayTasksProvider);
+  final reminders = ref.watch(_dayRemindersProvider);
+  final today = ref.watch(todayProvider);
+  final env = ref.watch(environmentFilterProvider).environment;
+  if (tasks.hasError) return AsyncError(tasks.error!, tasks.stackTrace!);
+  if (reminders.hasError) {
+    return AsyncError(reminders.error!, reminders.stackTrace!);
+  }
+  final t = tasks.value, r = reminders.value;
+  if (t == null || r == null) return const AsyncLoading();
+  return AsyncData(
+    scheduleFor(
+      env == null ? t : t.where((x) => x.environment == env).toList(),
+      env == null ? r : r.where((x) => x.environment == env).toList(),
+      today,
+    ),
+  );
+});
+
+/// Retries the schedule's sources (after an error).
+void retryTodaySchedule(WidgetRef ref) {
+  ref.invalidate(_dayTasksProvider);
+  ref.invalidate(_dayRemindersProvider);
+}

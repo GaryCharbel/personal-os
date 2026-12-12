@@ -429,10 +429,14 @@ class ReminderRepository {
 
   /// Reminders that notify (or notified) during [start]..[end): title,
   /// time, the task they belong to, environment and whether it was already
-  /// delivered. Live. Inactive or deleted reminders are left out.
+  /// delivered. Live. Pending ones only while the reminder is active and
+  /// its task still open (as deliveries); delivered ones stay (shown as
+  /// done) even once the reminder was completed or dismissed. Deleted
+  /// reminders are left out.
   Stream<
     List<
       ({
+        String reminderId,
         String title,
         DateTime at,
         String? taskId,
@@ -445,22 +449,31 @@ class ReminderRepository {
     final q =
         _db.select(_db.notificationQueue).join([
             innerJoin(_r, _r.id.equalsExp(_db.notificationQueue.reminderId)),
+            leftOuterJoin(
+              _db.tasks,
+              _db.tasks.id.equalsExp(_r.taskId),
+              useColumns: false,
+            ),
           ])
           ..where(
             _db.notificationQueue.fireAt.isBiggerOrEqualValue(start) &
                 _db.notificationQueue.fireAt.isSmallerThanValue(end) &
-                _db.notificationQueue.status.isInValues([
-                  QueueStatus.pending,
-                  QueueStatus.delivered,
-                ]) &
                 _r.deletedAt.isNull() &
-                _r.status.equalsValue(ReminderStatus.active),
+                ((_db.notificationQueue.status.equalsValue(
+                          QueueStatus.pending,
+                        ) &
+                        _r.status.equalsValue(ReminderStatus.active) &
+                        _taskStillOpen) |
+                    _db.notificationQueue.status.equalsValue(
+                      QueueStatus.delivered,
+                    )),
           )
           ..orderBy([OrderingTerm.asc(_db.notificationQueue.fireAt)]);
     return q.watch().map(
       (rows) => [
         for (final row in rows)
           (
+            reminderId: row.readTable(_r).id,
             title: row.readTable(_r).title,
             at: row.readTable(_db.notificationQueue).fireAt,
             taskId: row.readTable(_r).taskId,

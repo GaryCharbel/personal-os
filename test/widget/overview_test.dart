@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -234,6 +235,65 @@ void main() {
       await tester.tap(prep);
       await settleApp(tester);
       expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+  });
+
+  group('schedule (review regressions)', () {
+    testWidgets('updates when a task changes after the page is open', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, now.day);
+      final id = await repo.create(
+        title: 'Evening review',
+        environment: LifeEnvironment.work,
+        dueAt: day.add(const Duration(hours: 23)),
+        hasDueTime: true,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      final schedule = find.byKey(const Key('today-schedule'));
+      expect(
+        find.descendant(of: schedule, matching: find.text('Evening review')),
+        findsOneWidget,
+      );
+      // A second change: a new task, then a rename.
+      await repo.create(
+        title: 'Late call',
+        environment: LifeEnvironment.work,
+        dueAt: day.add(const Duration(hours: 22)),
+        hasDueTime: true,
+      );
+      await repo.update(id, const TasksCompanion(title: Value('Renamed')));
+      await settleApp(tester);
+      expect(
+        find.descendant(of: schedule, matching: find.text('Late call')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: schedule, matching: find.text('Renamed')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("a completed task's pending reminder is not listed", (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final day = DateTime(now.year, now.month, now.day);
+      final taskId = await repo.create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.work,
+        dueAt: day.add(const Duration(days: 2)),
+      );
+      await ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.work,
+        remindAt: day.add(const Duration(hours: 23, minutes: 50)),
+        taskId: taskId,
+      );
+      await repo.toggleComplete(taskId);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp);
+      expect(find.byKey(const Key('schedule-empty')), findsOneWidget);
     });
   });
 }
