@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -191,6 +192,77 @@ void main() {
         'Long thought',
       );
     });
+  });
+
+  group('layout', () {
+    testWidgets('the greeting is not cut off when there is room', (
+      tester,
+    ) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        // Test fonts draw every glyph as a wide block: keep it short and
+        // the window wide so it fits when the title gets its full room
+        // (before the fix it was capped at half and cut off anyway).
+        settings: const AppSettings(userName: 'Al'),
+        size: const Size(1800, 900),
+      );
+      final title = find.textContaining(', Al.');
+      expect(title, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: title, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse, reason: 'not ellipsized');
+    });
+
+    testWidgets('tiles in a row match in height; the last row fills', (
+      tester,
+    ) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+        // Pinned so the row layout the test relies on (3 + 2) can't shift.
+        settings: const AppSettings(sidebarCollapsed: false),
+      );
+      final next = tester.getRect(find.byKey(const Key('tile-next-reminder')));
+      final work = tester.getRect(find.byKey(const Key('tile-percent')));
+      final all = tester.getRect(find.byKey(const Key('today-tiles')));
+      expect(next.top, work.top, reason: 'same row');
+      expect(next.height, work.height);
+      expect(next.left, closeTo(all.left, 0.5));
+      expect(work.right, closeTo(all.right, 0.5), reason: 'row fills width');
+    });
+  });
+
+  testWidgets('wider: tiles stay balanced (3 + 2, not 4 + 1)', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+      settings: const AppSettings(sidebarCollapsed: true),
+    );
+    final first = tester.getRect(find.byKey(const Key('tile-completed')));
+    final fourth = tester.getRect(find.byKey(const Key('tile-next-reminder')));
+    expect(fourth.top, greaterThan(first.top), reason: '4th starts row 2');
+  });
+
+  testWidgets('the Tasks header fits the smallest window; info icon follows '
+      'the title', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+      location: '/tasks',
+    );
+    expect(tester.takeException(), isNull);
+    final title = tester.getRect(find.text('Tasks').last);
+    final info = tester.getRect(find.byIcon(Icons.info_outline_rounded).first);
+    expect(info.left, closeTo(title.right + 8, 1));
   });
 
   group("today's schedule", () {
