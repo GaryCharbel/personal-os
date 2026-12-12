@@ -4,9 +4,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/dates.dart';
 import '../../../../domain/models/recurrence_rule.dart';
 
-/// Edits how something repeats (tasks, events): frequency, interval,
-/// weekdays and when it ends. Returns a [RepeatResult] (a rule, or null to
-/// stop repeating), or null when cancelled.
+/// What the repeat dialog returns: a rule, or null to stop repeating.
 class RepeatResult {
   const RepeatResult(this.rule);
   final RecurrenceRule? rule;
@@ -14,6 +12,10 @@ class RepeatResult {
 
 enum _Ends { never, after, on }
 
+/// Edits how something repeats (tasks, events): frequency, interval,
+/// weekdays and when it ends. Returns a [RepeatResult], or null when
+/// cancelled. Callers inside a re-themed area (the details panel) wrap it in
+/// the app's normal theme.
 class RepeatDialog extends StatefulWidget {
   const RepeatDialog({super.key, required this.initial, required this.starts});
   final RecurrenceRule? initial;
