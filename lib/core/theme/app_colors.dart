@@ -107,6 +107,11 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
   final Color background;
   final Color backgroundAlt;
   final Color accent;
+
+  /// [surfaceStrong] made solid (blended onto [background]): for what floats
+  /// over content (dialogs, menus, tooltips, floating panels), so nothing
+  /// behind reads through.
+  Color get solid => Color.alphaBlend(surfaceStrong, background);
   final bool isDark;
 
   factory GlassTokens.build({
