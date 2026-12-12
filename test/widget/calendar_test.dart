@@ -12,6 +12,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/calendar/application/calendar.dart';
 import 'package:personal_os/features/calendar/presentation/calendar_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
@@ -839,5 +840,264 @@ void main() {
       expect(p.text.toPlainText(), text);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  group('drag to reschedule', () {
+    DateTime at(DateTime d, int h, [int m = 0]) =>
+        DateTime(d.year, d.month, d.day, h, m);
+
+    testWidgets('month: drag an event to another day; it keeps its time; '
+        'Undo puts it back', (tester) async {
+      final id = await events.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        startAt: at(mid, 9),
+        endAt: at(mid, 9, 30),
+      );
+      await open(tester);
+      final chip = find.byKey(ValueKey('calendar-item-event-$id'));
+      final target = find.byKey(
+        ValueKey('calendar-day-${dayKey(mid.addDays(2))}'),
+      );
+      await tester.drag(
+        chip,
+        tester.getCenter(target) - tester.getCenter(chip),
+      );
+      await settleApp(tester);
+      final moved = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(moved.startAt.toLocal(), at(mid.addDays(2), 9));
+      expect(moved.endAt.toLocal(), at(mid.addDays(2), 9, 30));
+      expect(find.textContaining('moved to'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      final back = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(back.startAt.toLocal(), at(mid, 9));
+    });
+
+    testWidgets('month: drag a deadline to another day', (tester) async {
+      final id = await tasks.create(
+        title: 'File taxes',
+        environment: LifeEnvironment.personal,
+        dueAt: at(mid, 17),
+        hasDueTime: true,
+      );
+      await open(tester);
+      final chip = find.byKey(ValueKey('calendar-item-task-$id'));
+      final target = find.byKey(
+        ValueKey('calendar-day-${dayKey(mid.addDays(-3))}'),
+      );
+      await tester.drag(
+        chip,
+        tester.getCenter(target) - tester.getCenter(chip),
+      );
+      await settleApp(tester);
+      final t = (await tester.runAsync<Task?>(() => tasks.getTask(id)))!;
+      expect(t.dueAt!.toLocal(), at(mid.addDays(-3), 17));
+    });
+
+    testWidgets('week: drag an event two hours later and a day on', (
+      tester,
+    ) async {
+      final day = today;
+      final id = await events.create(
+        title: 'Design review',
+        environment: LifeEnvironment.work,
+        startAt: at(day, 10),
+        endAt: at(day, 11),
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      final block = find.byKey(ValueKey('calendar-block-$id-${dayKey(day)}'));
+      // Two hours down (48 px an hour).
+      await tester.drag(block, const Offset(0, 2 * 48.0));
+      await settleApp(tester);
+      var e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(e.startAt.toLocal(), at(day, 12));
+      expect(e.endAt.toLocal(), at(day, 13), reason: 'same length');
+
+      // In the week, onto the next day's column at the same height.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settleApp(tester);
+      final days = daysShown(CalendarView.week, today, DateTime.monday);
+      final next = days.indexOf(day) < 6 ? day.addDays(1) : day.addDays(-1);
+      final b2 = find.byKey(ValueKey('calendar-block-$id-${dayKey(day)}'));
+      final col = find.byKey(ValueKey('calendar-column-${dayKey(next)}'));
+      await tester.drag(
+        b2,
+        Offset(tester.getCenter(col).dx - tester.getCenter(b2).dx, 0),
+      );
+      await settleApp(tester);
+      e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(e.startAt.toLocal(), at(next, 12));
+    });
+
+    testWidgets('day: drag a deadline to a new time', (tester) async {
+      final id = await tasks.create(
+        title: 'Send report',
+        environment: LifeEnvironment.work,
+        dueAt: at(today, 9),
+        hasDueTime: true,
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      final chip = find.byKey(ValueKey('calendar-item-task-$id'));
+      // An hour and a half later.
+      await tester.drag(chip, const Offset(0, 1.5 * 48));
+      await settleApp(tester);
+      final t = (await tester.runAsync<Task?>(() => tasks.getTask(id)))!;
+      expect(t.dueAt!.toLocal(), at(today, 10, 30));
+      expect(t.hasDueTime, isTrue);
+    });
+
+    testWidgets('a Mon/Wed series dragged a day becomes Tue/Thu', (
+      tester,
+    ) async {
+      // The Monday of the week holding the 15th.
+      final monday = mid.startOfWeek(DateTime.monday);
+      final id = await events.create(
+        title: 'Class',
+        environment: LifeEnvironment.personal,
+        startAt: at(monday, 18),
+        endAt: at(monday, 19),
+        recurrence: const RecurrenceRule(
+          frequency: RecurrenceFrequency.weekly,
+          weekdays: [1, 3],
+        ),
+      );
+      await open(tester);
+      final chip = find.descendant(
+        of: find.byKey(ValueKey('calendar-day-${dayKey(monday)}')),
+        matching: find.byKey(ValueKey('calendar-item-event-$id')),
+      );
+      final target = find.byKey(
+        ValueKey('calendar-day-${dayKey(monday.addDays(1))}'),
+      );
+      await tester.drag(
+        chip,
+        tester.getCenter(target) - tester.getCenter(chip),
+      );
+      await settleApp(tester);
+      final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(e.startAt.toLocal(), at(monday.addDays(1), 18));
+      expect(RecurrenceRule.decode(e.recurrence)!.weekdays, [2, 4]);
+      // It's on Tuesday and Thursday now, not Monday or Wednesday.
+      for (final (offset, there) in [
+        (0, false),
+        (1, true),
+        (2, false),
+        (3, true),
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byKey(
+              ValueKey('calendar-day-${dayKey(monday.addDays(offset))}'),
+            ),
+            matching: find.text('Class'),
+          ),
+          there ? findsOneWidget : findsNothing,
+          reason: 'day +$offset',
+        );
+      }
+    });
+
+    testWidgets('a deadline without a time stays without one on the grid', (
+      tester,
+    ) async {
+      final id = await tasks.create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.personal,
+        dueAt: today,
+      );
+      await events.create(
+        title: 'Anchor',
+        environment: LifeEnvironment.work,
+        startAt: at(today, 6),
+        endAt: at(today, 7),
+        allDay: true,
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settleApp(tester);
+      final days = daysShown(CalendarView.week, today, DateTime.monday);
+      final other = days.firstWhere((d) => !d.isSameDay(today));
+      final chip = find.byKey(ValueKey('calendar-item-task-$id'));
+      final col = find.byKey(ValueKey('calendar-column-${dayKey(other)}'));
+      await tester.drag(
+        chip,
+        Offset(
+          tester.getCenter(col).dx - tester.getCenter(chip).dx,
+          tester.getCenter(col).dy - tester.getCenter(chip).dy,
+        ),
+      );
+      await settleApp(tester);
+      final t = (await tester.runAsync<Task?>(() => tasks.getTask(id)))!;
+      expect(t.hasDueTime, isFalse, reason: 'still date-only');
+      expect(dayKey(t.dueAt!.toLocal()), dayKey(other));
+    });
+
+    testWidgets('dragging near the bottom scrolls the hours', (tester) async {
+      final id = await events.create(
+        title: 'Review',
+        environment: LifeEnvironment.work,
+        startAt: at(today, 9),
+        endAt: at(today, 10),
+      );
+      await open(tester, size: const Size(1100, 700));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+      await settleApp(tester);
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(const Key('calendar-hours')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      final before = scroll.position.pixels;
+      final block = find.byKey(ValueKey('calendar-block-$id-${dayKey(today)}'));
+      final hours = tester.getRect(find.byKey(const Key('calendar-hours')));
+      // Where it is before the drag (while dragging there's also its
+      // lifted copy).
+      final start = tester.getCenter(block);
+      final g = await tester.startGesture(start);
+      await g.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await g.moveTo(Offset(start.dx, hours.bottom - 10));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(scroll.position.pixels, greaterThan(before + 100));
+      await g.up();
+      await settleApp(tester);
+    });
+
+    testWidgets('a repeating event moves as a series, and says so', (
+      tester,
+    ) async {
+      final id = await events.create(
+        title: 'Gym',
+        environment: LifeEnvironment.personal,
+        startAt: at(mid, 18),
+        endAt: at(mid, 19),
+        recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+      );
+      await open(tester);
+      final chip = find.byKey(ValueKey('calendar-item-event-$id')).first;
+      final target = find.byKey(
+        ValueKey('calendar-day-${dayKey(mid.addDays(1))}'),
+      );
+      await tester.drag(
+        chip,
+        tester.getCenter(target) - tester.getCenter(chip),
+      );
+      await settleApp(tester);
+      expect(
+        find.textContaining('Every time it repeats moved too'),
+        findsOneWidget,
+      );
+      final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
+      expect(e.startAt.toLocal(), at(mid.addDays(1), 18));
+    });
   });
 }

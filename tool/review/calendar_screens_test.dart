@@ -277,7 +277,28 @@ Future<void> main() async {
         await tester.tap(more);
         await shot('day_list');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle();
       }
+      // Dragging: the busy week, an event lifted and on its way to the
+      // next day, an hour later (the target column lights up).
+      await tester.tap(find.byKey(ValueKey('calendar-open-${dayKey(busy)}')));
+      await settle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await settle();
+      final block = find.text('Lunch with Sam').first;
+      final next = find.byKey(
+        ValueKey('calendar-column-${dayKey(busy.addDays(1))}'),
+      );
+      final gesture = await tester.startGesture(tester.getCenter(block));
+      await tester.pump(const Duration(milliseconds: 50));
+      await gesture.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await gesture.moveTo(
+        Offset(tester.getCenter(next).dx, tester.getCenter(block).dy + 48),
+      );
+      await shot('drag');
+      await gesture.up();
+      await settle();
     });
   }
 }

@@ -247,6 +247,27 @@ class EventDraft {
   );
 }
 
+/// [rule] for a series moved by [days]: the weekdays it repeats on move
+/// with it (an every-Mon/Wed series moved a day becomes every Tue/Thu) and
+/// so does its end date, so the same occurrences, shifted, remain. Pure.
+RecurrenceRule shiftRule(RecurrenceRule rule, int days) {
+  if (days == 0) return rule;
+  final until = rule.until;
+  return rule.copyWith(
+    weekdays: [for (final d in rule.weekdays) ((d - 1 + days) % 7 + 7) % 7 + 1]
+      ..sort(),
+    until: until == null
+        ? null
+        : DateTime(
+            until.year,
+            until.month,
+            until.day + days,
+            until.hour,
+            until.minute,
+          ),
+  );
+}
+
 /// User-facing event operations: each reports success (with Undo where it
 /// makes sense) or an actionable error. Like TaskActions, they hold the
 /// app's container and messenger so messages survive the editor closing.
@@ -338,6 +359,88 @@ class EventActions {
             "Its reminder time has already passed, so it won't remind you; "
                 'pick a shorter reminder to get one.',
         ].join(' '),
+      );
+    }
+    return true;
+  }
+
+  /// Moves [event] so the occurrence that started at [from] starts at
+  /// [to] (a drag on the calendar): by calendar days and wall-clock
+  /// minutes, so it lands where it was dropped across clock changes too.
+  /// It keeps its length (an all-day one its days); a repeating event moves
+  /// as a whole series. With Undo. Returns whether it moved.
+  Future<bool> move(
+    Event dragged, {
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final days = DateTime.utc(
+      to.year,
+      to.month,
+      to.day,
+    ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+    final minutes = (to.hour * 60 + to.minute) - (from.hour * 60 + from.minute);
+    if (days == 0 && minutes == 0) return false;
+    // As it is now (it may have changed since the drag began).
+    final event = await _repo.getEvent(dragged.id) ?? dragged;
+    final s = event.startAt.toLocal(), e = event.endAt.toLocal();
+    final dm = event.allDay ? 0 : minutes;
+    // Start and end move by the same calendar days and wall-clock minutes.
+    final start = DateTime(
+      s.year,
+      s.month,
+      s.day + days,
+      s.hour,
+      s.minute + dm,
+    );
+    final end = DateTime(e.year, e.month, e.day + days, e.hour, e.minute + dm);
+    final rule = RecurrenceRule.decode(event.recurrence);
+    final moved = rule == null ? null : shiftRule(rule, days);
+    final ok = await _guard('move the event', () async {
+      await _repo.update(
+        event.id,
+        EventsCompanion(
+          startAt: Value(start),
+          endAt: Value(end),
+          recurrence: Value(moved?.encode()),
+        ),
+        log: 'rescheduled',
+      );
+      return true;
+    });
+    if (ok != true) return false;
+    if (_messenger.mounted) {
+      final formats = _container.read(dateFormatsProvider);
+      final occurrence = event.allDay
+          ? DateTime(to.year, to.month, to.day)
+          : DateTime(to.year, to.month, to.day, to.hour, to.minute);
+      Toast.successOn(
+        _messenger,
+        [
+          '“${event.title}” moved to ${formats.relativeDay(occurrence)}'
+              '${event.allDay ? '' : ' ${formats.time(occurrence)}'}.',
+          if (rule != null)
+            days != 0 && rule.weekdays.isNotEmpty
+                ? 'Every time it repeats moved too (now ${moved!.describe()}).'
+                : 'Every time it repeats moved too.',
+        ].join(' '),
+        undo: true,
+        action: SnackBarAction(
+          label: 'Undo',
+          // Exactly as it was (same instants, same repeat).
+          onPressed: () => _guard('undo the move', () async {
+            await _repo.update(
+              event.id,
+              EventsCompanion(
+                startAt: Value(event.startAt),
+                endAt: Value(event.endAt),
+                recurrence: Value(event.recurrence),
+              ),
+              log: 'rescheduled',
+            );
+            return true;
+          }),
+        ),
       );
     }
     return true;
