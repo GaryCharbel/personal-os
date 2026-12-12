@@ -335,6 +335,76 @@ void main() {
     );
   });
 
+  group('repeating reminders', () {
+    Reminder daily(String id, DateTime first) => Reminder(
+      id: id,
+      title: 'Stretch',
+      notes: '',
+      environment: LifeEnvironment.personal,
+      type: ReminderType.custom,
+      status: ReminderStatus.active,
+      remindAt: first,
+      recurrence: const RecurrenceRule(
+        frequency: RecurrenceFrequency.daily,
+      ).encode(),
+      seriesStart: first,
+      createdAt: first,
+      updatedAt: first,
+    );
+
+    test('only what will go off: after the armed one, after now, after a '
+        'snooze', () {
+      // Daily at 15:00; the next armed is the 15th (the queue shows it).
+      final r = daily(
+        'r',
+        DateTime(2026, 12, 1, 15),
+      ).copyWith(remindAt: DateTime(2026, 12, 15, 15));
+      List<int> days(Reminder x, DateTime now) => repeatingOccurrences(
+        [x],
+        DateTime(2026, 12, 13),
+        DateTime(2026, 12, 20),
+        now,
+      ).map((o) => o.at.day).toList();
+      final now = DateTime(2026, 12, 14, 16);
+      expect(days(r, now), [16, 17, 18, 19], reason: 'no past days as sent');
+      expect(
+        repeatingOccurrences(
+          [r],
+          DateTime(2026, 12, 13),
+          DateTime(2026, 12, 20),
+          now,
+        ).every((o) => !o.delivered),
+        isTrue,
+      );
+      // Snoozed into the 17th after its time: the 16th and 17th are skipped
+      // by the scheduler, so they aren't shown.
+      final snoozed = r.copyWith(
+        snoozedUntil: Value(DateTime(2026, 12, 17, 16)),
+      );
+      expect(days(snoozed, now), [18, 19]);
+    });
+
+    test('past occurrences stay on the calendar (a snooze hides only the '
+        "same day's)", () {
+      DayReminder at(int day, {required bool sent}) => (
+        reminderId: 'r',
+        title: 'Stretch',
+        at: DateTime(2026, 12, day, 15),
+        taskId: null,
+        eventId: null,
+        environment: LifeEnvironment.personal,
+        delivered: sent,
+      );
+      final days = itemsByDay(
+        events: const [],
+        tasks: const [],
+        reminders: [at(13, sent: true), at(14, sent: false)],
+      );
+      expect(days[dayKey(DateTime(2026, 12, 13))], hasLength(1));
+      expect(days[dayKey(DateTime(2026, 12, 14))], hasLength(1));
+    });
+  });
+
   test("an event's colour: its own, else its category's", () {
     Event e({int? color, String? category}) => Event(
       id: 'e',
