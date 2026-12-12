@@ -16,6 +16,7 @@ import '../../../data/repositories/attachment_repository.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
+import '../../calendar/presentation/event_editor.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
 import 'widgets/repeat_dialog.dart';
@@ -308,6 +309,8 @@ class _Editor extends ConsumerWidget {
             ),
             const SizedBox(height: Insets.md),
             _RemindersEditor(task: task),
+            const SizedBox(height: Insets.md),
+            _LinkedEvents(task: task),
             const SizedBox(height: Insets.md),
             _ItemsEditor(task: task, kind: SubtaskKind.subtask),
             const SizedBox(height: Insets.md),
@@ -1476,7 +1479,107 @@ class _RepeatButton extends ConsumerWidget {
   }
 }
 
-/// What the repeat dialog returns: a rule, or null to stop repeating.
+// ------------------------------------------------------------------ events
+
+final _taskEventsProvider = StreamProvider.autoDispose
+    .family<List<Event>, String>(
+      (ref, taskId) => ref.watch(eventRepositoryProvider).watchForTask(taskId),
+    );
+
+/// The events linked to this task (meetings about it, time blocked for
+/// it), soonest first: open one, or add one already linked.
+class _LinkedEvents extends ConsumerWidget {
+  const _LinkedEvents({required this.task});
+  final Task task;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final events = ref.watch(_taskEventsProvider(task.id)).value ?? const [];
+    // The editor is a dialog: it gets the app's theme, not the panel's.
+    final appTheme = context.getInheritedWidgetOfExactType<_AppTheme>()?.data;
+    return _Section(
+      title: 'Events',
+      trailing: Tooltip(
+        message: 'Add an event for this task',
+        child: TextButton.icon(
+          key: const Key('task-add-event'),
+          onPressed: () =>
+              showEventEditor(context, forTask: task, theme: appTheme),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: const Text('Add'),
+        ),
+      ),
+      child: events.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                'None linked',
+                style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final e in events)
+                  InkWell(
+                    key: ValueKey('task-event-${e.id}'),
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                    onTap: () =>
+                        showEventEditor(context, event: e, theme: appTheme),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            e.recurrence != null
+                                ? Icons.event_repeat_rounded
+                                : Icons.event_rounded,
+                            size: 16,
+                            color: e.color != null
+                                ? Color(e.color! | 0xFF000000)
+                                : AppPalette.environment(e.environment),
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Expanded(
+                            child: Text(
+                              e.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Flexible(
+                            child: Text(
+                              // A repeating one by how it repeats (its first
+                              // date may be long past).
+                              RecurrenceRule.decode(e.recurrence)?.describe() ??
+                                  (e.allDay
+                                      ? formats.shortDate(e.startAt)
+                                      : '${formats.shortDate(e.startAt)} '
+                                            '${formats.compactTime(e.startAt)}'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelMedium?.copyWith(
+                                color: g.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
 // --------------------------------------------------------------- reminders
 
 final _taskRemindersProvider = StreamProvider.autoDispose
