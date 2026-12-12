@@ -121,6 +121,17 @@ Future<DateTime> _seed(AppDatabase db) async {
     dueAt: on(3),
   );
   await tasks.setStatus(done, TaskStatus.completed);
+  // Around the busy day: overlapping events for the week and day views.
+  await event('Sprint planning', on(22, 10), on(22, 11, 30), color: 0xFF14B8A6);
+  await event('1:1 with Maya', on(22, 10, 30), on(22, 11));
+  await event(
+    'Lunch with Sam',
+    on(22, 12, 30),
+    on(22, 13, 30),
+    env: LifeEnvironment.personal,
+  );
+  await event('Client call', on(23, 15), on(23, 15, 45), color: 0xFFF43F5E);
+  await event('Workshop', on(24, 13), on(24, 17), color: 0xFFF59E0B);
   // A busy day: "+N more".
   for (var i = 0; i < 6; i++) {
     await tasks.create(
@@ -250,10 +261,18 @@ Future<void> main() async {
       await shot('editor_edit');
       await tester.tap(find.text('Cancel'));
       await settle();
+      // Week and day (on the busy day, so they're full).
+      await tester.tap(find.byKey(ValueKey('calendar-open-${dayKey(busy)}')));
+      await settle();
+      await shot('day');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+      await shot('week');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await settle();
       final more = find.byKey(ValueKey('calendar-more-${dayKey(busy)}'));
       if (more.evaluate().isNotEmpty) {
         await tester.tap(more);
-        await shot('day');
+        await shot('day_list');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       }
     });

@@ -56,6 +56,27 @@ class EventDraft {
     );
   }
 
+  /// A new one-hour event starting at [start] (a time picked on the grid).
+  factory EventDraft.at(DateTime start, LifeEnvironment environment) {
+    // An hour by the clock (right on a clock-change day too).
+    final end = DateTime(
+      start.year,
+      start.month,
+      start.day,
+      start.hour + 1,
+      start.minute,
+    );
+    return EventDraft(
+      environment: environment,
+      startDay: start.startOfDay,
+      startHour: start.hour,
+      startMinute: start.minute,
+      endDay: end.startOfDay,
+      endHour: end.hour,
+      endMinute: end.minute,
+    );
+  }
+
   /// The form for an existing event (all-day ones by their last day, not
   /// the exclusive end).
   factory EventDraft.of(Event e) {

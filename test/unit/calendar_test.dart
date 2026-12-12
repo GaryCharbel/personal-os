@@ -206,4 +206,87 @@ void main() {
       expect(o.end, DateTime(o.start.year, o.start.month, o.start.day + 1));
     }
   });
+
+  group('day layout', () {
+    final day = DateTime(2026, 12, 14);
+    CalendarItem at(
+      String id,
+      DateTime start,
+      DateTime? end, {
+      CalendarItemKind kind = CalendarItemKind.event,
+      bool allDay = false,
+    }) => CalendarItem(
+      kind: kind,
+      id: id,
+      title: id,
+      environment: LifeEnvironment.work,
+      start: start,
+      end: end,
+      allDay: allDay,
+    );
+    DateTime h(int hour, [int min = 0]) => DateTime(2026, 12, 14, hour, min);
+
+    test('overlapping items share the width; others get all of it', () {
+      final slots = layoutDay([
+        at('a', h(9), h(10)),
+        at('b', h(9, 30), h(11)),
+        at('c', h(10), h(10, 30)), // a has ended: back to lane 0
+        at('d', h(13), h(14)), // alone
+        at('allday', day, day.addDays(1), allDay: true),
+      ], day);
+      final by = {for (final s in slots) s.item.id: s};
+      expect(by.keys, isNot(contains('allday')));
+      expect((by['a']!.lane, by['a']!.lanes), (0, 2));
+      expect((by['b']!.lane, by['b']!.lanes), (1, 2));
+      expect((by['c']!.lane, by['c']!.lanes), (0, 2));
+      expect((by['d']!.lane, by['d']!.lanes), (0, 1));
+      expect((by['a']!.top, by['a']!.bottom), (540, 600));
+    });
+
+    test('a chain of overlaps is one cluster', () {
+      final slots = layoutDay([
+        at('long', h(9), h(12)),
+        at('short', h(9, 30), h(10)),
+        at('later', h(11), h(11, 30)), // overlaps only 'long'
+      ], day);
+      final by = {for (final s in slots) s.item.id: s};
+      expect(
+        (by['long']!.lane, by['short']!.lane, by['later']!.lane),
+        (0, 1, 1),
+      );
+      expect(slots.every((s) => s.lanes == 2), isTrue);
+    });
+
+    test('clamped to the day; short items get a readable height', () {
+      final slots = layoutDay([
+        // From the evening before to 1 AM; and from 11 PM past midnight.
+        at('night', DateTime(2026, 12, 13, 22), h(1)),
+        at('late', h(23), DateTime(2026, 12, 15, 2)),
+        // A deadline at 23:50 (no end): still fits inside the day.
+        at('due', h(23, 50), null, kind: CalendarItemKind.task),
+      ], day);
+      final by = {for (final s in slots) s.item.id: s};
+      expect((by['night']!.top, by['night']!.bottom), (0, 60));
+      expect((by['late']!.top, by['late']!.bottom), (1380, 1440));
+      expect(
+        (by['due']!.top, by['due']!.bottom),
+        (1430, 1460),
+        reason: 'at its real time, hanging past midnight',
+      );
+    });
+  });
+
+  test('days shown per view', () {
+    final focus = DateTime(2026, 12, 16); // Wednesday
+    expect(
+      daysShown(CalendarView.month, focus, DateTime.monday),
+      hasLength(42),
+    );
+    final week = daysShown(CalendarView.week, focus, DateTime.monday);
+    expect(
+      (week.first, week.last),
+      (DateTime(2026, 12, 14), DateTime(2026, 12, 20)),
+    );
+    expect(daysShown(CalendarView.day, focus, DateTime.monday), [focus]);
+  });
 }
