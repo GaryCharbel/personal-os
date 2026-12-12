@@ -313,6 +313,11 @@ void main() {
       dayKey(DateTime(2027, 1, 20)): [item('c', DateTime(2027, 1, 20, 9))],
     };
     expect(agendaOf(byDay, days).map((d) => d.items.single.id), ['a', 'b']);
+    // Today (the focus here) is always listed, even with nothing on it.
+    final withToday = agendaOf(byDay, days, always: focus);
+    expect(withToday.first.day, focus);
+    expect(withToday.first.items, isEmpty);
+    expect(withToday, hasLength(3));
   });
 
   test('period labels stay short', () {

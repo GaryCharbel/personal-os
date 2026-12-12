@@ -247,14 +247,18 @@ List<DateTime> daysShown(CalendarView view, DateTime focus, int weekStart) =>
 const agendaDays = 28;
 
 /// The agenda: [days] that have something on them, in order, each with its
-/// items (all-day first, then by time, as [itemsByDay] sorts them). Pure.
+/// items (all-day first, then by time, as [itemsByDay] sorts them), plus
+/// [always] (today) even when empty, so the list has its bearings. Pure.
 List<({DateTime day, List<CalendarItem> items})> agendaOf(
   Map<String, List<CalendarItem>> byDay,
-  List<DateTime> days,
-) => [
+  List<DateTime> days, {
+  DateTime? always,
+}) => [
   for (final d in days)
     if (byDay[dayKey(d)] case final items? when items.isNotEmpty)
-      (day: d, items: items),
+      (day: d, items: items)
+    else if (always != null && d.isSameDay(always))
+      (day: d, items: const <CalendarItem>[]),
 ];
 
 /// Where a timed item sits in a day's time grid: minutes from midnight to

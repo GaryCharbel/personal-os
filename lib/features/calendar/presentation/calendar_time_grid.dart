@@ -478,6 +478,9 @@ class _TimedBlock extends ConsumerWidget {
         ? formats.compactTime(item.start)
         : '${formats.compactTime(item.start)} – '
               '${formats.compactTime(item.end!)}';
+    final VoidCallback? onTap = item.event == null
+        ? null
+        : () => showEventEditor(context, event: item.event);
     return Tooltip(
       message: [
         item.title,
@@ -490,12 +493,11 @@ class _TimedBlock extends ConsumerWidget {
         button: true,
         label: 'Event: ${item.title}, $range',
         excludeSemantics: true,
+        onTap: onTap,
         child: InkWell(
           key: ValueKey('calendar-block-${item.id}-${dayKey(day)}'),
           borderRadius: BorderRadius.circular(6),
-          onTap: item.event == null
-              ? null
-              : () => showEventEditor(context, event: item.event),
+          onTap: onTap,
           child: Container(
             padding: const EdgeInsets.fromLTRB(6, 3, 4, 2),
             decoration: BoxDecoration(

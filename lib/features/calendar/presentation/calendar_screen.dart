@@ -576,6 +576,11 @@ class _ItemChip extends ConsumerWidget {
         ],
       ),
     );
+    final VoidCallback? onTap = isEvent && item.event != null
+        ? () => showEventEditor(context, event: item.event)
+        : opensTask
+        ? () => ref.read(selectedTaskProvider.notifier).select(item.taskId)
+        : null;
     return Tooltip(
       message: [
         item.title,
@@ -589,15 +594,12 @@ class _ItemChip extends ConsumerWidget {
         button: opens,
         label: '$kind: ${item.title}, $when',
         excludeSemantics: true,
+        // The merged node keeps the action (a screen reader can open it).
+        onTap: onTap,
         child: InkWell(
           key: ValueKey('calendar-item-${item.kind.name}-${item.id}'),
           borderRadius: BorderRadius.circular(5),
-          onTap: isEvent && item.event != null
-              ? () => showEventEditor(context, event: item.event)
-              : opensTask
-              ? () =>
-                    ref.read(selectedTaskProvider.notifier).select(item.taskId)
-              : null,
+          onTap: onTap,
           // The time only when there's room for it and a readable title
           // (it's in the tooltip either way).
           child: LayoutBuilder(
