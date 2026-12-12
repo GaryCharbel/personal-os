@@ -91,4 +91,26 @@ void main() {
       'Done critical',
     ]);
   });
+
+  test('suggestion candidates: open and actionable, not on today', () async {
+    await task('Waiting on someone', status: TaskStatus.waiting);
+    await task('Done', status: TaskStatus.completed);
+    final picked = await task('Already today');
+    await tasks.setMyDay([picked], today);
+    await task('Free');
+    final c = await tasks.watchMyDayCandidates(today).first;
+    expect(c.map((t) => t.title), ['Free']);
+  });
+
+  test('undoing Add all restores only what is still on today', () async {
+    final a = await task('A');
+    final b = await task('B');
+    await tasks.setMyDay([b], yesterday);
+    final before = {a: null, b: yesterday};
+    await tasks.setMyDay([a, b], today);
+    await tasks.setMyDay([a], null); // removed by hand since
+    await tasks.restoreMyDay(before, today);
+    expect((await tasks.getTask(a))!.myDayDate, isNull);
+    expect((await tasks.getTask(b))!.myDayDate, yesterday);
+  });
 }
