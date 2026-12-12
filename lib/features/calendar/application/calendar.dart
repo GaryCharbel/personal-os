@@ -6,6 +6,7 @@ import '../../../data/db/app_database.dart';
 import '../../../data/repositories/event_repository.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../overview/application/schedule.dart';
+import '../../tasks/application/task_list.dart';
 
 /// What the calendar shows on a day.
 enum CalendarItemKind { event, task, reminder }
@@ -53,6 +54,15 @@ class CalendarItem {
 
   final Event? event;
 }
+
+/// Project names by id, for showing which project an event belongs to.
+final projectNamesProvider = Provider.autoDispose<Map<String, String>>(
+  (ref) => {
+    for (final p
+        in ref.watch(projectsInProvider(null)).value ?? const <Project>[])
+      p.id: p.name,
+  },
+);
 
 /// The 42 days (six weeks) shown for [month], starting on [weekStart].
 List<DateTime> monthGrid(DateTime month, int weekStart) {

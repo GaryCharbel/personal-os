@@ -148,6 +148,24 @@ Future<DateTime> _seed(AppDatabase db) async {
       hasDueTime: true,
     );
   }
+  // A task with events linked to it (its details list them).
+  final planning = (await tasks.fetch(
+    const TaskQuery(search: 'Plan sprint'),
+  )).single;
+  await events.create(
+    title: 'Sprint planning prep',
+    environment: LifeEnvironment.work,
+    startAt: on(21, 15),
+    endAt: on(21, 16),
+    taskId: planning.id,
+  );
+  await events.create(
+    title: 'Sprint review',
+    environment: LifeEnvironment.work,
+    startAt: on(29, 11),
+    endAt: on(29, 12),
+    taskId: planning.id,
+  );
   await reminders.create(
     title: 'Call mum',
     environment: LifeEnvironment.personal,
@@ -265,6 +283,11 @@ Future<void> main() async {
       await tester.tap(find.byKey(ValueKey('calendar-open-${dayKey(busy)}')));
       await settle();
       await shot('day');
+      // A task's details with its linked events (from the day view).
+      await tester.tap(find.text('Plan sprint').first);
+      await shot('task_events');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
       await shot('week');
       // The agenda, from the start of the month.

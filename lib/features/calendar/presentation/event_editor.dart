@@ -22,10 +22,19 @@ Future<void> showEventEditor(
 
   /// A start time picked on the time grid (instead of [day]'s default).
   DateTime? at,
+
+  /// A new event for this task (added from its details): linked to it, on
+  /// its side (Work or Personal).
+  Task? forTask,
+
+  /// The app's theme, when opened from an area that re-themes its
+  /// contents (the task details panel).
+  ThemeData? theme,
 }) {
   final container = ProviderScope.containerOf(context, listen: false);
   final now = DateTime.now();
   final env =
+      forTask?.environment ??
       container.read(environmentFilterProvider).environment ??
       LifeEnvironment.work;
   final draft = event != null
@@ -38,9 +47,15 @@ Future<void> showEventEditor(
               LifeEnvironment.work,
           now: now,
         );
+  final linked = forTask == null
+      ? draft
+      : draft.copyWith(taskId: () => forTask.id);
   return showDialog<void>(
     context: context,
-    builder: (_) => EventEditor(initial: draft, event: event),
+    builder: (_) {
+      final editor = EventEditor(initial: linked, event: event);
+      return theme == null ? editor : Theme(data: theme, child: editor);
+    },
   );
 }
 
@@ -636,6 +651,17 @@ class _TaskChoice extends ConsumerWidget {
             ),
           ),
         ),
+        if (id != null && task != null)
+          IconButton(
+            key: const Key('event-task-open'),
+            tooltip: 'Open the task',
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            onPressed: () {
+              // Close the editor, then show the task's details.
+              Navigator.of(context).pop();
+              ref.read(selectedTaskProvider.notifier).select(id);
+            },
+          ),
         if (id != null)
           IconButton(
             key: const Key('event-task-clear'),

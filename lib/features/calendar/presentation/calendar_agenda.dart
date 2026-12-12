@@ -203,8 +203,10 @@ class _AgendaRow extends ConsumerWidget {
         Icons.notifications_rounded,
       ),
     };
+    final project = ref.watch(projectNamesProvider)[item.event?.projectId];
     final details = [
       kind,
+      ?project,
       if (item.event?.location.isNotEmpty ?? false) item.event!.location,
     ].join(' · ');
     final onTap = isEvent && item.event != null

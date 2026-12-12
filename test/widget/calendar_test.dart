@@ -10,6 +10,7 @@ import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
@@ -1098,6 +1099,102 @@ void main() {
       );
       final e = (await tester.runAsync<Event?>(() => events.getEvent(id)))!;
       expect(e.startAt.toLocal(), at(mid.addDays(1), 18));
+    });
+  });
+
+  group('event and task links', () {
+    DateTime at(DateTime d, int h) => DateTime(d.year, d.month, d.day, h);
+
+    testWidgets("an event's linked task opens from its editor", (tester) async {
+      final taskId = await tasks.create(
+        title: 'Prepare slides',
+        environment: LifeEnvironment.work,
+      );
+      final id = await events.create(
+        title: 'Pitch meeting',
+        environment: LifeEnvironment.work,
+        startAt: at(mid, 10),
+        endAt: at(mid, 11),
+        taskId: taskId,
+      );
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('calendar-item-event-$id')));
+      await settleApp(tester);
+      expect(find.text('Prepare slides'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('event-task-open')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('event-editor')), findsNothing);
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+
+    testWidgets("a task's details list its events, open them and add one "
+        'already linked', (tester) async {
+      final taskId = await tasks.create(
+        title: 'Prepare slides',
+        environment: LifeEnvironment.work,
+        dueAt: mid,
+      );
+      await events.create(
+        title: 'Pitch meeting',
+        environment: LifeEnvironment.work,
+        startAt: at(mid, 10),
+        endAt: at(mid, 11),
+        taskId: taskId,
+      );
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('calendar-item-task-$taskId')));
+      await settleApp(tester);
+      final panel = find.byType(TaskDetailPanel);
+      final linked = find.descendant(
+        of: panel,
+        matching: find.text('Pitch meeting'),
+      );
+      await tester.scrollUntilVisible(
+        linked,
+        200,
+        scrollable: find
+            .descendant(of: panel, matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.tap(linked);
+      await settleApp(tester);
+      expect(find.text('Edit event'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settleApp(tester);
+
+      await tester.tap(find.byKey(const Key('task-add-event')));
+      await settleApp(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('event-editor')),
+          matching: find.text('Prepare slides'),
+        ),
+        findsOneWidget,
+        reason: 'already linked to the task',
+      );
+      await tester.enterText(find.byKey(const Key('event-title')), 'Rehearsal');
+      await tester.tap(find.byKey(const Key('event-save')));
+      await settleApp(tester);
+      final all = (await tester.runAsync(() => db.select(db.events).get()))!;
+      expect(all.firstWhere((e) => e.title == 'Rehearsal').taskId, taskId);
+    });
+
+    testWidgets("an event's project shows in the agenda", (tester) async {
+      final project = await ProjectRepository(
+        db,
+        ActivityRepository(db),
+      ).create(name: 'Website relaunch', environment: LifeEnvironment.work);
+      await events.create(
+        title: 'Kick-off',
+        environment: LifeEnvironment.work,
+        startAt: at(today.addDays(1), 10),
+        endAt: at(today.addDays(1), 11),
+        projectId: project,
+      );
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await settleApp(tester);
+      expect(find.textContaining('Website relaunch'), findsOneWidget);
     });
   });
 }
