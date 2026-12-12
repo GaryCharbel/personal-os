@@ -23,6 +23,10 @@ Future<void> showEventEditor(
   /// A start time picked on the time grid (instead of [day]'s default).
   DateTime? at,
 
+  /// The occurrence of repeating [event] that was clicked (its start):
+  /// the editor shows it, and saving or deleting asks "this one or all".
+  DateTime? occurrence,
+
   /// A new event for this task (added from its details): linked to it, on
   /// its side (Work or Personal).
   Task? forTask,
@@ -37,8 +41,11 @@ Future<void> showEventEditor(
       forTask?.environment ??
       container.read(environmentFilterProvider).environment ??
       LifeEnvironment.work;
+  final repeatingOccurrence = event?.recurrence != null ? occurrence : null;
   final draft = event != null
-      ? EventDraft.of(event)
+      ? (repeatingOccurrence != null
+            ? EventDraft.ofOccurrence(event, repeatingOccurrence)
+            : EventDraft.of(event))
       : at != null
       ? EventDraft.at(at, env)
       : EventDraft.on(
@@ -53,11 +60,48 @@ Future<void> showEventEditor(
   return showDialog<void>(
     context: context,
     builder: (_) {
-      final editor = EventEditor(initial: linked, event: event);
+      final editor = EventEditor(
+        initial: linked,
+        event: event,
+        occurrence: repeatingOccurrence,
+      );
       return theme == null ? editor : Theme(data: theme, child: editor);
     },
   );
 }
+
+/// What a change to one occurrence of a repeating event applies to.
+enum OccurrenceScope { one, all }
+
+/// Asks whether [verb] ('Save', 'Delete', 'Move') applies to only the
+/// occurrence or to the whole series; null when cancelled.
+Future<OccurrenceScope?> askOccurrenceScope(
+  BuildContext context, {
+  required String verb,
+}) => showDialog<OccurrenceScope>(
+  context: context,
+  builder: (context) => AlertDialog(
+    key: const Key('occurrence-scope'),
+    title: Text('$verb a repeating event'),
+    content: const Text('Only this one, or every time it repeats?'),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancel'),
+      ),
+      OutlinedButton(
+        key: const Key('occurrence-scope-all'),
+        onPressed: () => Navigator.of(context).pop(OccurrenceScope.all),
+        child: const Text('All of them'),
+      ),
+      FilledButton(
+        key: const Key('occurrence-scope-one'),
+        onPressed: () => Navigator.of(context).pop(OccurrenceScope.one),
+        child: const Text('Only this one'),
+      ),
+    ],
+  ),
+);
 
 /// How long before an event its reminder goes off (minutes; null = none).
 const reminderChoices = <int?>[null, 0, 5, 10, 15, 30, 60, 1440];
@@ -71,12 +115,20 @@ String reminderLabel(int? m) => switch (m) {
 };
 
 class EventEditor extends ConsumerStatefulWidget {
-  const EventEditor({super.key, required this.initial, this.event});
+  const EventEditor({
+    super.key,
+    required this.initial,
+    this.event,
+    this.occurrence,
+  });
 
   final EventDraft initial;
 
   /// The event being edited; null for a new one.
   final Event? event;
+
+  /// The occurrence of a repeating [event] being edited (its start).
+  final DateTime? occurrence;
 
   @override
   ConsumerState<EventEditor> createState() => _EventEditorState();
@@ -140,11 +192,28 @@ class _EventEditorState extends ConsumerState<EventEditor> {
       setState(() => _problem = problem);
       return;
     }
-    setState(() => _saving = true);
+    final actions = EventActions.of(context);
     final navigator = Navigator.of(context);
-    final ok = await EventActions.of(
-      context,
-    ).save(draft, existing: widget.event);
+    final series = widget.event, occurrence = widget.occurrence;
+    // One occurrence of a repeating event: this one, or all of them?
+    OccurrenceScope? scope;
+    if (series != null && occurrence != null) {
+      scope = await askOccurrenceScope(context, verb: 'Save');
+      if (scope == null || !mounted) return;
+    }
+    setState(() => _saving = true);
+    final ok = switch (scope) {
+      OccurrenceScope.one => await actions.saveOccurrence(
+        series!,
+        occurrence!,
+        draft,
+      ),
+      OccurrenceScope.all => await actions.save(
+        draft.asSeries(series!, occurrence!),
+        existing: series,
+      ),
+      null => await actions.save(draft, existing: series),
+    };
     if (!mounted) return;
     setState(() => _saving = false);
     if (ok) navigator.pop();
@@ -152,7 +221,18 @@ class _EventEditorState extends ConsumerState<EventEditor> {
 
   Future<void> _delete() async {
     final navigator = Navigator.of(context);
-    final ok = await EventActions.of(context).delete(widget.event!);
+    final actions = EventActions.of(context);
+    final series = widget.event!, occurrence = widget.occurrence;
+    var ok = false;
+    if (occurrence != null) {
+      final scope = await askOccurrenceScope(context, verb: 'Delete');
+      if (scope == null || !mounted) return;
+      ok = scope == OccurrenceScope.one
+          ? await actions.deleteOccurrence(series, occurrence)
+          : await actions.delete(series);
+    } else {
+      ok = await actions.delete(series);
+    }
     if (ok && mounted) navigator.pop();
   }
 
@@ -453,7 +533,11 @@ class _EventEditorState extends ConsumerState<EventEditor> {
               onPressed: _delete,
               style: TextButton.styleFrom(foregroundColor: AppPalette.danger),
               icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              label: Text(repeating ? 'Delete series' : 'Delete'),
+              label: Text(
+                repeating && widget.occurrence == null
+                    ? 'Delete series'
+                    : 'Delete',
+              ),
             ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),

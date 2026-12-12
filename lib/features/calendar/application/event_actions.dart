@@ -77,6 +77,85 @@ class EventDraft {
     );
   }
 
+  /// The form for one occurrence of repeating [e]: the series' values at
+  /// the occurrence's date and time (starting at [occurrence]).
+  factory EventDraft.ofOccurrence(Event e, DateTime occurrence) {
+    final d = EventDraft.of(e);
+    final start = occurrence.toLocal();
+    if (e.allDay) {
+      final days = DateTime.utc(d.endDay.year, d.endDay.month, d.endDay.day)
+          .difference(
+            DateTime.utc(d.startDay.year, d.startDay.month, d.startDay.day),
+          )
+          .inDays;
+      return d.copyWith(
+        startDay: start.startOfDay,
+        endDay: start.startOfDay.addDays(days),
+      );
+    }
+    final end = start.add(e.endAt.difference(e.startAt));
+    return d.copyWith(
+      startDay: start.startOfDay,
+      startHour: start.hour,
+      startMinute: start.minute,
+      endDay: end.startOfDay,
+      endHour: end.hour,
+      endMinute: end.minute,
+    );
+  }
+
+  /// This form, edited on one occurrence (from [occurrence]), as the whole
+  /// [series]: dates move the series by as much as the occurrence moved
+  /// (calendar days and wall-clock minutes), the repeat's weekdays and end
+  /// with them (unless the repeat itself was changed).
+  EventDraft asSeries(Event series, DateTime occurrence) {
+    final from = EventDraft.ofOccurrence(series, occurrence);
+    int dayDiff(DateTime a, DateTime b) => DateTime.utc(
+      b.year,
+      b.month,
+      b.day,
+    ).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
+    final s = series.startAt.toLocal(), e = series.endAt.toLocal();
+    final startDays = dayDiff(from.start, start);
+    final startMinutes = allDay
+        ? 0
+        : (startHour * 60 + startMinute) -
+              (from.startHour * 60 + from.startMinute);
+    final endDays = dayDiff(from.end, end);
+    final endMinutes = allDay
+        ? 0
+        : (endHour * 60 + endMinute) - (from.endHour * 60 + from.endMinute);
+    final ns = DateTime(
+      s.year,
+      s.month,
+      s.day + startDays,
+      s.hour,
+      s.minute + startMinutes,
+    );
+    final ne = DateTime(
+      e.year,
+      e.month,
+      e.day + endDays,
+      e.hour,
+      e.minute + endMinutes,
+    );
+    final sameRule = recurrence == RecurrenceRule.decode(series.recurrence);
+    final lastDay = allDay
+        ? ne.subtract(const Duration(microseconds: 1)).startOfDay
+        : ne.startOfDay;
+    return copyWith(
+      startDay: ns.startOfDay,
+      startHour: ns.hour,
+      startMinute: ns.minute,
+      endDay: lastDay,
+      endHour: ne.hour,
+      endMinute: ne.minute,
+      recurrence: () => sameRule && recurrence != null
+          ? shiftRule(recurrence!, startDays)
+          : recurrence,
+    );
+  }
+
   /// The form for an existing event (all-day ones by their last day, not
   /// the exclusive end).
   factory EventDraft.of(Event e) {
@@ -438,6 +517,119 @@ class EventActions {
               ),
               log: 'rescheduled',
             );
+            return true;
+          }),
+        ),
+      );
+    }
+    return true;
+  }
+
+  /// "Only this one" of a repeating [series]: the occurrence that started
+  /// at [occurrence] gets [draft]'s values (not repeating) as an event of
+  /// its own, and leaves the series. With Undo. Returns whether it saved.
+  Future<bool> saveOccurrence(
+    Event series,
+    DateTime occurrence,
+    EventDraft draft,
+  ) async {
+    final problem = draft.validate();
+    if (problem != null) {
+      if (_messenger.mounted) Toast.errorOn(_messenger, problem);
+      return false;
+    }
+    final values = draft.copyWith(recurrence: () => null).toCompanion();
+    final id = await _guard(
+      'save this one',
+      () => _repo.detachOccurrence(series.id, occurrence, values),
+    );
+    if (id == null) return false;
+    _reportDetached(
+      series,
+      occurrence,
+      id,
+      'Changed only this one; the rest of “${series.title}” is as it was.',
+    );
+    return true;
+  }
+
+  /// "Only this one" of a repeating [series] moved by a drag: the
+  /// occurrence from [from] becomes an event of its own at [to] (same
+  /// length), and leaves the series. With Undo.
+  Future<bool> moveOccurrence(
+    Event series, {
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final length = series.endAt.difference(series.startAt);
+    final start = series.allDay ? DateTime(to.year, to.month, to.day) : to;
+    final end = series.allDay
+        ? DateTime(
+            start.year,
+            start.month,
+            start.day + (length.inHours / 24).round(),
+          )
+        : start.add(length);
+    final values = EventDraft.of(series)
+        .copyWith(recurrence: () => null)
+        .toCompanion()
+        .copyWith(startAt: Value(start), endAt: Value(end));
+    final id = await _guard(
+      'move this one',
+      () => _repo.detachOccurrence(series.id, from, values),
+    );
+    if (id == null) return false;
+    final formats = _container.read(dateFormatsProvider);
+    _reportDetached(
+      series,
+      from,
+      id,
+      'Moved only this one to ${formats.relativeDay(start)}'
+      '${series.allDay ? '' : ' ${formats.time(start)}'}.',
+    );
+    return true;
+  }
+
+  void _reportDetached(
+    Event series,
+    DateTime occurrence,
+    String detachedId,
+    String message,
+  ) {
+    if (!_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      message,
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _guard('undo that', () async {
+          await _repo.reattachOccurrence(series.id, occurrence, detachedId);
+          return true;
+        }),
+      ),
+    );
+  }
+
+  /// Deletes only the occurrence of repeating [series] that started at
+  /// [occurrence] (the rest stays), with Undo.
+  Future<bool> deleteOccurrence(Event series, DateTime occurrence) async {
+    final ok = await _guard('delete this one', () async {
+      await _repo.skipOccurrence(series.id, occurrence);
+      return true;
+    });
+    if (ok != true) return false;
+    if (_messenger.mounted) {
+      final formats = _container.read(dateFormatsProvider);
+      Toast.successOn(
+        _messenger,
+        'Deleted “${series.title}” on ${formats.relativeDay(occurrence)}; '
+        'the other times stay.',
+        undo: true,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => _guard('bring it back', () async {
+            await _repo.unskipOccurrence(series.id, occurrence);
             return true;
           }),
         ),
