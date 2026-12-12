@@ -16,3 +16,4 @@ These frames are rendered from the app on made-up sample data (`tool/review/`), 
 | 10 | `10-drag-to-reschedule.png` | Plans change: drag anything to a new day or time. | #51 |
 | 11 | `11-task-events.png` | Events and tasks, linked both ways. | #54 |
 | 12 | `12-category-colours.png` | One colour for every Meeting: give a category its colour once. | #56 |
+| 13 | `13-only-this-one.png` | A repeating event, but this week is different: change only this one. | #60 |
