@@ -6,6 +6,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/reminder_repository.dart';
 import '../../../services/logger.dart';
+import 'reminder_draft.dart';
 
 /// User-facing reminder operations: each reports what happened (with Undo
 /// where it makes sense) or an actionable error. Like TaskActions, they hold
@@ -39,6 +40,18 @@ class ReminderActions {
     }
   }
 
+  /// The scheduler sleeps until the next reminder it knows of: after
+  /// anything that changes when one goes off, wake it so it's on time.
+  /// Never fails the action it follows: the change is already saved, and
+  /// the scheduler re-plans on its own within moments anyway.
+  void _poke() {
+    try {
+      _container.read(reminderSchedulerProvider).poke();
+    } on Object catch (e, st) {
+      log.error('waking the reminder scheduler failed', e, st);
+    }
+  }
+
   void _say(String message, {Future<void> Function()? undo}) {
     if (!_messenger.mounted) return;
     Toast.successOn(
@@ -51,6 +64,7 @@ class ReminderActions {
               label: 'Undo',
               onPressed: () => _guard('undo that', () async {
                 await undo();
+                _poke();
                 return true;
               }),
             ),
@@ -73,7 +87,12 @@ class ReminderActions {
 
   String _when(DateTime at) {
     final formats = _container.read(dateFormatsProvider);
-    return '${formats.relativeDay(at)} ${formats.time(at)}';
+    // Mid-sentence: "tomorrow 8:00 AM", but "Friday 9:00 AM".
+    final day = formats.relativeDay(at);
+    final word = const {'Today', 'Tomorrow', 'Yesterday'}.contains(day)
+        ? day.toLowerCase()
+        : day;
+    return '$word ${formats.time(at)}';
   }
 
   /// Done with [r]: a one-off is completed; a repeating one stops repeating
@@ -82,6 +101,7 @@ class ReminderActions {
     if (!await _stillThere(r)) return;
     final ok = await _guard('mark it done', () async {
       await _repo.complete(r.id);
+      _poke();
       return true;
     });
     if (ok != true) return;
@@ -98,6 +118,7 @@ class ReminderActions {
     if (!await _stillThere(r)) return;
     final ok = await _guard('dismiss it', () async {
       await _repo.dismiss(r.id);
+      _poke();
       return true;
     });
     if (ok != true) return;
@@ -113,6 +134,7 @@ class ReminderActions {
     DateTime? next;
     final ok = await _guard('skip it', () async {
       next = await _repo.skipOccurrence(r.id);
+      _poke();
       return true;
     });
     if (ok != true) return;
@@ -128,6 +150,7 @@ class ReminderActions {
     if (!await _stillThere(r)) return;
     final ok = await _guard('bring it back', () async {
       await _repo.reactivate(r.id, r.remindAt);
+      _poke();
       return true;
     });
     if (ok != true) return;
@@ -139,6 +162,7 @@ class ReminderActions {
     if (!await _stillThere(r)) return;
     final at = await _guard('snooze it', () => _repo.snooze(r.id, option));
     if (at == null) return;
+    _poke();
     _say('“${r.title}” snoozed until ${_when(at)}.');
   }
 
@@ -148,10 +172,62 @@ class ReminderActions {
     if (!await _stillThere(r)) return;
     final ok = await _guard('delete it', () async {
       await _repo.softDelete(r.id);
+      _poke();
       return true;
     });
     if (ok != true) return;
     _say('Deleted “${r.title}”.', undo: () => _repo.restore(r.id));
+  }
+
+  /// Saves [draft], first going off at [at] (what its `resolve` gave the
+  /// editor): a new reminder, or the changes to [editing]. False when it
+  /// wasn't saved; the reason has been shown.
+  Future<bool> save(
+    ReminderDraft draft,
+    DateTime at, {
+    Reminder? editing,
+  }) async {
+    final title = draft.title.trim();
+    final saved = await _guard('save it', () async {
+      if (editing == null) {
+        await _repo.create(
+          title: title,
+          environment: draft.environment,
+          remindAt: at,
+          recurrence: draft.recurrence,
+          notes: draft.notes.trim(),
+        );
+        return true;
+      }
+      return _repo.edit(
+        editing.id,
+        title: title,
+        environment: draft.environment,
+        remindAt: at,
+        recurrence: draft.recurrence,
+        notes: draft.notes.trim(),
+      );
+    });
+    if (saved == null) return false;
+    if (!saved) {
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          '“$title” no longer exists, so it wasn’t saved. Close this and '
+          'add it again if you still need it.',
+        );
+      }
+      return false;
+    }
+    _poke();
+    _say(
+      editing == null
+          ? 'Reminder set: “$title”, ${_when(at)}.'
+          : draft.whenDiffersFrom(editing)
+          ? 'Saved. “$title” goes off ${_when(at)}.'
+          : 'Saved “$title”.',
+    );
+    return true;
   }
 
   /// Says that what [r] is linked to is gone.

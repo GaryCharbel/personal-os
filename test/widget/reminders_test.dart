@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/utils/dates.dart';
@@ -186,6 +187,168 @@ void main() {
     await settleApp(tester);
     expect((await get(tester, coming)).status, ReminderStatus.active);
     expect(key('done', coming), findsOneWidget);
+  });
+
+  testWidgets('a new reminder: the button or N; it needs a name', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byKey(const Key('reminders-new')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-editor')), findsOneWidget);
+    // No name: says so, stays open, saves nothing.
+    await tester.tap(find.byKey(const Key('reminder-save')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-problem')), findsOneWidget);
+    expect(
+      await tester.runAsync(() => reminders.watchManageable().first),
+      isEmpty,
+    );
+    // The problem clears as it's fixed.
+    await tester.enterText(find.byKey(const Key('reminder-title')), 'Call Sam');
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-problem')), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('reminder-notes')),
+      'About Friday',
+    );
+    await tester.tap(find.byKey(const Key('reminder-save')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-editor')), findsNothing);
+    final saved = (await tester.runAsync(
+      () => reminders.watchManageable().first,
+    ))!.single;
+    expect(saved.title, 'Call Sam');
+    expect(saved.notes, 'About Friday');
+    expect(saved.type, ReminderType.oneTime);
+    // The next full hour, on the side being viewed (All: Personal).
+    final now = DateTime.now();
+    expect(
+      saved.remindAt.toLocal(),
+      DateTime(now.year, now.month, now.day, now.hour + 1),
+    );
+    expect(saved.environment, LifeEnvironment.personal);
+    expect(find.text('Call Sam'), findsOneWidget);
+    expect(find.textContaining('Reminder set'), findsOneWidget);
+
+    // N opens it too; Escape leaves without saving.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await settleApp(tester);
+    expect(find.text('New reminder'), findsWidgets);
+    expect(find.byKey(const Key('reminder-editor')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-editor')), findsNothing);
+  });
+
+  testWidgets('click one to change it: what it says, without moving it', (
+    tester,
+  ) async {
+    final id = await reminders.create(
+      title: 'Call the bank',
+      environment: LifeEnvironment.personal,
+      remindAt: DateTime.now().subtract(const Duration(hours: 1)),
+    );
+    final before = await get(tester, id);
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('reminder-edit-$id')));
+    await settleApp(tester);
+    expect(find.text('Edit reminder'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('reminder-title')),
+      'Call the bank about the card',
+    );
+    // Ctrl+Enter saves.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-editor')), findsNothing);
+    final after = await get(tester, id);
+    expect(after.title, 'Call the bank about the card');
+    // Its time passed, and that's fine: it's still waiting where it was.
+    expect(after.remindAt, before.remindAt);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('reminders-group-attention')),
+        matching: find.text('Call the bank about the card'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("an event's reminder opens its event to change it", (
+    tester,
+  ) async {
+    final events = EventRepository(
+      db,
+      ActivityRepository(db),
+      reminders: reminders,
+    );
+    final eventId = await events.create(
+      title: 'Design review',
+      environment: LifeEnvironment.work,
+      startAt: today.addDays(2).add(const Duration(hours: 15)),
+      endAt: today.addDays(2).add(const Duration(hours: 16)),
+      reminderMinutesBefore: 30,
+    );
+    final ofEvent = (await (db.select(
+      db.reminders,
+    )..where((r) => r.eventId.equals(eventId))).get()).single.id;
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('reminder-edit-$ofEvent')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('event-editor')), findsOneWidget);
+    expect(find.byKey(const Key('reminder-editor')), findsNothing);
+  });
+
+  testWidgets("a task's reminder: no repeat to set; Enter in the name saves", (
+    tester,
+  ) async {
+    final taskId = await tasks.create(
+      title: 'Renew passport',
+      environment: LifeEnvironment.personal,
+    );
+    final ofTask = await reminders.create(
+      title: 'Renew passport',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(2).add(const Duration(hours: 9)),
+      taskId: taskId,
+    );
+    final plain = await reminders.create(
+      title: 'Call mum',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(1).add(const Duration(hours: 19)),
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('reminder-edit-$ofTask')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-repeat')), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await settleApp(tester);
+
+    await tester.tap(find.byKey(ValueKey('reminder-edit-$plain')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-repeat')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('reminder-title')),
+      'Call mum back',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-editor')), findsNothing);
+    expect((await get(tester, plain)).title, 'Call mum back');
+  });
+
+  testWidgets('the editor fits 1100x700', (tester) async {
+    await open(tester, size: const Size(1100, 700));
+    await tester.tap(find.byKey(const Key('reminders-new')));
+    await settleApp(tester);
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const Key('reminder-save')).hitTestable(),
+      findsOneWidget,
+    );
   });
 
   testWidgets("a finished task's reminder isn't listed", (tester) async {

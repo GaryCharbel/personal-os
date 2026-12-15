@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +15,7 @@ import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../application/reminder_actions.dart';
 import '../application/reminders.dart';
+import 'reminder_editor.dart';
 
 /// Every reminder in one place: what needs attention, what's snoozed, what's
 /// coming, and what was recently done. Follows the Work/Personal view.
@@ -42,18 +44,43 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
   Widget build(BuildContext context) {
     listenTaskDetails();
     final groups = ref.watch(reminderGroupsProvider);
+    void add() => showReminderEditor(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN): add,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): add,
+      },
+      child: Focus(autofocus: true, child: _page(groups, add)),
+    );
+  }
+
+  Widget _page(
+    AsyncValue<List<({ReminderGroup group, List<Reminder> reminders})>> groups,
+    VoidCallback add,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PageHeader(
+        PageHeader(
           title: 'Reminders',
           info:
               'Every reminder, by what needs doing: ones that went off and '
               'are waiting for you, snoozed ones, what’s coming, and what '
               'you finished or missed in the last 30 days. Follows the '
               'Work/Personal view. An event’s reminder is removed in the '
-              'event. Add one from capture: “Remind me to call Sam '
-              'tomorrow at 10”.',
+              'event. Click one to change it. Add one with N, or from '
+              'capture: “Remind me to call Sam tomorrow at 10”.',
+          actions: [
+            Tooltip(
+              message: 'New reminder (N)',
+              child: FilledButton.icon(
+                key: const Key('reminders-new'),
+                onPressed: add,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('New reminder'),
+              ),
+            ),
+          ],
         ),
         Expanded(
           child: groups.when(
@@ -70,8 +97,8 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
                     icon: Icons.notifications_none_rounded,
                     title: 'No reminders',
                     message:
-                        'Capture one with “Remind me to … at …”, or add a '
-                        'reminder to a task or an event.',
+                        'Add one with N, capture “Remind me to … at …”, or '
+                        'add a reminder to a task or an event.',
                   )
                 : ListView(
                     key: const Key('reminders-list'),
@@ -237,37 +264,48 @@ class _ReminderRow extends ConsumerWidget {
           ),
           const SizedBox(width: Insets.md),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  r.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: faded ? g.textSecondary : g.textPrimary,
-                    decoration: r.status == ReminderStatus.completed
-                        ? TextDecoration.lineThrough
-                        : null,
-                  ),
-                ),
-                Tooltip(
-                  message: details,
-                  waitDuration: const Duration(milliseconds: 500),
-                  child: Text(
-                    details,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.labelMedium?.copyWith(
-                      color: group == ReminderGroup.attention
-                          ? AppPalette.warning
-                          : g.textSecondary,
-                      fontWeight: FontWeight.w600,
+            // Clicking it changes it (an event's reminder: in its event).
+            child: Semantics(
+              button: true,
+              child: InkWell(
+                key: ValueKey('reminder-edit-${r.id}'),
+                borderRadius: BorderRadius.circular(Radii.sm),
+                onTap: ofEvent
+                    ? openLinked
+                    : () => showReminderEditor(context, reminder: r),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      r.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: faded ? g.textSecondary : g.textPrimary,
+                        decoration: r.status == ReminderStatus.completed
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
                     ),
-                  ),
+                    Tooltip(
+                      message: details,
+                      waitDuration: const Duration(milliseconds: 500),
+                      child: Text(
+                        details,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.labelMedium?.copyWith(
+                          color: group == ReminderGroup.attention
+                              ? AppPalette.warning
+                              : g.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           if (linked != null)
