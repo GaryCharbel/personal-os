@@ -84,4 +84,53 @@ void main() {
     expect(progress.overdue, 1);
     expect(progress.ratio, 0.5);
   });
+
+  test('overdue follows the task list: a date-only task is late only once '
+      'its day is over, a timed one once its time has passed', () async {
+    final now = DateTime(2026, 12, 15, 14);
+    final projectId = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    Future<void> task(String title, DateTime due, {bool timed = false}) =>
+        tasks.create(
+          title: title,
+          environment: LifeEnvironment.work,
+          projectId: projectId,
+          dueAt: due,
+          hasDueTime: timed,
+        );
+    await task('Due today, no time', DateTime(2026, 12, 15));
+    await task('Due today at 9', DateTime(2026, 12, 15, 9), timed: true);
+    await task('Due today at 17', DateTime(2026, 12, 15, 17), timed: true);
+    await task('Due yesterday', DateTime(2026, 12, 14));
+    await tasks.create(
+      title: 'No date',
+      environment: LifeEnvironment.work,
+      projectId: projectId,
+    );
+    final progress = (await projects.watchProgress(now: now).first)[projectId]!;
+    expect(progress.total, 5);
+    expect(progress.overdue, 2);
+  });
+
+  test('a task due on the minute is overdue as soon as the minute has '
+      'started (the clock ticks a few milliseconds in)', () async {
+    final projectId = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    await tasks.create(
+      title: 'Due at 9',
+      environment: LifeEnvironment.work,
+      projectId: projectId,
+      dueAt: DateTime(2026, 12, 15, 9),
+      hasDueTime: true,
+    );
+    Future<int> overdueAt(DateTime now) async =>
+        (await projects.watchProgress(now: now).first)[projectId]!.overdue;
+    expect(await overdueAt(DateTime(2026, 12, 15, 9)), 0);
+    expect(await overdueAt(DateTime(2026, 12, 15, 9, 0, 0, 3)), 1);
+    expect(await overdueAt(DateTime(2026, 12, 15, 8, 59, 59, 999)), 0);
+  });
 }

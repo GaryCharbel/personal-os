@@ -200,11 +200,12 @@ final subtaskProgressProvider = StreamProvider<Map<String, (int, int)>>(
   (ref) => ref.watch(taskRepositoryProvider).watchSubtaskProgress(),
 );
 
-/// Every project (both environments), by id, for labels.
+/// Every project (both environments), by id, for labels. Archived ones
+/// too: a task keeps its project's name when the project is archived.
 final projectsByIdProvider = StreamProvider<Map<String, Project>>(
   (ref) => ref
       .watch(projectRepositoryProvider)
-      .watchAll()
+      .watchAll(includeArchived: true)
       .map((list) => {for (final p in list) p.id: p}),
 );
 
