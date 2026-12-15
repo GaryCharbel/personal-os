@@ -74,6 +74,11 @@ class AppShell extends ConsumerWidget {
     ref.listen(quickCaptureRequestsProvider, (_, _) {
       showQuickCapture(context);
     });
+    // A notification's Open: go to the Reminders page, which opens what
+    // the reminder is about.
+    ref.listen(reminderOpenRequestsProvider, (_, _) {
+      GoRouter.of(context).go('/reminders');
+    });
     final settings = ref.watch(settingsProvider);
     final ctrl = ref.read(settingsProvider.notifier);
     final width = MediaQuery.sizeOf(context).width;

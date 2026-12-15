@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -10,7 +14,9 @@ import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/reminders/presentation/reminders_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
+import 'package:personal_os/services/notification_service.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -349,6 +355,173 @@ void main() {
       find.byKey(const Key('reminder-save')).hitTestable(),
       findsOneWidget,
     );
+  });
+
+  group("a notification's Open", () {
+    // What the notification does: its action reaches the scheduler.
+    Future<void> openFromNotification(WidgetTester tester, String id) async {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+      );
+      unawaited(
+        container
+            .read(reminderSchedulerProvider)
+            .handleAction(NotificationAction(NotificationActionKind.open, id)),
+      );
+      await settleApp(tester);
+    }
+
+    testWidgets("from another page: the Reminders page, at the reminder's "
+        'task', (tester) async {
+      final taskId = await tasks.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+      );
+      final id = await reminders.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+        remindAt: today.addDays(2).add(const Duration(hours: 9)),
+        taskId: taskId,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      expect(find.byType(RemindersScreen), findsNothing);
+      await openFromNotification(tester, id);
+      expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+
+    testWidgets("an event's reminder opens its event", (tester) async {
+      final events = EventRepository(
+        db,
+        ActivityRepository(db),
+        reminders: reminders,
+      );
+      final eventId = await events.create(
+        title: 'Design review',
+        environment: LifeEnvironment.work,
+        startAt: today.addDays(2).add(const Duration(hours: 15)),
+        endAt: today.addDays(2).add(const Duration(hours: 16)),
+        reminderMinutesBefore: 30,
+      );
+      final id = (await (db.select(
+        db.reminders,
+      )..where((r) => r.eventId.equals(eventId))).get()).single.id;
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openFromNotification(tester, id);
+      expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(find.byKey(const Key('event-editor')), findsOneWidget);
+    });
+
+    testWidgets('a plain one, already on the page: it is right there, and '
+        'nothing else opens; the next one still works', (tester) async {
+      final plain = await reminders.create(
+        title: 'Call mum',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime.now().subtract(const Duration(minutes: 5)),
+      );
+      final taskId = await tasks.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+      );
+      final ofTask = await reminders.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+        remindAt: today.addDays(2).add(const Duration(hours: 9)),
+        taskId: taskId,
+      );
+      await open(tester);
+      await openFromNotification(tester, plain);
+      expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(find.text('Call mum'), findsOneWidget);
+      expect(find.byType(TaskDetailPanel), findsNothing);
+      expect(find.byKey(const Key('reminder-editor')), findsNothing);
+      await openFromNotification(tester, ofTask);
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+    });
+
+    testWidgets('hidden by the Work/Personal view: the view shows '
+        'everything, so it is there', (tester) async {
+      final id = await reminders.create(
+        title: 'Call mum',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime.now().subtract(const Duration(minutes: 5)),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+      );
+      container
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await openFromNotification(tester, id);
+      expect(container.read(environmentFilterProvider), EnvironmentFilter.all);
+      expect(find.text('Call mum'), findsOneWidget);
+      // One on the side being viewed leaves the view alone.
+      final work = await tester.runAsync(
+        () => reminders.create(
+          title: 'Weekly update',
+          environment: LifeEnvironment.work,
+          remindAt: DateTime.now().subtract(const Duration(minutes: 2)),
+        ),
+      );
+      container
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await openFromNotification(tester, work!);
+      expect(container.read(environmentFilterProvider), EnvironmentFilter.work);
+    });
+
+    testWidgets('the missed-reminders summary opens the page; a test '
+        "notification doesn't move you", (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      await openFromNotification(tester, 'info:');
+      expect(find.byType(RemindersScreen), findsNothing);
+      await openFromNotification(tester, 'info:reminders');
+      expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a request nobody took in time is dropped, not opened out '
+        'of nowhere later', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      final requests = ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+      ).read(reminderOpenRequestsProvider.notifier);
+      unawaited(requests.requestFromOutside('some-reminder'));
+      await tester.pump();
+      expect(
+        requests.take(
+          now: DateTime.now().add(
+            ReminderOpenRequests.keepFor + const Duration(seconds: 1),
+          ),
+        ),
+        isNull,
+      );
+      // Handed over once.
+      unawaited(requests.requestFromOutside('another'));
+      await tester.pump();
+      expect(requests.take(), 'another');
+      expect(requests.take(), isNull);
+      await settleApp(tester);
+    });
+
+    testWidgets("one that's been deleted since: the page, and it says so", (
+      tester,
+    ) async {
+      final id = await reminders.create(
+        title: 'Gone',
+        environment: LifeEnvironment.personal,
+        remindAt: today.addDays(1).add(const Duration(hours: 9)),
+      );
+      await reminders.softDelete(id);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      await openFromNotification(tester, id);
+      expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(find.textContaining('no longer exists'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets("a finished task's reminder isn't listed", (tester) async {

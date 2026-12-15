@@ -32,6 +32,50 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
   void initState() {
     super.initState();
     initTaskDetails();
+    // Opened by a notification while on another page: its reminder is
+    // waiting.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openRequested());
+  }
+
+  /// The latest notification request being handled: an earlier one still
+  /// reading the database gives way to it.
+  int _openToken = 0;
+
+  /// Opens what the reminder a notification asked for is about: its task,
+  /// or its event. A plain one is simply here on the page. (Opening it
+  /// doesn't deal with it: it stays under Needs attention until it's done,
+  /// snoozed or dismissed.)
+  Future<void> _openRequested() async {
+    if (!mounted) return;
+    final id = ref.read(reminderOpenRequestsProvider.notifier).take();
+    if (id == null || id.startsWith('info:')) return;
+    final token = ++_openToken;
+    final actions = ReminderActions.of(context);
+    final r = await ref.read(reminderRepositoryProvider).getReminder(id);
+    if (!mounted || token != _openToken) return;
+    if (r == null || r.deletedAt != null) {
+      actions.linkGone('reminder');
+      return;
+    }
+    // Hidden by the Work/Personal view: show everything, so it's there.
+    final shown = ref.read(environmentFilterProvider).environment;
+    if (shown != null && shown != r.environment) {
+      ref.read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+    }
+    if (r.taskId != null) {
+      ref.read(selectedTaskProvider.notifier).select(r.taskId);
+    } else if (r.eventId != null) {
+      final e = await ref.read(eventRepositoryProvider).getEvent(r.eventId!);
+      if (!mounted || token != _openToken) return;
+      if (e == null || e.deletedAt != null) {
+        actions.linkGone('event');
+        return;
+      }
+      // Something else is open on top (an editor being filled in): don't
+      // put another dialog over it. The reminder is on the page behind.
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      await showEventEditor(context, event: e);
+    }
   }
 
   @override
@@ -43,6 +87,8 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
   @override
   Widget build(BuildContext context) {
     listenTaskDetails();
+    // (already on this page when the notification is opened)
+    ref.listen(reminderOpenRequestsProvider, (_, _) => _openRequested());
     final groups = ref.watch(reminderGroupsProvider);
     void add() => showReminderEditor(context);
     return CallbackShortcuts(

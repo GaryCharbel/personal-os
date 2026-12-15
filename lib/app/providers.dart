@@ -384,11 +384,61 @@ final bootstrapConfigProvider = Provider<BootstrapConfig>(
   (ref) => throw UnimplementedError(),
 );
 
+/// A notification's Open (or a click on it): bring the app forward on the
+/// Reminders page, at that reminder. The shell goes to the page; the page
+/// takes the reminder and opens what it's about.
+class ReminderOpenRequests extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  ({String id, DateTime at})? _pending;
+
+  /// How long a request waits to be taken. One nobody took (the page never
+  /// came up) mustn't open something out of nowhere much later.
+  static const keepFor = Duration(seconds: 15);
+
+  /// The reminder waiting to be opened, handed over once.
+  String? take({DateTime? now}) {
+    final p = _pending;
+    _pending = null;
+    if (p == null) return null;
+    return (now ?? DateTime.now()).difference(p.at) > keepFor ? null : p.id;
+  }
+
+  /// From a notification, so possibly while the window is hidden or
+  /// minimised: bring it back and let it draw a frame first, or the
+  /// request would be lost. [id] is the reminder's, or `info:reminders`
+  /// for the summary of missed reminders (the page, nothing to open).
+  /// Other informational notifications (the test one) open nothing.
+  Future<void> requestFromOutside(String id) async {
+    if (id.isEmpty || (id.startsWith('info:') && id != 'info:reminders')) {
+      return;
+    }
+    try {
+      await ref.read(windowServiceProvider)?.showAndFocus();
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } on Object catch (e) {
+      log.warn('bringing the window forward for a reminder', e);
+    }
+    if (!ref.mounted) return;
+    _pending = (id: id, at: DateTime.now());
+    state++;
+  }
+}
+
+final reminderOpenRequestsProvider =
+    NotifierProvider<ReminderOpenRequests, int>(ReminderOpenRequests.new);
+
 final reminderSchedulerProvider = Provider<ReminderScheduler>((ref) {
   final scheduler = ReminderScheduler(
     reminders: ref.watch(reminderRepositoryProvider),
     tasks: ref.watch(taskRepositoryProvider),
     notifications: ref.watch(notificationServiceProvider),
+    onOpen: (id) => unawaited(
+      ref.read(reminderOpenRequestsProvider.notifier).requestFromOutside(id),
+    ),
   );
   ref.onDispose(scheduler.stop);
   return scheduler;
