@@ -45,8 +45,9 @@ void main() {
   });
 
   final today = DateTime.now().startOfDay;
-  // A day in the middle of this month, so it's always on the grid.
-  final mid = DateTime(today.year, today.month, 15);
+  // A day in the middle of this month, so it's always on the grid; never
+  // today, whose items also show in the right panel's Today list.
+  final mid = DateTime(today.year, today.month, today.day == 15 ? 16 : 15);
 
   Future<void> open(WidgetTester tester, {Size? size}) => pumpPersonalOs(
     tester,
@@ -121,10 +122,18 @@ void main() {
       dueAt: mid,
     );
     await open(tester);
-    await tester.tap(find.text('PERSONAL'));
+    // When the test runs on the 15th, `mid` is today, so the side panel's
+    // Today list shows PERSONAL and the task too: tap the view switch itself
+    // and look in that day's cell.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(EnvironmentToggle),
+        matching: find.text('PERSONAL'),
+      ),
+    );
     await settleApp(tester);
-    expect(find.text('Standup'), findsNothing);
-    expect(find.text('File taxes'), findsOneWidget);
+    expect(inDay(mid, find.text('Standup')), findsNothing);
+    expect(inDay(mid, find.text('File taxes')), findsOneWidget);
   });
 
   testWidgets('months change with the buttons and keys; Today comes back', (

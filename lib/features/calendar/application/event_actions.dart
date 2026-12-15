@@ -275,9 +275,19 @@ class EventDraft {
 
   /// Switches between all-day and timed. An all-day event turned timed
   /// gets 9 to 10 on its first day (its midnights would read 00:00–00:00).
+  /// A timed one turned all-day covers the days it ran on: one that ended
+  /// at midnight ended with the day before (23:00–00:00 is one day, not
+  /// two).
   EventDraft withAllDay(bool value) {
     if (value == allDay) return this;
-    if (value) return copyWith(allDay: true);
+    if (value) {
+      final endsAtMidnight =
+          endHour == 0 && endMinute == 0 && endDay.isAfter(startDay);
+      return copyWith(
+        allDay: true,
+        endDay: endsAtMidnight ? endDay.addDays(-1) : endDay,
+      );
+    }
     return copyWith(
       allDay: false,
       startHour: 9,

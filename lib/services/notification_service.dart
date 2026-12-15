@@ -17,6 +17,109 @@ class NotificationAction {
   final SnoozeOption? snooze;
 }
 
+/// What the user did, from what the operating system reported: the
+/// notification's [payload], the [actionId] of a button, and [data] (the
+/// Windows snooze choice). Null when there's nothing to act on. Pure.
+///
+/// macOS and Linux report a button as its id plus the notification's
+/// payload (the reminder id). Windows reports ONE string for both: a
+/// button's own argument, or the payload for a click on the toast itself.
+/// So Windows buttons carry the reminder id in their argument, as
+/// `button:reminder-id` (see [windowsActionArgument]).
+NotificationAction? notificationActionFor({
+  required String? payload,
+  required String? actionId,
+  Map<String, dynamic> data = const {},
+}) {
+  var reminderId = payload;
+  var button = actionId ?? '';
+  if (payload != null && actionId == payload) {
+    // Windows: a button ("complete:<id>") or the toast itself ("<id>").
+    final cut = payload.indexOf(':');
+    final kind = cut < 0 ? '' : payload.substring(0, cut);
+    if (_windowsButtons.contains(kind)) {
+      button = kind;
+      reminderId = payload.substring(cut + 1);
+    } else if (_windowsButtons.contains(payload)) {
+      // A button on a toast shown by a version that didn't say which
+      // reminder it was for: there's no telling, so nothing to do.
+      return null;
+    } else {
+      button = '';
+    }
+  }
+  if (reminderId == null) return null;
+  if (reminderId.isEmpty || reminderId.startsWith('info:')) {
+    return NotificationAction(NotificationActionKind.open, reminderId);
+  }
+  if (button == 'complete') {
+    return NotificationAction(NotificationActionKind.complete, reminderId);
+  }
+  if (button == 'dismiss') {
+    return NotificationAction(NotificationActionKind.dismiss, reminderId);
+  }
+  if (button == 'snooze' || button.startsWith('snooze:')) {
+    // Windows sends the selected dropdown item in data; macOS/Linux encode
+    // the option in the action id.
+    final choice = button.startsWith('snooze:')
+        ? button.substring(7)
+        : (data[snoozeInputId] as String? ?? 'min15');
+    return NotificationAction(
+      NotificationActionKind.snooze,
+      reminderId,
+      snooze: SnoozeOption.values.firstWhere(
+        (o) => o.name == choice,
+        orElse: () => SnoozeOption.min15,
+      ),
+    );
+  }
+  return NotificationAction(NotificationActionKind.open, reminderId);
+}
+
+const _windowsButtons = {'complete', 'snooze', 'open', 'dismiss'};
+
+/// The id of the Windows toast's snooze dropdown.
+const snoozeInputId = 'snooze_choice';
+
+/// A Windows toast button's argument: the button and the reminder it's
+/// for (Windows reports nothing else when it's pressed).
+String windowsActionArgument(String button, String reminderId) =>
+    '$button:$reminderId';
+
+/// Actions on their way to the app. One that arrives before anything
+/// listens (a notification clicked while the app was starting) is kept and
+/// handed to the first listener, instead of being dropped.
+class NotificationActions {
+  late final _controller = StreamController<NotificationAction>.broadcast(
+    onListen: _flush,
+  );
+  final _early = <NotificationAction>[];
+
+  Stream<NotificationAction> get stream => _controller.stream;
+
+  void add(NotificationAction a) {
+    if (_controller.isClosed) return;
+    if (_controller.hasListener) {
+      _controller.add(a);
+    } else if (_early.length < 20) {
+      _early.add(a);
+    }
+  }
+
+  void _flush() {
+    final waiting = List.of(_early);
+    _early.clear();
+    // After the listener is attached (onListen runs just before).
+    scheduleMicrotask(() {
+      for (final a in waiting) {
+        if (!_controller.isClosed) _controller.add(a);
+      }
+    });
+  }
+
+  Future<void> close() => _controller.close();
+}
+
 /// Native desktop notifications (Windows toast, macOS UserNotifications,
 /// Linux libnotify) with Done / Snooze / Open actions.
 abstract class NotificationService {
@@ -44,11 +147,11 @@ class LocalNotificationService implements NotificationService {
     : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
   final FlutterLocalNotificationsPlugin _plugin;
-  final _actions = StreamController<NotificationAction>.broadcast();
+  final _actions = NotificationActions();
   bool _ready = false;
 
   static const _category = 'reminder';
-  static const _snoozeInput = 'snooze_choice';
+  static const _snoozeInput = snoozeInputId;
 
   @override
   Stream<NotificationAction> get actions => _actions.stream;
@@ -116,42 +219,12 @@ class LocalNotificationService implements NotificationService {
   }
 
   void _onResponse(NotificationResponse r) {
-    final reminderId = r.payload;
-    if (reminderId == null ||
-        reminderId.isEmpty ||
-        reminderId.startsWith('info:')) {
-      if (reminderId != null) {
-        _actions.add(
-          NotificationAction(NotificationActionKind.open, reminderId),
-        );
-      }
-      return;
-    }
-    final id = r.actionId ?? '';
-    NotificationAction action;
-    if (id == 'complete') {
-      action = NotificationAction(NotificationActionKind.complete, reminderId);
-    } else if (id == 'dismiss') {
-      action = NotificationAction(NotificationActionKind.dismiss, reminderId);
-    } else if (id == 'snooze' || id.startsWith('snooze:')) {
-      // Windows sends the selected dropdown item in data; macOS/Linux encode
-      // the option in the action id.
-      final choice = id.startsWith('snooze:')
-          ? id.substring(7)
-          : (r.data[_snoozeInput] as String? ?? 'min15');
-      final option = SnoozeOption.values.firstWhere(
-        (o) => o.name == choice,
-        orElse: () => SnoozeOption.min15,
-      );
-      action = NotificationAction(
-        NotificationActionKind.snooze,
-        reminderId,
-        snooze: option,
-      );
-    } else {
-      action = NotificationAction(NotificationActionKind.open, reminderId);
-    }
-    _actions.add(action);
+    final action = notificationActionFor(
+      payload: r.payload,
+      actionId: r.actionId,
+      data: r.data,
+    );
+    if (action != null) _actions.add(action);
   }
 
   @override
@@ -187,15 +260,26 @@ class LocalNotificationService implements NotificationService {
             ],
           ),
         ],
-        actions: const [
-          WindowsAction(content: 'Done', arguments: 'complete'),
+        // Each button says which reminder it's for: Windows reports only
+        // the pressed button's argument.
+        actions: [
+          WindowsAction(
+            content: 'Done',
+            arguments: windowsActionArgument('complete', reminderId),
+          ),
           WindowsAction(
             content: 'Snooze',
-            arguments: 'snooze',
+            arguments: windowsActionArgument('snooze', reminderId),
             inputId: _snoozeInput,
           ),
-          WindowsAction(content: 'Open', arguments: 'open'),
-          WindowsAction(content: 'Dismiss', arguments: 'dismiss'),
+          WindowsAction(
+            content: 'Open',
+            arguments: windowsActionArgument('open', reminderId),
+          ),
+          WindowsAction(
+            content: 'Dismiss',
+            arguments: windowsActionArgument('dismiss', reminderId),
+          ),
         ],
       ),
     );

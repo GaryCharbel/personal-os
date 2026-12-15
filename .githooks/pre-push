@@ -32,4 +32,12 @@ if [[ -n "$(git status --porcelain)" ]]; then
   echo "✖ Uncommitted changes: the checks would not test what you are pushing. Commit or stash them first." >&2
   exit 1
 fi
-exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --fast
+top="$(git rev-parse --show-toplevel)"
+# Git exports GIT_DIR (and in a worktree GIT_WORK_TREE etc.) to hooks. Flutter
+# reads its own version with git, so with these set it asks this repository,
+# reports version "unknown" and every pub/version check fails. The gates only
+# need the current directory, so drop every repository-specific variable
+# (git lists them itself).
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+exec "$top/scripts/check.sh" --fast
