@@ -1,0 +1,100 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
+import '../../../data/repositories/project_repository.dart';
+import '../../../services/logger.dart';
+
+/// User-facing project operations: each reports what happened (with Undo)
+/// or an actionable error. Like ReminderActions, they hold the app's
+/// container and messenger so messages survive the row going.
+class ProjectActions {
+  ProjectActions._(this._container, this._messenger);
+
+  factory ProjectActions.of(BuildContext context) => ProjectActions._(
+    ProviderScope.containerOf(context, listen: false),
+    ScaffoldMessenger.of(context),
+  );
+
+  final ProviderContainer _container;
+  final ScaffoldMessengerState _messenger;
+
+  ProjectRepository get _repo => _container.read(projectRepositoryProvider);
+
+  Future<T?> _guard<T>(String what, Future<T> Function() op) async {
+    try {
+      return await op();
+    } on Object catch (e, st) {
+      log.error('project action failed: $what', e, st);
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          "Couldn't $what: $e. Nothing was changed. Try again; if it keeps "
+          'failing, restart Personal OS and check Settings → Data.',
+        );
+      }
+      return null;
+    }
+  }
+
+  void _say(String message, {required Future<void> Function() undo}) {
+    if (!_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      message,
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _guard('undo that', () async {
+          await undo();
+          return true;
+        }),
+      ),
+    );
+  }
+
+  /// Whether [p] is still there to act on; says so when it isn't.
+  Future<Project?> _current(Project p) async {
+    final now = await _guard('find it', () => _repo.getProject(p.id));
+    if (now != null && now.deletedAt == null) return now;
+    if (_messenger.mounted) {
+      Toast.errorOn(
+        _messenger,
+        '“${p.name}” no longer exists, so nothing was changed.',
+      );
+    }
+    return null;
+  }
+
+  /// Moves [p] to [status]. With Undo (back to where it was).
+  Future<void> setStatus(Project p, ProjectStatus status) async {
+    final now = await _current(p);
+    if (now == null || now.status == status) return;
+    final before = now.status;
+    final ok = await _guard('change its status', () async {
+      await _repo.setStatus(p.id, status);
+      return true;
+    });
+    if (ok != true) return;
+    _say(
+      '“${p.name}” is now ${status.label}.',
+      undo: () => _repo.setStatus(p.id, before),
+    );
+  }
+
+  /// Deletes [p]; its tasks stay (without a project). With Undo.
+  Future<void> delete(Project p) async {
+    if (await _current(p) == null) return;
+    final ok = await _guard('delete it', () async {
+      await _repo.softDelete(p.id);
+      return true;
+    });
+    if (ok != true) return;
+    _say(
+      'Deleted “${p.name}”. Its tasks are kept.',
+      undo: () => _repo.restore(p.id),
+    );
+  }
+}
