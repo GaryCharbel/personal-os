@@ -1209,8 +1209,14 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 100)),
         );
         await settle(tester);
-        if (find.textContaining('spec.pdf').evaluate().isEmpty) break;
+        if (find.byTooltip('Remove spec.pdf').evaluate().isEmpty) break;
       }
+      expect(
+        find.byTooltip('Remove spec.pdf'),
+        findsNothing,
+        reason: 'the attachment is still listed 5 seconds after removing it',
+      );
+      // (and nothing said it failed)
       expect(find.textContaining('spec.pdf'), findsNothing);
     });
 
