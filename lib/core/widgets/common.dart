@@ -759,6 +759,9 @@ abstract final class Toast {
       ..showSnackBar(
         SnackBar(
           duration: duration,
+          // Flutter keeps a SnackBar with an action (Undo) up until it's
+          // dismissed; toasts always leave after their duration.
+          persist: false,
           action: action,
           content: Row(
             children: [
