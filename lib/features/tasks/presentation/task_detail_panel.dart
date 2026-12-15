@@ -860,8 +860,20 @@ class _ProjectPicker extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final projects =
+    final open =
         ref.watch(projectsInProvider(task.environment)).value ?? const [];
+    // Its own project stays in the list when archived (archived projects
+    // aren't offered otherwise), so it doesn't read as "No project".
+    final own = ref.watch(
+      projectsByIdProvider.select((m) => m.value?[task.projectId]),
+    );
+    final projects = [
+      ...open,
+      if (own != null &&
+          own.environment == task.environment &&
+          !open.any((p) => p.id == own.id))
+        own,
+    ];
     final current = projects.any((p) => p.id == task.projectId)
         ? task.projectId
         : null;

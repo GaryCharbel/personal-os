@@ -33,7 +33,9 @@ final captureParserProvider = Provider<CaptureParser>((ref) {
   return CaptureParser(
     projects: [
       for (final p in projects)
-        ProjectHint(id: p.id, name: p.name, environment: p.environment),
+        // (an archived project isn't offered for new tasks)
+        if (p.status != ProjectStatus.archived)
+          ProjectHint(id: p.id, name: p.name, environment: p.environment),
     ],
     monthFirst: !ref.watch(settingsProvider.select((s) => s.dayFirst)),
     defaultEnvironment: ref.watch(captureEnvironmentProvider),
