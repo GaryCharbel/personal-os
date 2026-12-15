@@ -55,7 +55,19 @@ class ProjectRepository {
   /// time has passed, a date-only task once its day is over.
   Stream<Map<String, ProjectProgress>> watchProgress({DateTime? now}) {
     final t = _db.tasks;
-    final at = now ?? DateTime.now();
+    // Stored times are whole seconds: compare with [now] rounded up, so a
+    // task due at 9:00:00 is late at 9:00:00.003, as in the task list.
+    final exact = now ?? DateTime.now();
+    final at = exact.millisecond == 0 && exact.microsecond == 0
+        ? exact
+        : exact
+              .subtract(
+                Duration(
+                  milliseconds: exact.millisecond,
+                  microseconds: exact.microsecond,
+                ),
+              )
+              .add(const Duration(seconds: 1));
     final today = DateTime(at.year, at.month, at.day);
     final total = t.id.count();
     final completed = t.status

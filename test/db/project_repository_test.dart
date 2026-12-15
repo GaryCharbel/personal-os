@@ -113,4 +113,24 @@ void main() {
     expect(progress.total, 5);
     expect(progress.overdue, 2);
   });
+
+  test('a task due on the minute is overdue as soon as the minute has '
+      'started (the clock ticks a few milliseconds in)', () async {
+    final projectId = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    await tasks.create(
+      title: 'Due at 9',
+      environment: LifeEnvironment.work,
+      projectId: projectId,
+      dueAt: DateTime(2026, 12, 15, 9),
+      hasDueTime: true,
+    );
+    Future<int> overdueAt(DateTime now) async =>
+        (await projects.watchProgress(now: now).first)[projectId]!.overdue;
+    expect(await overdueAt(DateTime(2026, 12, 15, 9)), 0);
+    expect(await overdueAt(DateTime(2026, 12, 15, 9, 0, 0, 3)), 1);
+    expect(await overdueAt(DateTime(2026, 12, 15, 8, 59, 59, 999)), 0);
+  });
 }

@@ -10,6 +10,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/projects/presentation/projects_screen.dart';
+import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -186,6 +187,39 @@ void main() {
     await tester.tap(find.byKey(const Key('projects-show-archived')));
     await settleApp(tester);
     expect(find.text('Old site'), findsNothing);
+  });
+
+  testWidgets('a task keeps its project’s name when the project is '
+      'archived, in the list and in its details', (tester) async {
+    final id = await projects.create(
+      name: 'Old site',
+      environment: LifeEnvironment.work,
+      status: ProjectStatus.archived,
+    );
+    await projects.create(name: 'New site', environment: LifeEnvironment.work);
+    await tasks.create(
+      title: 'Export the posts',
+      environment: LifeEnvironment.work,
+      projectId: id,
+    );
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    expect(find.text('Old site'), findsWidgets);
+    await tester.tap(find.text('Export the posts'));
+    await settleApp(tester);
+    expect(
+      find.descendant(
+        of: find.byType(TaskDetailPanel),
+        matching: find.text('Old site'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(TaskDetailPanel),
+        matching: find.text('No project'),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('delete keeps its tasks, with Undo', (tester) async {

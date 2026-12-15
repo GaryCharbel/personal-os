@@ -52,7 +52,10 @@ class ProjectsScreen extends ConsumerWidget {
             error: (e, _) => ErrorState(
               error: e,
               what: "Couldn't load your projects.",
-              onRetry: () => ref.invalidate(projectsListProvider),
+              onRetry: () {
+                ref.invalidate(projectsListProvider);
+                ref.invalidate(projectProgressProvider);
+              },
             ),
             data: (page) => page.groups.isEmpty
                 ? EmptyState(

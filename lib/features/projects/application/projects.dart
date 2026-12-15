@@ -65,9 +65,10 @@ ProjectsPage projectsPageOf(
       } else if (da != null || db != null) {
         return da != null ? -1 : 1;
       }
-      return a.project.name.toLowerCase().compareTo(
+      final c = a.project.name.toLowerCase().compareTo(
         b.project.name.toLowerCase(),
       );
+      return c != 0 ? c : a.project.id.compareTo(b.project.id);
     });
   }
   return (
@@ -109,15 +110,21 @@ final projectProgressProvider =
           .watchProgress(now: ref.watch(nowProvider)),
     );
 
-/// The Projects page, live.
+/// The Projects page, live: once both the projects and their task numbers
+/// are in (a project never shows "No tasks yet" while they load), and an
+/// error in either is the page's error.
 final projectsPageProvider = Provider.autoDispose<AsyncValue<ProjectsPage>>((
   ref,
 ) {
-  final progress = ref.watch(projectProgressProvider).value ?? const {};
+  final progress = ref.watch(projectProgressProvider);
   final showArchived = ref.watch(showArchivedProjectsProvider);
-  return ref
-      .watch(projectsListProvider)
-      .whenData(
-        (list) => projectsPageOf(list, progress, showArchived: showArchived),
-      );
+  final list = ref.watch(projectsListProvider);
+  if (!progress.hasValue) {
+    return progress.hasError
+        ? AsyncError(progress.error!, progress.stackTrace!)
+        : const AsyncLoading();
+  }
+  return list.whenData(
+    (list) => projectsPageOf(list, progress.value!, showArchived: showArchived),
+  );
 });

@@ -84,7 +84,8 @@ class ProjectActions {
     );
   }
 
-  /// Deletes [p]; its tasks stay (without a project). With Undo.
+  /// Deletes [p]. Its tasks stay and show no project; they keep the link,
+  /// so Undo brings it back on all of them.
   Future<void> delete(Project p) async {
     if (await _current(p) == null) return;
     final ok = await _guard('delete it', () async {
