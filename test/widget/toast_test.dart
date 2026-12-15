@@ -3,18 +3,25 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/widgets/common.dart';
 
 void main() {
-  // Flutter keeps a SnackBar that has an action on screen until it is
-  // dismissed. Toasts with Undo must still go away after their duration.
-  Future<BuildContext> host(WidgetTester tester) async {
+  // Flutter 3.50 keeps a SnackBar that has an action on screen until it is
+  // dismissed. Toasts with Undo must still go away after their duration,
+  // except for screen-reader and switch users.
+  Future<BuildContext> host(
+    WidgetTester tester, {
+    bool accessibleNavigation = false,
+  }) async {
     late BuildContext ctx;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              ctx = context;
-              return const SizedBox();
-            },
+      MediaQuery(
+        data: MediaQueryData(accessibleNavigation: accessibleNavigation),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                ctx = context;
+                return const SizedBox();
+              },
+            ),
           ),
         ),
       ),
@@ -22,22 +29,29 @@ void main() {
     return ctx;
   }
 
-  testWidgets('a toast with Undo disappears after its duration', (
-    tester,
-  ) async {
-    final context = await host(tester);
-    Toast.success(
-      context,
-      'Task completed.',
-      action: SnackBarAction(label: 'Undo', onPressed: () {}),
-    );
+  SnackBarAction undo() => SnackBarAction(label: 'Undo', onPressed: () {});
+
+  // The duration counts from the end of the entrance animation, so the first
+  // second is pumped on its own.
+  Future<void> wait(WidgetTester tester, int seconds) async {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    if (seconds > 1) await tester.pump(Duration(seconds: seconds - 1));
+  }
+
+  Future<void> leave(WidgetTester tester, int seconds) async {
+    await tester.pump(Duration(seconds: seconds));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a toast with Undo stays 6 s, then disappears', (tester) async {
+    final context = await host(tester);
+    Toast.success(context, 'Task completed.', action: undo());
+    await wait(tester, 5);
     expect(find.text('Task completed.'), findsOneWidget);
     expect(find.text('Undo'), findsOneWidget);
 
-    await tester.pump(const Duration(seconds: 4));
-    await tester.pumpAndSettle();
+    await leave(tester, 3);
     expect(find.text('Task completed.'), findsNothing);
   });
 
@@ -45,20 +59,31 @@ void main() {
     tester,
   ) async {
     final context = await host(tester);
-    Toast.successOn(
-      ScaffoldMessenger.of(context),
-      'Deleted.',
-      action: SnackBarAction(label: 'Undo', onPressed: () {}),
-      undo: true,
-    );
-    // The duration counts from the end of the entrance animation.
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 4));
-    expect(find.text('Deleted.'), findsOneWidget, reason: 'stays 6 s');
+    Toast.successOn(ScaffoldMessenger.of(context), 'Deleted.', action: undo());
+    await wait(tester, 5);
+    expect(find.text('Deleted.'), findsOneWidget, reason: 'at least 6 s');
 
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
+    await leave(tester, 3);
     expect(find.text('Deleted.'), findsNothing);
+  });
+
+  testWidgets('a toast without an action leaves after 3 s', (tester) async {
+    final context = await host(tester);
+    Toast.success(context, 'Saved.');
+    await wait(tester, 2);
+    expect(find.text('Saved.'), findsOneWidget);
+
+    await leave(tester, 2);
+    expect(find.text('Saved.'), findsNothing);
+  });
+
+  testWidgets('with accessible navigation, Undo stays until it is used', (
+    tester,
+  ) async {
+    final context = await host(tester, accessibleNavigation: true);
+    Toast.success(context, 'Task completed.', action: undo());
+    await wait(tester, 10);
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsOneWidget);
   });
 }

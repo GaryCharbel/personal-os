@@ -675,6 +675,8 @@ class AnimatedCheck extends StatelessWidget {
 
 /// Success / error toasts with actionable copy.
 abstract final class Toast {
+  static const _actionDuration = Duration(seconds: 6);
+
   static void success(
     BuildContext context,
     String message, {
@@ -754,14 +756,22 @@ abstract final class Toast {
     SnackBarAction? action,
     Duration duration,
   ) {
+    // A toast with an action (Undo) stays long enough to reach the button.
+    final shownFor = action != null && duration < _actionDuration
+        ? _actionDuration
+        : duration;
+    // Flutter 3.50 keeps every SnackBar with an action up until it's
+    // dismissed. Toasts leave after their duration, except for screen-reader
+    // and switch users, who keep the action until they get to it.
+    final persist =
+        action != null &&
+        (MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false);
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          duration: duration,
-          // Flutter keeps a SnackBar with an action (Undo) up until it's
-          // dismissed; toasts always leave after their duration.
-          persist: false,
+          duration: shownFor,
+          persist: persist,
           action: action,
           content: Row(
             children: [
