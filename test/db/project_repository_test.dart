@@ -114,6 +114,45 @@ void main() {
     expect(progress.overdue, 2);
   });
 
+  test('edit changes what the editor edits and logs it; a deleted project '
+      'is refused', () async {
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    Future<bool> edit({ProjectStatus status = ProjectStatus.active}) =>
+        projects.edit(
+          id,
+          name: ' Acme relaunch ',
+          description: 'New site',
+          status: status,
+          priority: Priority.high,
+          color: 0xFF14B8A6,
+          startDate: DateTime(2026, 12, 1),
+          deadline: DateTime(2027, 1, 20),
+        );
+    expect(await edit(), isTrue);
+    var p = (await projects.getProject(id))!;
+    expect(p.name, 'Acme relaunch');
+    expect(p.description, 'New site');
+    expect(p.priority, Priority.high);
+    expect(p.color, 0xFF14B8A6);
+    expect(p.startDate!.toLocal(), DateTime(2026, 12, 1));
+    expect(p.deadline!.toLocal(), DateTime(2027, 1, 20));
+    expect(p.environment, LifeEnvironment.work);
+    expect(await edit(status: ProjectStatus.onHold), isTrue);
+    p = (await projects.getProject(id))!;
+    expect(p.status, ProjectStatus.onHold);
+    final actions = [
+      for (final a in await db.select(db.activityLogs).get()) a.action,
+    ];
+    expect(actions, containsAll(['created', 'edited', 'status → On Hold']));
+
+    await projects.softDelete(id);
+    expect(await edit(), isFalse);
+    expect((await projects.getProject(id))!.status, ProjectStatus.onHold);
+  });
+
   test('a task due on the minute is overdue as soon as the minute has '
       'started (the clock ticks a few milliseconds in)', () async {
     final projectId = await projects.create(

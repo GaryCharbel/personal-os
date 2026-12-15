@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -146,6 +147,131 @@ void main() {
     expect(details(one), 'Work · 1 task left');
     expect(details(all), 'Work · All 2 tasks done');
     expect(find.text('100%'), findsOneWidget);
+  });
+
+  group('the editor', () {
+    testWidgets('a new project, with N: saved as filled in', (tester) async {
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await settleApp(tester);
+      expect(find.byKey(const Key('project-editor')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('project-name')),
+        'Website relaunch',
+      );
+      await tester.tap(find.text('PERSONAL').last);
+      await tester.tap(find.byKey(const Key('project-status')));
+      await settleApp(tester);
+      await tester.tap(find.text('Planning').last);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('project-priority')));
+      await settleApp(tester);
+      await tester.tap(find.text('High').last);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('project-color-4')));
+      await tester.enterText(
+        find.byKey(const Key('project-description')),
+        'New look, same content',
+      );
+      await tester.tap(find.byKey(const Key('project-save')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('project-editor')), findsNothing);
+      expect(find.text('Project added: “Website relaunch”.'), findsOneWidget);
+      final p = (await tester.runAsync(
+        () => projects.watchAll().first,
+      ))!.single;
+      expect(p.name, 'Website relaunch');
+      expect(p.environment, LifeEnvironment.personal);
+      expect(p.status, ProjectStatus.planning);
+      expect(p.priority, Priority.high);
+      expect(p.color, 0xFFF59E0B);
+      expect(p.description, 'New look, same content');
+      expect(
+        inGroup(ProjectStatus.planning, 'Website relaunch'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the button opens it too, on the side being shown', (
+      tester,
+    ) async {
+      await open(tester);
+      ProviderScope.containerOf(tester.element(find.byType(ProjectsScreen)))
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.personal);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('projects-new')));
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('project-name')), 'Garden');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.control);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
+      await settleApp(tester);
+      final p = (await tester.runAsync(
+        () => projects.watchAll().first,
+      ))!.single;
+      expect(p.environment, LifeEnvironment.personal);
+    });
+
+    testWidgets('what can’t be saved says why, and clears as it’s fixed', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.byKey(const Key('projects-new')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('project-save')));
+      await settleApp(tester);
+      expect(find.text('Give the project a name.'), findsOneWidget);
+      expect(find.byKey(const Key('project-editor')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('project-name')), 'Site');
+      await settleApp(tester);
+      expect(find.byKey(const Key('project-problem')), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await settleApp(tester);
+      expect(await tester.runAsync(() => projects.watchAll().first), isEmpty);
+    });
+
+    testWidgets('click a project to change it; its side is fixed; a date '
+        'can be cleared', (tester) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        deadline: today.addDays(10),
+      );
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('project-edit-$id')));
+      await settleApp(tester);
+      expect(find.text('Edit project'), findsOneWidget);
+      // (its side doesn't change here)
+      await tester.tap(find.text('PERSONAL').last, warnIfMissed: false);
+      await tester.enterText(
+        find.byKey(const Key('project-name')),
+        'Website relaunch 2',
+      );
+      await tester.tap(find.byKey(const Key('project-deadline-clear')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('project-save')));
+      await settleApp(tester);
+      expect(find.text('Saved “Website relaunch 2”.'), findsOneWidget);
+      final p = await get(tester, id);
+      expect(p.name, 'Website relaunch 2');
+      expect(p.environment, LifeEnvironment.work);
+      expect(p.deadline, isNull);
+    });
+
+    testWidgets('fits the smallest window', (tester) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        startDate: today,
+        deadline: today.addDays(10),
+      );
+      await open(tester, size: const Size(1100, 700));
+      await tester.tap(find.byKey(ValueKey('project-edit-$id')));
+      await settleApp(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('project-start-clear')), findsOneWidget);
+    });
   });
 
   testWidgets('move to another status, with Undo', (tester) async {

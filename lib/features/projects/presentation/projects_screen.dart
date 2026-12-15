@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../../../data/db/app_database.dart';
 import '../../../data/repositories/project_repository.dart';
 import '../application/project_actions.dart';
 import '../application/projects.dart';
+import 'project_editor.dart';
 
 /// Every project by status, with how far along its tasks are. Follows the
 /// Work/Personal view.
@@ -19,6 +21,26 @@ class ProjectsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final page = ref.watch(projectsPageProvider);
     final showArchived = ref.watch(showArchivedProjectsProvider);
+    void add() => showProjectEditor(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN): add,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): add,
+      },
+      child: Focus(
+        autofocus: true,
+        child: _page(context, ref, page, showArchived, add),
+      ),
+    );
+  }
+
+  Widget _page(
+    BuildContext context,
+    WidgetRef ref,
+    AsyncValue<ProjectsPage> page,
+    bool showArchived,
+    VoidCallback add,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -27,10 +49,9 @@ class ProjectsScreen extends ConsumerWidget {
           info:
               'Every project by status, with how many of its tasks are '
               'done and how many are overdue. Follows the Work/Personal '
-              'view. Move one to another status, or delete it (its tasks '
-              'are kept), from its row. Archived projects are hidden '
-              'until you show them. Create one from a task’s details: '
-              'Project → New project.',
+              'view. Click one to change it; move it to another status, or '
+              'delete it (its tasks are kept), from its row. Archived '
+              'projects are hidden until you show them. Add one with N.',
           actions: [
             IconButton(
               key: const Key('projects-show-archived'),
@@ -42,6 +63,15 @@ class ProjectsScreen extends ConsumerWidget {
               selectedIcon: const Icon(Icons.inventory_2_rounded, size: 20),
               onPressed: () =>
                   ref.read(showArchivedProjectsProvider.notifier).toggle(),
+            ),
+            Tooltip(
+              message: 'New project (N)',
+              child: FilledButton.icon(
+                key: const Key('projects-new'),
+                onPressed: add,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('New project'),
+              ),
             ),
           ],
         ),
@@ -66,8 +96,7 @@ class ProjectsScreen extends ConsumerWidget {
                         : 'No projects yet',
                     message: page.archivedHidden > 0
                         ? 'Show them with the archive button above.'
-                        : 'Create one from a task’s details: Project → '
-                              'New project.',
+                        : 'Add one with N, or from a task’s details.',
                   )
                 : ListView(
                     key: const Key('projects-list'),
@@ -205,43 +234,52 @@ class _ProjectRow extends ConsumerWidget {
           ),
           const SizedBox(width: Insets.md),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+            // Clicking it changes it.
+            child: Semantics(
+              button: true,
+              child: InkWell(
+                key: ValueKey('project-edit-${p.id}'),
+                borderRadius: BorderRadius.circular(Radii.sm),
+                onTap: () => showProjectEditor(context, project: p),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            p.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.bodyLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: faded ? g.textSecondary : g.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (p.priority != Priority.none) ...[
+                          const SizedBox(width: Insets.sm),
+                          PriorityDot(priority: p.priority),
+                        ],
+                      ],
+                    ),
+                    Tooltip(
+                      message: details,
+                      waitDuration: const Duration(milliseconds: 500),
                       child: Text(
-                        p.name,
+                        details,
+                        key: ValueKey('project-details-${p.id}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: context.text.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: faded ? g.textSecondary : g.textPrimary,
+                        style: context.text.labelMedium?.copyWith(
+                          color: warn ? AppPalette.warning : g.textSecondary,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                    if (p.priority != Priority.none) ...[
-                      const SizedBox(width: Insets.sm),
-                      PriorityDot(priority: p.priority),
-                    ],
                   ],
                 ),
-                Tooltip(
-                  message: details,
-                  waitDuration: const Duration(milliseconds: 500),
-                  child: Text(
-                    details,
-                    key: ValueKey('project-details-${p.id}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.labelMedium?.copyWith(
-                      color: warn ? AppPalette.warning : g.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
           const SizedBox(width: Insets.md),

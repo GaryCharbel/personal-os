@@ -154,6 +154,37 @@ class ProjectRepository {
     }
   }
 
+  /// Changes what the editor edits. False (and nothing written) when the
+  /// project is gone. Its side (Work/Personal) isn't changed here: that
+  /// moves its tasks and notes ([moveToEnvironment]).
+  Future<bool> edit(
+    String id, {
+    required String name,
+    required String description,
+    required ProjectStatus status,
+    required Priority priority,
+    required int color,
+    required DateTime? startDate,
+    required DateTime? deadline,
+  }) => _db.transaction(() async {
+    final now = await getProject(id);
+    if (now == null || now.deletedAt != null) return false;
+    await update(
+      id,
+      ProjectsCompanion(
+        name: Value(name.trim()),
+        description: Value(description),
+        status: Value(status),
+        priority: Value(priority),
+        color: Value(color),
+        startDate: Value(startDate),
+        deadline: Value(deadline),
+      ),
+      activity: now.status == status ? 'edited' : 'status → ${status.label}',
+    );
+    return true;
+  });
+
   Future<void> setStatus(String id, ProjectStatus status) => update(
     id,
     ProjectsCompanion(status: Value(status)),
