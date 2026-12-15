@@ -384,11 +384,51 @@ final bootstrapConfigProvider = Provider<BootstrapConfig>(
   (ref) => throw UnimplementedError(),
 );
 
+/// A notification's Open (or a click on it): bring the app forward on the
+/// Reminders page, at that reminder. The shell goes to the page; the page
+/// takes the reminder and opens what it's about.
+class ReminderOpenRequests extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  String? _pending;
+
+  /// The reminder waiting to be opened, handed over once.
+  String? take() {
+    final id = _pending;
+    _pending = null;
+    return id;
+  }
+
+  /// From a notification, so possibly while the window is hidden or
+  /// minimised: bring it back and let it draw a frame first, or the
+  /// request would be lost.
+  Future<void> requestFromOutside(String reminderId) async {
+    try {
+      await ref.read(windowServiceProvider)?.showAndFocus();
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } on Object catch (e) {
+      log.warn('bringing the window forward for a reminder', e);
+    }
+    if (!ref.mounted) return;
+    _pending = reminderId;
+    state++;
+  }
+}
+
+final reminderOpenRequestsProvider =
+    NotifierProvider<ReminderOpenRequests, int>(ReminderOpenRequests.new);
+
 final reminderSchedulerProvider = Provider<ReminderScheduler>((ref) {
   final scheduler = ReminderScheduler(
     reminders: ref.watch(reminderRepositoryProvider),
     tasks: ref.watch(taskRepositoryProvider),
     notifications: ref.watch(notificationServiceProvider),
+    onOpen: (id) => unawaited(
+      ref.read(reminderOpenRequestsProvider.notifier).requestFromOutside(id),
+    ),
   );
   ref.onDispose(scheduler.stop);
   return scheduler;

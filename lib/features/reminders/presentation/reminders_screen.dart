@@ -32,6 +32,26 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
   void initState() {
     super.initState();
     initTaskDetails();
+    // Opened by a notification while on another page: its reminder is
+    // waiting.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openRequested());
+  }
+
+  /// Opens what the reminder a notification asked for is about: its task,
+  /// or its event. A plain one is simply here on the page.
+  Future<void> _openRequested() async {
+    if (!mounted) return;
+    final id = ref.read(reminderOpenRequestsProvider.notifier).take();
+    if (id == null) return;
+    final r = await ref.read(reminderRepositoryProvider).getReminder(id);
+    if (!mounted || r == null || r.deletedAt != null) return;
+    if (r.taskId != null) {
+      ref.read(selectedTaskProvider.notifier).select(r.taskId);
+    } else if (r.eventId != null) {
+      final e = await ref.read(eventRepositoryProvider).getEvent(r.eventId!);
+      if (!mounted || e == null || e.deletedAt != null) return;
+      await showEventEditor(context, event: e);
+    }
   }
 
   @override
@@ -43,6 +63,8 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
   @override
   Widget build(BuildContext context) {
     listenTaskDetails();
+    // (already on this page when the notification is opened)
+    ref.listen(reminderOpenRequestsProvider, (_, _) => _openRequested());
     final groups = ref.watch(reminderGroupsProvider);
     void add() => showReminderEditor(context);
     return CallbackShortcuts(
