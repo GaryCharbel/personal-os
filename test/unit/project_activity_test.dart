@@ -1,0 +1,48 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/features/projects/application/project_dashboard.dart';
+
+ActivityLog _log(EntityType type, String action, [String details = '']) {
+  final at = DateTime(2026, 12, 1);
+  return ActivityLog(
+    id: 'a',
+    createdAt: at,
+    updatedAt: at,
+    entityType: type,
+    entityId: 'x',
+    action: action,
+    details: details,
+    projectId: 'p',
+  );
+}
+
+void main() {
+  test('a history entry reads as a sentence', () {
+    expect(
+      activityLine(_log(EntityType.project, 'created', 'Website')),
+      'Project created',
+    );
+    expect(activityLine(_log(EntityType.project, 'edited')), 'Project edited');
+    expect(
+      activityLine(_log(EntityType.project, 'restored')),
+      'Project restored',
+    );
+    expect(
+      activityLine(_log(EntityType.project, 'status → On Hold')),
+      'Status → On Hold',
+    );
+    expect(
+      activityLine(_log(EntityType.project, 'moved to Personal')),
+      'Moved to Personal',
+    );
+    expect(
+      activityLine(_log(EntityType.project, 'milestone added', 'Beta')),
+      'Milestone added: Beta',
+    );
+    expect(
+      activityLine(_log(EntityType.task, 'completed', 'Copy')),
+      'Task “Copy”: completed',
+    );
+    expect(activityLine(_log(EntityType.task, 'deleted')), 'A task: deleted');
+  });
+}

@@ -116,43 +116,47 @@ class ProjectRepository {
     DateTime? deadline,
   }) async {
     final id = newId();
-    await _db
-        .into(_p)
-        .insert(
-          ProjectsCompanion.insert(
-            id: Value(id),
-            name: name.trim(),
-            environment: environment,
-            description: Value(description),
-            status: Value(status),
-            priority: Value(priority),
-            color: color == null ? const Value.absent() : Value(color),
-            startDate: Value(startDate),
-            deadline: Value(deadline),
-          ),
-        );
-    await _activity.log(
-      EntityType.project,
-      id,
-      'created',
-      details: name,
-      projectId: id,
-    );
+    // The project and its "created" entry are saved together.
+    await _db.transaction(() async {
+      await _db
+          .into(_p)
+          .insert(
+            ProjectsCompanion.insert(
+              id: Value(id),
+              name: name.trim(),
+              environment: environment,
+              description: Value(description),
+              status: Value(status),
+              priority: Value(priority),
+              color: color == null ? const Value.absent() : Value(color),
+              startDate: Value(startDate),
+              deadline: Value(deadline),
+            ),
+          );
+      await _activity.log(
+        EntityType.project,
+        id,
+        'created',
+        details: name,
+        projectId: id,
+      );
+    });
     return id;
   }
 
+  /// A change and its history entry are saved together (one transaction).
   Future<void> update(
     String id,
     ProjectsCompanion changes, {
     String? activity,
-  }) async {
+  }) => _db.transaction(() async {
     await (_db.update(_p)..where((p) => p.id.equals(id))).write(
       changes.copyWith(updatedAt: Value(DateTime.now())),
     );
     if (activity != null) {
       await _activity.log(EntityType.project, id, activity, projectId: id);
     }
-  }
+  });
 
   /// Changes what the editor edits. False (and nothing written) when the
   /// project is gone. Its side (Work/Personal) isn't changed here: that
@@ -271,21 +275,23 @@ class ProjectRepository {
     );
   });
 
-  Future<void> softDelete(String id) async {
+  Future<void> softDelete(String id) => _db.transaction(() async {
     final now = DateTime.now();
     await (_db.update(_p)..where((p) => p.id.equals(id))).write(
       ProjectsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
     );
     await _activity.log(EntityType.project, id, 'deleted', projectId: id);
-  }
+  });
 
-  Future<void> restore(String id) =>
-      (_db.update(_p)..where((p) => p.id.equals(id))).write(
-        ProjectsCompanion(
-          deletedAt: const Value(null),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
+  Future<void> restore(String id) => _db.transaction(() async {
+    await (_db.update(_p)..where((p) => p.id.equals(id))).write(
+      ProjectsCompanion(
+        deletedAt: const Value(null),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+    await _activity.log(EntityType.project, id, 'restored', projectId: id);
+  });
 
   Future<void> purge(String id) =>
       (_db.delete(_p)..where((p) => p.id.equals(id))).go();
