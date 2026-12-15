@@ -207,6 +207,22 @@ Future<void> main() async {
       // Done, with Undo.
       await tester.tap(find.text('Done').first);
       await shot('done_undo');
+      // A new reminder, then changing one.
+      await tester.tap(find.byKey(const Key('reminders-new')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('reminder-title')),
+        'Call Sam about Friday',
+      );
+      await shot('editor_new');
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      await tester.tap(find.text('Water plants'));
+      await shot('editor_edit');
+      // What can't be saved says why.
+      await tester.enterText(find.byKey(const Key('reminder-title')), '');
+      await tester.tap(find.byKey(const Key('reminder-save')));
+      await shot('editor_problem');
     });
   }
 }

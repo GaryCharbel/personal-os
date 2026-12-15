@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../core/widgets/form_row.dart';
 import '../../../data/db/app_database.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/widgets/repeat_dialog.dart';
@@ -361,10 +362,10 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                   ],
                 ),
                 const SizedBox(height: Insets.sm),
-                _Row(
+                FormRow(
                   label: 'Starts',
                   children: [
-                    _ValueButton(
+                    ValueButton(
                       key: const Key('event-start-date'),
                       tooltip: 'Pick the start date',
                       label: day(d.startDay),
@@ -376,7 +377,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                       },
                     ),
                     if (!d.allDay)
-                      _ValueButton(
+                      ValueButton(
                         key: const Key('event-start-time'),
                         tooltip: 'Pick the start time (the end moves with it)',
                         label: time(d.startHour, d.startMinute),
@@ -389,10 +390,10 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                       ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: d.allDay ? 'Last day' : 'Ends',
                   children: [
-                    _ValueButton(
+                    ValueButton(
                       key: const Key('event-end-date'),
                       tooltip: d.allDay
                           ? 'Pick the last day it covers'
@@ -404,7 +405,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                       },
                     ),
                     if (!d.allDay)
-                      _ValueButton(
+                      ValueButton(
                         key: const Key('event-end-time'),
                         tooltip: 'Pick the end time',
                         label: time(d.endHour, d.endMinute),
@@ -419,10 +420,10 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                       ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: 'Repeats',
                   children: [
-                    _ValueButton(
+                    ValueButton(
                       key: const Key('event-repeat'),
                       tooltip: 'How often it repeats, and until when',
                       label: d.recurrence?.describe() ?? "Doesn't repeat",
@@ -441,7 +442,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: 'Reminder',
                   children: [
                     DropdownButton<int?>(
@@ -464,7 +465,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: 'Colour',
                   children: [
                     _ColorChoice(
@@ -479,7 +480,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                   draft: d,
                   onSaved: () => _set(d.copyWith(color: () => null)),
                 ),
-                _Row(
+                FormRow(
                   label: 'Where',
                   children: [
                     Expanded(
@@ -494,7 +495,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: 'Category',
                   children: [
                     Expanded(
@@ -511,7 +512,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: 'Project',
                   children: [
                     Expanded(
@@ -519,7 +520,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                     ),
                   ],
                 ),
-                _Row(
+                FormRow(
                   label: 'Task',
                   children: [
                     Expanded(
@@ -595,56 +596,6 @@ class _EventEditorState extends ConsumerState<EventEditor> {
       ),
     );
   }
-}
-
-/// A labelled line of the form.
-class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.children});
-
-  final String label;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(
-      children: [
-        SizedBox(
-          width: 84,
-          child: Text(
-            label,
-            style: context.text.labelLarge?.copyWith(
-              color: context.glass.textSecondary,
-            ),
-          ),
-        ),
-        for (final c in children) ...[c, const SizedBox(width: Insets.sm)],
-      ],
-    ),
-  );
-}
-
-/// A value that opens its picker (a date, a time, a repeat rule).
-class _ValueButton extends StatelessWidget {
-  const _ValueButton({
-    super.key,
-    required this.label,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final String label;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: tooltip,
-    child: OutlinedButton(
-      onPressed: onPressed,
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
-    ),
-  );
 }
 
 /// "Auto" (its Work/Personal colour) or one of the swatches.
