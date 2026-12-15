@@ -45,8 +45,9 @@ void main() {
   });
 
   final today = DateTime.now().startOfDay;
-  // A day in the middle of this month, so it's always on the grid.
-  final mid = DateTime(today.year, today.month, 15);
+  // A day in the middle of this month, so it's always on the grid; never
+  // today, whose items also show in the right panel's Today list.
+  final mid = DateTime(today.year, today.month, today.day == 15 ? 16 : 15);
 
   Future<void> open(WidgetTester tester, {Size? size}) => pumpPersonalOs(
     tester,
