@@ -134,6 +134,48 @@ void main() {
     );
   });
 
+  test('turning all-day on covers the days it ran on: ending at midnight '
+      'ends with the day before', () {
+    // Made late in the evening: 23:00 to midnight is one day, not two.
+    final late = EventDraft.on(
+      DateTime(2026, 12, 12),
+      work,
+      now: DateTime(2026, 12, 12, 22, 30),
+    ).withAllDay(true);
+    expect(
+      (late.startDay, late.endDay),
+      (DateTime(2026, 12, 12), DateTime(2026, 12, 12)),
+    );
+    // Monday 10:00 to Wednesday midnight: Monday and Tuesday.
+    final long = EventDraft(
+      environment: work,
+      startDay: DateTime(2026, 12, 21),
+      startHour: 10,
+      endDay: DateTime(2026, 12, 23),
+      endHour: 0,
+    ).withAllDay(true);
+    expect(long.endDay, DateTime(2026, 12, 22));
+    // Past midnight, it did run on the next day.
+    final over = EventDraft(
+      environment: work,
+      startDay: DateTime(2026, 12, 21),
+      startHour: 23,
+      endDay: DateTime(2026, 12, 22),
+      endHour: 0,
+      endMinute: 30,
+    ).withAllDay(true);
+    expect(over.endDay, DateTime(2026, 12, 22));
+    // An ordinary one stays on its day.
+    final plain = EventDraft(
+      environment: work,
+      startDay: DateTime(2026, 12, 21),
+      startHour: 9,
+      endDay: DateTime(2026, 12, 21),
+      endHour: 10,
+    ).withAllDay(true);
+    expect(plain.endDay, DateTime(2026, 12, 21));
+  });
+
   test('moving a series moves its weekdays and end date with it', () {
     final rule = RecurrenceRule(
       frequency: RecurrenceFrequency.weekly,
