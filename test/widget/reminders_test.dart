@@ -439,7 +439,75 @@ void main() {
       expect(find.byType(TaskDetailPanel), findsOneWidget);
     });
 
-    testWidgets("one that's been deleted since: the page, nothing more", (
+    testWidgets('hidden by the Work/Personal view: the view shows '
+        'everything, so it is there', (tester) async {
+      final id = await reminders.create(
+        title: 'Call mum',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime.now().subtract(const Duration(minutes: 5)),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+      );
+      container
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await openFromNotification(tester, id);
+      expect(container.read(environmentFilterProvider), EnvironmentFilter.all);
+      expect(find.text('Call mum'), findsOneWidget);
+      // One on the side being viewed leaves the view alone.
+      final work = await tester.runAsync(
+        () => reminders.create(
+          title: 'Weekly update',
+          environment: LifeEnvironment.work,
+          remindAt: DateTime.now().subtract(const Duration(minutes: 2)),
+        ),
+      );
+      container
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await openFromNotification(tester, work!);
+      expect(container.read(environmentFilterProvider), EnvironmentFilter.work);
+    });
+
+    testWidgets('the missed-reminders summary opens the page; a test '
+        "notification doesn't move you", (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      await openFromNotification(tester, 'info:');
+      expect(find.byType(RemindersScreen), findsNothing);
+      await openFromNotification(tester, 'info:reminders');
+      expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a request nobody took in time is dropped, not opened out '
+        'of nowhere later', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+      final requests = ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+      ).read(reminderOpenRequestsProvider.notifier);
+      unawaited(requests.requestFromOutside('some-reminder'));
+      await tester.pump();
+      expect(
+        requests.take(
+          now: DateTime.now().add(
+            ReminderOpenRequests.keepFor + const Duration(seconds: 1),
+          ),
+        ),
+        isNull,
+      );
+      // Handed over once.
+      unawaited(requests.requestFromOutside('another'));
+      await tester.pump();
+      expect(requests.take(), 'another');
+      expect(requests.take(), isNull);
+      await settleApp(tester);
+    });
+
+    testWidgets("one that's been deleted since: the page, and it says so", (
       tester,
     ) async {
       final id = await reminders.create(
@@ -451,6 +519,7 @@ void main() {
       await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
       await openFromNotification(tester, id);
       expect(find.byType(RemindersScreen), findsOneWidget);
+      expect(find.textContaining('no longer exists'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

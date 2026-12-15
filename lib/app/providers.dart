@@ -391,19 +391,29 @@ class ReminderOpenRequests extends Notifier<int> {
   @override
   int build() => 0;
 
-  String? _pending;
+  ({String id, DateTime at})? _pending;
+
+  /// How long a request waits to be taken. One nobody took (the page never
+  /// came up) mustn't open something out of nowhere much later.
+  static const keepFor = Duration(seconds: 15);
 
   /// The reminder waiting to be opened, handed over once.
-  String? take() {
-    final id = _pending;
+  String? take({DateTime? now}) {
+    final p = _pending;
     _pending = null;
-    return id;
+    if (p == null) return null;
+    return (now ?? DateTime.now()).difference(p.at) > keepFor ? null : p.id;
   }
 
   /// From a notification, so possibly while the window is hidden or
   /// minimised: bring it back and let it draw a frame first, or the
-  /// request would be lost.
-  Future<void> requestFromOutside(String reminderId) async {
+  /// request would be lost. [id] is the reminder's, or `info:reminders`
+  /// for the summary of missed reminders (the page, nothing to open).
+  /// Other informational notifications (the test one) open nothing.
+  Future<void> requestFromOutside(String id) async {
+    if (id.isEmpty || (id.startsWith('info:') && id != 'info:reminders')) {
+      return;
+    }
     try {
       await ref.read(windowServiceProvider)?.showAndFocus();
       await WidgetsBinding.instance.endOfFrame.timeout(
@@ -413,7 +423,7 @@ class ReminderOpenRequests extends Notifier<int> {
       log.warn('bringing the window forward for a reminder', e);
     }
     if (!ref.mounted) return;
-    _pending = reminderId;
+    _pending = (id: id, at: DateTime.now());
     state++;
   }
 }

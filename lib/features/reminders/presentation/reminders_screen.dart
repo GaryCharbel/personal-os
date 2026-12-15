@@ -37,19 +37,43 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => _openRequested());
   }
 
+  /// The latest notification request being handled: an earlier one still
+  /// reading the database gives way to it.
+  int _openToken = 0;
+
   /// Opens what the reminder a notification asked for is about: its task,
-  /// or its event. A plain one is simply here on the page.
+  /// or its event. A plain one is simply here on the page. (Opening it
+  /// doesn't deal with it: it stays under Needs attention until it's done,
+  /// snoozed or dismissed.)
   Future<void> _openRequested() async {
     if (!mounted) return;
     final id = ref.read(reminderOpenRequestsProvider.notifier).take();
-    if (id == null) return;
+    if (id == null || id.startsWith('info:')) return;
+    final token = ++_openToken;
+    final actions = ReminderActions.of(context);
     final r = await ref.read(reminderRepositoryProvider).getReminder(id);
-    if (!mounted || r == null || r.deletedAt != null) return;
+    if (!mounted || token != _openToken) return;
+    if (r == null || r.deletedAt != null) {
+      actions.linkGone('reminder');
+      return;
+    }
+    // Hidden by the Work/Personal view: show everything, so it's there.
+    final shown = ref.read(environmentFilterProvider).environment;
+    if (shown != null && shown != r.environment) {
+      ref.read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+    }
     if (r.taskId != null) {
       ref.read(selectedTaskProvider.notifier).select(r.taskId);
     } else if (r.eventId != null) {
       final e = await ref.read(eventRepositoryProvider).getEvent(r.eventId!);
-      if (!mounted || e == null || e.deletedAt != null) return;
+      if (!mounted || token != _openToken) return;
+      if (e == null || e.deletedAt != null) {
+        actions.linkGone('event');
+        return;
+      }
+      // Something else is open on top (an editor being filled in): don't
+      // put another dialog over it. The reminder is on the page behind.
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
       await showEventEditor(context, event: e);
     }
   }
