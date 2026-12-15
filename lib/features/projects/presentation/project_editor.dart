@@ -103,11 +103,18 @@ class _ProjectEditorState extends State<ProjectEditor> {
     required DateTime? current,
     required void Function(DateTime) onPicked,
   }) async {
+    final first = DateTime(2000), last = DateTime(2100);
+    final start = current ?? DateTime.now();
     final p = await showDatePicker(
       context: context,
-      initialDate: current ?? DateTime.now(),
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      // (a stored date outside the picker's range opens at its nearest end)
+      initialDate: start.isBefore(first)
+          ? first
+          : start.isAfter(last)
+          ? last
+          : start,
+      firstDate: first,
+      lastDate: last,
     );
     if (p != null) onPicked(p);
   }

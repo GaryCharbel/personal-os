@@ -148,10 +148,80 @@ void main() {
     ];
     expect(actions, containsAll(['created', 'edited', 'status → On Hold']));
 
+    // Status and a field in one save: both are in the history.
+    expect(
+      await projects.edit(
+        id,
+        name: 'Acme 2',
+        description: 'New site',
+        status: ProjectStatus.completed,
+        priority: Priority.high,
+        color: 0xFF14B8A6,
+        startDate: DateTime(2026, 12, 1),
+        deadline: DateTime(2027, 1, 20),
+      ),
+      isTrue,
+    );
+    Future<List<String>> history() async => [
+      for (final a in await db.select(db.activityLogs).get()) a.action,
+    ];
+    final log = await history();
+    expect(log.where((a) => a == 'edited'), hasLength(2));
+    expect(log, contains('status → Completed'));
+    // Saved again unchanged: nothing written, nothing logged.
+    final before = (await projects.getProject(id))!;
+    expect(
+      await projects.edit(
+        id,
+        name: 'Acme 2',
+        description: 'New site',
+        status: ProjectStatus.completed,
+        priority: Priority.high,
+        color: 0xFF14B8A6,
+        startDate: DateTime(2026, 12, 1),
+        deadline: DateTime(2027, 1, 20),
+      ),
+      isTrue,
+    );
+    expect(await history(), hasLength(log.length));
+    expect((await projects.getProject(id))!.updatedAt, before.updatedAt);
+
     await projects.softDelete(id);
     expect(await edit(), isFalse);
-    expect((await projects.getProject(id))!.status, ProjectStatus.onHold);
+    expect((await projects.getProject(id))!.status, ProjectStatus.completed);
   });
+
+  test(
+    'an edit keeps a date stored with a time when its day is unchanged',
+    () async {
+      final id = await projects.create(
+        name: 'Acme',
+        environment: LifeEnvironment.work,
+        startDate: DateTime(2026, 12, 3, 15, 30),
+        deadline: DateTime(2027, 1, 20, 18),
+      );
+      Future<void> edit({required DateTime deadline}) => projects.edit(
+        id,
+        name: 'Acme renamed',
+        description: '',
+        status: ProjectStatus.active,
+        priority: Priority.none,
+        color: 0xFF4D8DFF,
+        startDate: DateTime(2026, 12, 3),
+        deadline: deadline,
+      );
+      await edit(deadline: DateTime(2027, 1, 20));
+      var p = (await projects.getProject(id))!;
+      expect(p.name, 'Acme renamed');
+      expect(p.startDate!.toLocal(), DateTime(2026, 12, 3, 15, 30));
+      expect(p.deadline!.toLocal(), DateTime(2027, 1, 20, 18));
+      // Another day is taken as picked.
+      await edit(deadline: DateTime(2027, 1, 21));
+      p = (await projects.getProject(id))!;
+      expect(p.deadline!.toLocal(), DateTime(2027, 1, 21));
+      expect(p.startDate!.toLocal(), DateTime(2026, 12, 3, 15, 30));
+    },
+  );
 
   test('a task due on the minute is overdue as soon as the minute has '
       'started (the clock ticks a few milliseconds in)', () async {

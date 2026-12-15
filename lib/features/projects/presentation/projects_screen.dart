@@ -237,6 +237,7 @@ class _ProjectRow extends ConsumerWidget {
             // Clicking it changes it.
             child: Semantics(
               button: true,
+              label: 'Edit ${p.name}',
               child: InkWell(
                 key: ValueKey('project-edit-${p.id}'),
                 borderRadius: BorderRadius.circular(Radii.sm),
