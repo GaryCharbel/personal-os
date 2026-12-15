@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
+import '../features/reminders/presentation/reminders_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/tasks/presentation/tasks_screen.dart';
 
@@ -69,6 +70,14 @@ final List<AppSection> appSections = [
     path: '/calendar',
     usesEnvironment: true,
     builder: (context, state) => const CalendarScreen(),
+  ),
+  AppSection(
+    id: 'reminders',
+    label: 'Reminders',
+    icon: Icons.notifications_rounded,
+    path: '/reminders',
+    usesEnvironment: true,
+    builder: (context, state) => const RemindersScreen(),
   ),
   AppSection(
     id: 'settings',
