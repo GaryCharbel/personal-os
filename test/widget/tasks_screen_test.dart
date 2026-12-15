@@ -1202,10 +1202,15 @@ void main() {
       await settle(tester);
       expect(find.text('Remove “spec.pdf”?'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await settle(tester);
+      // Removing deletes the file too, in real time: wait for it rather
+      // than a fixed moment (a busy machine takes longer).
+      for (var i = 0; i < 50; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await settle(tester);
+        if (find.textContaining('spec.pdf').evaluate().isEmpty) break;
+      }
       expect(find.textContaining('spec.pdf'), findsNothing);
     });
 
