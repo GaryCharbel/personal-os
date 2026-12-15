@@ -1070,6 +1070,10 @@ void main() {
           matching: find.byType(Scrollable),
         ),
       );
+      // The day opens an hour before now: just after midnight that's the
+      // top, with 9 AM below the fold. Start where the event is on screen.
+      scroll.position.jumpTo(7 * 48);
+      await tester.pump();
       final before = scroll.position.pixels;
       final block = find.byKey(ValueKey('calendar-block-$id-${dayKey(today)}'));
       final hours = tester.getRect(find.byKey(const Key('calendar-hours')));
