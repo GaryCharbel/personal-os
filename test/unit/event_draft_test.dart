@@ -165,6 +165,36 @@ void main() {
       endMinute: 30,
     ).withAllDay(true);
     expect(over.endDay, DateTime(2026, 12, 22));
+    // Stored exactly as a one-day all-day event made directly.
+    final direct = EventDraft(
+      environment: work,
+      allDay: true,
+      startDay: DateTime(2026, 12, 12),
+      endDay: DateTime(2026, 12, 12),
+    );
+    expect((late.start, late.end), (direct.start, direct.end));
+    expect(late.end, DateTime(2026, 12, 13));
+    // Midnight to midnight (24 hours): that one day.
+    final wholeDay = EventDraft(
+      environment: work,
+      startDay: DateTime(2026, 12, 21),
+      startHour: 0,
+      endDay: DateTime(2026, 12, 22),
+      endHour: 0,
+    ).withAllDay(true);
+    expect(wholeDay.endDay, DateTime(2026, 12, 21));
+    // Ending the next morning, it ran on both days.
+    final overnight = EventDraft(
+      environment: work,
+      startDay: DateTime(2026, 12, 21),
+      startHour: 20,
+      endDay: DateTime(2026, 12, 22),
+      endHour: 10,
+    ).withAllDay(true);
+    expect(overnight.endDay, DateTime(2026, 12, 22));
+    // Off and on again holds at one day.
+    final again = late.withAllDay(false).withAllDay(true);
+    expect((again.startDay, again.endDay), (late.startDay, late.endDay));
     // An ordinary one stays on its day.
     final plain = EventDraft(
       environment: work,
