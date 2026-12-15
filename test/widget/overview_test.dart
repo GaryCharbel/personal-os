@@ -77,8 +77,9 @@ void main() {
     await repo.create(
       title: 'Due today',
       environment: LifeEnvironment.work,
-      dueAt: DateTime(now.year, now.month, now.day, 23),
-      hasDueTime: true,
+      // (no time: one at 23:00 is overdue, not remaining, in the last hour
+      // of the day)
+      dueAt: DateTime(now.year, now.month, now.day),
     );
     await repo.create(
       title: 'Late',
