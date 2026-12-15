@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
@@ -71,6 +72,44 @@ void main() {
   test('a repeating one whose first time passed starts at its next', () {
     final r = draft(at: DateTime(2026, 12, 10, 9), repeat: daily).resolve(now);
     expect(r, (at: DateTime(2026, 12, 16, 9), problem: null));
+  });
+
+  test("a day its repeat doesn't include moves on to the first it does", () {
+    // 15 Dec 2026 is a Tuesday; the repeat is Mondays and Wednesdays.
+    const monWed = RecurrenceRule(
+      frequency: RecurrenceFrequency.weekly,
+      weekdays: [1, 3],
+    );
+    // Picked: Tuesday the 22nd. First allowed: Wednesday the 23rd.
+    expect(draft(at: DateTime(2026, 12, 22, 9), repeat: monWed).resolve(now), (
+      at: DateTime(2026, 12, 23, 9),
+      problem: null,
+    ));
+    // A day it includes stays as picked.
+    expect(draft(at: DateTime(2026, 12, 21, 9), repeat: monWed).resolve(now), (
+      at: DateTime(2026, 12, 21, 9),
+      problem: null,
+    ));
+    // In the past and off-rule: the next allowed day after now.
+    expect(draft(at: DateTime(2026, 12, 8, 9), repeat: monWed).resolve(now), (
+      at: DateTime(2026, 12, 16, 9),
+      problem: null,
+    ));
+  });
+
+  test('a stored time with seconds, or a rule stored differently, is not a '
+      'change', () {
+    final withSeconds = saved(DateTime(2026, 12, 15, 9, 0, 42));
+    final d = ReminderDraft.of(withSeconds).copyWith(title: 'Renamed');
+    expect(d.whenDiffersFrom(withSeconds), isFalse);
+    expect(d.resolve(now, original: withSeconds).problem, isNull);
+    // The same rule, written with its keys in another order.
+    final stored = saved(
+      DateTime(2026, 12, 16, 10),
+      repeat: daily,
+    ).copyWith(recurrence: const Value('{"interval":1,"frequency":"daily"}'));
+    expect(RecurrenceRule.decode(stored.recurrence), daily);
+    expect(ReminderDraft.of(stored).whenDiffersFrom(stored), isFalse);
   });
 
   test('a repeat that ended before now would never go off', () {

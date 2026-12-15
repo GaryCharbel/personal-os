@@ -23,7 +23,13 @@ class FormRow extends StatelessWidget {
             ),
           ),
         ),
-        for (final c in children) ...[c, const SizedBox(width: Insets.sm)],
+        // Flexible, so a long value (a repeat spelled out) shortens
+        // instead of overflowing; a child that already says how it
+        // flexes (Expanded) is left as it is.
+        for (final c in children) ...[
+          if (c is Flexible) c else Flexible(child: c),
+          const SizedBox(width: Insets.sm),
+        ],
       ],
     ),
   );
@@ -47,7 +53,12 @@ class ValueButton extends StatelessWidget {
     message: tooltip,
     child: OutlinedButton(
       onPressed: onPressed,
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
     ),
   );
 }

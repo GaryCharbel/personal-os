@@ -188,13 +188,19 @@ class ReminderRepository {
         await syncQueue(id);
       });
 
-  /// Saves an edit made by the user (the reminder editor). Changing when
-  /// it goes off (its time or its repeat) starts it afresh: armed at the
-  /// new time, its repeat counted from there, no longer snoozed, and
-  /// active again. Changing only what it says keeps its state.
+  /// Saves an edit made by the user (the reminder editor); false when
+  /// there was nothing to save it to (it's gone, or it's an event's
+  /// reminder, which follows its event).
   ///
-  /// Not for an event's reminder, which follows its event.
-  Future<void> edit(
+  /// Changing when it goes off (its time or its repeat) starts it afresh:
+  /// armed at the new time, no longer snoozed, and active again. Changing
+  /// only what it says keeps its state.
+  ///
+  /// A repeat is counted from the new time, except when only the time of
+  /// day changed: then the series keeps its own start day (so "monthly on
+  /// the 31st" stays on the 31st after a short month). A task's reminder
+  /// never repeats: it's a point before its task's due date.
+  Future<bool> edit(
     String id, {
     required String title,
     required LifeEnvironment environment,
@@ -203,10 +209,13 @@ class ReminderRepository {
     required String notes,
   }) => _db.transaction(() async {
     final r = await getReminder(id);
-    if (r == null || r.eventId != null) return;
-    final rule = recurrence?.encode();
-    final whenChanged =
-        !r.remindAt.isAtSameMomentAs(remindAt) || r.recurrence != rule;
+    if (r == null || r.deletedAt != null || r.eventId != null) return false;
+    final was = RecurrenceRule.decode(r.recurrence);
+    final rule = r.taskId != null ? was : recurrence;
+    final armed = r.remindAt.toLocal();
+    final at = remindAt.toLocal();
+    final timeChanged = !sameMinute(armed, at);
+    final whenChanged = timeChanged || was != rule;
     var c = RemindersCompanion(
       title: Value(title.trim()),
       environment: Value(environment),
@@ -214,10 +223,23 @@ class ReminderRepository {
       updatedAt: Value(DateTime.now()),
     );
     if (whenChanged) {
+      DateTime? anchor;
+      if (rule != null) {
+        final old = r.seriesStart?.toLocal();
+        final onlyTimeOfDay =
+            was == rule &&
+            old != null &&
+            armed.year == at.year &&
+            armed.month == at.month &&
+            armed.day == at.day;
+        anchor = onlyTimeOfDay
+            ? DateTime(old.year, old.month, old.day, at.hour, at.minute)
+            : at;
+      }
       c = c.copyWith(
         remindAt: Value(remindAt),
-        recurrence: Value(rule),
-        seriesStart: Value(recurrence == null ? null : remindAt),
+        recurrence: Value(rule?.encode()),
+        seriesStart: Value(anchor),
         snoozedUntil: const Value(null),
         lastFiredAt: const Value(null),
         status: const Value(ReminderStatus.active),
@@ -226,7 +248,7 @@ class ReminderRepository {
       if (r.type == ReminderType.oneTime || r.type == ReminderType.recurring) {
         c = c.copyWith(
           type: Value(
-            recurrence == null ? ReminderType.oneTime : ReminderType.recurring,
+            rule == null ? ReminderType.oneTime : ReminderType.recurring,
           ),
         );
       }
@@ -234,7 +256,14 @@ class ReminderRepository {
     await (_db.update(_r)..where((x) => x.id.equals(id))).write(c);
     await syncQueue(id);
     await _activity.log(EntityType.reminder, id, 'updated', details: title);
+    return true;
   });
+
+  /// Whether [a] and [b] are the same minute (reminders are set to the
+  /// minute; older or imported rows may carry seconds).
+  static bool sameMinute(DateTime a, DateTime b) =>
+      a.difference(b).abs() < const Duration(minutes: 1) &&
+      a.toLocal().minute == b.toLocal().minute;
 
   /// Marks the reminder completed. Completing a linked task is the caller's
   /// job (see ReminderScheduler.handleAction), so repositories stay decoupled.

@@ -229,6 +229,117 @@ void main() {
       expect(await pendingCount(id), 1);
     });
 
+    test('only the time of day changed: the series keeps its own start '
+        'day', () async {
+      // Monthly on the 31st, a year ahead so nothing is in the past.
+      final y = now.year + 1;
+      const monthly = RecurrenceRule(frequency: RecurrenceFrequency.monthly);
+      final id = await reminders.create(
+        title: 'Pay rent',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime(y, 1, 31, 9),
+        recurrence: monthly,
+      );
+      // It moves on to February, a short month.
+      final feb = await reminders.skipOccurrence(id);
+      expect(feb!.month, 2);
+      expect(feb.day, lessThan(31));
+      // An hour later, same day, same repeat.
+      expect(
+        await reminders.edit(
+          id,
+          title: 'Pay rent',
+          environment: LifeEnvironment.personal,
+          remindAt: DateTime(y, 2, feb.day, 10),
+          recurrence: monthly,
+          notes: '',
+        ),
+        isTrue,
+      );
+      final r = await get(id);
+      expect(r.seriesStart?.toLocal(), DateTime(y, 1, 31, 10));
+      expect(r.remindAt.toLocal(), DateTime(y, 2, feb.day, 10));
+      // March is back on the 31st, at the new time.
+      expect(await reminders.skipOccurrence(id), DateTime(y, 3, 31, 10));
+      // Another day: the repeat counts from there.
+      await reminders.edit(
+        id,
+        title: 'Pay rent',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime(y, 4, 5, 10),
+        recurrence: monthly,
+        notes: '',
+      );
+      expect((await get(id)).seriesStart?.toLocal(), DateTime(y, 4, 5, 10));
+    });
+
+    test('a done one: what it says can change and it stays done', () async {
+      final id = await reminders.create(
+        title: 'Book flights',
+        environment: LifeEnvironment.personal,
+        remindAt: day(1, 9),
+      );
+      await reminders.complete(id);
+      final before = await get(id);
+      await reminders.edit(
+        id,
+        title: 'Book the flights',
+        environment: LifeEnvironment.personal,
+        remindAt: before.remindAt,
+        recurrence: null,
+        notes: '',
+      );
+      expect((await get(id)).status, ReminderStatus.completed);
+      expect((await get(id)).title, 'Book the flights');
+      expect(await pendingCount(id), 0);
+    });
+
+    test("one that's gone isn't saved to", () async {
+      final id = await reminders.create(
+        title: 'Gone',
+        environment: LifeEnvironment.personal,
+        remindAt: day(1, 9),
+      );
+      await reminders.softDelete(id);
+      expect(
+        await reminders.edit(
+          id,
+          title: 'Back?',
+          environment: LifeEnvironment.personal,
+          remindAt: day(2, 9),
+          recurrence: null,
+          notes: '',
+        ),
+        isFalse,
+      );
+      expect((await get(id)).title, 'Gone');
+    });
+
+    test("a task's reminder never repeats", () async {
+      final taskId = await tasks.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+      );
+      final id = await reminders.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+        remindAt: day(2, 9),
+        taskId: taskId,
+      );
+      await reminders.edit(
+        id,
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+        remindAt: day(2, 9),
+        recurrence: daily,
+        notes: '',
+      );
+      final r = await get(id);
+      expect(r.recurrence, isNull);
+      expect(r.seriesStart, isNull);
+      expect(r.type, ReminderType.task);
+    });
+
     test("a task's reminder stays a task reminder; an event's is left "
         'alone', () async {
       final taskId = await tasks.create(

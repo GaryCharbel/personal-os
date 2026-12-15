@@ -1,5 +1,6 @@
 import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/reminder_repository.dart';
 import '../../../domain/models/recurrence_rule.dart';
 
 /// What the reminder editor is editing: a reminder being written or
@@ -74,13 +75,15 @@ class ReminderDraft {
 
   /// Whether this goes off at another time, or repeats differently, than
   /// [r] does now.
+  /// (To the minute, and by the rule itself, not how it's stored.)
   bool whenDiffersFrom(Reminder r) =>
-      !r.remindAt.toLocal().isAtSameMomentAs(at) ||
-      r.recurrence != recurrence?.encode();
+      !ReminderRepository.sameMinute(r.remindAt.toLocal(), at) ||
+      RecurrenceRule.decode(r.recurrence) != recurrence;
 
   /// When it will first go off if saved at [now], or why it can't be
-  /// saved. A repeating one whose first time has passed starts at its next
-  /// time (like capture does). Editing [original] without touching when it
+  /// saved. A repeating one starts at the first time its repeat allows
+  /// from the picked time on: its next time when the first has passed
+  /// (like capture does), or the next day it includes. Editing [original] without touching when it
   /// goes off keeps its time, even one that has passed (it's waiting to be
   /// dealt with).
   ({DateTime? at, String? problem}) resolve(
@@ -96,15 +99,21 @@ class ReminderDraft {
     if (original != null && !whenDiffersFrom(original)) {
       return (at: original.remindAt.toLocal(), problem: null);
     }
-    if (at.isAfter(now)) return (at: at, problem: null);
     final rule = recurrence;
     if (rule == null) {
-      return (
-        at: null,
-        problem: 'That time has already passed. Pick a later date or time.',
-      );
+      return at.isAfter(now)
+          ? (at: at, problem: null)
+          : (
+              at: null,
+              problem:
+                  'That time has already passed. Pick a later date or time.',
+            );
     }
-    final next = rule.nextAfter(at, now);
+    // The first time its repeat allows, from the picked time on and still
+    // ahead: a day the repeat doesn't include (a Tuesday, for "Mon, Wed")
+    // moves on to the first one it does.
+    final from = at.subtract(const Duration(minutes: 1));
+    final next = rule.nextAfter(at, from.isAfter(now) ? from : now);
     if (next == null) {
       return (
         at: null,

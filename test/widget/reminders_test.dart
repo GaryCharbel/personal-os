@@ -302,6 +302,44 @@ void main() {
     expect(find.byKey(const Key('reminder-editor')), findsNothing);
   });
 
+  testWidgets("a task's reminder: no repeat to set; Enter in the name saves", (
+    tester,
+  ) async {
+    final taskId = await tasks.create(
+      title: 'Renew passport',
+      environment: LifeEnvironment.personal,
+    );
+    final ofTask = await reminders.create(
+      title: 'Renew passport',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(2).add(const Duration(hours: 9)),
+      taskId: taskId,
+    );
+    final plain = await reminders.create(
+      title: 'Call mum',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(1).add(const Duration(hours: 19)),
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('reminder-edit-$ofTask')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-repeat')), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await settleApp(tester);
+
+    await tester.tap(find.byKey(ValueKey('reminder-edit-$plain')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-repeat')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('reminder-title')),
+      'Call mum back',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
+    expect(find.byKey(const Key('reminder-editor')), findsNothing);
+    expect((await get(tester, plain)).title, 'Call mum back');
+  });
+
   testWidgets('the editor fits 1100x700', (tester) async {
     await open(tester, size: const Size(1100, 700));
     await tester.tap(find.byKey(const Key('reminders-new')));

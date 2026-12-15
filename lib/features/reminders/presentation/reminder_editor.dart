@@ -84,20 +84,25 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
   Future<void> _save() async {
     if (_saving) return;
     final draft = _current;
-    final problem = draft
-        .resolve(DateTime.now(), original: widget.reminder)
-        .problem;
-    if (problem != null) {
-      setState(() => _problem = problem);
+    final resolved = draft.resolve(DateTime.now(), original: widget.reminder);
+    final at = resolved.at;
+    if (at == null) {
+      setState(() => _problem = resolved.problem);
       return;
     }
     setState(() => _saving = true);
-    final saved = await widget.actions.save(draft, editing: widget.reminder);
-    if (!mounted) return;
-    if (saved) {
-      Navigator.of(context).pop();
-    } else {
-      setState(() => _saving = false);
+    var saved = false;
+    try {
+      saved = await widget.actions.save(draft, at, editing: widget.reminder);
+    } finally {
+      // Whatever happened, the form is usable again (or closed).
+      if (mounted) {
+        if (saved) {
+          Navigator.of(context).pop();
+        } else {
+          setState(() => _saving = false);
+        }
+      }
     }
   }
 
@@ -199,26 +204,31 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
                     ),
                   ],
                 ),
-                FormRow(
-                  label: 'Repeats',
-                  children: [
-                    ValueButton(
-                      key: const Key('reminder-repeat'),
-                      tooltip: 'How often it repeats, and until when',
-                      label: d.recurrence?.describe() ?? "Doesn't repeat",
-                      onPressed: () async {
-                        final r = await showDialog<RepeatResult>(
-                          context: context,
-                          builder: (_) =>
-                              RepeatDialog(initial: d.recurrence, starts: d.at),
-                        );
-                        if (r != null) {
-                          _set(_d.copyWith(recurrence: () => r.rule));
-                        }
-                      },
-                    ),
-                  ],
-                ),
+                // A task's reminder is a point before its due date: it
+                // doesn't repeat (a repeating task copies it instead).
+                if (!ofTask)
+                  FormRow(
+                    label: 'Repeats',
+                    children: [
+                      ValueButton(
+                        key: const Key('reminder-repeat'),
+                        tooltip: 'How often it repeats, and until when',
+                        label: d.recurrence?.describe() ?? "Doesn't repeat",
+                        onPressed: () async {
+                          final r = await showDialog<RepeatResult>(
+                            context: context,
+                            builder: (_) => RepeatDialog(
+                              initial: d.recurrence,
+                              starts: d.at,
+                            ),
+                          );
+                          if (r != null) {
+                            _set(_d.copyWith(recurrence: () => r.rule));
+                          }
+                        },
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: Insets.sm),
                 TextField(
                   key: const Key('reminder-notes'),

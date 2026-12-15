@@ -42,7 +42,15 @@ class ReminderActions {
 
   /// The scheduler sleeps until the next reminder it knows of: after
   /// anything that changes when one goes off, wake it so it's on time.
-  void _poke() => _container.read(reminderSchedulerProvider).poke();
+  /// Never fails the action it follows: the change is already saved, and
+  /// the scheduler re-plans on its own within moments anyway.
+  void _poke() {
+    try {
+      _container.read(reminderSchedulerProvider).poke();
+    } on Object catch (e, st) {
+      log.error('waking the reminder scheduler failed', e, st);
+    }
+  }
 
   void _say(String message, {Future<void> Function()? undo}) {
     if (!_messenger.mounted) return;
@@ -171,36 +179,47 @@ class ReminderActions {
     _say('Deleted “${r.title}”.', undo: () => _repo.restore(r.id));
   }
 
-  /// Saves [draft]: a new reminder, or the changes to [editing]. False
-  /// when it wasn't saved (the editor stays open; the reason is shown).
-  Future<bool> save(ReminderDraft draft, {Reminder? editing}) async {
-    final at = draft.resolve(DateTime.now(), original: editing).at;
-    if (at == null) return false;
-    if (editing != null && !await _stillThere(editing)) return false;
-    final ok = await _guard('save it', () async {
+  /// Saves [draft], first going off at [at] (what its `resolve` gave the
+  /// editor): a new reminder, or the changes to [editing]. False when it
+  /// wasn't saved; the reason has been shown.
+  Future<bool> save(
+    ReminderDraft draft,
+    DateTime at, {
+    Reminder? editing,
+  }) async {
+    final title = draft.title.trim();
+    final saved = await _guard('save it', () async {
       if (editing == null) {
         await _repo.create(
-          title: draft.title.trim(),
+          title: title,
           environment: draft.environment,
           remindAt: at,
           recurrence: draft.recurrence,
           notes: draft.notes.trim(),
         );
-      } else {
-        await _repo.edit(
-          editing.id,
-          title: draft.title.trim(),
-          environment: draft.environment,
-          remindAt: at,
-          recurrence: draft.recurrence,
-          notes: draft.notes.trim(),
+        return true;
+      }
+      return _repo.edit(
+        editing.id,
+        title: title,
+        environment: draft.environment,
+        remindAt: at,
+        recurrence: draft.recurrence,
+        notes: draft.notes.trim(),
+      );
+    });
+    if (saved == null) return false;
+    if (!saved) {
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          '“$title” no longer exists, so it wasn’t saved. Close this and '
+          'add it again if you still need it.',
         );
       }
-      _poke();
-      return true;
-    });
-    if (ok != true) return false;
-    final title = draft.title.trim();
+      return false;
+    }
+    _poke();
     _say(
       editing == null
           ? 'Reminder set: “$title”, ${_when(at)}.'
