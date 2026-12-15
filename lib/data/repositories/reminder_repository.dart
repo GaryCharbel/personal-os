@@ -70,6 +70,27 @@ class ReminderRepository {
     return s.watch();
   }
 
+  /// Every reminder to manage (the Reminders page), soonest first. Like the
+  /// queue and the calendar, it leaves out live reminders whose task is
+  /// finished, archived or deleted: they'll never go off. (They stay
+  /// active in the database, so reopening the task brings them back.)
+  Stream<List<Reminder>> watchManageable({LifeEnvironment? environment}) {
+    final q =
+        _db.select(_r).join([
+            leftOuterJoin(_db.tasks, _db.tasks.id.equalsExp(_r.taskId)),
+          ])
+          ..where(
+            _r.deletedAt.isNull() &
+                (_r.status.equalsValue(ReminderStatus.active).not() |
+                    _taskStillOpen),
+          )
+          ..orderBy([OrderingTerm.asc(_r.remindAt)]);
+    if (environment != null) {
+      q.where(_r.environment.equalsValue(environment));
+    }
+    return q.watch().map((rows) => [for (final row in rows) row.readTable(_r)]);
+  }
+
   /// Active reminders that haven't fired yet, soonest first.
   Stream<List<Reminder>> watchUpcoming({
     LifeEnvironment? environment,
@@ -203,6 +224,65 @@ class ReminderRepository {
     }
     await syncQueue(id);
   });
+
+  /// Skips one time of a repeating reminder, and returns when it goes off
+  /// next (null: it was its last time, so it's completed; or it isn't an
+  /// active repeating reminder).
+  ///
+  /// Snoozed after it went off (its time has already moved on): the snooze
+  /// is dropped. Otherwise the coming time (or the one it missed) is
+  /// skipped: it moves to the one after.
+  Future<DateTime?> skipOccurrence(String id, {DateTime? now}) =>
+      _db.transaction(() async {
+        final r = await getReminder(id);
+        final rule = RecurrenceRule.decode(r?.recurrence);
+        if (r == null || rule == null || r.status != ReminderStatus.active) {
+          return null;
+        }
+        final at = now ?? DateTime.now();
+        final stamp = DateTime.now();
+        final armed = r.remindAt.toLocal();
+        if (r.snoozedUntil != null && armed.isAfter(at)) {
+          await (_db.update(_r)..where((x) => x.id.equals(id))).write(
+            RemindersCompanion(
+              snoozedUntil: const Value(null),
+              updatedAt: Value(stamp),
+            ),
+          );
+          await syncQueue(id);
+          return armed;
+        }
+        // After the time being skipped: the coming one, or now if it's past.
+        final after = armed.isAfter(at) ? armed : at;
+        final event = r.eventId == null
+            ? null
+            : await (_db.select(
+                _db.events,
+              )..where((x) => x.id.equals(r.eventId!))).getSingleOrNull();
+        final next = event != null
+            ? nextEventReminderAt(event, after)
+            : rule.nextAfter((r.seriesStart ?? r.remindAt).toLocal(), after);
+        // Written directly: update() would re-anchor the series on the
+        // new time.
+        await (_db.update(_r)..where((x) => x.id.equals(id))).write(
+          RemindersCompanion(
+            snoozedUntil: const Value(null),
+            updatedAt: Value(stamp),
+            remindAt: next == null ? const Value.absent() : Value(next),
+            status: next == null
+                ? const Value(ReminderStatus.completed)
+                : const Value.absent(),
+          ),
+        );
+        await syncQueue(id);
+        await _activity.log(
+          EntityType.reminder,
+          id,
+          'skipped',
+          details: r.title,
+        );
+        return next;
+      });
 
   Future<void> reactivate(String id, DateTime remindAt) => update(
     id,
@@ -397,7 +477,9 @@ class ReminderRepository {
             : (r.seriesStart?.isAtSameMomentAs(seriesStart!) ?? false));
     if (sameSetup) {
       // Only what it says changed: keep its state (dismissed, snoozed,
-      // already gone off) and its time.
+      // already gone off) and its time. Nothing changed (the re-sync at
+      // every launch): leave it alone, so "when it was done" stays true.
+      if (r.title == e.title && r.environment == e.environment) return;
       await update(
         r.id,
         RemindersCompanion(
