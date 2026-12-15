@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
@@ -124,6 +126,82 @@ void main() {
     await tester.tap(find.text('Undo'));
     await settleApp(tester);
     expect(find.text('Stretch'), findsOneWidget);
+  });
+
+  testWidgets('each kind gets the actions that make sense for it', (
+    tester,
+  ) async {
+    final events = EventRepository(
+      db,
+      ActivityRepository(db),
+      reminders: reminders,
+    );
+    final coming = await reminders.create(
+      title: 'Book the dentist',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(3).add(const Duration(hours: 9)),
+    );
+    final repeating = await reminders.create(
+      title: 'Water plants',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(1).add(const Duration(hours: 8)),
+      recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.daily),
+    );
+    final eventId = await events.create(
+      title: 'Design review',
+      environment: LifeEnvironment.work,
+      startAt: today.addDays(2).add(const Duration(hours: 15)),
+      endAt: today.addDays(2).add(const Duration(hours: 16)),
+      reminderMinutesBefore: 30,
+    );
+    final ofEvent = (await (db.select(
+      db.reminders,
+    )..where((r) => r.eventId.equals(eventId))).get()).single.id;
+    await open(tester);
+    Finder key(String what, String id) =>
+        find.byKey(ValueKey('reminder-$what-$id'));
+
+    // Still coming: nothing to snooze yet (it would go off twice).
+    expect(key('snooze', coming), findsNothing);
+    expect(key('dismiss', coming), findsOneWidget);
+    expect(key('delete', coming), findsOneWidget);
+    // An event's reminder is removed in the event, not deleted here.
+    expect(key('delete', ofEvent).hitTestable(), findsNothing);
+    expect(key('open', ofEvent), findsOneWidget);
+    // A repeating one is skipped, not dismissed: it really moves on.
+    expect(key('dismiss', repeating), findsNothing);
+    await tester.tap(key('skip', repeating));
+    await settleApp(tester);
+    expect(
+      (await get(tester, repeating)).remindAt.toLocal(),
+      today.addDays(2).add(const Duration(hours: 8)),
+    );
+    expect(find.textContaining('Skipped.'), findsOneWidget);
+
+    // Done ones can be brought back.
+    await tester.tap(key('done', coming));
+    await settleApp(tester);
+    expect(key('done', coming), findsNothing);
+    await tester.tap(key('restore', coming));
+    await settleApp(tester);
+    expect((await get(tester, coming)).status, ReminderStatus.active);
+    expect(key('done', coming), findsOneWidget);
+  });
+
+  testWidgets("a finished task's reminder isn't listed", (tester) async {
+    final taskId = await tasks.create(
+      title: 'Renew passport',
+      environment: LifeEnvironment.personal,
+    );
+    await reminders.create(
+      title: 'Renew passport',
+      environment: LifeEnvironment.personal,
+      remindAt: today.addDays(2).add(const Duration(hours: 9)),
+      taskId: taskId,
+    );
+    await tasks.setStatus(taskId, TaskStatus.completed);
+    await open(tester);
+    expect(find.byKey(const Key('reminders-empty')), findsOneWidget);
   });
 
   testWidgets("a task's reminder opens its task; fits 1100x700", (

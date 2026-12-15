@@ -57,9 +57,29 @@ class ReminderActions {
     );
   }
 
+  /// Whether [r] is still there to act on; says so when it isn't (e.g.
+  /// its event was deleted meanwhile).
+  Future<bool> _stillThere(Reminder r) async {
+    final now = await _guard('find it', () => _repo.getReminder(r.id));
+    if (now != null && now.deletedAt == null) return true;
+    if (_messenger.mounted) {
+      Toast.errorOn(
+        _messenger,
+        '“${r.title}” no longer exists, so nothing was changed.',
+      );
+    }
+    return false;
+  }
+
+  String _when(DateTime at) {
+    final formats = _container.read(dateFormatsProvider);
+    return '${formats.relativeDay(at)} ${formats.time(at)}';
+  }
+
   /// Done with [r]: a one-off is completed; a repeating one stops repeating
   /// (its next times won't go off). With Undo.
   Future<void> complete(Reminder r) async {
+    if (!await _stillThere(r)) return;
     final ok = await _guard('mark it done', () async {
       await _repo.complete(r.id);
       return true;
@@ -73,42 +93,73 @@ class ReminderActions {
     );
   }
 
-  /// Dismisses [r]: a one-off is put away; a repeating one skips this time
-  /// and goes on. With Undo for a one-off.
+  /// Puts a one-off [r] away without doing it. With Undo.
   Future<void> dismiss(Reminder r) async {
+    if (!await _stillThere(r)) return;
     final ok = await _guard('dismiss it', () async {
       await _repo.dismiss(r.id);
       return true;
     });
     if (ok != true) return;
     _say(
-      r.recurrence == null
-          ? 'Dismissed “${r.title}”.'
-          : 'Dismissed this time; “${r.title}” will go off again next time.',
-      undo: r.recurrence == null
-          ? () => _repo.reactivate(r.id, r.remindAt)
-          : null,
+      'Dismissed “${r.title}”.',
+      undo: () => _repo.reactivate(r.id, r.remindAt),
     );
+  }
+
+  /// Skips one time of a repeating [r] and says when it goes off next.
+  Future<void> skip(Reminder r) async {
+    if (!await _stillThere(r)) return;
+    DateTime? next;
+    final ok = await _guard('skip it', () async {
+      next = await _repo.skipOccurrence(r.id);
+      return true;
+    });
+    if (ok != true) return;
+    _say(
+      next == null
+          ? 'That was the last time: “${r.title}” is done.'
+          : 'Skipped. “${r.title}” goes off next ${_when(next!)}.',
+    );
+  }
+
+  /// Brings a done or dismissed [r] back.
+  Future<void> restore(Reminder r) async {
+    if (!await _stillThere(r)) return;
+    final ok = await _guard('bring it back', () async {
+      await _repo.reactivate(r.id, r.remindAt);
+      return true;
+    });
+    if (ok != true) return;
+    _say('“${r.title}” is back.');
   }
 
   /// Snoozes [r] by [option].
   Future<void> snooze(Reminder r, SnoozeOption option) async {
+    if (!await _stillThere(r)) return;
     final at = await _guard('snooze it', () => _repo.snooze(r.id, option));
     if (at == null) return;
-    final formats = _container.read(dateFormatsProvider);
-    _say(
-      '“${r.title}” snoozed until ${formats.relativeDay(at)} '
-      '${formats.time(at)}.',
-    );
+    _say('“${r.title}” snoozed until ${_when(at)}.');
   }
 
-  /// Deletes [r], with Undo.
+  /// Deletes [r], with Undo. Not for an event's reminder: the event would
+  /// put it back; remove it in the event instead.
   Future<void> delete(Reminder r) async {
+    if (!await _stillThere(r)) return;
     final ok = await _guard('delete it', () async {
       await _repo.softDelete(r.id);
       return true;
     });
     if (ok != true) return;
     _say('Deleted “${r.title}”.', undo: () => _repo.restore(r.id));
+  }
+
+  /// Says that what [r] is linked to is gone.
+  void linkGone(String what) {
+    if (!_messenger.mounted) return;
+    Toast.errorOn(
+      _messenger,
+      'That $what no longer exists, so there’s nothing to open.',
+    );
   }
 }

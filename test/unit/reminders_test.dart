@@ -92,6 +92,69 @@ void main() {
     );
   });
 
+  test('a one-off that went off waits a week, is then missed, then goes', () {
+    final sixDays = r('recent', DateTime(2026, 12, 9, 13));
+    final tenDays = r('old', DateTime(2026, 12, 5, 9));
+    final ages = r('ages', DateTime(2026, 11, 1, 9));
+    expect(groupOf(sixDays, now), ReminderGroup.attention);
+    expect(groupOf(tenDays, now), ReminderGroup.done);
+    expect(isMissed(tenDays, now), isTrue);
+    expect(isMissed(sixDays, now), isFalse);
+    expect(groupOf(ages, now), isNull);
+    // Exactly a week ago still waits; exactly 30 days ago is still listed.
+    expect(
+      groupOf(r('edge', now.subtract(attentionFor)), now),
+      ReminderGroup.attention,
+    );
+    expect(
+      groupOf(
+        r(
+          'edge30',
+          DateTime(2026, 11, 1),
+          status: ReminderStatus.completed,
+          updated: now.subtract(keepDoneFor),
+        ),
+        now,
+      ),
+      ReminderGroup.done,
+    );
+  });
+
+  test('a repeating one whose time passed (never delivered) waits too', () {
+    expect(
+      groupOf(r('daily', DateTime(2026, 12, 15, 9), repeating: true), now),
+      ReminderGroup.attention,
+    );
+    expect(
+      groupOf(r('daily', DateTime(2026, 12, 15, 18), repeating: true), now),
+      ReminderGroup.today,
+    );
+  });
+
+  test('done: latest first, a missed one by when it went off', () {
+    final groups = reminderGroupsOf([
+      r('missed', DateTime(2026, 12, 4, 9)),
+      r(
+        'done',
+        DateTime(2026, 11, 20),
+        status: ReminderStatus.completed,
+        updated: DateTime(2026, 12, 10),
+      ),
+      r(
+        'dismissed',
+        DateTime(2026, 11, 20),
+        status: ReminderStatus.dismissed,
+        updated: DateTime(2026, 12, 1),
+      ),
+    ], now);
+    expect(groups.single.group, ReminderGroup.done);
+    expect(groups.single.reminders.map((x) => x.id), [
+      'done',
+      'missed',
+      'dismissed',
+    ]);
+  });
+
   test('groups in order; soonest first, attention most recent first', () {
     final groups = reminderGroupsOf([
       r('b', DateTime(2026, 12, 20, 9)),

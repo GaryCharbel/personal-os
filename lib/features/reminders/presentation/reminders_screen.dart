@@ -50,8 +50,10 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
           info:
               'Every reminder, by what needs doing: ones that went off and '
               'are waiting for you, snoozed ones, what’s coming, and what '
-              'you recently finished. Follows the Work/Personal view. Add '
-              'one from capture: “Remind me to call Sam tomorrow at 10”.',
+              'you finished or missed in the last 30 days. Follows the '
+              'Work/Personal view. An event’s reminder is removed in the '
+              'event. Add one from capture: “Remind me to call Sam '
+              'tomorrow at 10”.',
         ),
         Expanded(
           child: groups.when(
@@ -147,11 +149,15 @@ class _ReminderRow extends ConsumerWidget {
     final g = context.glass;
     final r = reminder;
     final formats = ref.watch(dateFormatsProvider);
-    final actions = ReminderActions.of(context);
-    final done = group == ReminderGroup.done;
-    final rule = RecurrenceRule.decode(r.recurrence);
-    final next = nextFireOf(r);
     final today = ref.watch(todayProvider);
+    ReminderActions actions() => ReminderActions.of(context);
+    final active = r.status == ReminderStatus.active;
+    // Went off long ago and was never dealt with: listed with the done ones.
+    final missed = active && group == ReminderGroup.done;
+    final faded = group == ReminderGroup.done;
+    final rule = RecurrenceRule.decode(r.recurrence);
+    final ofEvent = r.eventId != null;
+    final next = nextFireOf(r);
     // "7:37 PM" today; "tomorrow 8:00 AM", "Friday 9:00 AM" otherwise.
     String at(DateTime d) {
       if (d.isSameDay(today)) return formats.time(d);
@@ -163,6 +169,7 @@ class _ReminderRow extends ConsumerWidget {
     }
 
     final when = switch (group) {
+      ReminderGroup.done when missed => 'Missed · went off ${at(next)}',
       ReminderGroup.done =>
         r.status == ReminderStatus.completed ? 'Done' : 'Dismissed',
       ReminderGroup.snoozed => 'Snoozed until ${at(next)}',
@@ -192,7 +199,10 @@ class _ReminderRow extends ConsumerWidget {
         ref.read(selectedTaskProvider.notifier).select(r.taskId);
       } else if (r.eventId != null) {
         final e = await ref.read(eventRepositoryProvider).getEvent(r.eventId!);
-        if (e != null && context.mounted) {
+        if (!context.mounted) return;
+        if (e == null || e.deletedAt != null) {
+          actions().linkGone('event');
+        } else {
           await showEventEditor(context, event: e);
         }
       }
@@ -200,16 +210,31 @@ class _ReminderRow extends ConsumerWidget {
 
     final linked = r.taskId != null
         ? 'Open its task'
-        : r.eventId != null
+        : ofEvent
         ? 'Open its event'
         : null;
+    // What "done" means here, said plainly.
+    final doneTip = rule != null
+        ? 'Stop repeating (it won’t go off again)'
+        : ofEvent
+        ? 'Stop this reminder (the event stays)'
+        : r.taskId != null
+        ? 'Mark this reminder done (its task stays open)'
+        : 'Mark it done';
+    // Snoozing only makes sense once it has gone off (or is snoozed
+    // already): snoozing one that's still coming would make it go off
+    // twice.
+    final canSnooze =
+        group == ReminderGroup.attention || group == ReminderGroup.snoozed;
 
     return Padding(
       key: ValueKey('reminder-${r.id}'),
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: done ? g.textSecondary : color),
+          ExcludeSemantics(
+            child: Icon(icon, size: 20, color: faded ? g.textSecondary : color),
+          ),
           const SizedBox(width: Insets.md),
           Expanded(
             child: Column(
@@ -221,21 +246,25 @@ class _ReminderRow extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                   style: context.text.bodyLarge?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: done ? g.textSecondary : g.textPrimary,
+                    color: faded ? g.textSecondary : g.textPrimary,
                     decoration: r.status == ReminderStatus.completed
                         ? TextDecoration.lineThrough
                         : null,
                   ),
                 ),
-                Text(
-                  details,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.labelMedium?.copyWith(
-                    color: group == ReminderGroup.attention
-                        ? AppPalette.warning
-                        : g.textSecondary,
-                    fontWeight: FontWeight.w600,
+                Tooltip(
+                  message: details,
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.labelMedium?.copyWith(
+                      color: group == ReminderGroup.attention
+                          ? AppPalette.warning
+                          : g.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -248,40 +277,62 @@ class _ReminderRow extends ConsumerWidget {
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
               onPressed: openLinked,
             ),
-          if (!done) ...[
+          if (canSnooze)
             PopupMenuButton<SnoozeOption>(
               key: ValueKey('reminder-snooze-${r.id}'),
               tooltip: 'Snooze',
               icon: const Icon(Icons.snooze_rounded, size: 20),
-              onSelected: (o) => actions.snooze(r, o),
+              onSelected: (o) => actions().snooze(r, o),
               itemBuilder: (_) => [
                 for (final o in SnoozeOption.values)
                   PopupMenuItem(value: o, child: Text(o.label)),
               ],
             ),
+          if (active && !missed && rule != null)
+            IconButton(
+              key: ValueKey('reminder-skip-${r.id}'),
+              tooltip: 'Skip this time',
+              icon: const Icon(Icons.skip_next_rounded, size: 20),
+              onPressed: () => actions().skip(r),
+            ),
+          if (active && !missed && rule == null)
             IconButton(
               key: ValueKey('reminder-dismiss-${r.id}'),
-              tooltip: rule == null ? 'Dismiss' : 'Dismiss this time',
+              tooltip: 'Dismiss',
               icon: const Icon(Icons.notifications_off_outlined, size: 20),
-              onPressed: () => actions.dismiss(r),
+              onPressed: () => actions().dismiss(r),
             ),
+          if (active) ...[
             const SizedBox(width: Insets.xs),
             Tooltip(
-              message: rule == null
-                  ? 'Mark it done'
-                  : 'Stop repeating (it won’t go off again)',
+              message: doneTip,
               child: FilledButton.tonal(
                 key: ValueKey('reminder-done-${r.id}'),
-                onPressed: () => actions.complete(r),
+                onPressed: () => actions().complete(r),
                 child: Text(rule == null ? 'Done' : 'Stop'),
               ),
             ),
-          ],
-          IconButton(
-            key: ValueKey('reminder-delete-${r.id}'),
-            tooltip: 'Delete',
-            icon: const Icon(Icons.delete_outline_rounded, size: 20),
-            onPressed: () => actions.delete(r),
+          ] else
+            IconButton(
+              key: ValueKey('reminder-restore-${r.id}'),
+              tooltip: 'Bring it back',
+              icon: const Icon(Icons.restore_rounded, size: 20),
+              onPressed: () => actions().restore(r),
+            ),
+          // An event's reminder is removed in the event (deleting it here
+          // would only last until the event puts it back). The slot stays,
+          // so the buttons line up down the list.
+          Visibility(
+            visible: !ofEvent,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: IconButton(
+              key: ValueKey('reminder-delete-${r.id}'),
+              tooltip: 'Delete',
+              icon: const Icon(Icons.delete_outline_rounded, size: 20),
+              onPressed: () => actions().delete(r),
+            ),
           ),
         ],
       ),
