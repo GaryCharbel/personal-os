@@ -141,6 +141,140 @@ void main() {
     });
   });
 
+  group('editing a reminder', () {
+    test(
+      'only what it says: its state stays (snoozed, already gone off)',
+      () async {
+        final id = await reminders.create(
+          title: 'Call the bank',
+          environment: LifeEnvironment.personal,
+          remindAt: now.subtract(const Duration(hours: 1)),
+        );
+        await reminders.snooze(id, SnoozeOption.hour1);
+        final before = await get(id);
+        await reminders.edit(
+          id,
+          title: ' Call the bank about the card ',
+          environment: LifeEnvironment.work,
+          remindAt: before.remindAt,
+          recurrence: null,
+          notes: 'Card ending 1234',
+        );
+        final r = await get(id);
+        expect(r.title, 'Call the bank about the card');
+        expect(r.environment, LifeEnvironment.work);
+        expect(r.notes, 'Card ending 1234');
+        expect(r.snoozedUntil, before.snoozedUntil);
+        expect(r.remindAt, before.remindAt);
+        expect(r.type, ReminderType.oneTime);
+      },
+    );
+
+    test('a new time starts it afresh: armed, not snoozed, active', () async {
+      final id = await reminders.create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.personal,
+        remindAt: now.subtract(const Duration(hours: 1)),
+      );
+      await reminders.snooze(id, SnoozeOption.hour1);
+      await reminders.complete(id);
+      expect(await pendingCount(id), 0);
+      await reminders.edit(
+        id,
+        title: 'Call the bank',
+        environment: LifeEnvironment.personal,
+        remindAt: day(1, 10),
+        recurrence: null,
+        notes: '',
+      );
+      final r = await get(id);
+      expect(r.status, ReminderStatus.active);
+      expect(r.snoozedUntil, isNull);
+      expect(r.lastFiredAt, isNull);
+      expect(r.remindAt.toLocal(), day(1, 10));
+      expect(await pendingCount(id), 1);
+    });
+
+    test('made to repeat, and back: its kind and its repeat follow', () async {
+      final id = await reminders.create(
+        title: 'Water plants',
+        environment: LifeEnvironment.personal,
+        remindAt: day(1, 8),
+      );
+      await reminders.edit(
+        id,
+        title: 'Water plants',
+        environment: LifeEnvironment.personal,
+        remindAt: day(1, 8),
+        recurrence: daily,
+        notes: '',
+      );
+      var r = await get(id);
+      expect(r.type, ReminderType.recurring);
+      expect(r.recurrence, daily.encode());
+      expect(r.seriesStart?.toLocal(), day(1, 8));
+      expect(await reminders.skipOccurrence(id), day(2, 8));
+      await reminders.edit(
+        id,
+        title: 'Water plants',
+        environment: LifeEnvironment.personal,
+        remindAt: day(3, 8),
+        recurrence: null,
+        notes: '',
+      );
+      r = await get(id);
+      expect(r.type, ReminderType.oneTime);
+      expect(r.recurrence, isNull);
+      expect(r.seriesStart, isNull);
+      expect(await pendingCount(id), 1);
+    });
+
+    test("a task's reminder stays a task reminder; an event's is left "
+        'alone', () async {
+      final taskId = await tasks.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+      );
+      final ofTask = await reminders.create(
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+        remindAt: day(2, 9),
+        taskId: taskId,
+      );
+      await reminders.edit(
+        ofTask,
+        title: 'Renew passport',
+        environment: LifeEnvironment.personal,
+        remindAt: day(3, 9),
+        recurrence: null,
+        notes: '',
+      );
+      expect((await get(ofTask)).type, ReminderType.task);
+      expect((await get(ofTask)).remindAt.toLocal(), day(3, 9));
+
+      final eventId = await events.create(
+        title: 'Dentist',
+        environment: LifeEnvironment.personal,
+        startAt: day(2, 16),
+        endAt: day(2, 17),
+        reminderMinutesBefore: 60,
+      );
+      final ofEvent = (await (db.select(
+        db.reminders,
+      )..where((x) => x.eventId.equals(eventId))).get()).single;
+      await reminders.edit(
+        ofEvent.id,
+        title: 'Changed',
+        environment: LifeEnvironment.work,
+        remindAt: day(5, 9),
+        recurrence: null,
+        notes: '',
+      );
+      expect((await get(ofEvent.id)).title, 'Dentist');
+      expect((await get(ofEvent.id)).remindAt, ofEvent.remindAt);
+    });
+  });
+
   group('the list to manage', () {
     test("leaves out a finished task's live reminder; back when the task "
         'reopens; done ones stay', () async {

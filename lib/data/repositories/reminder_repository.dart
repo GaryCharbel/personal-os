@@ -188,6 +188,54 @@ class ReminderRepository {
         await syncQueue(id);
       });
 
+  /// Saves an edit made by the user (the reminder editor). Changing when
+  /// it goes off (its time or its repeat) starts it afresh: armed at the
+  /// new time, its repeat counted from there, no longer snoozed, and
+  /// active again. Changing only what it says keeps its state.
+  ///
+  /// Not for an event's reminder, which follows its event.
+  Future<void> edit(
+    String id, {
+    required String title,
+    required LifeEnvironment environment,
+    required DateTime remindAt,
+    required RecurrenceRule? recurrence,
+    required String notes,
+  }) => _db.transaction(() async {
+    final r = await getReminder(id);
+    if (r == null || r.eventId != null) return;
+    final rule = recurrence?.encode();
+    final whenChanged =
+        !r.remindAt.isAtSameMomentAs(remindAt) || r.recurrence != rule;
+    var c = RemindersCompanion(
+      title: Value(title.trim()),
+      environment: Value(environment),
+      notes: Value(notes),
+      updatedAt: Value(DateTime.now()),
+    );
+    if (whenChanged) {
+      c = c.copyWith(
+        remindAt: Value(remindAt),
+        recurrence: Value(rule),
+        seriesStart: Value(recurrence == null ? null : remindAt),
+        snoozedUntil: const Value(null),
+        lastFiredAt: const Value(null),
+        status: const Value(ReminderStatus.active),
+      );
+      // A plain reminder is one-time or recurring by whether it repeats.
+      if (r.type == ReminderType.oneTime || r.type == ReminderType.recurring) {
+        c = c.copyWith(
+          type: Value(
+            recurrence == null ? ReminderType.oneTime : ReminderType.recurring,
+          ),
+        );
+      }
+    }
+    await (_db.update(_r)..where((x) => x.id.equals(id))).write(c);
+    await syncQueue(id);
+    await _activity.log(EntityType.reminder, id, 'updated', details: title);
+  });
+
   /// Marks the reminder completed. Completing a linked task is the caller's
   /// job (see ReminderScheduler.handleAction), so repositories stay decoupled.
   Future<void> complete(String id) => _db.transaction(() async {
