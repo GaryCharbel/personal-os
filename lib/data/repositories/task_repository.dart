@@ -993,50 +993,72 @@ class TaskRepository {
     return row?.id;
   }
 
-  /// Moves tasks to the other environment. Project links and tags that belong
-  /// to the old environment are dropped (environments never share them).
-  Future<void> moveToEnvironment(Iterable<String> ids, LifeEnvironment env) =>
-      _db.transaction(() async {
-        for (final id in ids) {
-          final task = await getTask(id);
-          if (task == null || task.environment == env) continue;
-          await update(
-            id,
-            TasksCompanion(
-              environment: Value(env),
-              projectId: const Value(null),
-              category: const Value(null),
-            ),
-          );
-          await (_db.delete(_db.taskTags)..where(
-                (tt) =>
-                    tt.taskId.equals(id) &
-                    tt.tagId.isInQuery(
-                      _db.selectOnly(_db.tags)
-                        ..addColumns([_db.tags.id])
-                        ..where(_db.tags.environment.equalsValue(env).not()),
-                    ),
-              ))
-              .go();
-          // Blocked-by links only ever join tasks of one environment: drop
-          // links (either way) to tasks that stay on the other side.
-          final otherSide = _db.selectOnly(_t)
-            ..addColumns([_t.id])
-            ..where(_t.environment.equalsValue(env).not());
-          await (_db.delete(_db.taskDependencies)..where(
-                (d) =>
-                    (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
-                    (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
-              ))
-              .go();
-          await _activity.log(
-            EntityType.task,
-            id,
-            'moved to ${env.label}',
-            details: task.title,
-          );
-        }
-      });
+  /// Moves tasks to the other environment, with the notes linked to them.
+  /// Project links and tags that belong to the old environment are dropped
+  /// (environments never share them).
+  Future<void> moveToEnvironment(
+    Iterable<String> ids,
+    LifeEnvironment env,
+  ) => _db.transaction(() async {
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null || task.environment == env) continue;
+      await update(
+        id,
+        TasksCompanion(
+          environment: Value(env),
+          projectId: const Value(null),
+          category: const Value(null),
+        ),
+      );
+      await (_db.delete(_db.taskTags)..where(
+            (tt) =>
+                tt.taskId.equals(id) &
+                tt.tagId.isInQuery(
+                  _db.selectOnly(_db.tags)
+                    ..addColumns([_db.tags.id])
+                    ..where(_db.tags.environment.equalsValue(env).not()),
+                ),
+          ))
+          .go();
+      // Blocked-by links only ever join tasks of one environment: drop
+      // links (either way) to tasks that stay on the other side.
+      final otherSide = _db.selectOnly(_t)
+        ..addColumns([_t.id])
+        ..where(_t.environment.equalsValue(env).not());
+      await (_db.delete(_db.taskDependencies)..where(
+            (d) =>
+                (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
+                (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
+          ))
+          .go();
+      // Its notes go with it (a note is on its task's side): without
+      // the project and tags that stay on the other side.
+      await (_db.update(_db.notes)..where((n) => n.taskId.equals(id))).write(
+        NotesCompanion(environment: Value(env), projectId: const Value(null)),
+      );
+      await (_db.delete(_db.noteTags)..where(
+            (nt) =>
+                nt.noteId.isInQuery(
+                  _db.selectOnly(_db.notes)
+                    ..addColumns([_db.notes.id])
+                    ..where(_db.notes.taskId.equals(id)),
+                ) &
+                nt.tagId.isInQuery(
+                  _db.selectOnly(_db.tags)
+                    ..addColumns([_db.tags.id])
+                    ..where(_db.tags.environment.equalsValue(env).not()),
+                ),
+          ))
+          .go();
+      await _activity.log(
+        EntityType.task,
+        id,
+        'moved to ${env.label}',
+        details: task.title,
+      );
+    }
+  });
 
   Future<String> duplicate(String id) async {
     final task = await getTask(id);

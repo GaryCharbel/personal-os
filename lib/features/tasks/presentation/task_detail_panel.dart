@@ -1509,10 +1509,11 @@ class _LinkedNotes extends ConsumerWidget {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
     final today = ref.watch(todayProvider);
-    final page = notesPageOf(
-      ref.watch(taskNotesProvider(task.id)).value ?? const [],
-    );
+    final linked = ref.watch(taskNotesProvider(task.id));
+    final page = notesPageOf(linked.value ?? const []);
     final notes = [...page.pinned, ...page.others];
+    // The first ones; the rest are on the Notes page.
+    const maxRows = 8;
     return _Section(
       title: 'Linked notes',
       trailing: Tooltip(
@@ -1528,14 +1529,32 @@ class _LinkedNotes extends ConsumerWidget {
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text(
-                'None linked',
+                // (not "none" while they load, or when they couldn't)
+                linked.hasError
+                    ? 'Couldn’t load this task’s notes. Close these '
+                          'details and open them again.'
+                    : linked.hasValue
+                    ? 'None linked'
+                    : 'Loading…',
+                key: const Key('task-notes-state'),
                 style: context.text.bodySmall?.copyWith(color: g.textSecondary),
               ),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final n in notes)
+                if (notes.length > maxRows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      'The first $maxRows of ${notes.length}; the rest are '
+                      'in Notes',
+                      style: context.text.bodySmall?.copyWith(
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ),
+                for (final n in notes.take(maxRows))
                   Semantics(
                     button: true,
                     label: 'Open note: ${noteHeading(n)}',

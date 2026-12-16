@@ -42,7 +42,13 @@ Future<void> showNoteEditor(
         ? NoteDraft.fresh(
             task.environment,
             taskId: task.id,
-            projectId: task.projectId,
+            // (its project too, while that project is there: a task
+            // keeps its link to a deleted one)
+            projectId:
+                (container.read(projectsByIdProvider).value ?? const {})
+                    .containsKey(task.projectId)
+                ? task.projectId
+                : null,
           )
         : project != null
         ? NoteDraft.fresh(project.environment, projectId: project.id)
@@ -663,7 +669,11 @@ class _TaskLink extends ConsumerWidget {
         const SizedBox(width: Insets.sm),
         Expanded(
           child: Text(
-            gone ? 'A deleted task' : t?.title ?? '',
+            gone
+                ? 'A deleted task'
+                : task.hasError
+                ? 'Couldn’t load the task'
+                : t?.title ?? '…',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: context.text.bodyMedium?.copyWith(

@@ -1089,8 +1089,44 @@ void main() {
       await settleApp(tester);
       expect(
         tester.widget<Text>(find.byKey(ValueKey('note-footer-${n.id}'))).data,
-        endsWith(' · Launch · Book venue'),
+        endsWith(' · Launch · Task: Book venue'),
       );
+    });
+
+    testWidgets('a task of a deleted project: its new note has no project', (
+      tester,
+    ) async {
+      final projects = ProjectRepository(db, ActivityRepository(db));
+      final site = await projects.create(
+        name: 'Launch',
+        environment: LifeEnvironment.work,
+      );
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+        projectId: site,
+      );
+      await projects.softDelete(site);
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await tester.tap(find.text('Book venue'));
+      await settleApp(tester);
+      // (nothing linked yet: it says so once it knows)
+      expect(
+        tester.widget<Text>(find.byKey(const Key('task-notes-state'))).data,
+        'None linked',
+      );
+      final add = find.byKey(const Key('task-add-note'));
+      await tester.ensureVisible(add);
+      await settleApp(tester);
+      await tester.tap(add);
+      await settleApp(tester);
+      expect(find.text('A deleted project'), findsNothing);
+      await tester.enterText(find.byKey(const Key('note-title')), 'Options');
+      await tester.tap(find.byKey(const Key('note-save')));
+      await settleApp(tester);
+      final n = (await all(tester)).single;
+      expect(n.taskId, task);
+      expect(n.projectId, isNull);
     });
 
     testWidgets('the link is taken off in the note', (tester) async {
