@@ -43,6 +43,10 @@ void main() {
       activityLine(_log(EntityType.task, 'completed', 'Copy')),
       'Task “Copy”: completed',
     );
+    expect(
+      activityLine(_log(EntityType.task, 'deleted', 'Copy')),
+      'Task “Copy”: deleted',
+    );
     expect(activityLine(_log(EntityType.task, 'deleted')), 'A task: deleted');
   });
 }

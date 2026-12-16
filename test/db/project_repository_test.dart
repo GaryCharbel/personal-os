@@ -223,6 +223,36 @@ void main() {
     },
   );
 
+  test('a project’s history: newest first within a second too; a task '
+      'deleted and restored is in it; so is the project’s restore', () async {
+    final activity = ActivityRepository(db);
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    final task = await tasks.create(
+      title: 'Copy',
+      environment: LifeEnvironment.work,
+      projectId: id,
+    );
+    await tasks.softDelete([task]);
+    await tasks.restore([task]);
+    await projects.softDelete(id);
+    await projects.restore(id);
+    final log = await activity.watchForProject(id).first;
+    expect(
+      [for (final a in log) '${a.entityType.name} ${a.action} ${a.details}'],
+      [
+        'project restored ',
+        'project deleted ',
+        'task restored Copy',
+        'task deleted Copy',
+        'task created Copy',
+        'project created Acme',
+      ],
+    );
+  });
+
   test('a task due on the minute is overdue as soon as the minute has '
       'started (the clock ticks a few milliseconds in)', () async {
     final projectId = await projects.create(

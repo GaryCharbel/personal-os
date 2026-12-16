@@ -88,15 +88,20 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
     final today = ref.watch(todayProvider);
-    final progress =
-        ref.watch(projectProgressProvider).value?[p.id] ??
-        ProjectProgress.empty;
+    // The task numbers, once they're in: never "No tasks yet" while they
+    // load, or when they couldn't be loaded.
+    final numbers = ref.watch(projectProgressProvider);
+    final progress = numbers.value?[p.id] ?? ProjectProgress.empty;
     final closed =
         p.status == ProjectStatus.completed ||
         p.status == ProjectStatus.archived;
     final overdue = closed ? 0 : progress.overdue;
     final late = isPastDeadline(p, today);
     final deadline = p.deadline?.toLocal();
+    // (a finished project's deadline is in the past tense too, unalarmed)
+    final passed =
+        deadline != null &&
+        DateTime(deadline.year, deadline.month, deadline.day).isBefore(today);
     final start = p.startDate?.toLocal();
     // "today", "tomorrow", "Friday", "25 Dec", "10 Jan 2027".
     String day(DateTime d) {
@@ -110,7 +115,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
       p.environment.label,
       if (start != null)
         '${start.isAfter(today) ? 'Starts' : 'Started'} ${day(start)}',
-      if (deadline != null) '${late ? 'Was due' : 'Due'} ${day(deadline)}',
+      if (deadline != null) '${passed ? 'Was due' : 'Due'} ${day(deadline)}',
       if (p.priority != Priority.none) '${p.priority.label} priority',
     ].join(' · ');
     final tiles = [
@@ -198,34 +203,51 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
                 ),
               ],
               const SizedBox(height: Insets.lg),
-              // As many tiles per row as fit (no overflow at 1100x700).
-              LayoutBuilder(
-                builder: (context, c) {
-                  const gap = Insets.md;
-                  final perRow = c.maxWidth >= 4 * 180 + 3 * gap ? 4 : 2;
-                  return Column(
-                    children: [
-                      for (var i = 0; i < tiles.length; i += perRow) ...[
-                        if (i > 0) const SizedBox(height: gap),
-                        IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (final (j, t)
-                                  in tiles.skip(i).take(perRow).indexed) ...[
-                                if (j > 0) const SizedBox(width: gap),
-                                Expanded(child: t),
+              if (!numbers.hasValue)
+                SizedBox(
+                  key: const Key('project-tiles-pending'),
+                  height: 120,
+                  child: numbers.hasError
+                      ? ErrorState(
+                          error: numbers.error!,
+                          what: "Couldn't load this project's numbers.",
+                          onRetry: () =>
+                              ref.invalidate(projectProgressProvider),
+                        )
+                      : const LoadingState(),
+                )
+              else
+                // As many tiles per row as fit (no overflow at 1100x700).
+                LayoutBuilder(
+                  builder: (context, c) {
+                    const gap = Insets.md;
+                    final perRow = c.maxWidth >= 4 * 180 + 3 * gap ? 4 : 2;
+                    return Column(
+                      children: [
+                        for (var i = 0; i < tiles.length; i += perRow) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final (j, t)
+                                    in tiles.skip(i).take(perRow).indexed) ...[
+                                  if (j > 0) const SizedBox(width: gap),
+                                  Expanded(child: t),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
               const SizedBox(height: Insets.lg),
-              _OpenTasks(projectId: p.id, remaining: progress.remaining),
+              _OpenTasks(
+                projectId: p.id,
+                remaining: numbers.hasValue ? progress.remaining : null,
+              ),
               const SizedBox(height: Insets.lg),
               _Activity(projectId: p.id),
             ],
@@ -241,8 +263,9 @@ class _OpenTasks extends ConsumerWidget {
 
   final String projectId;
 
-  /// Every open task of the project (the list shows the first ones).
-  final int remaining;
+  /// Every open task of the project (the list shows the first ones);
+  /// null while that isn't known.
+  final int? remaining;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -285,11 +308,12 @@ class _OpenTasks extends ConsumerWidget {
                             ),
                       late: groupFor(t, now) == TaskGroup.overdue,
                     ),
-                  if (remaining > tasks.length)
+                  if (remaining case final all? when all > tasks.length)
                     Padding(
+                      key: const Key('project-tasks-more'),
                       padding: const EdgeInsets.only(top: Insets.xs),
                       child: Text(
-                        'And ${remaining - tasks.length} more in Tasks',
+                        'And ${all - tasks.length} more in Tasks',
                         style: context.text.labelMedium?.copyWith(
                           color: g.textSecondary,
                         ),
