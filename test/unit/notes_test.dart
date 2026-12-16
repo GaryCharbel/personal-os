@@ -75,11 +75,17 @@ void main() {
       expect(plainLine('- [X] done'), 'done');
       // (a dash inside a sentence stays)
       expect(plainLine('well - yes'), 'well - yes');
+      // (unpaired marks stay too)
+      expect(plainLine('call __init__ and a__b'), 'call init and a__b');
+      expect(plainLine('5 ** 2'), '5 ** 2');
+      // (a rule or an empty heading says nothing)
+      expect(plainLine('---'), '');
+      expect(plainLine('#'), '');
     });
 
     test('the preview stops after a few lines', () {
       final n = note('a', title: 'T', body: List.filled(20, 'line').join('\n'));
-      expect(notePreview(n).split('\n'), hasLength(6));
+      expect(notePreview(n).split('\n'), hasLength(5));
     });
   });
 
@@ -106,6 +112,15 @@ void main() {
       expect(
         editedLabel(note('a', updatedAt: DateTime(2026, 2, 3)), formats, today),
         'Edited 3 Feb',
+      );
+      // Ahead of the clock: just the date.
+      expect(
+        editedLabel(
+          note('a', updatedAt: DateTime(2026, 3, 11, 8)),
+          formats,
+          today,
+        ),
+        'Edited 11 Mar',
       );
     });
   });

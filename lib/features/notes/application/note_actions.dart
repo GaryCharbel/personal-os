@@ -90,11 +90,9 @@ class NoteActions {
   /// Deletes [n]. With Undo.
   Future<void> delete(Note n) async {
     final ok = await _guard('delete the note', () => _repo.softDelete(n.id));
-    if (ok == null) return;
-    if (!ok) {
-      _gone('there was nothing to delete');
-      return;
-    }
+    // Already deleted (a second click before the card went): the first
+    // click's Undo stays up.
+    if (ok != true) return;
     if (!_messenger.mounted) return;
     Toast.successOn(
       _messenger,

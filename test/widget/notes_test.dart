@@ -129,7 +129,8 @@ void main() {
     // (one side showing: the card doesn't repeat which)
     expect(
       tester.widget<Text>(find.byKey(ValueKey('note-footer-$mine'))).data,
-      startsWith('Edited today'),
+      // ("today", or "yesterday" when the test runs across midnight)
+      startsWith('Edited '),
     );
   });
 
@@ -247,6 +248,23 @@ void main() {
     await settleApp(tester);
     expect(find.byKey(ValueKey('note-heading-$id')), findsOneWidget);
     expect((await all(tester)).single.deletedAt, isNull);
+  });
+
+  testWidgets('a second click on Delete keeps the first one’s Undo', (
+    tester,
+  ) async {
+    final id = await add('Trip');
+    await open(tester);
+    final button = find.byKey(ValueKey('note-delete-$id'));
+    final onPressed = tester.widget<IconButton>(button).onPressed!;
+    onPressed();
+    onPressed();
+    await settleApp(tester);
+    expect(find.text('Deleted “Trip”.'), findsOneWidget);
+    expect(find.textContaining('no longer exists'), findsNothing);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(find.byKey(ValueKey('note-heading-$id')), findsOneWidget);
   });
 
   testWidgets('a note deleted meanwhile: saving says so and keeps the text', (
