@@ -9,11 +9,12 @@ class NoteDraft {
     this.title = '',
     this.body = '',
     this.tags = const [],
+    this.projectId,
   });
 
   /// A new note on [environment]'s side.
-  const NoteDraft.fresh(LifeEnvironment environment)
-    : this(environment: environment);
+  const NoteDraft.fresh(LifeEnvironment environment, {String? projectId})
+    : this(environment: environment, projectId: projectId);
 
   /// [n] as it is now, with its [tags].
   factory NoteDraft.of(Note n, {List<String> tags = const []}) => NoteDraft(
@@ -21,6 +22,7 @@ class NoteDraft {
     title: n.title,
     body: n.body,
     tags: tags,
+    projectId: n.projectId,
   );
 
   /// The longest title a note takes.
@@ -32,6 +34,9 @@ class NoteDraft {
   final LifeEnvironment environment;
   final String title;
   final String body;
+
+  /// The project it belongs to, if any.
+  final String? projectId;
 
   /// Tag names, without the #.
   final List<String> tags;
@@ -65,11 +70,13 @@ class NoteDraft {
     String? title,
     String? body,
     List<String>? tags,
+    String? Function()? projectId,
   }) => NoteDraft(
     environment: environment ?? this.environment,
     title: title ?? this.title,
     body: body ?? this.body,
     tags: tags ?? this.tags,
+    projectId: projectId != null ? projectId() : this.projectId,
   );
 
   /// Whether nothing has been written.
@@ -80,6 +87,7 @@ class NoteDraft {
       environment == other.environment &&
       title.trim() == other.title.trim() &&
       body == other.body &&
+      projectId == other.projectId &&
       tags.length == other.tags.length &&
       {...tags.map(_key)}.containsAll(other.tags.map(_key));
 

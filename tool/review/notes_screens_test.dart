@@ -23,6 +23,7 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
@@ -42,7 +43,18 @@ final _nl = String.fromCharCode(10);
 
 /// A believable set of notes.
 Future<void> _seed(AppDatabase db) async {
-  final notes = NoteRepository(db, ActivityRepository(db));
+  final activity = ActivityRepository(db);
+  final notes = NoteRepository(db, activity);
+  final projects = ProjectRepository(db, activity);
+  final site = await projects.create(
+    name: 'Website relaunch',
+    environment: LifeEnvironment.work,
+  );
+  await projects.create(
+    name: 'Mobile app 2.0',
+    environment: LifeEnvironment.work,
+    color: 0xFF8B5CF6,
+  );
   final now = DateTime.now();
   Future<void> note(
     String title,
@@ -51,6 +63,7 @@ Future<void> _seed(AppDatabase db) async {
     bool pinned = false,
     int daysAgo = 0,
     List<String> tags = const [],
+    String? projectId,
   }) async {
     final id = await notes.create(
       environment: env,
@@ -58,6 +71,7 @@ Future<void> _seed(AppDatabase db) async {
       body: body,
       pinned: pinned,
       tags: tags,
+      projectId: projectId,
     );
     await (db.update(db.notes)..where((n) => n.id.equals(id))).write(
       NotesCompanion(
@@ -77,6 +91,7 @@ Future<void> _seed(AppDatabase db) async {
     ].join(_nl),
     pinned: true,
     tags: ['launch', 'website'],
+    projectId: site,
   );
   await note(
     'Wi-Fi and door codes',
@@ -106,6 +121,7 @@ Future<void> _seed(AppDatabase db) async {
       'Plan: https://example.com/launch-plan',
     ].join(_nl),
     tags: ['launch', 'meetings'],
+    projectId: site,
   );
   await note(
     '',
@@ -302,9 +318,40 @@ Future<void> main() async {
       await shot('tag_filter');
       await tester.tap(find.text('#launch  2'));
       await settle();
+      // Picking a note's project.
+      await tester.tap(find.text('Meeting with Maya'));
+      await settle();
+      await tester.tap(find.byKey(const Key('note-project')));
+      await shot('editor_project');
+      await tester.tap(find.text('Website relaunch').last);
+      await settle();
+      await tester.tap(find.byKey(const Key('note-close')));
+      await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);
       await shot('deleted_undo');
+      ScaffoldMessenger.of(
+        tester.element(find.byType(AppShell)),
+      ).clearSnackBars();
+      await settle();
+      // The project's dashboard lists its notes.
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/projects');
+      await settle();
+      await tester.tap(find.text('Website relaunch'));
+      await settle();
+      final list = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('project-dashboard')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      for (var i = 0; i < 3; i++) {
+        list.position.jumpTo(list.position.maxScrollExtent);
+        await settle();
+      }
+      await shot('project_linked');
     });
   }
 }

@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -73,6 +74,7 @@ class NoteActions {
           title: draft.title,
           body: draft.body,
           tags: draft.tags,
+          projectId: draft.projectId,
         );
         return true;
       }
@@ -81,6 +83,7 @@ class NoteActions {
         title: draft.title,
         body: draft.body,
         tags: draft.tags,
+        projectId: Value(draft.projectId),
       );
     });
     if (saved == null) return false;

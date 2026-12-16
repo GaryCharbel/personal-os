@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
+import '../../tasks/application/task_list.dart';
 import '../application/note_actions.dart';
 import '../application/note_markdown.dart';
 import '../application/notes.dart';
@@ -415,8 +416,12 @@ class _NoteCard extends ConsumerWidget {
         const <Tag>[];
     final heading = noteHeading(n);
     final preview = notePreview(n);
+    final project = ref.watch(
+      projectsByIdProvider.select((m) => m.value?[n.projectId]),
+    );
     final footer = [
       if (allShown) n.environment.label,
+      if (project != null && project.deletedAt == null) project.name,
       // (how far its checklist is, short enough to stay on the line)
       if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),

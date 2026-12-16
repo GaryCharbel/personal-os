@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 
 import '../helpers/test_db.dart';
 
@@ -195,5 +196,109 @@ void main() {
       expect(await notes.edit(id, title: 'A', body: '', tags: ['x']), isFalse);
       expect(await db.select(db.tags).get(), isEmpty);
     });
+  });
+  group('a note and its project', () {
+    late ProjectRepository projects;
+    setUp(() => projects = ProjectRepository(db, ActivityRepository(db)));
+
+    Future<String> project(
+      String name, {
+      LifeEnvironment env = LifeEnvironment.work,
+    }) => projects.create(name: name, environment: env);
+
+    test('linked when written, changed and taken off; not an edit', () async {
+      final site = await project('Website');
+      final app = await project('App');
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Plan',
+        projectId: site,
+      );
+      expect((await notes.getNote(id))!.projectId, site);
+      final then = await age(id);
+      expect(
+        await notes.edit(id, title: 'Plan', body: '', projectId: Value(app)),
+        isTrue,
+      );
+      expect((await notes.getNote(id))!.projectId, app);
+      expect((await notes.watchAll(projectId: app).first).single.id, id);
+      expect(await notes.watchAll(projectId: site).first, isEmpty);
+      expect(
+        await notes.edit(
+          id,
+          title: 'Plan',
+          body: '',
+          projectId: const Value(null),
+        ),
+        isTrue,
+      );
+      final n = (await notes.getNote(id))!;
+      expect(n.projectId, isNull);
+      expect(n.updatedAt, then);
+      // Not given: stays as it is.
+      await notes.edit(id, title: 'Plan', body: '', projectId: Value(site));
+      await notes.edit(id, title: 'Plan 2', body: '');
+      expect((await notes.getNote(id))!.projectId, site);
+    });
+
+    test(
+      'a project on the other side, or gone, is refused; nothing changes',
+      () async {
+        final home = await project('Home', env: LifeEnvironment.personal);
+        final gone = await project('Gone');
+        await projects.softDelete(gone);
+        final id = await add('Plan');
+        await expectLater(
+          notes.edit(id, title: 'Changed', body: '', projectId: Value(home)),
+          throwsA(
+            isA<NoteLinkException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('Personal project'), contains('Work note')),
+            ),
+          ),
+        );
+        await expectLater(
+          notes.edit(id, title: 'Changed', body: '', projectId: Value(gone)),
+          throwsA(isA<NoteLinkException>()),
+        );
+        await expectLater(
+          notes.create(
+            environment: LifeEnvironment.work,
+            title: 'New',
+            projectId: home,
+          ),
+          throwsA(isA<NoteLinkException>()),
+        );
+        final n = (await notes.getNote(id))!;
+        expect(n.title, 'Plan');
+        expect(n.projectId, isNull);
+        expect(await notes.watchAll().first, hasLength(1));
+      },
+    );
+
+    test(
+      'a note keeps its link when its project is deleted (for Undo)',
+      () async {
+        final site = await project('Website');
+        final id = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Plan',
+          projectId: site,
+        );
+        await projects.softDelete(site);
+        // Saving it as it is doesn't trip over the deleted project.
+        expect(
+          await notes.edit(
+            id,
+            title: 'Plan',
+            body: 'x',
+            projectId: Value(site),
+          ),
+          isTrue,
+        );
+        expect((await notes.getNote(id))!.projectId, site);
+      },
+    );
   });
 }

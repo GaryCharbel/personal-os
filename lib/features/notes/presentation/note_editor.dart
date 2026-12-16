@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../core/widgets/form_row.dart';
 import '../../../data/db/app_database.dart';
+import '../../tasks/application/task_list.dart';
 import '../application/note_actions.dart';
 import '../application/note_draft.dart';
 import '../application/note_markdown.dart';
@@ -17,7 +19,13 @@ var _opening = false;
 /// Opens the editor for a new note, or to change [note]. A second call
 /// while one is opening does nothing (two editors on one note would save
 /// over each other).
-Future<void> showNoteEditor(BuildContext context, {Note? note}) async {
+Future<void> showNoteEditor(
+  BuildContext context, {
+  Note? note,
+
+  /// For a new note: the project it's written for.
+  Project? project,
+}) async {
   if (_opening) return;
   final container = ProviderScope.containerOf(context, listen: false);
   // The actions report through the app's messenger, which outlives the
@@ -26,10 +34,12 @@ Future<void> showNoteEditor(BuildContext context, {Note? note}) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   final NoteDraft draft;
   if (note == null) {
-    draft = NoteDraft.fresh(
-      container.read(environmentFilterProvider).environment ??
-          LifeEnvironment.work,
-    );
+    draft = project != null
+        ? NoteDraft.fresh(project.environment, projectId: project.id)
+        : NoteDraft.fresh(
+            container.read(environmentFilterProvider).environment ??
+                LifeEnvironment.work,
+          );
   } else {
     final List<String>? tags;
     _opening = true;
@@ -70,6 +80,7 @@ class NoteEditor extends StatefulWidget {
 
 class _NoteEditorState extends State<NoteEditor> {
   late LifeEnvironment _environment = widget.initial.environment;
+  late String? _projectId = widget.initial.projectId;
   late final _title = TextEditingController(text: widget.initial.title);
   late final _body = TextEditingController(text: widget.initial.body);
   final _bodyFocus = FocusNode();
@@ -96,6 +107,7 @@ class _NoteEditorState extends State<NoteEditor> {
     title: _title.text,
     body: _body.text,
     tags: _tags,
+    projectId: _projectId,
   );
 
   /// Whether closing now would lose something typed.
@@ -303,8 +315,12 @@ class _NoteEditorState extends State<NoteEditor> {
                                   for (final e in LifeEnvironment.values)
                                     SegmentOption(e, e.label.toUpperCase()),
                                 ],
-                                onChanged: (e) =>
-                                    setState(() => _environment = e),
+                                onChanged: (e) => setState(() {
+                                  if (e == _environment) return;
+                                  _environment = e;
+                                  // (a project is on one side)
+                                  _projectId = null;
+                                }),
                               ),
                             ),
                           ),
@@ -350,6 +366,19 @@ class _NoteEditorState extends State<NoteEditor> {
                               '- list, - [ ] checklist, **bold**',
                         ),
                       ),
+                    const SizedBox(height: Insets.sm),
+                    FormRow(
+                      label: 'Project',
+                      children: [
+                        Expanded(
+                          child: _ProjectChoice(
+                            environment: _environment,
+                            value: _projectId,
+                            onChanged: (id) => setState(() => _projectId = id),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: Insets.md),
                     Wrap(
                       key: const Key('note-tags'),
@@ -486,6 +515,73 @@ class _ReadingPane extends StatelessWidget {
                 onOpenLink: onOpenLink,
               ),
             ),
+    );
+  }
+}
+
+/// The project a note belongs to: one on its side, or none.
+class _ProjectChoice extends ConsumerWidget {
+  const _ProjectChoice({
+    required this.environment,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final LifeEnvironment environment;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final open = ref.watch(projectsInProvider(environment)).value ?? const [];
+    // Its own project stays in the list when archived (archived projects
+    // aren't offered otherwise), so it doesn't read as "No project".
+    final own = ref.watch(projectsByIdProvider.select((m) => m.value?[value]));
+    final projects = [
+      ...open,
+      if (own != null &&
+          own.environment == environment &&
+          !open.any((p) => p.id == own.id))
+        own,
+    ];
+    final current = projects.any((p) => p.id == value) ? value : null;
+    return Tooltip(
+      message: 'The project this note belongs to (its dashboard lists it)',
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String?>(
+          key: const Key('note-project'),
+          value: current,
+          isExpanded: true,
+          isDense: true,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          style: context.text.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: context.glass.textPrimary,
+          ),
+          hint: const Text('No project'),
+          items: [
+            const DropdownMenuItem(value: null, child: Text('No project')),
+            for (final p in projects)
+              DropdownMenuItem(
+                value: p.id,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.folder_rounded,
+                      size: 16,
+                      color: Color(p.color | 0xFF000000),
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    Expanded(
+                      child: Text(p.name, overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          onChanged: onChanged,
+        ),
+      ),
     );
   }
 }

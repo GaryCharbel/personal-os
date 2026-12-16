@@ -137,6 +137,13 @@ final notesListProvider = StreamProvider.autoDispose<List<Note>>(
       .watchAll(environment: ref.watch(environmentFilterProvider).environment),
 );
 
+/// The notes linked to one project (both pinned and not), live.
+final projectNotesProvider = StreamProvider.autoDispose
+    .family<List<Note>, String>(
+      (ref, projectId) =>
+          ref.watch(noteRepositoryProvider).watchAll(projectId: projectId),
+    );
+
 /// noteId → its tags, live.
 final noteTagsProvider = StreamProvider.autoDispose<Map<String, List<Tag>>>(
   (ref) => ref.watch(noteRepositoryProvider).watchTagsByNote(),
