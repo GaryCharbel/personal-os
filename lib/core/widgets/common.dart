@@ -587,9 +587,33 @@ class Pill extends StatelessWidget {
       ),
     );
     if (onTap == null) return pill;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(onTap: onTap, child: pill),
+    // A pill that does something is a button: a tab stop, pressed with
+    // Space or Enter, with a ring while it has the keyboard.
+    return Semantics(
+      button: true,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              onTap!();
+              return null;
+            },
+          ),
+        },
+        child: Builder(
+          builder: (context) => DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                if (Focus.of(context).hasPrimaryFocus)
+                  BoxShadow(color: g.textPrimary, spreadRadius: 2),
+              ],
+            ),
+            child: GestureDetector(onTap: onTap, child: pill),
+          ),
+        ),
+      ),
     );
   }
 }
