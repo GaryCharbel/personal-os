@@ -1,0 +1,269 @@
+// Renders the Notes page from the REAL widget tree to PNGs for visual review
+// (and PR screenshots). Not part of the test suite.
+// Run:  flutter test tool/review/notes_screens_test.dart
+// Output: build/review_frames/notes_*.png
+//
+// Uses an in-memory database with made-up notes: no
+// personal data.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/app/app.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
+
+const outDir = 'build/review_frames';
+
+Future<void> _loadFont(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  for (final f in files) {
+    final bytes = File(f).readAsBytesSync();
+    loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+}
+
+/// A line break (kept out of the strings below).
+final _nl = String.fromCharCode(10);
+
+/// A believable set of notes.
+Future<void> _seed(AppDatabase db) async {
+  final notes = NoteRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+  Future<void> note(
+    String title,
+    String body, {
+    LifeEnvironment env = LifeEnvironment.work,
+    bool pinned = false,
+    int daysAgo = 0,
+  }) async {
+    final id = await notes.create(
+      environment: env,
+      title: title,
+      body: body,
+      pinned: pinned,
+    );
+    await (db.update(db.notes)..where((n) => n.id.equals(id))).write(
+      NotesCompanion(
+        updatedAt: Value(now.subtract(Duration(days: daysAgo, minutes: 7))),
+      ),
+    );
+  }
+
+  await note(
+    'Launch checklist',
+    [
+      '- [x] Redirect map',
+      '- [x] Analytics',
+      '- [ ] Press kit',
+      '- [ ] Status page',
+      '- [ ] Announce',
+    ].join(_nl),
+    pinned: true,
+  );
+  await note(
+    'Wi-Fi and door codes',
+    [
+      'Guest network: Harbour-Guest',
+      'Door: ask Sam for this month’s code',
+      'Printer: 3rd floor, by the kitchen',
+    ].join(_nl),
+    env: LifeEnvironment.personal,
+    pinned: true,
+    daysAgo: 3,
+  );
+  await note(
+    'Meeting with Maya',
+    [
+      '## Decisions',
+      'Ship the beta on the 14th.',
+      'Keep the old URLs working for a year.',
+      '',
+      '## Open',
+      'Who owns the status page?',
+    ].join(_nl),
+  );
+  await note(
+    '',
+    [
+      'Ideas for the conference talk',
+      'Start with the outage story',
+      'One slide per lesson',
+      'Live demo only if the Wi-Fi holds',
+    ].join(_nl),
+    daysAgo: 1,
+  );
+  await note(
+    'Books to read',
+    [
+      '- The Pragmatic Programmer',
+      '- Thinking in Systems',
+      '- A Philosophy of Software Design',
+    ].join(_nl),
+    env: LifeEnvironment.personal,
+    daysAgo: 1,
+  );
+  await note(
+    'Kitchen measurements',
+    [
+      'Wall A: 3.42 m',
+      'Wall B: 2.80 m',
+      'Ceiling: 2.55 m',
+      'Window sill at 0.95 m',
+    ].join(_nl),
+    env: LifeEnvironment.personal,
+    daysAgo: 4,
+  );
+  await note(
+    'Quarterly goals',
+    [
+      '1. Relaunch the website',
+      '2. Mobile app 2.0 in beta',
+      '3. Onboarding kit for new clients',
+    ].join(_nl),
+    daysAgo: 9,
+  );
+  await note(
+    'Gift ideas',
+    ['Mum: the blue teapot', 'Alex: climbing chalk bag'].join(_nl),
+    env: LifeEnvironment.personal,
+    daysAgo: 20,
+  );
+}
+
+Future<void> main() async {
+  var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
+      root.parent.path != root.path) {
+    root = root.parent;
+  }
+
+  setUpAll(() async {
+    await _loadFont('Inter', [
+      for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold'])
+        'assets/fonts/Inter-$w.ttf',
+    ]);
+    await _loadFont('MaterialIcons', [
+      p.join(
+        root.path,
+        'bin',
+        'cache',
+        'artifacts',
+        'material_fonts',
+        'materialicons-regular.otf',
+      ),
+    ]);
+    Directory(outDir).createSync(recursive: true);
+  });
+
+  for (final (name, size) in [
+    ('dark_1600', const Size(1600, 1000)),
+    ('dark_min_1100', const Size(1100, 700)),
+  ]) {
+    testWidgets('notes $name', (tester) async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() => _seed(db));
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                const AppSettings(userName: 'Alex Doe'),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'notes_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/notes');
+      await shot('page');
+      // Writing a new one.
+      await tester.tap(find.byKey(const Key('notes-new')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('note-title')),
+        'Retro notes',
+      );
+      await tester.enterText(
+        find.byKey(const Key('note-body')),
+        [
+          'Went well: the release checklist.',
+          'To change: test at odd hours too.',
+        ].join(_nl),
+      );
+      await shot('editor_new');
+      // Leaving with something typed asks first.
+      await tester.tap(find.byKey(const Key('note-cancel')));
+      await shot('discard');
+      await tester.tap(find.byKey(const Key('note-discard-confirm')));
+      await settle();
+      // Changing one.
+      await tester.tap(find.text('Meeting with Maya'));
+      await shot('editor_edit');
+      await tester.tap(find.byKey(const Key('note-cancel')));
+      await settle();
+      // Deleting one, with Undo.
+      await tester.tap(find.byTooltip('Delete').last);
+      await shot('deleted_undo');
+    });
+  }
+}

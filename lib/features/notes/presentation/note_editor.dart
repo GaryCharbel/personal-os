@@ -1,0 +1,268 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
+import '../application/note_actions.dart';
+import '../application/note_draft.dart';
+
+/// Opens the editor for a new note, or to change [note].
+Future<void> showNoteEditor(BuildContext context, {Note? note}) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final draft = note != null
+      ? NoteDraft.of(note)
+      : NoteDraft.fresh(
+          container.read(environmentFilterProvider).environment ??
+              LifeEnvironment.work,
+        );
+  // The actions report through the app's messenger, which outlives the
+  // dialog.
+  final actions = NoteActions.of(context);
+  return showDialog<void>(
+    context: context,
+    // A click outside doesn't throw away what was typed.
+    barrierDismissible: false,
+    builder: (_) => NoteEditor(initial: draft, note: note, actions: actions),
+  );
+}
+
+class NoteEditor extends StatefulWidget {
+  const NoteEditor({
+    super.key,
+    required this.initial,
+    required this.actions,
+    this.note,
+  });
+
+  final NoteDraft initial;
+  final NoteActions actions;
+
+  /// The note being changed; null for a new one.
+  final Note? note;
+
+  @override
+  State<NoteEditor> createState() => _NoteEditorState();
+}
+
+class _NoteEditorState extends State<NoteEditor> {
+  late LifeEnvironment _environment = widget.initial.environment;
+  late final _title = TextEditingController(text: widget.initial.title);
+  late final _body = TextEditingController(text: widget.initial.body);
+  final _bodyFocus = FocusNode();
+  String? _problem;
+  bool _saving = false;
+
+  bool get _editing => widget.note != null;
+
+  NoteDraft get _current => NoteDraft(
+    environment: _environment,
+    title: _title.text,
+    body: _body.text,
+  );
+
+  /// Whether closing now would lose something typed.
+  bool get _dirty => !_current.sameAs(widget.initial);
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    _bodyFocus.dispose();
+    super.dispose();
+  }
+
+  void _typed() {
+    // Once a problem is showing, keep it current as they fix it; and the
+    // way out follows whether there's something to lose.
+    setState(() {
+      if (_problem != null) _problem = _current.problem;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final draft = _current;
+    final problem = draft.problem;
+    if (problem != null) {
+      setState(() => _problem = problem);
+      return;
+    }
+    // Nothing changed: there's nothing to save.
+    if (_editing && !_dirty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() => _saving = true);
+    var saved = false;
+    try {
+      saved = await widget.actions.save(draft, editing: widget.note);
+    } finally {
+      // Whatever happened, the form is usable again (or closed).
+      if (mounted) {
+        if (saved) {
+          Navigator.of(context).pop();
+        } else {
+          setState(() => _saving = false);
+        }
+      }
+    }
+  }
+
+  /// Closes without saving; asks first when something would be lost.
+  Future<void> _leave() async {
+    if (_saving) return;
+    if (_dirty) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          key: const Key('note-discard'),
+          title: Text(
+            _editing ? 'Discard your changes?' : 'Discard this note?',
+          ),
+          content: const Text('What you typed hasn’t been saved.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Keep editing'),
+            ),
+            FilledButton(
+              key: const Key('note-discard-confirm'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Discard'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      // Escape and Cancel go through [_leave].
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+          // (a dialog that a click outside doesn't close ignores Escape)
+          const SingleActivator(LogicalKeyboardKey.escape): _leave,
+        },
+        child: AlertDialog(
+          key: const Key('note-editor'),
+          title: Text(_editing ? 'Edit note' : 'New note'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    key: const Key('note-title'),
+                    controller: _title,
+                    autofocus: !_editing,
+                    maxLength: NoteDraft.maxTitle,
+                    textInputAction: TextInputAction.next,
+                    onSubmitted: (_) => _bodyFocus.requestFocus(),
+                    onChanged: (_) => _typed(),
+                    style: context.text.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: 'Title',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: Insets.md),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Tooltip(
+                      message: _editing
+                          ? 'A note stays on the side it was written on'
+                          : 'Work or Personal',
+                      child: IgnorePointer(
+                        ignoring: _editing,
+                        child: Opacity(
+                          opacity: _editing ? 0.6 : 1,
+                          child: SegmentToggle<LifeEnvironment>(
+                            value: _environment,
+                            options: [
+                              for (final e in LifeEnvironment.values)
+                                SegmentOption(e, e.label.toUpperCase()),
+                            ],
+                            onChanged: (e) => setState(() => _environment = e),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: Insets.md),
+                  TextField(
+                    key: const Key('note-body'),
+                    controller: _body,
+                    focusNode: _bodyFocus,
+                    autofocus: _editing,
+                    minLines: 8,
+                    maxLines: 14,
+                    keyboardType: TextInputType.multiline,
+                    textCapitalization: TextCapitalization.sentences,
+                    onChanged: (_) => _typed(),
+                    decoration: const InputDecoration(
+                      hintText: 'Write your note',
+                    ),
+                  ),
+                  if (_problem != null) ...[
+                    const SizedBox(height: Insets.md),
+                    Row(
+                      key: const Key('note-problem'),
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppPalette.danger,
+                        ),
+                        const SizedBox(width: Insets.sm),
+                        Expanded(
+                          child: Text(
+                            _problem!,
+                            style: context.text.bodyMedium?.copyWith(
+                              color: AppPalette.danger,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('note-cancel'),
+              onPressed: _leave,
+              child: const Text('Cancel'),
+            ),
+            Tooltip(
+              message: 'Save (Ctrl+Enter)',
+              child: FilledButton(
+                key: const Key('note-save'),
+                onPressed: _saving ? null : _save,
+                child: Text(_editing ? 'Save' : 'Add note'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

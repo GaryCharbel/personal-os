@@ -246,7 +246,8 @@ class ProjectRepository {
       TasksCompanion(environment: Value(env), updatedAt: Value(now)),
     );
     await (_db.update(_db.notes)..where((n) => n.projectId.equals(id))).write(
-      NotesCompanion(environment: Value(env), updatedAt: Value(now)),
+      // (not an edit of the note: it keeps its place and "edited" time)
+      NotesCompanion(environment: Value(env)),
     );
     await (_db.delete(
       _db.projectTags,
