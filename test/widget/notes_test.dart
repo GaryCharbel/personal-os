@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
@@ -329,6 +330,99 @@ void main() {
     expect(
       tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
       contains('1/3 done'),
+    );
+  });
+
+  testWidgets('a checklist the text and the view disagree on isn’t tickable', (
+    tester,
+  ) async {
+    await add(
+      'Odd',
+      body: 'text\n\n    - [ ] indented code\n\n- [ ] real\n- - [ ] doubled',
+    );
+    await open(tester);
+    await tester.tap(find.text('Odd'));
+    await settleApp(tester);
+    expect(find.byKey(const ValueKey('note-task-0')), findsNothing);
+    expect(find.byKey(const ValueKey('note-task-fixed-0')), findsOneWidget);
+    expect(
+      find.byTooltip(
+        'This checklist can’t be ticked here. Switch to Write and change '
+        'it in the text.',
+      ),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('a tick on a note deleted meanwhile says so and goes back', (
+    tester,
+  ) async {
+    final id = await add('Trip', body: '- [ ] Flights');
+    await open(tester);
+    await tester.tap(find.text('Trip'));
+    await settleApp(tester);
+    await tester.runAsync(() => notes.softDelete(id));
+    await tester.tap(find.byKey(const ValueKey('note-task-0')));
+    await settleApp(tester);
+    expect(find.textContaining('no longer exists'), findsOneWidget);
+    expect((await all(tester)).single.body, '- [ ] Flights');
+    expect(
+      tester
+          .widget<AnimatedCheck>(find.byKey(const ValueKey('note-task-0')))
+          .checked,
+      isFalse,
+    );
+  });
+
+  testWidgets('the keyboard is where the typing goes', (tester) async {
+    bool typingIn(String key) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: find.byKey(Key(key)),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .focusNode
+        .hasFocus;
+    await add('Only a title');
+    await add('Trip', body: 'Text');
+    await open(tester);
+    // A new note: the title.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await settleApp(tester);
+    expect(typingIn('note-title'), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    // A note with no text yet: its text.
+    await tester.tap(find.text('Only a title'));
+    await settleApp(tester);
+    expect(typingIn('note-body'), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    // Reading: Escape works without a click, and switching to Write puts
+    // the keyboard in the text.
+    await tester.tap(find.text('Trip'));
+    await settleApp(tester);
+    await tester.tap(find.text('WRITE'));
+    await settleApp(tester);
+    expect(typingIn('note-body'), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-editor')), findsNothing);
+  });
+
+  testWidgets('a picture reads as a link to it', (tester) async {
+    await add('Pic', body: 'Look: ![the plan](https://example.com/p.png)');
+    await open(tester);
+    await tester.tap(find.text('Pic'));
+    await settleApp(tester);
+    expect(find.byTooltip('https://example.com/p.png'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('note-reading')),
+        matching: find.textContaining('the plan', findRichText: true),
+      ),
+      findsWidgets,
     );
   });
 

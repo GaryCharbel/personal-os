@@ -40,20 +40,86 @@ void main() {
       expect(taskMarks(body), hasLength(1));
     });
 
-    test('the lines found are the boxes the parser shows', () {
+    test(
+      'a longer fence, or one with words after it, doesn’t close a block',
+      () {
+        final body = lines([
+          '````',
+          '```',
+          '- [ ] example',
+          '````',
+          '- [ ] real',
+        ]);
+        expect(taskMarks(body).map((m) => m.text), ['real']);
+        final info = lines([
+          '```',
+          '``` js',
+          '- [ ] code',
+          '```',
+          '- [ ] real',
+        ]);
+        expect(taskMarks(info).map((m) => m.text), ['real']);
+        // Inline code at the start of a line isn't a block.
+        final inline = lines(['```x``` then', '- [ ] real']);
+        expect(taskMarks(inline).map((m) => m.text), ['real']);
+      },
+    );
+
+    test('an empty box line isn’t a checklist line', () {
+      expect(taskMarks(lines(['- [ ]', '- [ ] ', '- [x] ok'])), hasLength(1));
+    });
+  });
+
+  group('tasksLineUp', () {
+    bool linedUp(String body) => tasksLineUp(parseNote(body), body);
+
+    test('ordinary checklists line up', () {
       for (final body in [
         lines(['- [ ] a', '- [x] b', '', 'text', '', '1. [ ] c']),
         lines(['- item', '  - [ ] nested', '  - [x] done']),
+        lines(['- [ ] parent', '  - [ ] child']),
         lines(['> - [ ] quoted']),
         lines(['```', '- [ ] code', '```', '- [ ] real']),
         lines(['- [ ] one', '', '- [ ] loose']),
+        lines(['- [ ] **Milk** and `eggs`', '- [x] see [site](https://x.y)']),
+        lines(['- [ ]', '- [x] ok']),
+        lines(['````', '```', '- [ ] example', '````', '- [ ] real']),
+        'no lists at all',
       ]) {
+        expect(linedUp(body), isTrue, reason: body);
         expect(
-          countTaskBoxes(parseNote(body)),
-          taskMarks(body).length,
+          taskItems(parseNote(body)).map((t) => t.checked),
+          taskMarks(body).map((m) => m.checked),
           reason: body,
         );
       }
+    });
+
+    test('a line only one side sees: nothing is tickable', () {
+      for (final body in [
+        // (four spaces under a paragraph: code to the parser)
+        lines(['text', '', '    - [ ] indented code', '', '- [ ] real one']),
+        lines(['- - [ ] doubled']),
+      ]) {
+        final items = taskItems(parseNote(body)), marks = taskMarks(body);
+        if (items.length == marks.length) {
+          // Same count: then they must be the same lines, or it says no.
+          final same = [
+            for (var i = 0; i < items.length; i++)
+              items[i].text == marks[i].text,
+          ].every((x) => x);
+          expect(linedUp(body), same, reason: body);
+        } else {
+          expect(linedUp(body), isFalse, reason: body);
+        }
+      }
+    });
+
+    test('same count but other lines: says no', () {
+      final nodes = parseNote(lines(['- [ ] real']));
+      expect(tasksLineUp(nodes, lines(['- [ ] example'])), isFalse);
+      expect(tasksLineUp(nodes, lines(['- [x] real'])), isFalse);
+      expect(tasksLineUp(nodes, lines(['- [ ] real'])), isTrue);
     });
   });
 

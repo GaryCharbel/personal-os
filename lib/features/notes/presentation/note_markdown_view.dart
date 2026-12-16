@@ -7,7 +7,7 @@ import '../application/note_markdown.dart';
 
 /// A note's text as formatted Markdown. Checklist lines can be ticked:
 /// [onToggleTask] gets the line's number among the note's checklist lines.
-class NoteMarkdown extends StatelessWidget {
+class NoteMarkdown extends StatefulWidget {
   const NoteMarkdown({
     super.key,
     required this.body,
@@ -22,21 +22,37 @@ class NoteMarkdown extends StatelessWidget {
   final ValueChanged<String>? onOpenLink;
 
   @override
+  State<NoteMarkdown> createState() => _NoteMarkdownState();
+}
+
+class _NoteMarkdownState extends State<NoteMarkdown> {
+  // Parsed once per text, not on every rebuild.
+  late List<md.Node> _nodes = parseNote(widget.body);
+  late bool _linedUp = tasksLineUp(_nodes, widget.body);
+
+  @override
+  void didUpdateWidget(NoteMarkdown old) {
+    super.didUpdateWidget(old);
+    if (old.body != widget.body) {
+      _nodes = parseNote(widget.body);
+      _linedUp = tasksLineUp(_nodes, widget.body);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final nodes = parseNote(body);
-    // A tick is written back by line number: only when the lines found in
-    // the text are the boxes shown (otherwise they're shown, not ticked).
-    final tickable =
-        onToggleTask != null && countTaskBoxes(nodes) == taskMarks(body).length;
+    // A tick is written back by line number: only when the boxes shown
+    // are, one for one, the lines found in the text (otherwise they're
+    // shown, not ticked).
     final r = _Renderer(
       context,
-      onToggleTask: tickable ? onToggleTask : null,
-      onOpenLink: onOpenLink,
+      onToggleTask: _linedUp ? widget.onToggleTask : null,
+      onOpenLink: widget.onOpenLink,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
-      children: r.blocks(nodes),
+      children: r.blocks(_nodes),
     );
   }
 }
@@ -177,59 +193,56 @@ class _Renderer {
     final rows = <Widget>[];
     for (final item in items) {
       if (item is! md.Element || item.tag != 'li') continue;
-      var kids = item.children ?? const <md.Node>[];
-      // A checklist line's box is its first node, or the first node of its
-      // first paragraph.
-      md.Element? box;
-      if (kids.isNotEmpty && isTaskBox(kids.first)) {
-        box = kids.first as md.Element;
-        kids = kids.sublist(1);
-      } else if (kids.firstOrNull case final md.Element p
-          when p.tag == 'p' &&
-              (p.children?.isNotEmpty ?? false) &&
-              isTaskBox(p.children!.first)) {
-        box = p.children!.first as md.Element;
-        kids = [md.Element('p', p.children!.sublist(1)), ...kids.sublist(1)];
-      }
+      final task = taskItemOf(item);
+      final kids = task?.rest ?? item.children ?? const <md.Node>[];
       final Widget mark;
-      if (box != null) {
+      if (task != null) {
         final index = _box++;
-        final checked = box.attributes.containsKey('checked');
+        final checked = task.item.checked;
         final toggle = onToggleTask;
-        final label = item.textContent.trim();
         mark = Padding(
           padding: const EdgeInsets.only(top: 2, right: Insets.sm),
           child: toggle == null
-              ? Icon(
-                  checked
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  size: 20,
-                  color: checked ? g.accent : g.textSecondary,
-                  semanticLabel: checked ? 'Done' : 'Not done',
+              ? Tooltip(
+                  message:
+                      'This checklist can’t be ticked here. Switch to '
+                      'Write and change it in the text.',
+                  child: Icon(
+                    checked
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    key: ValueKey('note-task-fixed-$index'),
+                    size: 20,
+                    color: checked ? g.accent : g.textSecondary,
+                    semanticLabel: checked ? 'Done' : 'Not done',
+                  ),
                 )
               : AnimatedCheck(
                   key: ValueKey('note-task-$index'),
                   checked: checked,
                   size: 20,
                   focusable: true,
-                  semanticLabel: label,
+                  semanticLabel: task.item.text,
                   onChanged: (_) => toggle(index),
                 ),
         );
       } else {
-        mark = SizedBox(
-          width: ordered ? 30 : 20,
-          child: Text(
-            ordered ? '${number++}.' : '•',
-            style: _base.copyWith(
-              color: g.textSecondary,
-              fontWeight: FontWeight.w700,
+        mark = ConstrainedBox(
+          // (wide enough for two digits; a longer number takes its room)
+          constraints: BoxConstraints(minWidth: ordered ? 30 : 20),
+          child: Padding(
+            padding: const EdgeInsets.only(right: Insets.xs),
+            child: Text(
+              ordered ? '${number++}.' : '•',
+              style: _base.copyWith(
+                color: g.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         );
       }
-      final done = box != null && box.attributes.containsKey('checked');
+      final done = task?.item.checked ?? false;
       rows.add(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -292,7 +305,19 @@ class _Renderer {
       case 'br':
         return const TextSpan(text: '\n');
       case 'a':
-        final href = n.attributes['href'] ?? '';
+      case 'img':
+        // (a picture isn't shown: it reads as a link to it)
+        final image = n.tag == 'img';
+        final href = n.attributes[image ? 'src' : 'href'] ?? '';
+        final words = image
+            ? <md.Node>[
+                md.Text(
+                  (n.attributes['alt'] ?? '').trim().isEmpty
+                      ? 'image'
+                      : n.attributes['alt']!,
+                ),
+              ]
+            : kids;
         final open = onOpenLink;
         final s = style.copyWith(
           color: g.accent,
@@ -301,7 +326,7 @@ class _Renderer {
           decorationColor: g.accent,
         );
         if (open == null || href.isEmpty) {
-          return TextSpan(style: s, children: _spans(kids, s));
+          return TextSpan(style: s, children: _spans(words, s));
         }
         // A widget, so the link is a tab stop with a tooltip of where it
         // goes.
@@ -314,7 +339,9 @@ class _Renderer {
               link: true,
               child: InkWell(
                 onTap: () => open(href),
-                child: Text.rich(TextSpan(style: s, children: _spans(kids, s))),
+                child: Text.rich(
+                  TextSpan(style: s, children: _spans(words, s)),
+                ),
               ),
             ),
           ),

@@ -54,6 +54,10 @@ class _NoteEditorState extends State<NoteEditor> {
   late final _title = TextEditingController(text: widget.initial.title);
   late final _body = TextEditingController(text: widget.initial.body);
   final _bodyFocus = FocusNode();
+
+  /// Holds the keyboard while reading, so the dialog's shortcuts work
+  /// before anything is clicked.
+  final _readingFocus = FocusNode(skipTraversal: true);
   String? _problem;
   bool _saving = false;
 
@@ -80,6 +84,7 @@ class _NoteEditorState extends State<NoteEditor> {
     _title.dispose();
     _body.dispose();
     _bodyFocus.dispose();
+    _readingFocus.dispose();
     super.dispose();
   }
 
@@ -94,7 +99,7 @@ class _NoteEditorState extends State<NoteEditor> {
   void _setReading(bool reading) {
     if (reading == _reading) return;
     setState(() => _reading = reading);
-    if (!reading) _bodyFocus.requestFocus();
+    (reading ? _readingFocus : _bodyFocus).requestFocus();
   }
 
   /// Ticks (or unticks) checklist line [index]. With nothing else unsaved
@@ -102,8 +107,9 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _toggleTask(int index) async {
     if (_saving) return;
     final clean = _editing && !_dirty;
-    final ticked = toggleTask(_body.text, index);
-    if (ticked == _body.text) return;
+    final before = _body.text;
+    final ticked = toggleTask(before, index);
+    if (ticked == before) return;
     setState(() => _body.text = ticked);
     if (!clean) return;
     final draft = _current;
@@ -115,7 +121,12 @@ class _NoteEditorState extends State<NoteEditor> {
       if (mounted) {
         setState(() {
           _saving = false;
-          if (saved) _saved = draft;
+          if (saved) {
+            _saved = draft;
+          } else {
+            // It said why; the box goes back, as nothing was changed.
+            _body.text = before;
+          }
         });
       }
     }
@@ -196,10 +207,10 @@ class _NoteEditorState extends State<NoteEditor> {
           // (a dialog that a click outside doesn't close ignores Escape)
           const SingleActivator(LogicalKeyboardKey.escape): _leave,
         },
-        // (focus inside the dialog even while reading, so its shortcuts
-        // work before anything is clicked)
         child: Focus(
-          autofocus: true,
+          focusNode: _readingFocus,
+          // (when writing, the text field takes the keyboard instead)
+          autofocus: _reading,
           child: AlertDialog(
             key: const Key('note-editor'),
             title: Text(
