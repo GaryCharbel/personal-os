@@ -410,29 +410,28 @@ class TaskRepository {
     return row.read(min) ?? 0;
   }
 
-  /// Generic partial update. `updatedAt` is always bumped.
-  Future<void> update(
-    String id,
-    TasksCompanion changes, {
-    String? activity,
-  }) async {
-    await (_db.update(_t)..where((t) => t.id.equals(id))).write(
-      changes.copyWith(updatedAt: Value(DateTime.now())),
-    );
-    if (changes.title.present) {
-      await _reminderSync?.renamed(id, changes.title.value);
-    }
-    if (activity != null) {
-      final task = await getTask(id);
-      await _activity.log(
-        EntityType.task,
-        id,
-        activity,
-        projectId: task?.projectId,
-        details: task?.title ?? '',
-      );
-    }
-  }
+  /// Generic partial update. `updatedAt` is always bumped. The change, its
+  /// reminders' new title and its history entry are saved together (one
+  /// transaction): a failure in any leaves the task as it was.
+  Future<void> update(String id, TasksCompanion changes, {String? activity}) =>
+      _db.transaction(() async {
+        await (_db.update(_t)..where((t) => t.id.equals(id))).write(
+          changes.copyWith(updatedAt: Value(DateTime.now())),
+        );
+        if (changes.title.present) {
+          await _reminderSync?.renamed(id, changes.title.value);
+        }
+        if (activity != null) {
+          final task = await getTask(id);
+          await _activity.log(
+            EntityType.task,
+            id,
+            activity,
+            projectId: task?.projectId,
+            details: task?.title ?? '',
+          );
+        }
+      });
 
   /// Changes status, maintaining completedAt/archivedAt. Completing a
   /// recurring task spawns its next occurrence. Returns the spawned id.
