@@ -319,27 +319,37 @@ class ProjectRepository {
             ..limit(limit))
           .watch();
 
-  Future<void> addMilestone(
+  Future<Milestone?> getMilestone(String id) => (_db.select(
+    _db.milestones,
+  )..where((m) => m.id.equals(id))).getSingleOrNull();
+
+  /// Adds a milestone (saved with its history entry). Returns its id.
+  Future<String> addMilestone(
     String projectId,
     String title, {
     DateTime? dueDate,
   }) async {
-    await _db
-        .into(_db.milestones)
-        .insert(
-          MilestonesCompanion.insert(
-            projectId: projectId,
-            title: title.trim(),
-            dueDate: Value(dueDate),
-          ),
-        );
-    await _activity.log(
-      EntityType.project,
-      projectId,
-      'milestone added',
-      details: title,
-      projectId: projectId,
-    );
+    final id = newId();
+    await _db.transaction(() async {
+      await _db
+          .into(_db.milestones)
+          .insert(
+            MilestonesCompanion.insert(
+              id: Value(id),
+              projectId: projectId,
+              title: title.trim(),
+              dueDate: Value(dueDate),
+            ),
+          );
+      await _activity.log(
+        EntityType.project,
+        projectId,
+        'milestone added',
+        details: title.trim(),
+        projectId: projectId,
+      );
+    });
+    return id;
   }
 
   Future<void> updateMilestone(String id, MilestonesCompanion changes) =>
@@ -347,23 +357,91 @@ class ProjectRepository {
         changes.copyWith(updatedAt: Value(DateTime.now())),
       );
 
-  Future<void> toggleMilestone(Milestone m) async {
-    final done = m.completedAt == null;
+  /// Changes a milestone's title and date. False (nothing written) when
+  /// it's gone, or its project is deleted. A date on the same day keeps
+  /// the stored instant.
+  Future<bool> editMilestone(
+    String id, {
+    required String title,
+    required DateTime? dueDate,
+  }) => _db.transaction(() async {
+    final now = await getMilestone(id);
+    if (now == null || !await _live(now.projectId)) return false;
+    final stored = now.dueDate?.toLocal();
+    final wanted = dueDate?.toLocal();
+    final sameDay =
+        stored != null &&
+        wanted != null &&
+        stored.year == wanted.year &&
+        stored.month == wanted.month &&
+        stored.day == wanted.day;
+    final due = sameDay ? now.dueDate : dueDate;
+    final name = title.trim();
+    if (now.title == name && now.dueDate == due) return true;
     await updateMilestone(
-      m.id,
-      MilestonesCompanion(completedAt: Value(done ? DateTime.now() : null)),
+      id,
+      MilestonesCompanion(title: Value(name), dueDate: Value(due)),
     );
-    await _activity.log(
-      EntityType.project,
-      m.projectId,
-      done ? 'milestone reached' : 'milestone reopened',
-      details: m.title,
-      projectId: m.projectId,
-    );
+    await _milestoneLog(now.projectId, 'milestone edited', name);
+    return true;
+  });
+
+  /// Whether project [id] is there and not deleted.
+  Future<bool> _live(String id) async {
+    final p = await getProject(id);
+    return p != null && p.deletedAt == null;
   }
 
-  Future<void> deleteMilestone(String id) =>
-      (_db.delete(_db.milestones)..where((m) => m.id.equals(id))).go();
+  Future<void> _milestoneLog(String projectId, String action, String title) =>
+      _activity.log(
+        EntityType.project,
+        projectId,
+        action,
+        details: title,
+        projectId: projectId,
+      );
+
+  /// Marks milestone [id] reached at [completedAt] (now, usually; an Undo
+  /// puts back the time it had), or to reach again with null. Reads it
+  /// afresh: false (nothing written or logged) when it's gone; nothing
+  /// logged when it's already so.
+  Future<bool> setMilestoneReached(String id, DateTime? completedAt) =>
+      _db.transaction(() async {
+        final now = await getMilestone(id);
+        if (now == null) return false;
+        if ((now.completedAt == null) == (completedAt == null)) return true;
+        await updateMilestone(
+          id,
+          MilestonesCompanion(completedAt: Value(completedAt)),
+        );
+        await _milestoneLog(
+          now.projectId,
+          completedAt != null ? 'milestone reached' : 'milestone reopened',
+          now.title,
+        );
+        return true;
+      });
+
+  /// Removes milestone [id]. Returns it as it was (for an Undo), or null
+  /// (nothing logged) when it was already gone.
+  Future<Milestone?> deleteMilestone(String id) => _db.transaction(() async {
+    final now = await getMilestone(id);
+    if (now == null) return null;
+    await (_db.delete(_db.milestones)..where((x) => x.id.equals(id))).go();
+    await _milestoneLog(now.projectId, 'milestone removed', now.title);
+    return now;
+  });
+
+  /// Puts back a milestone removed with [deleteMilestone], as it was.
+  /// False (nothing written or logged) when its project is gone or
+  /// deleted; true when it's back (also when it already was).
+  Future<bool> restoreMilestone(Milestone m) => _db.transaction(() async {
+    if (!await _live(m.projectId)) return false;
+    if (await getMilestone(m.id) != null) return true;
+    await _db.into(_db.milestones).insert(m.toCompanion(false));
+    await _milestoneLog(m.projectId, 'milestone restored', m.title);
+    return true;
+  });
 
   // ----------------------------------------------------------------- tags
 

@@ -253,6 +253,123 @@ void main() {
     );
   });
 
+  test('milestones: added, edited, reached, removed and put back, each in '
+      'the project’s history', () async {
+    final activity = ActivityRepository(db);
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    final m = await projects.addMilestone(
+      id,
+      ' Beta ',
+      dueDate: DateTime(2026, 12, 20, 15),
+    );
+    var now = (await projects.getMilestone(m))!;
+    expect(now.title, 'Beta');
+    expect(now.completedAt, isNull);
+
+    // The same day keeps the stored time; an unchanged save does nothing.
+    expect(
+      await projects.editMilestone(
+        m,
+        title: 'Beta',
+        dueDate: DateTime(2026, 12, 20),
+      ),
+      isTrue,
+    );
+    expect(
+      (await projects.getMilestone(m))!.dueDate!.toLocal(),
+      DateTime(2026, 12, 20, 15),
+    );
+    expect(
+      await projects.editMilestone(
+        m,
+        title: 'Public beta',
+        dueDate: DateTime(2026, 12, 22),
+      ),
+      isTrue,
+    );
+    now = (await projects.getMilestone(m))!;
+    expect(now.title, 'Public beta');
+    expect(now.dueDate!.toLocal(), DateTime(2026, 12, 22));
+
+    final reachedAt = DateTime(2026, 12, 18, 10);
+    expect(await projects.setMilestoneReached(m, reachedAt), isTrue);
+    expect((await projects.getMilestone(m))!.completedAt!.toLocal(), reachedAt);
+    // Already reached: nothing more is logged.
+    expect(await projects.setMilestoneReached(m, DateTime.now()), isTrue);
+    expect((await projects.getMilestone(m))!.completedAt!.toLocal(), reachedAt);
+    expect(await projects.setMilestoneReached(m, null), isTrue);
+    expect((await projects.getMilestone(m))!.completedAt, isNull);
+
+    now = (await projects.getMilestone(m))!;
+    final removed = await projects.deleteMilestone(m);
+    expect(removed?.title, 'Public beta');
+    expect(await projects.getMilestone(m), isNull);
+    // Gone: nothing is written or logged by any of these.
+    expect(await projects.deleteMilestone(m), isNull);
+    expect(await projects.setMilestoneReached(m, DateTime.now()), isFalse);
+    expect(await projects.editMilestone(m, title: 'x', dueDate: null), isFalse);
+    expect(await projects.restoreMilestone(now), isTrue);
+    // (already back: not logged twice)
+    expect(await projects.restoreMilestone(now), isTrue);
+    final back = (await projects.getMilestone(m))!;
+    expect(back.title, 'Public beta');
+    expect(back.dueDate, now.dueDate);
+
+    final log = await activity.watchForProject(id).first;
+    expect(
+      [for (final a in log) '${a.action} ${a.details}'],
+      [
+        'milestone restored Public beta',
+        'milestone removed Public beta',
+        'milestone reopened Public beta',
+        'milestone reached Public beta',
+        'milestone edited Public beta',
+        'milestone added Beta',
+        'created Acme',
+      ],
+    );
+  });
+
+  test('deleting a project for good removes its milestones', () async {
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    final m = await projects.addMilestone(id, 'Beta');
+    await projects.purge(id);
+    expect(await projects.getMilestone(m), isNull);
+  });
+
+  test(
+    'a milestone of a deleted project is neither changed nor put back',
+    () async {
+      final activity = ActivityRepository(db);
+      final id = await projects.create(
+        name: 'Acme',
+        environment: LifeEnvironment.work,
+      );
+      final kept = await projects.addMilestone(id, 'Beta');
+      final gone = await projects.addMilestone(id, 'Launch');
+      final removed = (await projects.deleteMilestone(gone))!;
+      await projects.softDelete(id);
+      final before = (await activity.watchForProject(id).first).length;
+      expect(
+        await projects.editMilestone(kept, title: 'Beta 2', dueDate: null),
+        isFalse,
+      );
+      expect(await projects.restoreMilestone(removed), isFalse);
+      expect((await projects.getMilestone(kept))!.title, 'Beta');
+      expect(await projects.getMilestone(gone), isNull);
+      expect(await activity.watchForProject(id).first, hasLength(before));
+      // Its project deleted for good: still a plain "no", not an error.
+      await projects.purge(id);
+      expect(await projects.restoreMilestone(removed), isFalse);
+    },
+  );
+
   test('a task due on the minute is overdue as soon as the minute has '
       'started (the clock ticks a few milliseconds in)', () async {
     final projectId = await projects.create(

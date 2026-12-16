@@ -11,6 +11,7 @@ import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../application/project_dashboard.dart';
 import '../application/projects.dart';
+import 'milestones_card.dart';
 import 'project_editor.dart';
 
 /// One project's dashboard: how far along it is, its open tasks, and what
@@ -157,7 +158,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
           title: p.name,
           leading: back,
           info:
-              'How far along the project is, its open tasks (soonest '
+              'How far along the project is, its milestones, its open '
+              'tasks (soonest '
               'deadline first; click one for its details) and what '
               'happened to it. Add a task to it from the task’s details.',
           actions: [
@@ -243,6 +245,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
                     );
                   },
                 ),
+              const SizedBox(height: Insets.lg),
+              MilestonesCard(projectId: p.id),
               const SizedBox(height: Insets.lg),
               _OpenTasks(
                 projectId: p.id,
