@@ -241,6 +241,38 @@ void main() {
       expect((await notes.getNote(id))!.projectId, site);
     });
 
+    test('each project’s history says a note came or went', () async {
+      final site = await project('Website');
+      final app = await project('App');
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Plan',
+        projectId: site,
+      );
+      await notes.edit(id, title: 'Plan', body: '', projectId: Value(app));
+      await notes.edit(
+        id,
+        title: 'Plan',
+        body: '',
+        projectId: const Value(null),
+      );
+      // (saving again as it is logs nothing)
+      await notes.edit(
+        id,
+        title: 'Plan',
+        body: '',
+        projectId: const Value(null),
+      );
+      List<String> of(List<ActivityLog> log, String projectId) => [
+        for (final a in log)
+          if (a.projectId == projectId && a.entityType == EntityType.note)
+            '${a.action} ${a.details}',
+      ];
+      final log = await db.select(db.activityLogs).get();
+      expect(of(log, site), ['created Plan', 'unlinked Plan']);
+      expect(of(log, app), ['linked Plan', 'unlinked Plan']);
+    });
+
     test(
       'a project on the other side, or gone, is refused; nothing changes',
       () async {

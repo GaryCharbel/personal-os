@@ -820,7 +820,7 @@ void main() {
       expect((await all(tester)).single.projectId, site);
       expect(
         tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
-        startsWith('Work · Website · '),
+        allOf(startsWith('Work · Edited '), endsWith(' · Website')),
       );
       // And taken off again.
       await tester.tap(find.text('Plan'));
@@ -899,6 +899,117 @@ void main() {
       );
       await settleApp(tester);
       expect(find.byKey(const Key('note-editor')), findsOneWidget);
+    });
+
+    testWidgets('a project deleted meanwhile: saving says what to change', (
+      tester,
+    ) async {
+      final site = await projects.create(
+        name: 'Website',
+        environment: LifeEnvironment.work,
+      );
+      await add('Plan');
+      await open(tester);
+      await tester.tap(find.text('Plan'));
+      await settleApp(tester);
+      await pick(tester, 'Website');
+      await tester.runAsync(() => projects.softDelete(site));
+      await tester.tap(find.byKey(const Key('note-save')));
+      await settleApp(tester);
+      expect(
+        find.text(
+          'Couldn’t save the note: that project no longer exists. Pick '
+          'another project, or No project. Nothing was changed.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('note-editor')), findsOneWidget);
+      expect((await all(tester)).single.projectId, isNull);
+    });
+
+    testWidgets('a note of a deleted project shows it, and keeps it', (
+      tester,
+    ) async {
+      final site = await projects.create(
+        name: 'Website',
+        environment: LifeEnvironment.work,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Plan',
+        body: 'Text',
+        projectId: site,
+      );
+      await projects.softDelete(site);
+      await open(tester);
+      // (its card doesn't name a project that isn't there)
+      expect(
+        tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
+        isNot(contains('Website')),
+      );
+      await tester.tap(find.text('Plan'));
+      await settleApp(tester);
+      expect(find.text('A deleted project'), findsOneWidget);
+      // Nothing to save, so the link stays for when it's restored.
+      expect(find.byKey(const Key('note-close')), findsOneWidget);
+      // Taking it off is a visible change.
+      await pick(tester, 'No project');
+      expect(find.byKey(const Key('note-save')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('note-save')));
+      await settleApp(tester);
+      expect((await all(tester)).single.projectId, isNull);
+    });
+
+    testWidgets('a note written for a project stays on its side', (
+      tester,
+    ) async {
+      final site = await projects.create(
+        name: 'Website',
+        environment: LifeEnvironment.work,
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$site',
+      );
+      await toEnd(tester);
+      await tester.tap(find.byKey(const Key('project-note-add')));
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('note-title')), 'Launch');
+      await tester.tap(find.text('PERSONAL').last, warnIfMissed: false);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('note-save')));
+      await settleApp(tester);
+      final n = (await all(tester)).single;
+      expect(n.environment, LifeEnvironment.work);
+      expect(n.projectId, site);
+    });
+
+    testWidgets('many linked notes: the first ones, and how many more', (
+      tester,
+    ) async {
+      final site = await projects.create(
+        name: 'Website',
+        environment: LifeEnvironment.work,
+      );
+      for (var i = 0; i < 11; i++) {
+        await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'A note with quite a long title to see it shorten, no. $i',
+          projectId: site,
+        );
+      }
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$site',
+        size: const Size(1100, 700),
+      );
+      await toEnd(tester);
+      expect(find.text('3 more in Notes'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('no notes linked: says how to write one', (tester) async {

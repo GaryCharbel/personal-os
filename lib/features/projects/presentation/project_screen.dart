@@ -72,7 +72,9 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
                   key: const Key('project-gone'),
                   icon: Icons.folder_off_rounded,
                   title: 'This project no longer exists',
-                  message: 'It was deleted. Its tasks are still in Tasks.',
+                  message:
+                      'It was deleted. Its tasks are still in Tasks, and '
+                      'its notes in Notes.',
                   action: FilledButton(
                     onPressed: _back,
                     child: const Text('All projects'),

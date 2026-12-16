@@ -56,7 +56,12 @@ Future<void> showNoteEditor(
     context: navigator.context,
     // A click outside doesn't throw away what was typed.
     barrierDismissible: false,
-    builder: (_) => NoteEditor(initial: draft, note: note, actions: actions),
+    builder: (_) => NoteEditor(
+      initial: draft,
+      note: note,
+      actions: actions,
+      forProject: note == null ? project : null,
+    ),
   );
 }
 
@@ -66,6 +71,7 @@ class NoteEditor extends StatefulWidget {
     required this.initial,
     required this.actions,
     this.note,
+    this.forProject,
   });
 
   final NoteDraft initial;
@@ -73,6 +79,10 @@ class NoteEditor extends StatefulWidget {
 
   /// The note being changed; null for a new one.
   final Note? note;
+
+  /// The project a new note is being written for (from its dashboard):
+  /// the note is on that project's side.
+  final Project? forProject;
 
   @override
   State<NoteEditor> createState() => _NoteEditorState();
@@ -101,6 +111,9 @@ class _NoteEditorState extends State<NoteEditor> {
   late bool _reading = _editing && widget.initial.body.trim().isNotEmpty;
 
   bool get _editing => widget.note != null;
+
+  /// The side can't change: the note exists, or it's for a project.
+  bool get _sideFixed => _editing || widget.forProject != null;
 
   NoteDraft get _current => NoteDraft(
     environment: _environment,
@@ -304,11 +317,13 @@ class _NoteEditorState extends State<NoteEditor> {
                         Tooltip(
                           message: _editing
                               ? 'A note stays on the side it was written on'
+                              : widget.forProject != null
+                              ? 'A note for “${widget.forProject!.name}” is on its side'
                               : 'Work or Personal',
                           child: IgnorePointer(
-                            ignoring: _editing,
+                            ignoring: _sideFixed,
                             child: Opacity(
-                              opacity: _editing ? 0.6 : 1,
+                              opacity: _sideFixed ? 0.6 : 1,
                               child: SegmentToggle<LifeEnvironment>(
                                 value: _environment,
                                 options: [
@@ -544,13 +559,15 @@ class _ProjectChoice extends ConsumerWidget {
           !open.any((p) => p.id == own.id))
         own,
     ];
-    final current = projects.any((p) => p.id == value) ? value : null;
+    // A project that isn't there any more (deleted; it can still be
+    // restored): the note keeps it until another, or none, is picked.
+    final gone = value != null && !projects.any((p) => p.id == value);
     return Tooltip(
       message: 'The project this note belongs to (its dashboard lists it)',
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String?>(
           key: const Key('note-project'),
-          value: current,
+          value: value,
           isExpanded: true,
           isDense: true,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -561,6 +578,12 @@ class _ProjectChoice extends ConsumerWidget {
           hint: const Text('No project'),
           items: [
             const DropdownMenuItem(value: null, child: Text('No project')),
+            if (gone)
+              DropdownMenuItem(
+                value: value,
+                enabled: false,
+                child: const Text('A deleted project'),
+              ),
             for (final p in projects)
               DropdownMenuItem(
                 value: p.id,

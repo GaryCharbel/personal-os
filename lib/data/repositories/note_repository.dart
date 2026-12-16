@@ -116,11 +116,31 @@ class NoteRepository {
     final now = await _live(id);
     if (now == null) return false;
     if (projectId.present && projectId.value != now.projectId) {
-      final to = projectId.value;
+      final from = now.projectId, to = projectId.value;
       if (to != null) await _checkProject(to, now.environment);
       await (_db.update(_n)..where((n) => n.id.equals(id))).write(
         NotesCompanion(projectId: projectId),
       );
+      // Each project's history says the note came or went.
+      final name = title.trim();
+      if (from != null) {
+        await _activity.log(
+          EntityType.note,
+          id,
+          'unlinked',
+          details: name,
+          projectId: from,
+        );
+      }
+      if (to != null) {
+        await _activity.log(
+          EntityType.note,
+          id,
+          'linked',
+          details: name,
+          projectId: to,
+        );
+      }
     }
     final t = title.trim();
     if (now.title != t || now.body != body) {

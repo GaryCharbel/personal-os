@@ -17,6 +17,9 @@ class ProjectLinkedNotes extends ConsumerWidget {
 
   final Project project;
 
+  /// How many notes the card lists (the rest are on the Notes page).
+  static const maxRows = 8;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notes = ref.watch(projectNotesProvider(project.id));
@@ -57,7 +60,21 @@ class ProjectLinkedNotes extends ConsumerWidget {
           }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [for (final n in all) _NoteRow(note: n)],
+            children: [
+              for (final n in all.take(maxRows)) _NoteRow(note: n),
+              if (all.length > maxRows)
+                Padding(
+                  padding: const EdgeInsets.only(top: Insets.sm),
+                  child: Text(
+                    '${all.length - maxRows} more in Notes',
+                    key: const Key('project-linked-notes-more'),
+                    style: context.text.labelMedium?.copyWith(
+                      color: context.glass.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
           );
         },
       ),

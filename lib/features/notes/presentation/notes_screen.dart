@@ -421,10 +421,11 @@ class _NoteCard extends ConsumerWidget {
     );
     final footer = [
       if (allShown) n.environment.label,
-      if (project != null && project.deletedAt == null) project.name,
       // (how far its checklist is, short enough to stay on the line)
       if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),
+      // (last: a long name is what shortens)
+      ?project?.name,
     ].join(' · ');
     return Semantics(
       button: true,
