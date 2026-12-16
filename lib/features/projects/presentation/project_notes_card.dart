@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +35,18 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
 
   bool get _dirty => _notes.text != _saved;
 
+  /// Notes save themselves a moment after the typing stops (as well as on
+  /// leaving the field, Ctrl+Enter and leaving the page), so quitting the
+  /// app never loses more than the last moment.
+  static const _autosaveAfter = Duration(milliseconds: 1500);
+  Timer? _autosave;
+
+  void _typed() {
+    _autosave?.cancel();
+    _autosave = Timer(_autosaveAfter, _saveNotes);
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -61,8 +75,12 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
 
   @override
   void dispose() {
-    // Leaving the page with notes not yet saved: save them.
-    if (_dirty) _actions.saveNotes(widget.project.id, _notes.text);
+    _autosave?.cancel();
+    // Leaving the page with notes not yet saved: save them (quietly: the
+    // project may have just been deleted).
+    if (_dirty) {
+      _actions.saveNotes(widget.project.id, _notes.text, quiet: true);
+    }
     _notes.dispose();
     _notesFocus.dispose();
     _tag.dispose();
@@ -71,6 +89,7 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
 
   Future<void> _saveNotes() async {
     if (!_dirty || _saving) return;
+    _autosave?.cancel();
     final text = _notes.text;
     setState(() => _saving = true);
     final ok = await _actions.saveNotes(widget.project.id, text);
@@ -79,6 +98,9 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
       _saving = false;
       if (ok) _saved = text;
     });
+    // More was typed while that was being saved: save that too (not after
+    // a failure, which would only repeat it).
+    if (ok && _dirty) _typed();
   }
 
   Future<void> _addTag() async {
@@ -106,15 +128,18 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
       title: 'Tags and notes',
       info:
           'Tags group projects on the same side (Work or Personal). Notes '
-          'are saved when you leave the field, or with Ctrl+Enter.',
-      trailing: Text(
-        _saving
-            ? 'Saving…'
-            : _dirty
-            ? 'Not saved yet'
-            : '',
-        key: const Key('project-notes-state'),
-        style: context.text.labelMedium?.copyWith(color: g.textSecondary),
+          'save themselves a moment after you stop typing.',
+      trailing: Semantics(
+        liveRegion: true,
+        child: Text(
+          _saving
+              ? 'Saving…'
+              : _dirty
+              ? 'Not saved yet'
+              : '',
+          key: const Key('project-notes-state'),
+          style: context.text.labelMedium?.copyWith(color: g.textSecondary),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -160,7 +185,7 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
               focusNode: _notesFocus,
               minLines: 3,
               maxLines: 12,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => _typed(),
               decoration: const InputDecoration(hintText: 'Notes'),
             ),
           ),

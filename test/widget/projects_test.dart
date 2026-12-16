@@ -544,6 +544,41 @@ void main() {
       expect(state(), isEmpty);
     });
 
+    testWidgets('notes save themselves a moment after the typing stops', (
+      tester,
+    ) async {
+      final id = await openDashboard(tester);
+      await tester.tap(find.byKey(const Key('project-notes-field')));
+      await tester.enterText(
+        find.byKey(const Key('project-notes-field')),
+        'Typed and left alone',
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect((await get(tester, id)).notes, isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      await settleApp(tester);
+      expect((await get(tester, id)).notes, 'Typed and left alone');
+      expect(
+        tester.widget<Text>(find.byKey(const Key('project-notes-state'))).data,
+        isEmpty,
+      );
+    });
+
+    testWidgets('leaving a project just deleted, with notes typed, says '
+        'nothing about them', (tester) async {
+      final id = await openDashboard(tester);
+      await tester.tap(find.byKey(const Key('project-notes-field')));
+      await tester.enterText(
+        find.byKey(const Key('project-notes-field')),
+        'Typed, then deleted',
+      );
+      await tester.pump();
+      await tester.runAsync(() => projects.softDelete(id));
+      await settleApp(tester);
+      expect(find.byKey(const Key('project-gone')), findsOneWidget);
+      expect(find.textContaining('weren’t saved'), findsNothing);
+    });
+
     testWidgets('notes not yet saved are saved on leaving the page', (
       tester,
     ) async {

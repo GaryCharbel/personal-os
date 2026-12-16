@@ -24,14 +24,15 @@ class TagRepository {
   }) async {
     final clean = name.trim().replaceFirst(RegExp(r'^#'), '');
     if (clean.isEmpty) throw ArgumentError('Tag name cannot be empty.');
-    final existing =
-        await (_db.select(_db.tags)..where(
-              (t) =>
-                  t.environment.equalsValue(environment) &
-                  t.name.lower().equals(clean.toLowerCase()),
-            ))
-            .getSingleOrNull();
-    if (existing != null) return existing;
+    // Matched here, not in SQL: SQLite lower-cases ASCII only, so "École"
+    // would never match "école".
+    final wanted = clean.toLowerCase();
+    final sameSide = await (_db.select(
+      _db.tags,
+    )..where((t) => t.environment.equalsValue(environment))).get();
+    for (final t in sameSide) {
+      if (t.name.toLowerCase() == wanted) return t;
+    }
     return _db
         .into(_db.tags)
         .insertReturning(

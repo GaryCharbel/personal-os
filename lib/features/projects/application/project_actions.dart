@@ -126,10 +126,11 @@ class ProjectActions {
       _guard('remove #${tag.name}', () => _repo.removeTag(id, tag.id));
 
   /// Saves project [id]'s notes. True when they're saved; otherwise it
-  /// said why (and what was typed stays).
-  Future<bool> saveNotes(String id, String notes) async {
+  /// said why (and what was typed stays). [quiet]: a project that's gone
+  /// isn't reported (saving on the way out of a project just deleted).
+  Future<bool> saveNotes(String id, String notes, {bool quiet = false}) async {
     final ok = await _guard('save the notes', () => _repo.setNotes(id, notes));
-    if (ok == false) _projectGone('its notes weren’t saved');
+    if (ok == false && !quiet) _projectGone('its notes weren’t saved');
     return ok ?? false;
   }
 

@@ -386,6 +386,18 @@ void main() {
     expect(mine.first.id, isNot(personal.id));
     expect(mine.first.environment, LifeEnvironment.work);
 
+    // Capitals outside ASCII match too (SQLite alone wouldn't).
+    expect(await projects.addTag(id, 'École'), isTrue);
+    expect(await projects.addTag(id, 'école'), isTrue);
+    expect((await projects.watchProjectTags(id).first).map((t) => t.name), [
+      'Client',
+      'web',
+      'École',
+    ]);
+    final ecole = await tags.getOrCreate('ÉCOLE', LifeEnvironment.work);
+    expect(ecole.name, 'École');
+    await projects.removeTag(id, ecole.id);
+
     await projects.removeTag(id, mine.first.id);
     mine = await projects.watchProjectTags(id).first;
     expect(mine.map((t) => t.name), ['web']);
@@ -412,8 +424,18 @@ void main() {
     expect(await projects.setNotes(id, 'Call Sam first'), isTrue);
     expect(await projects.setNotes(id, 'Call Sam first'), isTrue);
     expect((await projects.getProject(id))!.notes, 'Call Sam first');
-    final log = await activity.watchForProject(id).first;
-    expect(log.where((a) => a.action == 'notes edited'), hasLength(1));
+    Future<int> entries() async => (await activity.watchForProject(id).first)
+        .where((a) => a.action == 'notes edited')
+        .length;
+    expect(await entries(), 1);
+    // Typed on in the same sitting: saved, under the same history entry.
+    expect(await projects.setNotes(id, 'Call Sam first, then Alex'), isTrue);
+    expect((await projects.getProject(id))!.notes, 'Call Sam first, then Alex');
+    expect(await entries(), 1);
+    // Something else happened in between: a new entry.
+    await projects.setStatus(id, ProjectStatus.onHold);
+    expect(await projects.setNotes(id, 'Call Sam first'), isTrue);
+    expect(await entries(), 2);
     await projects.softDelete(id);
     expect(await projects.setNotes(id, 'Too late'), isFalse);
     expect((await projects.getProject(id))!.notes, 'Call Sam first');

@@ -21,6 +21,10 @@ class ProjectProgress {
 
 class ProjectRepository {
   ProjectRepository(this._db, this._activity);
+
+  /// Changes to a project's notes this soon after the last one (with
+  /// nothing else in between) share its history entry.
+  static const notesSitting = Duration(minutes: 10);
   final AppDatabase _db;
   final ActivityRepository _activity;
 
@@ -469,13 +473,15 @@ class ProjectRepository {
     if (p == null || p.deletedAt != null) return false;
     final clean = name.trim().replaceFirst(RegExp('^#'), '');
     if (clean.isEmpty) throw ArgumentError('Tag name cannot be empty.');
-    final existing =
-        await (_db.select(_db.tags)..where(
-              (t) =>
-                  t.environment.equalsValue(p.environment) &
-                  t.name.lower().equals(clean.toLowerCase()),
-            ))
-            .getSingleOrNull();
+    // Matched here, not in SQL: SQLite lower-cases ASCII only, so "École"
+    // would never match "école".
+    final wanted = clean.toLowerCase();
+    final sameSide = await (_db.select(
+      _db.tags,
+    )..where((t) => t.environment.equalsValue(p.environment))).get();
+    final existing = sameSide
+        .where((t) => t.name.toLowerCase() == wanted)
+        .firstOrNull;
     final tag =
         existing ??
         await _db
@@ -503,10 +509,25 @@ class ProjectRepository {
     final p = await getProject(id);
     if (p == null || p.deletedAt != null) return false;
     if (p.notes == notes) return true;
+    // Notes save as they're typed: one history line per sitting, not one
+    // per pause.
+    final last =
+        await (_db.select(_db.activityLogs)
+              ..where((a) => a.projectId.equals(id))
+              ..orderBy([
+                (a) => OrderingTerm.desc(a.createdAt),
+                (a) => OrderingTerm.desc(a.rowId),
+              ])
+              ..limit(1))
+            .getSingleOrNull();
+    final sameSitting =
+        last != null &&
+        last.action == 'notes edited' &&
+        DateTime.now().difference(last.createdAt) < notesSitting;
     await update(
       id,
       ProjectsCompanion(notes: Value(notes)),
-      activity: 'notes edited',
+      activity: sameSitting ? null : 'notes edited',
     );
     return true;
   });
