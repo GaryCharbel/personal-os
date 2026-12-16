@@ -150,9 +150,12 @@ class CaptureActions {
       if (!_messenger.mounted) return id;
       final view = _container.read(environmentFilterProvider);
       final otherEnv = !view.matches(env);
-      final name = draft.title.isNotEmpty
+      // What the note is known by, short enough for a message.
+      var name = draft.title.isNotEmpty
           ? draft.title
           : plainLine(draft.body.split('\n').first);
+      if (name.isEmpty) name = 'Untitled note';
+      if (name.length > 60) name = '${name.substring(0, 60)}…';
       Toast.successOn(
         _messenger,
         otherEnv

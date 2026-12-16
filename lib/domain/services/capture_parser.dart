@@ -106,12 +106,14 @@ class CaptureParser {
 
     if (kind == CaptureKind.note) {
       // Notes keep their text verbatim apart from tags.
-      final tags = _takeTags(s, recognised);
+      final tags = _takeTags(s, recognised, note: true);
+      final text = s.remainingKeepingLines();
       return ParsedCapture(
         raw: input,
-        title: s.remainingKeepingLines(),
+        title: text,
         kind: kind,
-        environment: tags.env ?? _inferEnvironment(input, null),
+        // (from what the note says, not from its tags' names)
+        environment: tags.env ?? _inferEnvironment(text, null),
         tags: tags.tags,
         recognised: recognised,
       );
@@ -488,10 +490,20 @@ class CaptureParser {
     return null;
   }
 
-  _TagResult _takeTags(_Scanner s, List<String> recognised) {
+  /// Takes the tags out of the text. In a [note], whose text is kept as
+  /// written, only #words are tags: an @mention or a number (#42) is part
+  /// of what it says.
+  _TagResult _takeTags(
+    _Scanner s,
+    List<String> recognised, {
+    bool note = false,
+  }) {
     LifeEnvironment? env;
     final tags = <String>[];
-    for (final m in s.takeAll(RegExp(r'(^|\s)[#@]([\w-]+)'))) {
+    final pattern = note
+        ? RegExp(r'(^|\s)#(?!\d+(?:\s|$))([\w-]+)')
+        : RegExp(r'(^|\s)[#@]([\w-]+)');
+    for (final m in s.takeAll(pattern)) {
       final tag = m.group(2)!;
       final lower = tag.toLowerCase();
       if (lower == 'work') {

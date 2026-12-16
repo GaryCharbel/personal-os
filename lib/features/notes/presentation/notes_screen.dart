@@ -87,6 +87,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // The search can be cleared from outside (a captured note's Open):
+    // the field follows.
+    ref.listen(notesSearchProvider, (_, q) {
+      if (_search.text != q) _search.text = q;
+    });
     final page = ref.watch(notesPageProvider);
     final query = ref.watch(notesSearchProvider);
     final inUse = ref.watch(notesTagsInUseProvider);

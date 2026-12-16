@@ -457,6 +457,49 @@ void main() {
       expect(find.text('Note added: “Groceries tomorrow”.'), findsOneWidget);
     });
 
+    testWidgets('captured from the Notes page with a search typed: Open '
+        'clears the search, field included', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/notes');
+      await tester.enterText(find.byKey(const Key('notes-search')), 'zzz');
+      await settleApp(tester);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'N: Parking is behind the venue',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Parking is behind the venue'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('notes-search')))
+            .controller!
+            .text,
+        '',
+      );
+    });
+
+    testWidgets('nothing but the prefix or tags: nothing to add yet', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      for (final text in ['note:', 'note: #idea']) {
+        await tester.enterText(find.byKey(const Key('capture-field')), text);
+        await tester.pump();
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(const Key('capture-add')))
+              .onPressed,
+          isNull,
+          reason: text,
+        );
+      }
+    });
+
     testWidgets('Open goes to it on the Notes page, clearing what hid it', (
       tester,
     ) async {
