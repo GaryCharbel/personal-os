@@ -62,3 +62,12 @@ String activityLine(ActivityLog a) {
   }
   return 'Project ${a.action}';
 }
+
+/// A project's tags, by name.
+final projectTagsProvider = StreamProvider.autoDispose
+    .family<List<Tag>, String>(
+      (ref, id) => ref.watch(projectRepositoryProvider).watchProjectTags(id),
+    );
+
+/// The longest tag the app takes (as on tasks).
+const maxTagLength = 50;

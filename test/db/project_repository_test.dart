@@ -370,6 +370,55 @@ void main() {
     },
   );
 
+  test('tags: by name on the project’s side, added once, taken off; the '
+      'tag itself stays', () async {
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    final personal = await tags.getOrCreate('client', LifeEnvironment.personal);
+    expect(await projects.addTag(id, ' #Client '), isTrue);
+    expect(await projects.addTag(id, 'client'), isTrue);
+    expect(await projects.addTag(id, 'web'), isTrue);
+    var mine = await projects.watchProjectTags(id).first;
+    expect(mine.map((t) => t.name), ['Client', 'web']);
+    // (its own side's tag, not the other side's of the same name)
+    expect(mine.first.id, isNot(personal.id));
+    expect(mine.first.environment, LifeEnvironment.work);
+
+    await projects.removeTag(id, mine.first.id);
+    mine = await projects.watchProjectTags(id).first;
+    expect(mine.map((t) => t.name), ['web']);
+    final all = await tags.watchAll(environment: LifeEnvironment.work).first;
+    expect(all.map((t) => t.name), containsAll(['Client', 'web']));
+
+    await projects.softDelete(id);
+    expect(await projects.addTag(id, 'late'), isFalse);
+    expect(
+      (await tags.watchAll(environment: LifeEnvironment.work).first).map(
+        (t) => t.name,
+      ),
+      isNot(contains('late')),
+    );
+  });
+
+  test('notes: saved and logged once; unchanged or on a deleted project, '
+      'nothing', () async {
+    final activity = ActivityRepository(db);
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    expect(await projects.setNotes(id, 'Call Sam first'), isTrue);
+    expect(await projects.setNotes(id, 'Call Sam first'), isTrue);
+    expect((await projects.getProject(id))!.notes, 'Call Sam first');
+    final log = await activity.watchForProject(id).first;
+    expect(log.where((a) => a.action == 'notes edited'), hasLength(1));
+    await projects.softDelete(id);
+    expect(await projects.setNotes(id, 'Too late'), isFalse);
+    expect((await projects.getProject(id))!.notes, 'Call Sam first');
+  });
+
   test('a task due on the minute is overdue as soon as the minute has '
       'started (the clock ticks a few milliseconds in)', () async {
     final projectId = await projects.create(

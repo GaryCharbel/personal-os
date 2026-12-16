@@ -96,6 +96,13 @@ Future<void> _seed(AppDatabase db) async {
   await projects.addMilestone(site, 'Content migrated', dueDate: day(-2));
   await projects.addMilestone(site, 'Beta with the team', dueDate: day(4));
   await projects.addMilestone(site, 'Launch', dueDate: day(9));
+  await projects.addTag(site, 'client');
+  await projects.addTag(site, 'q1');
+  await projects.setNotes(
+    site,
+    'Keep the old URLs working (redirect map in the shared folder).\n'
+    'Sam signs off the copy; Maya owns analytics.',
+  );
   await project(
     'Mobile app 2.0',
     color: 0xFF8B5CF6,
@@ -299,6 +306,22 @@ Future<void> main() async {
         'Analytics live',
       );
       await shot('milestone_new');
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      // Its tags and notes, further down.
+      final list = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('project-dashboard')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      list.position.jumpTo(
+        size.height > 800 ? 420 : list.position.maxScrollExtent * 0.45,
+      );
+      await settle();
+      await shot('notes');
     });
   }
 }

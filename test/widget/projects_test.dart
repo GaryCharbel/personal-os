@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -437,6 +439,132 @@ void main() {
     });
   });
 
+  group('tags and notes', () {
+    Future<String> openDashboard(WidgetTester tester, {Size? size}) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+        size: size ?? const Size(1440, 900),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('project-notes-field')),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('project-dashboard')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      return id;
+    }
+
+    Future<List<Tag>> tagsOf(WidgetTester tester, String id) async =>
+        (await tester.runAsync(() => projects.watchProjectTags(id).first))!;
+
+    testWidgets('add a tag, then take it off', (tester) async {
+      final id = await openDashboard(tester);
+      await tester.enterText(
+        find.byKey(const Key('project-add-tag')),
+        '#client',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      final tag = (await tagsOf(tester, id)).single;
+      expect(tag.name, 'client');
+      expect(find.text('#client  ×'), findsOneWidget);
+      // (the field is ready for the next one)
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('project-add-tag')))
+            .controller!
+            .text,
+        isEmpty,
+      );
+      await tester.tap(find.byKey(ValueKey('project-tag-${tag.id}')));
+      await settleApp(tester);
+      expect(await tagsOf(tester, id), isEmpty);
+      expect(find.text('#client  ×'), findsNothing);
+    });
+
+    testWidgets('a tag that is too long says so and stays typed', (
+      tester,
+    ) async {
+      final id = await openDashboard(tester);
+      await tester.enterText(
+        find.byKey(const Key('project-add-tag')),
+        'a' * 51,
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(
+        find.text('Tags can be up to 50 characters. Shorten it.'),
+        findsOneWidget,
+      );
+      expect(await tagsOf(tester, id), isEmpty);
+      expect(find.text('a' * 51), findsOneWidget);
+    });
+
+    testWidgets('notes are saved with Ctrl+Enter, and on leaving the field', (
+      tester,
+    ) async {
+      final id = await openDashboard(tester);
+      String state() => tester
+          .widget<Text>(find.byKey(const Key('project-notes-state')))
+          .data!;
+      await tester.tap(find.byKey(const Key('project-notes-field')));
+      await tester.enterText(
+        find.byKey(const Key('project-notes-field')),
+        'Call Sam first',
+      );
+      await tester.pump();
+      expect(state(), 'Not saved yet');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.control);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
+      await settleApp(tester);
+      expect((await get(tester, id)).notes, 'Call Sam first');
+      expect(state(), isEmpty);
+
+      await tester.enterText(
+        find.byKey(const Key('project-notes-field')),
+        'Call Sam first, then Alex',
+      );
+      await tester.pump();
+      // Leaving the field (to the tag field) saves.
+      await tester.tap(find.byKey(const Key('project-add-tag')));
+      await settleApp(tester);
+      expect((await get(tester, id)).notes, 'Call Sam first, then Alex');
+      expect(state(), isEmpty);
+    });
+
+    testWidgets('notes not yet saved are saved on leaving the page', (
+      tester,
+    ) async {
+      final id = await openDashboard(tester);
+      await tester.tap(find.byKey(const Key('project-notes-field')));
+      await tester.enterText(
+        find.byKey(const Key('project-notes-field')),
+        'Typed, then left',
+      );
+      await tester.pump();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/projects');
+      await settleApp(tester);
+      expect((await get(tester, id)).notes, 'Typed, then left');
+    });
+
+    testWidgets('fits the smallest window', (tester) async {
+      await openDashboard(tester, size: const Size(1100, 700));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('milestones', () {
     Future<String> openDashboard(WidgetTester tester, {Size? size}) async {
       final id = await projects.create(
@@ -515,6 +643,14 @@ void main() {
       );
       expect(y('Beta'), lessThan(y('Design signed off')));
       expect(find.text('Reached today'), findsOneWidget);
+      // (the date sits at the row's end, by the remove button)
+      expect(
+        tester.getTopRight(find.text('Reached today')).dx,
+        greaterThan(
+          tester.getTopLeft(find.byKey(ValueKey('milestone-delete-$late'))).dx -
+              24,
+        ),
+      );
       await tester.tap(find.text('Undo'));
       await settleApp(tester);
       expect(

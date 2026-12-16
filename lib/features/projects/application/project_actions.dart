@@ -105,6 +105,34 @@ class ProjectActions {
     return true;
   }
 
+  void _projectGone(String what) {
+    if (!_messenger.mounted) return;
+    Toast.errorOn(
+      _messenger,
+      'This project no longer exists, so $what. Go back to All projects.',
+    );
+  }
+
+  /// Tags project [id] with [name]. True when it has the tag now (the
+  /// field clears); otherwise it said why.
+  Future<bool> addTag(String id, String name) async {
+    final ok = await _guard('add the tag', () => _repo.addTag(id, name));
+    if (ok == false) _projectGone('the tag wasn’t added');
+    return ok ?? false;
+  }
+
+  /// Takes [tag] off project [id].
+  Future<void> removeTag(String id, Tag tag) =>
+      _guard('remove #${tag.name}', () => _repo.removeTag(id, tag.id));
+
+  /// Saves project [id]'s notes. True when they're saved; otherwise it
+  /// said why (and what was typed stays).
+  Future<bool> saveNotes(String id, String notes) async {
+    final ok = await _guard('save the notes', () => _repo.setNotes(id, notes));
+    if (ok == false) _projectGone('its notes weren’t saved');
+    return ok ?? false;
+  }
+
   /// Whether [p] is still there to act on; says so when it isn't.
   Future<Project?> _current(Project p) async {
     final now = await _guard('find it', () => _repo.getProject(p.id));
