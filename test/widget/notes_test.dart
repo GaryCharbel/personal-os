@@ -9,6 +9,7 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
+import 'package:personal_os/features/notes/application/note_actions.dart';
 import 'package:personal_os/features/notes/presentation/notes_screen.dart';
 
 import '../helpers/app_harness.dart';
@@ -58,6 +59,13 @@ void main() {
     return id;
   }
 
+  /// From reading a note to writing it.
+  Future<void> write(WidgetTester tester) async {
+    expect(find.byKey(const Key('note-reading')), findsOneWidget);
+    await tester.tap(find.text('WRITE'));
+    await settleApp(tester);
+  }
+
   Future<List<Note>> all(WidgetTester tester) async =>
       (await tester.runAsync(() => db.select(db.notes).get()))!;
 
@@ -91,7 +99,7 @@ void main() {
     );
     expect(
       tester.widget<Text>(find.byKey(ValueKey('note-footer-$trip'))).data,
-      'Work · Edited 4 May 2020',
+      'Work · 1/2 done · Edited 4 May 2020',
     );
     expect(
       tester.widget<Text>(find.byKey(ValueKey('note-heading-$untitled'))).data,
@@ -175,7 +183,9 @@ void main() {
     await open(tester);
     await tester.tap(find.text('Trip'));
     await settleApp(tester);
+    await write(tester);
     expect(find.text('Edit note'), findsOneWidget);
+    expect(find.byKey(const Key('note-reading')), findsNothing);
     await tester.enterText(find.byKey(const Key('note-body')), 'All booked');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -195,6 +205,7 @@ void main() {
     await open(tester);
     await tester.tap(find.text('Trip'));
     await settleApp(tester);
+    await write(tester);
     await tester.enterText(find.byKey(const Key('note-body')), 'Changed');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settleApp(tester);
@@ -250,6 +261,164 @@ void main() {
     expect((await all(tester)).single.deletedAt, isNull);
   });
 
+  testWidgets('a note opens for reading, formatted', (tester) async {
+    await add(
+      'Plan',
+      body:
+          '## Steps\n\nFirst **this**, then *that*.\n\n'
+          '- one\n- two\n\n1. alpha\n2. beta\n\n> quoted\n\n'
+          '```\ncode here\n```\n\nSee https://example.com now.',
+    );
+    await open(tester);
+    await tester.tap(find.text('Plan'));
+    await settleApp(tester);
+    expect(find.text('Note'), findsOneWidget);
+    expect(find.byKey(const Key('note-body')), findsNothing);
+    final pane = find.byKey(const Key('note-reading'));
+    Finder shown(String text) => find.descendant(
+      of: pane,
+      matching: find.textContaining(text, findRichText: true),
+    );
+    expect(shown('Steps'), findsOneWidget);
+    // (the marks are gone)
+    expect(shown('##'), findsNothing);
+    expect(shown('**'), findsNothing);
+    expect(shown('First this, then that.'), findsOneWidget);
+    expect(shown('one'), findsOneWidget);
+    expect(shown('2.'), findsOneWidget);
+    expect(shown('quoted'), findsOneWidget);
+    expect(shown('code here'), findsOneWidget);
+    expect(find.byTooltip('https://example.com'), findsOneWidget);
+    // Nothing to save: one way out.
+    expect(find.byKey(const Key('note-save')), findsNothing);
+    await tester.tap(find.byKey(const Key('note-close')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-editor')), findsNothing);
+  });
+
+  testWidgets('ticking a checklist line saves it at once', (tester) async {
+    final id = await add(
+      'Trip',
+      body: '- [ ] Flights\n- [x] Passport\n- [ ] Bag',
+    );
+    await open(tester);
+    expect(
+      tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
+      contains('1/3 done'),
+    );
+    await tester.tap(find.text('Trip'));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const ValueKey('note-task-2')));
+    await settleApp(tester);
+    expect(
+      (await all(tester)).single.body,
+      '- [ ] Flights\n- [x] Passport\n- [x] Bag',
+    );
+    // Unticking too.
+    await tester.tap(find.byKey(const ValueKey('note-task-1')));
+    await settleApp(tester);
+    expect(
+      (await all(tester)).single.body,
+      '- [ ] Flights\n- [ ] Passport\n- [x] Bag',
+    );
+    // Saved already: nothing to ask on the way out.
+    expect(find.byKey(const Key('note-close')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-editor')), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
+      contains('1/3 done'),
+    );
+  });
+
+  testWidgets('a tick with other unsaved changes waits for Save', (
+    tester,
+  ) async {
+    await add('Trip', body: '- [ ] Flights');
+    await open(tester);
+    await tester.tap(find.text('Trip'));
+    await settleApp(tester);
+    await tester.enterText(find.byKey(const Key('note-title')), 'Trip to Rome');
+    await tester.tap(find.byKey(const ValueKey('note-task-0')));
+    await settleApp(tester);
+    var n = (await all(tester)).single;
+    expect(n.body, '- [ ] Flights');
+    expect(n.title, 'Trip');
+    await tester.tap(find.byKey(const Key('note-save')));
+    await settleApp(tester);
+    n = (await all(tester)).single;
+    expect(n.body, '- [x] Flights');
+    expect(n.title, 'Trip to Rome');
+  });
+
+  testWidgets('Ctrl+E switches between reading and writing', (tester) async {
+    await add('Trip', body: 'Some **bold** text');
+    await open(tester);
+    await tester.tap(find.text('Trip'));
+    await settleApp(tester);
+    Future<void> ctrlE() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleApp(tester);
+    }
+
+    await ctrlE();
+    expect(find.byKey(const Key('note-body')), findsOneWidget);
+    expect(find.text('Some **bold** text'), findsOneWidget);
+    await ctrlE();
+    expect(find.byKey(const Key('note-reading')), findsOneWidget);
+  });
+
+  testWidgets('a link opens web addresses only', (tester) async {
+    final opened = <Uri>[];
+    await add(
+      'Links',
+      body: '[site](https://example.com/a) and [file](file:///C:/x.exe)',
+    );
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      location: '/notes',
+      overrides: [
+        linkOpenerProvider.overrideWithValue((uri) async {
+          opened.add(uri);
+          return true;
+        }),
+      ],
+    );
+    await tester.tap(find.text('Links'));
+    await settleApp(tester);
+    await tester.tap(find.byTooltip('https://example.com/a'));
+    await settleApp(tester);
+    expect(opened.single.toString(), 'https://example.com/a');
+    await tester.tap(find.byTooltip('file:///C:/x.exe'));
+    await settleApp(tester);
+    expect(opened, hasLength(1));
+    expect(find.textContaining('That link wasn’t opened'), findsOneWidget);
+  });
+
+  testWidgets('a new note starts in writing; an empty one says so', (
+    tester,
+  ) async {
+    await add('Only a title');
+    await open(tester);
+    await tester.tap(find.byKey(const Key('notes-new')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-body')), findsOneWidget);
+    await tester.tap(find.text('READ'));
+    await settleApp(tester);
+    expect(find.textContaining('Nothing written yet'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    // (a note with no text opens for writing)
+    await tester.tap(find.text('Only a title'));
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-body')), findsOneWidget);
+  });
+
   testWidgets('a second click on Delete keeps the first one’s Undo', (
     tester,
   ) async {
@@ -274,8 +443,10 @@ void main() {
     await open(tester);
     await tester.tap(find.text('Trip'));
     await settleApp(tester);
+    await write(tester);
     await tester.runAsync(() => notes.softDelete(id));
     await tester.enterText(find.byKey(const Key('note-body')), 'New text');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('note-save')));
     await settleApp(tester);
     expect(find.textContaining('no longer exists'), findsOneWidget);

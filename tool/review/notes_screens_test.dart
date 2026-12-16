@@ -90,11 +90,16 @@ Future<void> _seed(AppDatabase db) async {
     'Meeting with Maya',
     [
       '## Decisions',
-      'Ship the beta on the 14th.',
-      'Keep the old URLs working for a year.',
+      '- Ship the **beta** on the 14th.',
+      '- Keep the old URLs working for a year.',
       '',
       '## Open',
-      'Who owns the status page?',
+      '1. Who owns the status page?',
+      '2. Budget for the launch video',
+      '',
+      '> Maya: "No launch on a Friday."',
+      '',
+      'Plan: https://example.com/launch-plan',
     ].join(_nl),
   );
   await note(
@@ -256,10 +261,19 @@ Future<void> main() async {
       await shot('discard');
       await tester.tap(find.byKey(const Key('note-discard-confirm')));
       await settle();
-      // Changing one.
+      // Reading one: formatted, with a checklist that can be ticked.
+      await tester.tap(find.text('Launch checklist'));
+      await shot('reading_checklist');
+      await tester.tap(find.byKey(const ValueKey('note-task-2')));
+      await shot('checklist_ticked');
+      await tester.tap(find.byKey(const Key('note-close')));
+      await settle();
       await tester.tap(find.text('Meeting with Maya'));
+      await shot('reading');
+      // Changing its text.
+      await tester.tap(find.text('WRITE'));
       await shot('editor_edit');
-      await tester.tap(find.byKey(const Key('note-cancel')));
+      await tester.tap(find.byKey(const Key('note-close')));
       await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);
