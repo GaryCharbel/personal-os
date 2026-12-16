@@ -1,0 +1,124 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
+
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late NoteRepository notes;
+
+  setUp(() {
+    db = newTestDatabase();
+    notes = NoteRepository(db, ActivityRepository(db));
+  });
+  tearDown(() => db.close());
+
+  Future<String> add(String title, {String body = ''}) =>
+      notes.create(environment: LifeEnvironment.work, title: title, body: body);
+
+  /// Puts note [id]'s "edited" time in the past, so a later change shows.
+  Future<DateTime> age(String id) async {
+    final then = DateTime(2026, 1, 5, 10);
+    await (db.update(db.notes)..where((n) => n.id.equals(id))).write(
+      NotesCompanion(updatedAt: Value(then)),
+    );
+    return then;
+  }
+
+  test('a new note is saved trimmed, and logged', () async {
+    final id = await add('  Trip  ', body: 'Book flights\n');
+    final n = (await notes.getNote(id))!;
+    expect(n.title, 'Trip');
+    expect(n.body, 'Book flights\n');
+    expect(n.pinned, isFalse);
+    final log = await db.select(db.activityLogs).get();
+    expect(log.single.action, 'created');
+    expect(log.single.details, 'Trip');
+  });
+
+  test('pinned first, then most recently edited; by side', () async {
+    final a = await add('A');
+    final b = await add('B');
+    final c = await add('C');
+    await age(a);
+    await (db.update(db.notes)..where((n) => n.id.equals(b))).write(
+      NotesCompanion(updatedAt: Value(DateTime(2026, 1, 7))),
+    );
+    await (db.update(db.notes)..where((n) => n.id.equals(c))).write(
+      NotesCompanion(updatedAt: Value(DateTime(2026, 1, 6))),
+    );
+    await notes.setPinned(a, pinned: true);
+    await notes.create(environment: LifeEnvironment.personal, title: 'Mine');
+    expect((await notes.watchAll().first).map((n) => n.title), [
+      'A',
+      'Mine',
+      'B',
+      'C',
+    ]);
+    expect(
+      (await notes.watchAll(environment: LifeEnvironment.work).first).map(
+        (n) => n.title,
+      ),
+      ['A', 'B', 'C'],
+    );
+  });
+
+  test('editing changes the text and the "edited" time', () async {
+    final id = await add('Trip', body: 'Book flights');
+    final then = await age(id);
+    expect(await notes.edit(id, title: ' Trip to Rome ', body: 'Done'), isTrue);
+    final n = (await notes.getNote(id))!;
+    expect(n.title, 'Trip to Rome');
+    expect(n.body, 'Done');
+    expect(n.updatedAt.isAfter(then), isTrue);
+  });
+
+  test('saving a note as it was is not an edit', () async {
+    final id = await add('Trip', body: 'Book flights');
+    final then = await age(id);
+    expect(await notes.edit(id, title: 'Trip ', body: 'Book flights'), isTrue);
+    expect((await notes.getNote(id))!.updatedAt, then);
+  });
+
+  test('pinning is not an edit either', () async {
+    final id = await add('Trip');
+    final then = await age(id);
+    expect(await notes.setPinned(id, pinned: true), isTrue);
+    final n = (await notes.getNote(id))!;
+    expect(n.pinned, isTrue);
+    expect(n.updatedAt, then);
+    expect(await notes.setPinned(id, pinned: false), isTrue);
+    expect((await notes.getNote(id))!.pinned, isFalse);
+  });
+
+  test('deleting hides it; restoring puts it back as it was', () async {
+    final id = await add('Trip');
+    final then = await age(id);
+    expect(await notes.softDelete(id), isTrue);
+    expect(await notes.watchAll().first, isEmpty);
+    expect((await notes.watchDeleted().first).single.id, id);
+    expect(await notes.restore(id), isTrue);
+    final n = (await notes.watchAll().first).single;
+    expect(n.deletedAt, isNull);
+    expect(n.updatedAt, then);
+  });
+
+  test('a deleted or missing note is not changed, and says so', () async {
+    final id = await add('Trip', body: 'Text');
+    await notes.softDelete(id);
+    expect(await notes.edit(id, title: 'Other', body: 'x'), isFalse);
+    expect(await notes.setPinned(id, pinned: true), isFalse);
+    expect(await notes.softDelete(id), isFalse);
+    final n = (await notes.getNote(id))!;
+    expect(n.title, 'Trip');
+    expect(n.pinned, isFalse);
+
+    expect(await notes.edit('nope', title: 'x', body: 'y'), isFalse);
+    expect(await notes.setPinned('nope', pinned: true), isFalse);
+    expect(await notes.softDelete('nope'), isFalse);
+    expect(await notes.restore('nope'), isFalse);
+  });
+}

@@ -47,6 +47,15 @@ class NoteRepository {
   Stream<Note?> watchNote(String id) =>
       (_db.select(_n)..where((n) => n.id.equals(id))).watchSingleOrNull();
 
+  Future<Note?> getNote(String id) =>
+      (_db.select(_n)..where((n) => n.id.equals(id))).getSingleOrNull();
+
+  /// The note [id] when it's there to change (not deleted).
+  Future<Note?> _live(String id) async {
+    final n = await getNote(id);
+    return n == null || n.deletedAt != null ? null : n;
+  }
+
   Future<String> create({
     required LifeEnvironment environment,
     String title = '',
@@ -54,7 +63,7 @@ class NoteRepository {
     bool pinned = false,
     String? taskId,
     String? projectId,
-  }) async {
+  }) => _db.transaction(() async {
     final id = newId();
     await _db
         .into(_n)
@@ -73,29 +82,60 @@ class NoteRepository {
       EntityType.note,
       id,
       'created',
-      details: title,
+      details: title.trim(),
       projectId: projectId,
     );
     return id;
-  }
+  });
 
-  Future<void> update(String id, NotesCompanion changes) =>
-      (_db.update(_n)..where((n) => n.id.equals(id))).write(
-        changes.copyWith(updatedAt: Value(DateTime.now())),
-      );
+  /// Changes note [id]'s title and text. Only what differs is written, so
+  /// saving a note as it was doesn't count as an edit (it keeps its place
+  /// and its "edited" time). False when the note is gone or deleted.
+  Future<bool> edit(String id, {required String title, required String body}) =>
+      _db.transaction(() async {
+        final now = await _live(id);
+        if (now == null) return false;
+        final t = title.trim();
+        if (now.title == t && now.body == body) return true;
+        await (_db.update(_n)..where((n) => n.id.equals(id))).write(
+          NotesCompanion(
+            title: Value(t),
+            body: Value(body),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+        return true;
+      });
 
-  Future<void> togglePin(Note note) =>
-      update(note.id, NotesCompanion(pinned: Value(!note.pinned)));
+  /// Pins or unpins note [id]. Not an edit: its "edited" time stays. False
+  /// when the note is gone or deleted.
+  Future<bool> setPinned(String id, {required bool pinned}) =>
+      _db.transaction(() async {
+        if (await _live(id) == null) return false;
+        await (_db.update(_n)..where((n) => n.id.equals(id))).write(
+          NotesCompanion(pinned: Value(pinned)),
+        );
+        return true;
+      });
 
-  Future<void> softDelete(String id) {
-    final now = DateTime.now();
-    return (_db.update(_n)..where((n) => n.id.equals(id))).write(
-      NotesCompanion(deletedAt: Value(now), updatedAt: Value(now)),
+  /// Deletes note [id] (it can be restored). Its "edited" time stays, so
+  /// restoring puts it back where it was. False when it's already gone.
+  Future<bool> softDelete(String id) => _db.transaction(() async {
+    if (await _live(id) == null) return false;
+    await (_db.update(_n)..where((n) => n.id.equals(id))).write(
+      NotesCompanion(deletedAt: Value(DateTime.now())),
     );
+    return true;
+  });
+
+  /// Brings a deleted note back. False when it no longer exists at all.
+  Future<bool> restore(String id) async {
+    final n = await (_db.update(_n)..where((n) => n.id.equals(id))).write(
+      const NotesCompanion(deletedAt: Value(null)),
+    );
+    return n > 0;
   }
 
-  Future<void> restore(String id) =>
-      update(id, const NotesCompanion(deletedAt: Value(null)));
   Future<void> purge(String id) =>
       (_db.delete(_n)..where((n) => n.id.equals(id))).go();
   Stream<List<Note>> watchDeleted() =>
