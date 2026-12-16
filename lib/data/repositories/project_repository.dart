@@ -319,27 +319,37 @@ class ProjectRepository {
             ..limit(limit))
           .watch();
 
-  Future<void> addMilestone(
+  Future<Milestone?> getMilestone(String id) => (_db.select(
+    _db.milestones,
+  )..where((m) => m.id.equals(id))).getSingleOrNull();
+
+  /// Adds a milestone (saved with its history entry). Returns its id.
+  Future<String> addMilestone(
     String projectId,
     String title, {
     DateTime? dueDate,
   }) async {
-    await _db
-        .into(_db.milestones)
-        .insert(
-          MilestonesCompanion.insert(
-            projectId: projectId,
-            title: title.trim(),
-            dueDate: Value(dueDate),
-          ),
-        );
-    await _activity.log(
-      EntityType.project,
-      projectId,
-      'milestone added',
-      details: title,
-      projectId: projectId,
-    );
+    final id = newId();
+    await _db.transaction(() async {
+      await _db
+          .into(_db.milestones)
+          .insert(
+            MilestonesCompanion.insert(
+              id: Value(id),
+              projectId: projectId,
+              title: title.trim(),
+              dueDate: Value(dueDate),
+            ),
+          );
+      await _activity.log(
+        EntityType.project,
+        projectId,
+        'milestone added',
+        details: title.trim(),
+        projectId: projectId,
+      );
+    });
+    return id;
   }
 
   Future<void> updateMilestone(String id, MilestonesCompanion changes) =>
@@ -347,23 +357,86 @@ class ProjectRepository {
         changes.copyWith(updatedAt: Value(DateTime.now())),
       );
 
-  Future<void> toggleMilestone(Milestone m) async {
-    final done = m.completedAt == null;
+  /// Changes a milestone's title and date. False (nothing written) when
+  /// it's gone. A date on the same day keeps the stored instant.
+  Future<bool> editMilestone(
+    String id, {
+    required String title,
+    required DateTime? dueDate,
+  }) => _db.transaction(() async {
+    final now = await getMilestone(id);
+    if (now == null) return false;
+    final stored = now.dueDate?.toLocal();
+    final wanted = dueDate?.toLocal();
+    final sameDay =
+        stored != null &&
+        wanted != null &&
+        stored.year == wanted.year &&
+        stored.month == wanted.month &&
+        stored.day == wanted.day;
+    final due = sameDay ? now.dueDate : dueDate;
+    final name = title.trim();
+    if (now.title == name && now.dueDate == due) return true;
     await updateMilestone(
-      m.id,
-      MilestonesCompanion(completedAt: Value(done ? DateTime.now() : null)),
+      id,
+      MilestonesCompanion(title: Value(name), dueDate: Value(due)),
     );
     await _activity.log(
       EntityType.project,
+      now.projectId,
+      'milestone edited',
+      details: name,
+      projectId: now.projectId,
+    );
+    return true;
+  });
+
+  /// Marks [m] reached (or not), with its history entry.
+  Future<void> setMilestoneReached(Milestone m, {required bool reached}) =>
+      _db.transaction(() async {
+        await updateMilestone(
+          m.id,
+          MilestonesCompanion(
+            completedAt: Value(reached ? DateTime.now() : null),
+          ),
+        );
+        await _activity.log(
+          EntityType.project,
+          m.projectId,
+          reached ? 'milestone reached' : 'milestone reopened',
+          details: m.title,
+          projectId: m.projectId,
+        );
+      });
+
+  Future<void> toggleMilestone(Milestone m) =>
+      setMilestoneReached(m, reached: m.completedAt == null);
+
+  /// Removes [m], with its history entry.
+  Future<void> deleteMilestone(Milestone m) => _db.transaction(() async {
+    await (_db.delete(_db.milestones)..where((x) => x.id.equals(m.id))).go();
+    await _activity.log(
+      EntityType.project,
       m.projectId,
-      done ? 'milestone reached' : 'milestone reopened',
+      'milestone removed',
       details: m.title,
       projectId: m.projectId,
     );
-  }
+  });
 
-  Future<void> deleteMilestone(String id) =>
-      (_db.delete(_db.milestones)..where((m) => m.id.equals(id))).go();
+  /// Puts back a milestone removed with [deleteMilestone], as it was.
+  Future<void> restoreMilestone(Milestone m) => _db.transaction(() async {
+    await _db
+        .into(_db.milestones)
+        .insert(m.toCompanion(false), mode: InsertMode.insertOrIgnore);
+    await _activity.log(
+      EntityType.project,
+      m.projectId,
+      'milestone restored',
+      details: m.title,
+      projectId: m.projectId,
+    );
+  });
 
   // ----------------------------------------------------------------- tags
 

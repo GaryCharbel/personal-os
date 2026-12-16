@@ -253,6 +253,87 @@ void main() {
     );
   });
 
+  test('milestones: added, edited, reached, removed and put back, each in '
+      'the project’s history', () async {
+    final activity = ActivityRepository(db);
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    final m = await projects.addMilestone(
+      id,
+      ' Beta ',
+      dueDate: DateTime(2026, 12, 20, 15),
+    );
+    var now = (await projects.getMilestone(m))!;
+    expect(now.title, 'Beta');
+    expect(now.completedAt, isNull);
+
+    // The same day keeps the stored time; an unchanged save does nothing.
+    expect(
+      await projects.editMilestone(
+        m,
+        title: 'Beta',
+        dueDate: DateTime(2026, 12, 20),
+      ),
+      isTrue,
+    );
+    expect(
+      (await projects.getMilestone(m))!.dueDate!.toLocal(),
+      DateTime(2026, 12, 20, 15),
+    );
+    expect(
+      await projects.editMilestone(
+        m,
+        title: 'Public beta',
+        dueDate: DateTime(2026, 12, 22),
+      ),
+      isTrue,
+    );
+    now = (await projects.getMilestone(m))!;
+    expect(now.title, 'Public beta');
+    expect(now.dueDate!.toLocal(), DateTime(2026, 12, 22));
+
+    await projects.setMilestoneReached(now, reached: true);
+    now = (await projects.getMilestone(m))!;
+    expect(now.completedAt, isNotNull);
+    await projects.setMilestoneReached(now, reached: false);
+    expect((await projects.getMilestone(m))!.completedAt, isNull);
+
+    now = (await projects.getMilestone(m))!;
+    await projects.deleteMilestone(now);
+    expect(await projects.getMilestone(m), isNull);
+    expect(await projects.editMilestone(m, title: 'x', dueDate: null), isFalse);
+    await projects.restoreMilestone(now);
+    final back = (await projects.getMilestone(m))!;
+    expect(back.title, 'Public beta');
+    expect(back.dueDate, now.dueDate);
+
+    final log = await activity.watchForProject(id).first;
+    expect(
+      [for (final a in log) '${a.action} ${a.details}'],
+      [
+        'milestone restored Public beta',
+        'milestone removed Public beta',
+        'milestone reopened Public beta',
+        'milestone reached Public beta',
+        'milestone edited Public beta',
+        'milestone added Beta',
+        'created Acme',
+      ],
+    );
+  });
+
+  test('deleting a project for good removes its milestones', () async {
+    final id = await projects.create(
+      name: 'Acme',
+      environment: LifeEnvironment.work,
+    );
+    final m = await projects.addMilestone(id, 'Beta');
+    await projects.purge(id);
+    expect(await projects.getMilestone(m), isNull);
+  });
+
   test('a task due on the minute is overdue as soon as the minute has '
       'started (the clock ticks a few milliseconds in)', () async {
     final projectId = await projects.create(

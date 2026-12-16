@@ -437,6 +437,161 @@ void main() {
     });
   });
 
+  group('milestones', () {
+    Future<String> openDashboard(WidgetTester tester, {Size? size}) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+        size: size ?? const Size(1440, 900),
+      );
+      return id;
+    }
+
+    Future<List<Milestone>> all(WidgetTester tester, String id) async =>
+        (await tester.runAsync(() => projects.watchMilestones(id).first))!;
+
+    testWidgets('none yet says so; add one; what can’t be saved says why', (
+      tester,
+    ) async {
+      final id = await openDashboard(tester);
+      expect(find.byKey(const Key('project-milestones-empty')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('milestone-add')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('milestone-save')));
+      await settleApp(tester);
+      expect(find.text('Give the milestone a name.'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('milestone-title')), 'Beta');
+      await settleApp(tester);
+      expect(find.byKey(const Key('milestone-problem')), findsNothing);
+      await tester.tap(find.byKey(const Key('milestone-save')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('milestone-editor')), findsNothing);
+      expect(find.text('Milestone added: “Beta”.'), findsOneWidget);
+      final m = (await all(tester, id)).single;
+      expect(m.title, 'Beta');
+      expect(m.dueDate, isNull);
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('milestone-${m.id}')),
+          matching: find.text('No date'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('listed soonest first with what is late; tick one, with '
+        'Undo; reached ones go last', (tester) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      final late = await projects.addMilestone(
+        id,
+        'Design signed off',
+        dueDate: today.addDays(-3),
+      );
+      await projects.addMilestone(id, 'Beta', dueDate: today.addDays(10));
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+      );
+      double y(String title) => tester.getTopLeft(find.text(title)).dy;
+      expect(y('Design signed off'), lessThan(y('Beta')));
+      expect(find.textContaining('Was due'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey('milestone-check-$late')));
+      await settleApp(tester);
+      expect(find.text('Reached: “Design signed off”.'), findsOneWidget);
+      expect(
+        (await all(tester, id)).firstWhere((m) => m.id == late).completedAt,
+        isNotNull,
+      );
+      expect(y('Beta'), lessThan(y('Design signed off')));
+      expect(find.text('Reached today'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(
+        (await all(tester, id)).firstWhere((m) => m.id == late).completedAt,
+        isNull,
+      );
+      expect(y('Design signed off'), lessThan(y('Beta')));
+    });
+
+    testWidgets('click one to change it; remove it, with Undo', (tester) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      final m = await projects.addMilestone(
+        id,
+        'Beta',
+        dueDate: today.addDays(10),
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+      );
+      await tester.tap(find.byKey(ValueKey('milestone-edit-$m')));
+      await settleApp(tester);
+      expect(find.text('Edit milestone'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('milestone-title')),
+        'Public beta',
+      );
+      await tester.tap(find.byKey(const Key('milestone-date-clear')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('milestone-save')));
+      await settleApp(tester);
+      var now = (await all(tester, id)).single;
+      expect(now.title, 'Public beta');
+      expect(now.dueDate, isNull);
+
+      await tester.tap(find.byKey(ValueKey('milestone-delete-$m')));
+      await settleApp(tester);
+      expect(find.text('Removed “Public beta”.'), findsOneWidget);
+      expect(await all(tester, id), isEmpty);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      now = (await all(tester, id)).single;
+      expect(now.id, m);
+      expect(now.title, 'Public beta');
+      expect(find.text('Public beta'), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window', (tester) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      await projects.addMilestone(
+        id,
+        'A milestone with quite a long name that has to shorten somewhere '
+        'before it runs into its date',
+        dueDate: today.addDays(-3),
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+        size: const Size(1100, 700),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('milestone-add')));
+      await settleApp(tester);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   testWidgets('move to another status, with Undo', (tester) async {
     final id = await projects.create(
       name: 'Website relaunch',

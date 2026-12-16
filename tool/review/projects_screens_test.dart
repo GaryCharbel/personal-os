@@ -85,6 +85,20 @@ Future<void> _seed(AppDatabase db) async {
     open: 3,
     late: 2,
   );
+  // Its milestones: one reached, one late, two to come.
+  final site = (await projects.watchAll().first).single.id;
+  final design = await projects.addMilestone(
+    site,
+    'Design signed off',
+    dueDate: day(-12),
+  );
+  await projects.setMilestoneReached(
+    (await projects.getMilestone(design))!,
+    reached: true,
+  );
+  await projects.addMilestone(site, 'Content migrated', dueDate: day(-2));
+  await projects.addMilestone(site, 'Beta with the team', dueDate: day(4));
+  await projects.addMilestone(site, 'Launch', dueDate: day(9));
   await project(
     'Mobile app 2.0',
     color: 0xFF8B5CF6,
@@ -274,6 +288,20 @@ Future<void> main() async {
       // One project's dashboard.
       await tester.tap(find.text('Website relaunch'));
       await shot('dashboard');
+      // A milestone reached, then a new one.
+      await tester.tap(find.byTooltip('Mark it reached').first);
+      await shot('milestone_reached');
+      ScaffoldMessenger.of(
+        tester.element(find.byType(AppShell)),
+      ).clearSnackBars();
+      await settle();
+      await tester.tap(find.byKey(const Key('milestone-add')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('milestone-title')),
+        'Analytics live',
+      );
+      await shot('milestone_new');
     });
   }
 }
