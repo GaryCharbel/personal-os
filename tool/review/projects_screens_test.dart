@@ -263,12 +263,17 @@ Future<void> main() async {
       await settle();
       await tester.tap(find.text('Cancel'));
       await settle();
-      await tester.tap(find.text('Website relaunch'));
+      await tester.tap(find.byTooltip('Edit').first);
       await shot('editor_edit');
       // What can't be saved says why.
       await tester.enterText(find.byKey(const Key('project-name')), '');
       await tester.tap(find.byKey(const Key('project-save')));
       await shot('editor_problem');
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      // One project's dashboard.
+      await tester.tap(find.text('Website relaunch'));
+      await shot('dashboard');
     });
   }
 }

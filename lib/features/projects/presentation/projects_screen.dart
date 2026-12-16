@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
@@ -49,8 +50,9 @@ class ProjectsScreen extends ConsumerWidget {
           info:
               'Every project by status, with how many of its tasks are '
               'done and how many are overdue. Follows the Work/Personal '
-              'view. Click one to change it; move it to another status, or '
-              'delete it (its tasks are kept), from its row. Archived '
+              'view. Click one for its dashboard; edit it, move it to '
+              'another status, or delete it (its tasks are kept), from '
+              'its row. Archived '
               'projects are hidden until you show them. Add one with N.',
           actions: [
             IconButton(
@@ -234,14 +236,19 @@ class _ProjectRow extends ConsumerWidget {
           ),
           const SizedBox(width: Insets.md),
           Expanded(
-            // Clicking it changes it.
+            // Clicking it opens its dashboard.
             child: Semantics(
               button: true,
-              label: 'Edit ${p.name}',
+              label: 'Open ${p.name}',
               child: InkWell(
-                key: ValueKey('project-edit-${p.id}'),
+                key: ValueKey('project-open-${p.id}'),
                 borderRadius: BorderRadius.circular(Radii.sm),
-                onTap: () => showProjectEditor(context, project: p),
+                onTap: () => context.go(
+                  Uri(
+                    path: '/projects',
+                    queryParameters: {'id': p.id},
+                  ).toString(),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -322,6 +329,12 @@ class _ProjectRow extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: Insets.sm),
+          IconButton(
+            key: ValueKey('project-edit-${p.id}'),
+            tooltip: 'Edit',
+            icon: const Icon(Icons.edit_outlined, size: 20),
+            onPressed: () => showProjectEditor(context, project: p),
+          ),
           PopupMenuButton<ProjectStatus>(
             key: ValueKey('project-status-${p.id}'),
             tooltip: 'Move to another status',

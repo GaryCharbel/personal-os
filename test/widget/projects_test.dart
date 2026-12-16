@@ -274,6 +274,169 @@ void main() {
     });
   });
 
+  group('the dashboard', () {
+    Future<String> seeded() async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        description: 'New look, same content',
+        priority: Priority.high,
+        deadline: today.addDays(-2),
+      );
+      final done = await tasks.create(
+        title: 'Wireframes',
+        environment: LifeEnvironment.work,
+        projectId: id,
+      );
+      await tasks.setStatus(done, TaskStatus.completed);
+      await tasks.create(
+        title: 'Copy',
+        environment: LifeEnvironment.work,
+        projectId: id,
+        dueAt: today.addDays(-1),
+      );
+      await tasks.create(
+        title: 'Launch',
+        environment: LifeEnvironment.work,
+        projectId: id,
+        dueAt: today.addDays(5),
+      );
+      await tasks.create(
+        title: 'Analytics',
+        environment: LifeEnvironment.work,
+        projectId: id,
+      );
+      return id;
+    }
+
+    String tile(WidgetTester tester, String key) => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(Key(key)),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((t) => t.data)
+        .join(' | ');
+
+    testWidgets('a click opens it: numbers, dates, open tasks, history', (
+      tester,
+    ) async {
+      final id = await seeded();
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('project-open-$id')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('project-dashboard')), findsOneWidget);
+      expect(tile(tester, 'project-tile-progress'), contains('25%'));
+      expect(tile(tester, 'project-tile-progress'), contains('1 of 4 tasks'));
+      expect(tile(tester, 'project-tile-completed'), contains('| 1'));
+      expect(tile(tester, 'project-tile-remaining'), contains('| 3'));
+      expect(tile(tester, 'project-tile-overdue'), contains('| 1'));
+      final dates = tester
+          .widget<Text>(find.byKey(const Key('project-dates')))
+          .data!;
+      expect(dates, startsWith('Work · Was due '));
+      expect(dates, endsWith('High priority'));
+      expect(find.text('New look, same content'), findsOneWidget);
+      // Open tasks, soonest deadline first, the undated one last; not the
+      // finished one.
+      final inTasks = find.byKey(const Key('project-tasks'));
+      double y(String title) => tester
+          .getTopLeft(find.descendant(of: inTasks, matching: find.text(title)))
+          .dy;
+      expect(y('Copy'), lessThan(y('Launch')));
+      expect(y('Launch'), lessThan(y('Analytics')));
+      expect(
+        find.descendant(of: inTasks, matching: find.text('Wireframes')),
+        findsNothing,
+      );
+      expect(find.textContaining('Overdue · '), findsOneWidget);
+      // History.
+      final history = find.byKey(const Key('project-activity'));
+      await tester.scrollUntilVisible(
+        history,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('project-dashboard')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        find.descendant(of: history, matching: find.text('Project created')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: history,
+          matching: find.text('Task “Wireframes”: completed'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a task opens its details; Edit changes the project; back '
+        'returns to the list', (tester) async {
+      final id = await seeded();
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('project-open-$id')));
+      await settleApp(tester);
+      await tester.tap(find.text('Launch'));
+      await settleApp(tester);
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+      await tester.tap(find.byKey(const Key('project-edit')));
+      await settleApp(tester);
+      await tester.enterText(
+        find.byKey(const Key('project-name')),
+        'Website 2',
+      );
+      await tester.tap(find.byKey(const Key('project-save')));
+      await settleApp(tester);
+      expect(find.text('Website 2'), findsWidgets);
+      await tester.tap(find.byKey(const Key('project-back')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('projects-list')), findsOneWidget);
+      expect(find.byKey(const Key('project-dashboard')), findsNothing);
+    });
+
+    testWidgets('a project with nothing says so; a deleted one too', (
+      tester,
+    ) async {
+      final id = await projects.create(
+        name: 'Garden',
+        environment: LifeEnvironment.personal,
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+      );
+      expect(tile(tester, 'project-tile-progress'), contains('No tasks yet'));
+      expect(find.byKey(const Key('project-tasks-empty')), findsOneWidget);
+      await tester.runAsync(() => projects.softDelete(id));
+      await settleApp(tester);
+      expect(find.byKey(const Key('project-gone')), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'All projects'));
+      await settleApp(tester);
+      expect(find.byKey(const Key('projects-empty')), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window', (tester) async {
+      final id = await seeded();
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+        size: const Size(1100, 700),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('project-tile-overdue')), findsOneWidget);
+    });
+  });
+
   testWidgets('move to another status, with Undo', (tester) async {
     final id = await projects.create(
       name: 'Website relaunch',
