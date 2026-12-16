@@ -154,6 +154,69 @@ class ProjectRepository {
     }
   }
 
+  /// Changes what the editor edits. False (and nothing written) when the
+  /// project is gone. Its side (Work/Personal) isn't changed here: that
+  /// moves its tasks and notes ([moveToEnvironment]).
+  ///
+  /// Only what differs is written and logged: saving it unchanged does
+  /// nothing, and a date on the same day keeps the stored instant (one
+  /// stored with a time, or in another time zone, isn't rewritten by an
+  /// unrelated edit).
+  Future<bool> edit(
+    String id, {
+    required String name,
+    required String description,
+    required ProjectStatus status,
+    required Priority priority,
+    required int color,
+    required DateTime? startDate,
+    required DateTime? deadline,
+  }) => _db.transaction(() async {
+    final now = await getProject(id);
+    if (now == null || now.deletedAt != null) return false;
+    DateTime? day(DateTime? stored, DateTime? wanted) {
+      if (stored == null || wanted == null) return wanted;
+      final a = stored.toLocal(), b = wanted.toLocal();
+      final same = a.year == b.year && a.month == b.month && a.day == b.day;
+      return same ? stored : wanted;
+    }
+
+    final start = day(now.startDate, startDate);
+    final end = day(now.deadline, deadline);
+    final title = name.trim();
+    final fields =
+        now.name != title ||
+        now.description != description ||
+        now.priority != priority ||
+        now.color != color ||
+        now.startDate != start ||
+        now.deadline != end;
+    final moved = now.status != status;
+    if (!fields && !moved) return true;
+    await update(
+      id,
+      ProjectsCompanion(
+        name: Value(title),
+        description: Value(description),
+        status: Value(status),
+        priority: Value(priority),
+        color: Value(color),
+        startDate: Value(start),
+        deadline: Value(end),
+      ),
+      activity: fields ? 'edited' : null,
+    );
+    if (moved) {
+      await _activity.log(
+        EntityType.project,
+        id,
+        'status → ${status.label}',
+        projectId: id,
+      );
+    }
+    return true;
+  });
+
   Future<void> setStatus(String id, ProjectStatus status) => update(
     id,
     ProjectsCompanion(status: Value(status)),

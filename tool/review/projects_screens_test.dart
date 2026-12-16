@@ -243,6 +243,32 @@ Future<void> main() async {
       // With the archived ones.
       await tester.tap(find.byKey(const Key('projects-show-archived')));
       await shot('archived');
+      await tester.tap(find.byKey(const Key('projects-show-archived')));
+      await settle();
+      // (the toast from the move has gone by now)
+      ScaffoldMessenger.of(
+        tester.element(find.byType(AppShell)),
+      ).clearSnackBars();
+      await settle();
+      // A new project, then changing one.
+      await tester.tap(find.byKey(const Key('projects-new')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('project-name')),
+        'Annual report',
+      );
+      await tester.tap(find.byKey(const Key('project-priority')));
+      await shot('editor_new');
+      await tester.tap(find.text('High').last);
+      await settle();
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      await tester.tap(find.text('Website relaunch'));
+      await shot('editor_edit');
+      // What can't be saved says why.
+      await tester.enterText(find.byKey(const Key('project-name')), '');
+      await tester.tap(find.byKey(const Key('project-save')));
+      await shot('editor_problem');
     });
   }
 }

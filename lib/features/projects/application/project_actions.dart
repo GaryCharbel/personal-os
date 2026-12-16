@@ -6,6 +6,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/project_repository.dart';
 import '../../../services/logger.dart';
+import 'project_draft.dart';
 
 /// User-facing project operations: each reports what happened (with Undo)
 /// or an actionable error. Like ReminderActions, they hold the app's
@@ -53,6 +54,55 @@ class ProjectActions {
         }),
       ),
     );
+  }
+
+  /// Saves [draft] as a new project, or as [editing] changed. True when it
+  /// was saved (the editor closes); otherwise it said why.
+  Future<bool> save(ProjectDraft draft, {Project? editing}) async {
+    final name = draft.name.trim();
+    final saved = await _guard('save it', () async {
+      if (editing == null) {
+        await _repo.create(
+          name: name,
+          environment: draft.environment,
+          description: draft.description.trim(),
+          status: draft.status,
+          priority: draft.priority,
+          color: draft.color,
+          startDate: draft.startDate,
+          deadline: draft.deadline,
+        );
+        return true;
+      }
+      return _repo.edit(
+        editing.id,
+        name: name,
+        description: draft.description.trim(),
+        status: draft.status,
+        priority: draft.priority,
+        color: draft.color,
+        startDate: draft.startDate,
+        deadline: draft.deadline,
+      );
+    });
+    if (saved == null) return false;
+    if (!saved) {
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          '“$name” no longer exists, so it wasn’t saved. Close this and '
+          'add it again if you still need it.',
+        );
+      }
+      return false;
+    }
+    if (_messenger.mounted) {
+      Toast.successOn(
+        _messenger,
+        editing == null ? 'Project added: “$name”.' : 'Saved “$name”.',
+      );
+    }
+    return true;
   }
 
   /// Whether [p] is still there to act on; says so when it isn't.
