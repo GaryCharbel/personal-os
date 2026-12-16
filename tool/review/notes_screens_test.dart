@@ -50,12 +50,14 @@ Future<void> _seed(AppDatabase db) async {
     LifeEnvironment env = LifeEnvironment.work,
     bool pinned = false,
     int daysAgo = 0,
+    List<String> tags = const [],
   }) async {
     final id = await notes.create(
       environment: env,
       title: title,
       body: body,
       pinned: pinned,
+      tags: tags,
     );
     await (db.update(db.notes)..where((n) => n.id.equals(id))).write(
       NotesCompanion(
@@ -74,6 +76,7 @@ Future<void> _seed(AppDatabase db) async {
       '- [ ] Announce',
     ].join(_nl),
     pinned: true,
+    tags: ['launch', 'website'],
   );
   await note(
     'Wi-Fi and door codes',
@@ -85,6 +88,7 @@ Future<void> _seed(AppDatabase db) async {
     env: LifeEnvironment.personal,
     pinned: true,
     daysAgo: 3,
+    tags: ['home'],
   );
   await note(
     'Meeting with Maya',
@@ -101,6 +105,7 @@ Future<void> _seed(AppDatabase db) async {
       '',
       'Plan: https://example.com/launch-plan',
     ].join(_nl),
+    tags: ['launch', 'meetings'],
   );
   await note(
     '',
@@ -121,6 +126,7 @@ Future<void> _seed(AppDatabase db) async {
     ].join(_nl),
     env: LifeEnvironment.personal,
     daysAgo: 1,
+    tags: ['someday'],
   );
   await note(
     'Kitchen measurements',
@@ -132,6 +138,7 @@ Future<void> _seed(AppDatabase db) async {
     ].join(_nl),
     env: LifeEnvironment.personal,
     daysAgo: 4,
+    tags: ['home', 'renovation'],
   );
   await note(
     'Quarterly goals',
@@ -274,6 +281,26 @@ Future<void> main() async {
       await tester.tap(find.text('WRITE'));
       await shot('editor_edit');
       await tester.tap(find.byKey(const Key('note-close')));
+      await settle();
+      // Its tags, and adding one.
+      await tester.tap(find.text('Meeting with Maya'));
+      await settle();
+      await tester.enterText(find.byKey(const Key('note-add-tag')), 'beta');
+      await shot('editor_tags');
+      await tester.tap(find.byKey(const Key('note-cancel')));
+      await settle();
+      await tester.tap(find.byKey(const Key('note-discard-confirm')));
+      await settle();
+      // Searching, then narrowing to a tag.
+      await tester.enterText(find.byKey(const Key('notes-search')), 'status');
+      await shot('search');
+      await tester.enterText(find.byKey(const Key('notes-search')), 'zebra');
+      await shot('no_match');
+      await tester.tap(find.byKey(const Key('notes-clear-filters')));
+      await settle();
+      await tester.tap(find.text('#launch  2'));
+      await shot('tag_filter');
+      await tester.tap(find.text('#launch  2'));
       await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);

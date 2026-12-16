@@ -56,6 +56,13 @@ class NoteActions {
     );
   }
 
+  /// [n]'s tag names, to open it in the editor; null when they couldn't
+  /// be read (it said why).
+  Future<List<String>?> tagsOf(Note n) => _guard(
+    'open the note',
+    () async => [for (final t in await _repo.getNoteTags(n.id)) t.name],
+  );
+
   /// Saves [draft] as a new note, or as [editing] changed. True when it was
   /// saved (the editor closes); otherwise it said why.
   Future<bool> save(NoteDraft draft, {Note? editing}) async {
@@ -65,10 +72,16 @@ class NoteActions {
           environment: draft.environment,
           title: draft.title,
           body: draft.body,
+          tags: draft.tags,
         );
         return true;
       }
-      return _repo.edit(editing.id, title: draft.title, body: draft.body);
+      return _repo.edit(
+        editing.id,
+        title: draft.title,
+        body: draft.body,
+        tags: draft.tags,
+      );
     });
     if (saved == null) return false;
     if (!saved) {

@@ -10,10 +10,10 @@ class NoteRepository {
 
   $NotesTable get _n => _db.notes;
 
-  /// Pinned first, then most recently edited.
+  /// Pinned first, then most recently edited. (Searching is done on the
+  /// result, in Dart: SQLite's LIKE only folds ASCII case.)
   Stream<List<Note>> watchAll({
     LifeEnvironment? environment,
-    String? search,
     String? tagId,
     String? projectId,
     String? taskId,
@@ -24,11 +24,6 @@ class NoteRepository {
     }
     if (projectId != null) s.where((n) => n.projectId.equals(projectId));
     if (taskId != null) s.where((n) => n.taskId.equals(taskId));
-    final q = search?.trim();
-    if (q != null && q.isNotEmpty) {
-      final like = '%${q.replaceAll('%', r'\%')}%';
-      s.where((n) => n.title.like(like) | n.body.like(like));
-    }
     if (tagId != null) {
       s.where(
         (n) => existsQuery(
@@ -63,6 +58,7 @@ class NoteRepository {
     bool pinned = false,
     String? taskId,
     String? projectId,
+    List<String> tags = const [],
   }) => _db.transaction(() async {
     final id = newId();
     await _db
@@ -78,6 +74,7 @@ class NoteRepository {
             projectId: Value(projectId),
           ),
         );
+    await _writeTags(id, environment, tags);
     await _activity.log(
       EntityType.note,
       id,
@@ -88,24 +85,110 @@ class NoteRepository {
     return id;
   });
 
-  /// Changes note [id]'s title and text. Only what differs is written, so
-  /// saving a note as it was doesn't count as an edit (it keeps its place
-  /// and its "edited" time). False when the note is gone or deleted.
-  Future<bool> edit(String id, {required String title, required String body}) =>
-      _db.transaction(() async {
-        final now = await _live(id);
-        if (now == null) return false;
-        final t = title.trim();
-        if (now.title == t && now.body == body) return true;
-        await (_db.update(_n)..where((n) => n.id.equals(id))).write(
-          NotesCompanion(
-            title: Value(t),
-            body: Value(body),
-            updatedAt: Value(DateTime.now()),
-          ),
-        );
-        return true;
-      });
+  /// Changes note [id]'s title and text, and with [tags] its tags (to
+  /// exactly those names). Only what differs is written, so saving a note
+  /// as it was doesn't count as an edit (it keeps its place and its
+  /// "edited" time); nor does a change of tags alone. False when the note
+  /// is gone or deleted.
+  Future<bool> edit(
+    String id, {
+    required String title,
+    required String body,
+    List<String>? tags,
+  }) => _db.transaction(() async {
+    final now = await _live(id);
+    if (now == null) return false;
+    final t = title.trim();
+    if (now.title != t || now.body != body) {
+      await (_db.update(_n)..where((n) => n.id.equals(id))).write(
+        NotesCompanion(
+          title: Value(t),
+          body: Value(body),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    }
+    if (tags != null) await _writeTags(id, now.environment, tags);
+    return true;
+  });
+
+  /// [name] as a tag is written: trimmed, without a leading #.
+  static String cleanTag(String name) =>
+      name.trim().replaceFirst(RegExp('^#+'), '').trim();
+
+  /// Sets note [id]'s tags to exactly [names]: the tags of those names on
+  /// [environment]'s side, made where there isn't one. Names are matched
+  /// here, not in SQL (SQLite lower-cases ASCII only).
+  Future<void> _writeTags(
+    String id,
+    LifeEnvironment environment,
+    List<String> names,
+  ) async {
+    final sameSide = await (_db.select(
+      _db.tags,
+    )..where((t) => t.environment.equalsValue(environment))).get();
+    final byName = {for (final t in sameSide) t.name.toLowerCase(): t};
+    final wanted = <String>{};
+    for (final raw in names) {
+      final clean = cleanTag(raw);
+      if (clean.isEmpty) continue;
+      final tag = byName[clean.toLowerCase()] ??= await _db
+          .into(_db.tags)
+          .insertReturning(
+            TagsCompanion.insert(name: clean, environment: environment),
+          );
+      wanted.add(tag.id);
+    }
+    final has = {
+      for (final nt in await (_db.select(
+        _db.noteTags,
+      )..where((nt) => nt.noteId.equals(id))).get())
+        nt.tagId,
+    };
+    for (final tagId in has.difference(wanted)) {
+      await (_db.delete(
+        _db.noteTags,
+      )..where((nt) => nt.noteId.equals(id) & nt.tagId.equals(tagId))).go();
+    }
+    for (final tagId in wanted.difference(has)) {
+      await _db
+          .into(_db.noteTags)
+          .insert(NoteTagsCompanion.insert(noteId: id, tagId: tagId));
+    }
+  }
+
+  /// Note [noteId]'s tags, by name.
+  Future<List<Tag>> getNoteTags(String noteId) async {
+    final q = _db.select(_db.tags).join([
+      innerJoin(_db.noteTags, _db.noteTags.tagId.equalsExp(_db.tags.id)),
+    ])..where(_db.noteTags.noteId.equals(noteId));
+    final tags = (await q.get()).map((r) => r.readTable(_db.tags)).toList();
+    return tags..sort(_byName);
+  }
+
+  static int _byName(Tag a, Tag b) {
+    final c = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return c != 0 ? c : a.id.compareTo(b.id);
+  }
+
+  /// noteId → its tags (by name), for every note that has any. Live.
+  Stream<Map<String, List<Tag>>> watchTagsByNote() {
+    final q = _db.select(_db.noteTags).join([
+      innerJoin(_db.tags, _db.tags.id.equalsExp(_db.noteTags.tagId)),
+    ]);
+    return q.watch().map((rows) {
+      final map = <String, List<Tag>>{};
+      for (final r in rows) {
+        map
+            .putIfAbsent(r.readTable(_db.noteTags).noteId, () => [])
+            .add(r.readTable(_db.tags));
+      }
+      for (final list in map.values) {
+        list.sort(_byName);
+      }
+      return map;
+    });
+  }
 
   /// Pins or unpins note [id]. Not an edit: its "edited" time stays. False
   /// when the note is gone or deleted.
