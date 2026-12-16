@@ -13,6 +13,7 @@ import '../application/project_dashboard.dart';
 import '../application/projects.dart';
 import 'milestones_card.dart';
 import 'project_editor.dart';
+import 'project_notes_card.dart';
 
 /// One project's dashboard: how far along it is, its open tasks, and what
 /// happened to it.
@@ -252,6 +253,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
                 projectId: p.id,
                 remaining: numbers.hasValue ? progress.remaining : null,
               ),
+              const SizedBox(height: Insets.lg),
+              ProjectNotesCard(project: p),
               const SizedBox(height: Insets.lg),
               _Activity(projectId: p.id),
             ],

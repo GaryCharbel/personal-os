@@ -21,6 +21,10 @@ class ProjectProgress {
 
 class ProjectRepository {
   ProjectRepository(this._db, this._activity);
+
+  /// Changes to a project's notes this soon after the last one (with
+  /// nothing else in between) share its history entry.
+  static const notesSitting = Duration(minutes: 10);
   final AppDatabase _db;
   final ActivityRepository _activity;
 
@@ -445,14 +449,88 @@ class ProjectRepository {
 
   // ----------------------------------------------------------------- tags
 
+  /// A project's tags, by name.
   Stream<List<Tag>> watchProjectTags(String projectId) {
-    final q = _db.select(_db.tags).join([
-      innerJoin(_db.projectTags, _db.projectTags.tagId.equalsExp(_db.tags.id)),
-    ])..where(_db.projectTags.projectId.equals(projectId));
+    final q =
+        _db.select(_db.tags).join([
+            innerJoin(
+              _db.projectTags,
+              _db.projectTags.tagId.equalsExp(_db.tags.id),
+            ),
+          ])
+          ..where(_db.projectTags.projectId.equals(projectId))
+          ..orderBy([OrderingTerm.asc(_db.tags.name.lower())]);
     return q.watch().map(
       (rows) => rows.map((r) => r.readTable(_db.tags)).toList(),
     );
   }
+
+  /// Tags project [id] with [name] (the tag of that name on the project's
+  /// side, made if there isn't one). False (nothing written) when the
+  /// project is gone or deleted; true also when it already had the tag.
+  Future<bool> addTag(String id, String name) => _db.transaction(() async {
+    final p = await getProject(id);
+    if (p == null || p.deletedAt != null) return false;
+    final clean = name.trim().replaceFirst(RegExp('^#'), '');
+    if (clean.isEmpty) throw ArgumentError('Tag name cannot be empty.');
+    // Matched here, not in SQL: SQLite lower-cases ASCII only, so "École"
+    // would never match "école".
+    final wanted = clean.toLowerCase();
+    final sameSide = await (_db.select(
+      _db.tags,
+    )..where((t) => t.environment.equalsValue(p.environment))).get();
+    final existing = sameSide
+        .where((t) => t.name.toLowerCase() == wanted)
+        .firstOrNull;
+    final tag =
+        existing ??
+        await _db
+            .into(_db.tags)
+            .insertReturning(
+              TagsCompanion.insert(name: clean, environment: p.environment),
+            );
+    await _db
+        .into(_db.projectTags)
+        .insert(
+          ProjectTagsCompanion.insert(projectId: id, tagId: tag.id),
+          mode: InsertMode.insertOrIgnore,
+        );
+    return true;
+  });
+
+  /// Takes tag [tagId] off project [projectId] (the tag itself stays).
+  Future<void> removeTag(String projectId, String tagId) => (_db.delete(
+    _db.projectTags,
+  )..where((t) => t.projectId.equals(projectId) & t.tagId.equals(tagId))).go();
+
+  /// Saves the project's notes. False (nothing written) when it's gone or
+  /// deleted; unchanged notes write and log nothing.
+  Future<bool> setNotes(String id, String notes) => _db.transaction(() async {
+    final p = await getProject(id);
+    if (p == null || p.deletedAt != null) return false;
+    if (p.notes == notes) return true;
+    // Notes save as they're typed: one history line per sitting, not one
+    // per pause.
+    final last =
+        await (_db.select(_db.activityLogs)
+              ..where((a) => a.projectId.equals(id))
+              ..orderBy([
+                (a) => OrderingTerm.desc(a.createdAt),
+                (a) => OrderingTerm.desc(a.rowId),
+              ])
+              ..limit(1))
+            .getSingleOrNull();
+    final sameSitting =
+        last != null &&
+        last.action == 'notes edited' &&
+        DateTime.now().difference(last.createdAt) < notesSitting;
+    await update(
+      id,
+      ProjectsCompanion(notes: Value(notes)),
+      activity: sameSitting ? null : 'notes edited',
+    );
+    return true;
+  });
 
   Future<void> setTags(String projectId, Iterable<String> tagIds) =>
       _db.transaction(() async {

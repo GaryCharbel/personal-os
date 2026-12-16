@@ -140,7 +140,10 @@ class _MilestoneRow extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: Insets.md),
-                      Flexible(
+                      // Its own width, up to a limit (a Flexible here
+                      // would take half the row from the title).
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
                         child: Text(
                           when,
                           maxLines: 1,
