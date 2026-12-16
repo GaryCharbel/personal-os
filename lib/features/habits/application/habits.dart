@@ -40,7 +40,7 @@ String scheduleLabel(Habit h) {
       return switch (n) {
         1 => 'Once a week',
         2 => 'Twice a week',
-        7 => 'Every day',
+        // ("7 times a week", not "Every day": its streak is in weeks)
         _ => '$n times a week',
       };
     case HabitSchedule.custom:
@@ -103,8 +103,11 @@ String streakLabel(Streak s) => s.count == 0
     ? 'No streak yet'
     : '${s.count}-${s.inWeeks ? 'week' : 'day'} streak';
 
-/// How many times [h] was done in the week of [today].
+/// How many times [h] was done in the week of [today], counting what
+/// counts for it: on chosen days, only those days (a tick left on another
+/// day, from before its days were changed, isn't one of "N this week").
 int doneThisWeek(
+  Habit h,
   Set<String> done,
   DateTime today, {
   int weekStart = DateTime.monday,
@@ -112,7 +115,8 @@ int doneThisWeek(
   final start = today.startOfWeek(weekStart);
   var n = 0;
   for (var d = 0; d < 7; d++) {
-    if (done.contains(dayKey(start.addDays(d)))) n++;
+    final day = start.addDays(d);
+    if (isScheduledOn(h, day) && done.contains(dayKey(day))) n++;
   }
   return n;
 }

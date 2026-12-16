@@ -114,6 +114,40 @@ class _HabitRow extends ConsumerWidget {
   final Habit habit;
   final Set<String> done;
 
+  /// Deletes it; asks first when it has days done (the Undo that follows
+  /// is brief, and that history is what a habit is worth).
+  Future<void> _delete(BuildContext context) async {
+    final actions = HabitActions.of(context);
+    if (done.isNotEmpty) {
+      final n = done.length;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          key: const Key('habit-delete-confirm'),
+          title: Text('Delete “${habit.name}”?'),
+          content: Text(
+            n == 1
+                ? 'The day you ticked goes with it.'
+                : 'The $n days you ticked go with it.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Keep it'),
+            ),
+            FilledButton(
+              key: const Key('habit-delete-yes'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    await actions.delete(habit);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
@@ -123,7 +157,7 @@ class _HabitRow extends ConsumerWidget {
     final allShown = ref.watch(environmentFilterProvider).environment == null;
     final color = Color(h.color | 0xFF000000);
     final streak = streakOf(h, done, today, weekStart: weekStart);
-    final thisWeek = doneThisWeek(done, today, weekStart: weekStart);
+    final thisWeek = doneThisWeek(h, done, today, weekStart: weekStart);
     final target = weekTarget(h);
     final details = [
       if (allShown) h.environment.label,
@@ -180,15 +214,20 @@ class _HabitRow extends ConsumerWidget {
           const SizedBox(width: Insets.md),
           SizedBox(
             width: 104,
-            child: Text(
-              streakLabel(streak),
-              key: ValueKey('habit-streak-${h.id}'),
-              textAlign: TextAlign.end,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.text.labelLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: streak.count == 0 ? g.textSecondary : g.textPrimary,
+            child: Tooltip(
+              message: streak.inWeeks
+                  ? 'Weeks in a row that reached its number'
+                  : 'Scheduled days done in a row',
+              child: Text(
+                streakLabel(streak),
+                key: ValueKey('habit-streak-${h.id}'),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: streak.count == 0 ? g.textSecondary : g.textPrimary,
+                ),
               ),
             ),
           ),
@@ -203,7 +242,7 @@ class _HabitRow extends ConsumerWidget {
             key: ValueKey('habit-delete-${h.id}'),
             tooltip: 'Delete',
             icon: const Icon(Icons.delete_outline_rounded, size: 20),
-            onPressed: () => HabitActions.of(context).delete(h),
+            onPressed: () => _delete(context),
           ),
         ],
       ),

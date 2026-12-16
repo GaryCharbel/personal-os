@@ -94,12 +94,19 @@ class HabitActions {
   Future<void> setDone(Habit h, DateTime day, {required bool done}) async {
     final ok = await _guard(
       done ? 'tick it' : 'untick it',
-      () => _repo.setDone(h.id, day, done),
+      // (the same "today" as the page shows)
+      () =>
+          _repo.setDone(h.id, day, done, today: _container.read(todayProvider)),
     );
     if (ok != false) return;
     // Nothing was written: a day still to come, or the habit is gone.
-    final still = await _guard('find the habit', () => _repo.getHabit(h.id));
-    if (!_messenger.mounted) return;
+    final found = await _guard(
+      'find the habit',
+      () async => (habit: await _repo.getHabit(h.id)),
+    );
+    // (it couldn't be looked up: that was said already)
+    if (found == null || !_messenger.mounted) return;
+    final still = found.habit;
     if (still == null || still.deletedAt != null) {
       _gone(h.name, 'nothing was ticked');
     } else {

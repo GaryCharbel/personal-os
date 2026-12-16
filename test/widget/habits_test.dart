@@ -241,11 +241,51 @@ void main() {
     await open(tester);
     await tester.tap(find.byKey(ValueKey('habit-delete-$id')));
     await settleApp(tester);
+    // It has days done: it asks first, and says how many go with it.
+    expect(find.text('Delete “Gym”?'), findsOneWidget);
+    expect(find.text('The 2 days you ticked go with it.'), findsOneWidget);
+    await tester.tap(find.text('Keep it'));
+    await settleApp(tester);
+    expect(find.text('Gym'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('habit-delete-$id')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('habit-delete-yes')));
+    await settleApp(tester);
     expect(find.text('Deleted “Gym”.'), findsOneWidget);
     expect(find.byKey(const Key('habits-empty')), findsOneWidget);
     await tester.tap(find.text('Undo'));
     await settleApp(tester);
     expect(text(tester, 'habit-streak-$id'), '2-day streak');
+  });
+
+  testWidgets('a habit with nothing done yet is deleted without asking', (
+    tester,
+  ) async {
+    final id = await add('Gym');
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('habit-delete-$id')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('habit-delete-confirm')), findsNothing);
+    expect(find.text('Deleted “Gym”.'), findsOneWidget);
+  });
+
+  testWidgets('a tick left on a day that is no longer one of its days '
+      'shows, but doesn’t count', (tester) async {
+    // Done Monday to Wednesday, then changed to Mondays and Fridays.
+    final id = await add('Gym', done: [9, 10, 11]);
+    await habits.edit(
+      id,
+      name: 'Gym',
+      color: 0xFF4D8DFF,
+      schedule: HabitSchedule.custom,
+      timesPerWeek: 3,
+      weekdayMask: maskOf([1, 5]),
+    );
+    await open(tester);
+    expect(text(tester, 'habit-details-$id'), endsWith('1 of 2 this week'));
+    expect(text(tester, 'habit-streak-$id'), '1-day streak');
+    // (still there to untick)
+    expect(find.byKey(ValueKey('habit-day-$id-${key(10)}')), findsOneWidget);
   });
 
   testWidgets('fits the smallest window with a long name', (tester) async {

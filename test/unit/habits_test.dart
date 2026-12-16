@@ -52,6 +52,11 @@ void main() {
       scheduleLabel(habit(schedule: HabitSchedule.weekly, timesPerWeek: 4)),
       '4 times a week',
     );
+    // (in weeks, like its streak: not "Every day")
+    expect(
+      scheduleLabel(habit(schedule: HabitSchedule.weekly, timesPerWeek: 7)),
+      '7 times a week',
+    );
     expect(
       scheduleLabel(
         habit(schedule: HabitSchedule.custom, weekdayMask: maskOf([1, 3, 5])),
@@ -163,12 +168,23 @@ void main() {
     expect(streakLabel((count: 3, inWeeks: true)), '3-week streak');
   });
 
-  test('done this week', () {
-    expect(doneThisWeek(days([8, 9, 11, 15, 16]), today), 3);
+  test('done this week: what counts for the habit', () {
+    expect(doneThisWeek(habit(), days([8, 9, 11, 15, 16]), today), 3);
     expect(
-      doneThisWeek(days([8, 9, 11, 15]), today, weekStart: DateTime.sunday),
+      doneThisWeek(
+        habit(),
+        days([8, 9, 11, 15]),
+        today,
+        weekStart: DateTime.sunday,
+      ),
       3,
     );
+    // On chosen days, a tick left on another day isn't one of them.
+    final monWedFri = habit(
+      schedule: HabitSchedule.custom,
+      weekdayMask: maskOf([1, 3, 5]),
+    );
+    expect(doneThisWeek(monWedFri, days([9, 10, 11, 12]), today), 2);
   });
 
   group('HabitDraft', () {
