@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
+import '../features/projects/presentation/project_screen.dart';
+import '../features/projects/presentation/projects_screen.dart';
 import '../features/reminders/presentation/reminders_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/tasks/presentation/tasks_screen.dart';
@@ -78,6 +80,19 @@ final List<AppSection> appSections = [
     path: '/reminders',
     usesEnvironment: true,
     builder: (context, state) => const RemindersScreen(),
+  ),
+  AppSection(
+    id: 'projects',
+    label: 'Projects',
+    icon: Icons.folder_special_rounded,
+    path: '/projects',
+    usesEnvironment: true,
+    // One project's dashboard is the same page with `?id=`: a nested route
+    // would paint the list underneath it.
+    builder: (context, state) => switch (state.uri.queryParameters['id']) {
+      final id? => ProjectScreen(key: ValueKey(id), projectId: id),
+      null => const ProjectsScreen(),
+    },
   ),
   AppSection(
     id: 'settings',

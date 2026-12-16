@@ -1100,13 +1100,21 @@ class TaskRepository {
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
     final now = DateTime.now();
     for (final id in ids) {
+      final task = await getTask(id);
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(deletedAt: Value(now), updatedAt: Value(now)),
       );
       // Cancel reminders attached to a deleted task (and their queued
       // notifications).
       await _db.dismissRemindersWhere((r) => r.taskId.equals(id));
-      await _activity.log(EntityType.task, id, 'deleted');
+      // (with its title and project, so its project's history has it)
+      await _activity.log(
+        EntityType.task,
+        id,
+        'deleted',
+        details: task?.title ?? '',
+        projectId: task?.projectId,
+      );
     }
   });
 
@@ -1118,7 +1126,14 @@ class TaskRepository {
           updatedAt: Value(DateTime.now()),
         ),
       );
-      await _activity.log(EntityType.task, id, 'restored');
+      final task = await getTask(id);
+      await _activity.log(
+        EntityType.task,
+        id,
+        'restored',
+        details: task?.title ?? '',
+        projectId: task?.projectId,
+      );
     }
   });
 

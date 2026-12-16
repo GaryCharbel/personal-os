@@ -36,7 +36,11 @@ class ActivityRepository {
                   (a.entityType.equalsValue(EntityType.project) &
                       a.entityId.equals(projectId)),
             )
-            ..orderBy([(a) => OrderingTerm.desc(a.createdAt)])
+            // Times are whole seconds: within one, the later entry first.
+            ..orderBy([
+              (a) => OrderingTerm.desc(a.createdAt),
+              (a) => OrderingTerm.desc(a.rowId),
+            ])
             ..limit(limit))
           .watch();
 
