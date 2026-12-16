@@ -1,0 +1,205 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/features/habits/application/habit_draft.dart';
+import 'package:personal_os/features/habits/application/habits.dart';
+
+Habit habit({
+  HabitSchedule schedule = HabitSchedule.daily,
+  int timesPerWeek = 3,
+  int weekdayMask = 127,
+}) {
+  final at = DateTime(2026);
+  return Habit(
+    id: 'h',
+    createdAt: at,
+    updatedAt: at,
+    name: 'Gym',
+    environment: LifeEnvironment.personal,
+    icon: 0xe5ca,
+    color: 0xFF4D8DFF,
+    schedule: schedule,
+    timesPerWeek: timesPerWeek,
+    weekdayMask: weekdayMask,
+    sortOrder: 0,
+  );
+}
+
+void main() {
+  // Wednesday 11 March 2026; its week is Monday 9 to Sunday 15.
+  final today = DateTime(2026, 3, 11);
+  Set<String> days(List<int> marchDays) => {
+    for (final d in marchDays) dayKey(DateTime(2026, 3, d)),
+  };
+
+  test('days and masks', () {
+    expect(weekdaysOf(maskOf([1, 3, 5])), [1, 3, 5]);
+    expect(weekdaysOf(127), [1, 2, 3, 4, 5, 6, 7]);
+    expect(maskOf(const []), 0);
+  });
+
+  test('the schedule in words', () {
+    expect(scheduleLabel(habit()), 'Every day');
+    expect(
+      scheduleLabel(habit(schedule: HabitSchedule.weekly, timesPerWeek: 1)),
+      'Once a week',
+    );
+    expect(
+      scheduleLabel(habit(schedule: HabitSchedule.weekly, timesPerWeek: 2)),
+      'Twice a week',
+    );
+    expect(
+      scheduleLabel(habit(schedule: HabitSchedule.weekly, timesPerWeek: 4)),
+      '4 times a week',
+    );
+    expect(
+      scheduleLabel(
+        habit(schedule: HabitSchedule.custom, weekdayMask: maskOf([1, 3, 5])),
+      ),
+      'Mon, Wed, Fri',
+    );
+    expect(
+      scheduleLabel(habit(schedule: HabitSchedule.custom, weekdayMask: 127)),
+      'Every day',
+    );
+  });
+
+  test('how many times a week it is meant to be done', () {
+    expect(weekTarget(habit()), 7);
+    expect(
+      weekTarget(habit(schedule: HabitSchedule.weekly, timesPerWeek: 4)),
+      4,
+    );
+    expect(
+      weekTarget(
+        habit(schedule: HabitSchedule.custom, weekdayMask: maskOf([6, 7])),
+      ),
+      2,
+    );
+  });
+
+  group('a daily streak', () {
+    test('the days done in a row up to today', () {
+      expect(streakOf(habit(), days([9, 10, 11]), today), (
+        count: 3,
+        inWeeks: false,
+      ));
+    });
+
+    test('today still open doesn’t break it, and isn’t counted', () {
+      expect(streakOf(habit(), days([9, 10]), today).count, 2);
+    });
+
+    test('a missed day ends it', () {
+      expect(streakOf(habit(), days([7, 8, 10, 11]), today).count, 2);
+      expect(streakOf(habit(), days([7, 8, 9]), today).count, 0);
+      expect(streakOf(habit(), const {}, today).count, 0);
+    });
+
+    test('it runs across months', () {
+      final done = {for (var i = 0; i < 40; i++) dayKey(today.addDays(-i))};
+      expect(streakOf(habit(), done, today).count, 40);
+    });
+  });
+
+  group('a streak on chosen days', () {
+    final monWedFri = habit(
+      schedule: HabitSchedule.custom,
+      weekdayMask: maskOf([1, 3, 5]),
+    );
+    test('the days in between don’t break it', () {
+      // Fri 6, Mon 9, Wed 11.
+      expect(streakOf(monWedFri, days([6, 9, 11]), today).count, 3);
+    });
+
+    test('a scheduled day missed ends it', () {
+      // (Mon 9 missed)
+      expect(streakOf(monWedFri, days([6, 11]), today).count, 1);
+    });
+
+    test('a day that isn’t one of its days adds nothing', () {
+      // (Tue 10 isn't scheduled)
+      expect(streakOf(monWedFri, days([10, 11]), today).count, 1);
+      expect(isScheduledOn(monWedFri, DateTime(2026, 3, 10)), isFalse);
+    });
+  });
+
+  group('a streak by week', () {
+    final twice = habit(schedule: HabitSchedule.weekly, timesPerWeek: 2);
+    test('the weeks in a row that reached the number', () {
+      // Last week (2–8): 3 and 5; the week before (23 Feb–1 Mar): 1 Mar
+      // and 28 Feb.
+      final done = {
+        ...days([1, 3, 5]),
+        dayKey(DateTime(2026, 2, 28)),
+      };
+      expect(streakOf(twice, done, today), (count: 2, inWeeks: true));
+    });
+
+    test('this week counts once it reaches the number', () {
+      expect(streakOf(twice, days([3, 5, 9, 11]), today).count, 2);
+      // (not there yet: last week still stands)
+      expect(streakOf(twice, days([3, 5, 9]), today).count, 1);
+    });
+
+    test('a week that fell short ends it', () {
+      expect(streakOf(twice, days([3]), today).count, 0);
+    });
+
+    test('weeks can start on Sunday', () {
+      // Sun 8 and Mon 9 are one week when weeks start on Sunday.
+      expect(
+        streakOf(twice, days([8, 9]), today, weekStart: DateTime.sunday).count,
+        1,
+      );
+      expect(streakOf(twice, days([8, 9]), today).count, 0);
+    });
+  });
+
+  test('the streak in words', () {
+    expect(streakLabel((count: 0, inWeeks: false)), 'No streak yet');
+    expect(streakLabel((count: 1, inWeeks: false)), '1-day streak');
+    expect(streakLabel((count: 12, inWeeks: false)), '12-day streak');
+    expect(streakLabel((count: 3, inWeeks: true)), '3-week streak');
+  });
+
+  test('done this week', () {
+    expect(doneThisWeek(days([8, 9, 11, 15, 16]), today), 3);
+    expect(
+      doneThisWeek(days([8, 9, 11, 15]), today, weekStart: DateTime.sunday),
+      3,
+    );
+  });
+
+  group('HabitDraft', () {
+    const fresh = HabitDraft.fresh(LifeEnvironment.personal);
+    test('needs a name, not too long', () {
+      expect(fresh.problem, contains('name'));
+      expect(fresh.copyWith(name: 'Gym').problem, isNull);
+      expect(
+        fresh.copyWith(name: 'x' * 121).problem,
+        allOf(contains('121'), contains('120')),
+      );
+    });
+
+    test('chosen days need at least one day', () {
+      final d = fresh.copyWith(
+        name: 'Gym',
+        schedule: HabitSchedule.custom,
+        weekdays: {},
+      );
+      expect(d.problem, contains('at least one day'));
+      expect(d.toggleWeekday(3).problem, isNull);
+      expect(d.toggleWeekday(3).toggleWeekday(3).weekdays, isEmpty);
+    });
+
+    test('of a habit', () {
+      final d = HabitDraft.of(
+        habit(schedule: HabitSchedule.custom, weekdayMask: maskOf([2, 4])),
+      );
+      expect(d.weekdays, {2, 4});
+      expect(d.schedule, HabitSchedule.custom);
+      expect(d.name, 'Gym');
+    });
+  });
+}

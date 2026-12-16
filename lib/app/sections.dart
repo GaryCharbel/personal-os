@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/habits/presentation/habits_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
@@ -102,6 +103,14 @@ final List<AppSection> appSections = [
     path: '/notes',
     usesEnvironment: true,
     builder: (context, state) => const NotesScreen(),
+  ),
+  AppSection(
+    id: 'habits',
+    label: 'Habits',
+    icon: Icons.repeat_rounded,
+    path: '/habits',
+    usesEnvironment: true,
+    builder: (context, state) => const HabitsScreen(),
   ),
   AppSection(
     id: 'settings',

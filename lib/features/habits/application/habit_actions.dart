@@ -1,0 +1,133 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
+import '../../../data/repositories/habit_repository.dart';
+import '../../../services/logger.dart';
+import 'habit_draft.dart';
+import 'habits.dart';
+
+/// User-facing habit operations: each reports what happened (with Undo) or
+/// an actionable error. Like NoteActions, they hold the app's container
+/// and messenger so messages survive the row going.
+class HabitActions {
+  HabitActions._(this._container, this._messenger);
+
+  factory HabitActions.of(BuildContext context) => HabitActions._(
+    ProviderScope.containerOf(context, listen: false),
+    ScaffoldMessenger.of(context),
+  );
+
+  final ProviderContainer _container;
+  final ScaffoldMessengerState _messenger;
+
+  HabitRepository get _repo => _container.read(habitRepositoryProvider);
+
+  Future<T?> _guard<T>(String what, Future<T> Function() op) async {
+    try {
+      return await op();
+    } on Object catch (e, st) {
+      log.error('habit action failed: $what', e, st);
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          "Couldn't $what: $e. Nothing was changed. Try again; if it keeps "
+          'failing, restart Personal OS and check Settings → Data.',
+        );
+      }
+      return null;
+    }
+  }
+
+  void _gone(String name, String what) {
+    if (!_messenger.mounted) return;
+    Toast.errorOn(
+      _messenger,
+      '“$name” no longer exists, so $what. Add it again if you still '
+      'need it.',
+    );
+  }
+
+  /// Saves [draft] as a new habit, or as [editing] changed. True when it
+  /// was saved (the editor closes); otherwise it said why.
+  Future<bool> save(HabitDraft draft, {Habit? editing}) async {
+    final name = draft.name.trim();
+    final mask = maskOf(draft.weekdays);
+    final saved = await _guard('save the habit', () async {
+      if (editing == null) {
+        await _repo.create(
+          name: name,
+          environment: draft.environment,
+          color: draft.color,
+          schedule: draft.schedule,
+          timesPerWeek: draft.timesPerWeek,
+          weekdayMask: mask,
+        );
+        return true;
+      }
+      return _repo.edit(
+        editing.id,
+        name: name,
+        color: draft.color,
+        schedule: draft.schedule,
+        timesPerWeek: draft.timesPerWeek,
+        weekdayMask: mask,
+      );
+    });
+    if (saved == null) return false;
+    if (!saved) {
+      _gone(name, 'it wasn’t saved');
+      return false;
+    }
+    if (_messenger.mounted) {
+      Toast.successOn(
+        _messenger,
+        editing == null ? 'Habit added: “$name”.' : 'Saved “$name”.',
+      );
+    }
+    return true;
+  }
+
+  /// Marks [h] done on [day], or not done. The tick says it worked.
+  Future<void> setDone(Habit h, DateTime day, {required bool done}) async {
+    final ok = await _guard(
+      done ? 'tick it' : 'untick it',
+      () => _repo.setDone(h.id, day, done),
+    );
+    if (ok != false) return;
+    // Nothing was written: a day still to come, or the habit is gone.
+    final still = await _guard('find the habit', () => _repo.getHabit(h.id));
+    if (!_messenger.mounted) return;
+    if (still == null || still.deletedAt != null) {
+      _gone(h.name, 'nothing was ticked');
+    } else {
+      Toast.errorOn(
+        _messenger,
+        'That day hasn’t come yet, so it can’t be ticked. Tick it on the '
+        'day, or later.',
+      );
+    }
+  }
+
+  /// Deletes [h]. With Undo (it comes back with everything it has done).
+  Future<void> delete(Habit h) async {
+    final ok = await _guard('delete the habit', () => _repo.softDelete(h.id));
+    // Already deleted (a second click before the row went): the first
+    // click's Undo stays up.
+    if (ok != true || !_messenger.mounted) return;
+    Toast.successOn(
+      _messenger,
+      'Deleted “${h.name}”.',
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          final back = await _guard('undo that', () => _repo.restore(h.id));
+          if (back == false) _gone(h.name, 'it couldn’t be brought back');
+        },
+      ),
+    );
+  }
+}

@@ -1,0 +1,170 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/utils/dates.dart';
+import '../../../data/db/app_database.dart';
+
+const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// The days of the week (1 = Monday … 7 = Sunday) set in [mask].
+List<int> weekdaysOf(int mask) => [
+  for (var d = 1; d <= 7; d++)
+    if (mask & (1 << (d - 1)) != 0) d,
+];
+
+/// [weekdays] (1 = Monday … 7 = Sunday) as a mask.
+int maskOf(Iterable<int> weekdays) =>
+    weekdays.fold(0, (m, d) => m | (1 << (d - 1)));
+
+/// Whether [h] is meant to be done on [day]. "A number of times a week"
+/// can be done on any day.
+bool isScheduledOn(Habit h, DateTime day) => switch (h.schedule) {
+  HabitSchedule.daily || HabitSchedule.weekly => true,
+  HabitSchedule.custom => h.weekdayMask & (1 << (day.weekday - 1)) != 0,
+};
+
+/// How many times a week [h] is meant to be done.
+int weekTarget(Habit h) => switch (h.schedule) {
+  HabitSchedule.daily => 7,
+  HabitSchedule.weekly => h.timesPerWeek.clamp(1, 7),
+  HabitSchedule.custom => weekdaysOf(h.weekdayMask).length.clamp(1, 7),
+};
+
+/// [h]'s schedule in words: "Every day", "3 times a week", "Mon, Wed, Fri".
+String scheduleLabel(Habit h) {
+  switch (h.schedule) {
+    case HabitSchedule.daily:
+      return 'Every day';
+    case HabitSchedule.weekly:
+      final n = h.timesPerWeek.clamp(1, 7);
+      return switch (n) {
+        1 => 'Once a week',
+        2 => 'Twice a week',
+        7 => 'Every day',
+        _ => '$n times a week',
+      };
+    case HabitSchedule.custom:
+      final days = weekdaysOf(h.weekdayMask);
+      if (days.length == 7 || days.isEmpty) return 'Every day';
+      return [for (final d in days) _weekdayNames[d - 1]].join(', ');
+  }
+}
+
+/// A habit's run of success up to today: in days, or in weeks for "a
+/// number of times a week".
+typedef Streak = ({int count, bool inWeeks});
+
+/// How long [h] has been kept up, given the days it was done ([done]:
+/// yyyy-MM-dd keys).
+///
+/// By day: the scheduled days done in a row, back from today (days it
+/// isn't scheduled on don't break it). By week: the weeks in a row that
+/// reached the target. Today, or this week, still being open doesn't
+/// break a streak: it just isn't counted yet. Pure.
+Streak streakOf(
+  Habit h,
+  Set<String> done,
+  DateTime today, {
+  int weekStart = DateTime.monday,
+}) {
+  final now = today.startOfDay;
+  if (h.schedule == HabitSchedule.weekly) {
+    final target = weekTarget(h);
+    final thisWeek = now.startOfWeek(weekStart);
+    var count = 0;
+    // (ten years back is as far as it looks)
+    for (var w = thisWeek, i = 0; i < 520; w = w.addDays(-7), i++) {
+      var n = 0;
+      for (var d = 0; d < 7; d++) {
+        if (done.contains(dayKey(w.addDays(d)))) n++;
+      }
+      if (n >= target) {
+        count++;
+      } else if (w != thisWeek) {
+        break;
+      }
+    }
+    return (count: count, inWeeks: true);
+  }
+  var count = 0;
+  for (var d = now, i = 0; i < 3660; d = d.addDays(-1), i++) {
+    if (!isScheduledOn(h, d)) continue;
+    if (done.contains(dayKey(d))) {
+      count++;
+    } else if (d != now) {
+      break;
+    }
+  }
+  return (count: count, inWeeks: false);
+}
+
+/// [s] in words: "5-day streak", "3-week streak", or that there's none yet.
+String streakLabel(Streak s) => s.count == 0
+    ? 'No streak yet'
+    : '${s.count}-${s.inWeeks ? 'week' : 'day'} streak';
+
+/// How many times [h] was done in the week of [today].
+int doneThisWeek(
+  Set<String> done,
+  DateTime today, {
+  int weekStart = DateTime.monday,
+}) {
+  final start = today.startOfWeek(weekStart);
+  var n = 0;
+  for (var d = 0; d < 7; d++) {
+    if (done.contains(dayKey(start.addDays(d)))) n++;
+  }
+  return n;
+}
+
+/// A habit with the days it was done.
+typedef HabitEntry = ({Habit habit, Set<String> done});
+
+/// Every habit in the current Work/Personal view, in its order.
+final habitsListProvider = StreamProvider.autoDispose<List<Habit>>(
+  (ref) => ref
+      .watch(habitRepositoryProvider)
+      .watchAll(environment: ref.watch(environmentFilterProvider).environment),
+);
+
+/// How far back the page reads what was done (streaks are counted within
+/// it).
+const habitHistoryDays = 3660;
+
+/// habitId → the days it was done, live.
+final habitDoneDaysProvider =
+    StreamProvider.autoDispose<Map<String, Set<String>>>((ref) {
+      // (re-read when the day changes, so the window moves with it)
+      final today = ref.watch(todayProvider);
+      return ref
+          .watch(habitRepositoryProvider)
+          .watchLogs(since: today.addDays(-habitHistoryDays))
+          .map((logs) {
+            final map = <String, Set<String>>{};
+            for (final l in logs) {
+              map.putIfAbsent(l.habitId, () => {}).add(l.day);
+            }
+            return map;
+          });
+    });
+
+/// The Habits page, live: once both the habits and what was done are in
+/// (a habit never shows an empty week while that loads), and an error in
+/// either is the page's error.
+final habitsPageProvider = Provider.autoDispose<AsyncValue<List<HabitEntry>>>((
+  ref,
+) {
+  final done = ref.watch(habitDoneDaysProvider);
+  final list = ref.watch(habitsListProvider);
+  if (!done.hasValue) {
+    return done.hasError
+        ? AsyncError(done.error!, done.stackTrace!)
+        : const AsyncLoading();
+  }
+  return list.whenData(
+    (list) => [
+      for (final h in list)
+        (habit: h, done: done.value![h.id] ?? const <String>{}),
+    ],
+  );
+});
