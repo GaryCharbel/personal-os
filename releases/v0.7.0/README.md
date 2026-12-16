@@ -10,3 +10,4 @@ Frames in landing order. Sample data only.
 6. **06_project_dashboard.png**: a project's dashboard: progress, open tasks, activity (#98).
 7. **07_milestone_reached.png**: a milestone ticked as reached, with Undo (#101). Frame 06 was re-rendered with the Milestones card.
 8. **08_milestone_new.png**: a new milestone being added (#101).
+9. **09_project_tags_notes.png**: a project's tags and notes, further down its dashboard (#104).
