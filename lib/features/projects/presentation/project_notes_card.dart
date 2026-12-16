@@ -157,6 +157,7 @@ class _ProjectNotesCardState extends ConsumerState<ProjectNotesCard> {
                       child: Pill(
                         key: ValueKey('project-tag-${t.id}'),
                         label: '#${t.name}  ×',
+                        semanticLabel: 'Remove tag ${t.name}',
                         color: Color(t.color | 0xFF000000),
                         onTap: () => _actions.removeTag(id, t),
                       ),

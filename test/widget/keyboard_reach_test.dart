@@ -37,7 +37,8 @@ void main() {
   Future<void> tabTo(WidgetTester tester, Finder target) async {
     bool there() {
       final focused = FocusManager.instance.primaryFocus?.context;
-      if (focused == null) return false;
+      // (scrolled out of the list: it isn't built, so it isn't focused)
+      if (focused == null || target.evaluate().isEmpty) return false;
       final wanted = tester.element(target);
       if (focused == wanted) return true;
       var found = false;

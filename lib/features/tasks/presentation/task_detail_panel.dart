@@ -1163,6 +1163,7 @@ class _TagsEditorState extends ConsumerState<_TagsEditor> {
                     message: 'Remove #${t.name}',
                     child: Pill(
                       label: '#${t.name}  ×',
+                      semanticLabel: 'Remove tag ${t.name}',
                       color: Color(t.color),
                       onTap: () => _remove(t),
                     ),
