@@ -147,46 +147,70 @@ class MilestoneActions {
     return true;
   }
 
-  /// Marks [m] reached, or to reach again.
+  /// Marks [m] reached, or to reach again. With Undo (a milestone reached
+  /// again gets back the time it was reached).
   Future<void> setReached(Milestone m, {required bool reached}) async {
     final now = await _guard('find it', () => _repo.getMilestone(m.id));
     if (now == null) return _gone(m.title);
     if ((now.completedAt != null) == reached) return;
-    final ok = await _guard('change it', () async {
-      await _repo.setMilestoneReached(now, reached: reached);
-      return true;
-    });
-    if (ok != true || !_messenger.mounted) return;
+    final ok = await _guard(
+      'change it',
+      () => _repo.setMilestoneReached(m.id, reached ? DateTime.now() : null),
+    );
+    if (ok == null) return;
+    if (!ok) return _gone(m.title);
+    if (!_messenger.mounted) return;
     Toast.successOn(
       _messenger,
-      reached ? 'Reached: “${m.title}”.' : '“${m.title}” is to reach again.',
+      reached
+          ? 'Reached: “${now.title}”.'
+          : '“${now.title}” is to reach again.',
       undo: true,
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () => _guard(
-          'undo that',
-          () => _repo.setMilestoneReached(now, reached: !reached),
-        ),
+        onPressed: () async {
+          final back = await _guard(
+            'undo that',
+            () => _repo.setMilestoneReached(m.id, now.completedAt),
+          );
+          if (back == false) _gone(now.title);
+        },
       ),
     );
   }
 
   /// Removes [m]. With Undo (it comes back as it was).
   Future<void> delete(Milestone m) async {
-    final now = await _guard('find it', () => _repo.getMilestone(m.id));
-    if (now == null) return _gone(m.title);
-    final ok = await _guard('remove it', () async {
-      await _repo.deleteMilestone(now);
-      return true;
-    });
-    if (ok != true || !_messenger.mounted) return;
+    final removed = await _guard<Milestone?>(
+      'remove it',
+      () => _repo.deleteMilestone(m.id),
+    );
+    // (null: it failed and said so, or it was already gone)
+    if (removed == null) {
+      final still = await _guard('find it', () => _repo.getMilestone(m.id));
+      if (still == null) _gone(m.title);
+      return;
+    }
+    if (!_messenger.mounted) return;
     Toast.successOn(
       _messenger,
-      'Removed “${m.title}”.',
+      'Removed “${removed.title}”.',
       undo: true,
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () => _guard('undo that', () => _repo.restoreMilestone(now)),
+        onPressed: () async {
+          final back = await _guard(
+            'undo that',
+            () => _repo.restoreMilestone(removed),
+          );
+          if (back == false && _messenger.mounted) {
+            Toast.errorOn(
+              _messenger,
+              'Its project no longer exists, so “${removed.title}” can’t '
+              'be put back.',
+            );
+          }
+        },
       ),
     );
   }

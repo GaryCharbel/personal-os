@@ -524,6 +524,61 @@ void main() {
       expect(y('Design signed off'), lessThan(y('Beta')));
     });
 
+    testWidgets('the tick works from the keyboard', (tester) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      final m = await projects.addMilestone(id, 'Beta');
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+      );
+      Focus.of(
+        tester.element(
+          find
+              .descendant(
+                of: find.byKey(ValueKey('milestone-check-$m')),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await settleApp(tester);
+      expect((await all(tester, id)).single.completedAt, isNotNull);
+    });
+
+    testWidgets('Undo after its project is deleted says why it can’t', (
+      tester,
+    ) async {
+      final id = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      final m = await projects.addMilestone(id, 'Beta');
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/projects?id=$id',
+      );
+      await tester.tap(find.byKey(ValueKey('milestone-delete-$m')));
+      await settleApp(tester);
+      await tester.runAsync(() => projects.softDelete(id));
+      await settleApp(tester);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(
+        find.text('Its project no longer exists, so “Beta” can’t be put back.'),
+        findsOneWidget,
+      );
+      expect(await all(tester, id), isEmpty);
+    });
+
     testWidgets('click one to change it; remove it, with Undo', (tester) async {
       final id = await projects.create(
         name: 'Website relaunch',

@@ -92,10 +92,7 @@ Future<void> _seed(AppDatabase db) async {
     'Design signed off',
     dueDate: day(-12),
   );
-  await projects.setMilestoneReached(
-    (await projects.getMilestone(design))!,
-    reached: true,
-  );
+  await projects.setMilestoneReached(design, DateTime.now());
   await projects.addMilestone(site, 'Content migrated', dueDate: day(-2));
   await projects.addMilestone(site, 'Beta with the team', dueDate: day(4));
   await projects.addMilestone(site, 'Launch', dueDate: day(9));

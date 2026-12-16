@@ -98,6 +98,7 @@ class _MilestoneRow extends ConsumerWidget {
             child: AnimatedCheck(
               key: ValueKey('milestone-check-${m.id}'),
               checked: reached,
+              focusable: true,
               semanticLabel: reached
                   ? '${m.title}: reached'
                   : '${m.title}: mark reached',
@@ -109,7 +110,6 @@ class _MilestoneRow extends ConsumerWidget {
           Expanded(
             child: Semantics(
               button: true,
-              label: 'Edit ${m.title}',
               child: InkWell(
                 key: ValueKey('milestone-edit-${m.id}'),
                 borderRadius: BorderRadius.circular(Radii.sm),
@@ -140,11 +140,15 @@ class _MilestoneRow extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: Insets.md),
-                      Text(
-                        when,
-                        style: context.text.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: late ? AppPalette.warning : g.textSecondary,
+                      Flexible(
+                        child: Text(
+                          when,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: late ? AppPalette.warning : g.textSecondary,
+                          ),
                         ),
                       ),
                     ],

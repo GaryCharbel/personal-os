@@ -603,6 +603,7 @@ class AnimatedCheck extends StatelessWidget {
     this.color,
     this.size = 22,
     this.semanticLabel,
+    this.focusable = false,
   });
 
   final bool checked;
@@ -611,20 +612,54 @@ class AnimatedCheck extends StatelessWidget {
   final double size;
   final String? semanticLabel;
 
+  /// A tab stop of its own, toggled with Space or Enter (a ring shows the
+  /// focus). For places where the tick has no other keyboard path.
+  final bool focusable;
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
     final c = color ?? g.accent;
+    void toggle() {
+      HapticFeedback.selectionClick();
+      onChanged(!checked);
+    }
+
+    final check = _check(context, c, toggle);
+    if (!focusable) return check;
+    return FocusableActionDetector(
+      mouseCursor: SystemMouseCursors.click,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            toggle();
+            return null;
+          },
+        ),
+      },
+      child: Builder(
+        builder: (context) => DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            boxShadow: [
+              if (Focus.of(context).hasPrimaryFocus)
+                BoxShadow(color: g.textPrimary, spreadRadius: 3),
+            ],
+          ),
+          child: check,
+        ),
+      ),
+    );
+  }
+
+  Widget _check(BuildContext context, Color c, VoidCallback toggle) {
     return Semantics(
       checked: checked,
       label: semanticLabel,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            onChanged(!checked);
-          },
+          onTap: toggle,
           child: AnimatedContainer(
             duration: context.motion(Motion.medium),
             curve: Curves.easeOutBack,
