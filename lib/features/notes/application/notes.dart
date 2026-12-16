@@ -144,6 +144,17 @@ final projectNotesProvider = StreamProvider.autoDispose
           ref.watch(noteRepositoryProvider).watchAll(projectId: projectId),
     );
 
+/// The notes linked to one task, live.
+final taskNotesProvider = StreamProvider.autoDispose.family<List<Note>, String>(
+  (ref, taskId) => ref.watch(noteRepositoryProvider).watchAll(taskId: taskId),
+);
+
+/// One task, live, for naming it on its notes (null once it's gone;
+/// deleted ones still come, with their `deletedAt`).
+final noteTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
+  (ref, taskId) => ref.watch(taskRepositoryProvider).watchTask(taskId),
+);
+
 /// noteId → its tags, live.
 final noteTagsProvider = StreamProvider.autoDispose<Map<String, List<Tag>>>(
   (ref) => ref.watch(noteRepositoryProvider).watchTagsByNote(),

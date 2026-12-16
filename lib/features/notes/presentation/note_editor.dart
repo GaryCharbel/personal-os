@@ -11,6 +11,7 @@ import '../../tasks/application/task_list.dart';
 import '../application/note_actions.dart';
 import '../application/note_draft.dart';
 import '../application/note_markdown.dart';
+import '../application/notes.dart';
 import 'note_markdown_view.dart';
 
 /// Whether a note is being opened (its tags read) right now.
@@ -25,6 +26,9 @@ Future<void> showNoteEditor(
 
   /// For a new note: the project it's written for.
   Project? project,
+
+  /// For a new note: the task it's written for (and that task's project).
+  Task? task,
 }) async {
   if (_opening) return;
   final container = ProviderScope.containerOf(context, listen: false);
@@ -34,7 +38,13 @@ Future<void> showNoteEditor(
   final navigator = Navigator.of(context, rootNavigator: true);
   final NoteDraft draft;
   if (note == null) {
-    draft = project != null
+    draft = task != null
+        ? NoteDraft.fresh(
+            task.environment,
+            taskId: task.id,
+            projectId: task.projectId,
+          )
+        : project != null
         ? NoteDraft.fresh(project.environment, projectId: project.id)
         : NoteDraft.fresh(
             container.read(environmentFilterProvider).environment ??
@@ -60,7 +70,14 @@ Future<void> showNoteEditor(
       initial: draft,
       note: note,
       actions: actions,
-      forProject: note == null ? project : null,
+      // (a new note written for something is on that thing's side)
+      sideOf: note != null
+          ? null
+          : task != null
+          ? 'A note for “${task.title}” is on its side'
+          : project != null
+          ? 'A note for “${project.name}” is on its side'
+          : null,
     ),
   );
 }
@@ -71,7 +88,7 @@ class NoteEditor extends StatefulWidget {
     required this.initial,
     required this.actions,
     this.note,
-    this.forProject,
+    this.sideOf,
   });
 
   final NoteDraft initial;
@@ -80,9 +97,9 @@ class NoteEditor extends StatefulWidget {
   /// The note being changed; null for a new one.
   final Note? note;
 
-  /// The project a new note is being written for (from its dashboard):
-  /// the note is on that project's side.
-  final Project? forProject;
+  /// Why a new note's side can't be changed (it's written for a project
+  /// or a task, and is on its side); null when it can.
+  final String? sideOf;
 
   @override
   State<NoteEditor> createState() => _NoteEditorState();
@@ -91,6 +108,7 @@ class NoteEditor extends StatefulWidget {
 class _NoteEditorState extends State<NoteEditor> {
   late LifeEnvironment _environment = widget.initial.environment;
   late String? _projectId = widget.initial.projectId;
+  late String? _taskId = widget.initial.taskId;
   late final _title = TextEditingController(text: widget.initial.title);
   late final _body = TextEditingController(text: widget.initial.body);
   final _bodyFocus = FocusNode();
@@ -113,7 +131,7 @@ class _NoteEditorState extends State<NoteEditor> {
   bool get _editing => widget.note != null;
 
   /// The side can't change: the note exists, or it's for a project.
-  bool get _sideFixed => _editing || widget.forProject != null;
+  bool get _sideFixed => _editing || widget.sideOf != null;
 
   NoteDraft get _current => NoteDraft(
     environment: _environment,
@@ -121,6 +139,7 @@ class _NoteEditorState extends State<NoteEditor> {
     body: _body.text,
     tags: _tags,
     projectId: _projectId,
+    taskId: _taskId,
   );
 
   /// Whether closing now would lose something typed.
@@ -317,9 +336,7 @@ class _NoteEditorState extends State<NoteEditor> {
                         Tooltip(
                           message: _editing
                               ? 'A note stays on the side it was written on'
-                              : widget.forProject != null
-                              ? 'A note for “${widget.forProject!.name}” is on its side'
-                              : 'Work or Personal',
+                              : widget.sideOf ?? 'Work or Personal',
                           child: IgnorePointer(
                             ignoring: _sideFixed,
                             child: Opacity(
@@ -382,6 +399,18 @@ class _NoteEditorState extends State<NoteEditor> {
                         ),
                       ),
                     const SizedBox(height: Insets.sm),
+                    if (_taskId case final taskId?)
+                      FormRow(
+                        label: 'Task',
+                        children: [
+                          Expanded(
+                            child: _TaskLink(
+                              taskId: taskId,
+                              onRemove: () => setState(() => _taskId = null),
+                            ),
+                          ),
+                        ],
+                      ),
                     FormRow(
                       label: 'Project',
                       children: [
@@ -605,6 +634,51 @@ class _ProjectChoice extends ConsumerWidget {
           onChanged: onChanged,
         ),
       ),
+    );
+  }
+}
+
+/// The task a note belongs to, with a way to take the link off. (A note is
+/// linked to a task from the task's details.)
+class _TaskLink extends ConsumerWidget {
+  const _TaskLink({required this.taskId, required this.onRemove});
+
+  final String taskId;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final task = ref.watch(noteTaskProvider(taskId));
+    final t = task.value;
+    final gone = task.hasValue && (t == null || t.deletedAt != null);
+    return Row(
+      key: const Key('note-task'),
+      children: [
+        Icon(
+          Icons.task_alt_rounded,
+          size: 16,
+          color: gone ? g.textSecondary : g.accent,
+        ),
+        const SizedBox(width: Insets.sm),
+        Expanded(
+          child: Text(
+            gone ? 'A deleted task' : t?.title ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: gone ? g.textSecondary : g.textPrimary,
+            ),
+          ),
+        ),
+        IconButton(
+          key: const Key('note-task-remove'),
+          tooltip: 'Take this note off the task',
+          icon: const Icon(Icons.close_rounded, size: 18),
+          onPressed: onRemove,
+        ),
+      ],
     );
   }
 }

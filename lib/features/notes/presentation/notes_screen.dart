@@ -424,6 +424,9 @@ class _NoteCard extends ConsumerWidget {
     final project = ref.watch(
       projectsByIdProvider.select((m) => m.value?[n.projectId]),
     );
+    final task = n.taskId == null
+        ? null
+        : ref.watch(noteTaskProvider(n.taskId!)).value;
     final footer = [
       if (allShown) n.environment.label,
       // (how far its checklist is, short enough to stay on the line)
@@ -431,6 +434,7 @@ class _NoteCard extends ConsumerWidget {
       editedLabel(n, formats, today),
       // (last: a long name is what shortens)
       ?project?.name,
+      if (task != null && task.deletedAt == null) task.title,
     ].join(' · ');
     return Semantics(
       button: true,

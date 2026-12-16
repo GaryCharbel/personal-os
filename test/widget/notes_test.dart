@@ -4,13 +4,16 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/notes/application/note_actions.dart';
 import 'package:personal_os/features/notes/presentation/notes_screen.dart';
 
@@ -1027,6 +1030,114 @@ void main() {
       await toEnd(tester);
       expect(find.text('No notes linked'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('a note and its task', () {
+    late TaskRepository tasks;
+    setUp(() => tasks = TaskRepository(db, ActivityRepository(db)));
+
+    testWidgets('written from the task’s details, listed there, named on '
+        'its card', (tester) async {
+      final site = await ProjectRepository(
+        db,
+        ActivityRepository(db),
+      ).create(name: 'Launch', environment: LifeEnvironment.personal);
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.personal,
+        projectId: site,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await tester.tap(find.text('Book venue'));
+      await settleApp(tester);
+      final add = find.byKey(const Key('task-add-note'));
+      await tester.ensureVisible(add);
+      await settleApp(tester);
+      await tester.tap(add);
+      await settleApp(tester);
+      // The task is shown, and the note is on its side.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('note-task')),
+          matching: find.text('Book venue'),
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const Key('note-title')),
+        'Venue options',
+      );
+      await tester.tap(find.text('WORK').last, warnIfMissed: false);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('note-save')));
+      await settleApp(tester);
+      final n = (await all(tester)).single;
+      expect(n.taskId, task);
+      expect(n.projectId, site);
+      expect(n.environment, LifeEnvironment.personal);
+      // Listed in the task's details; clicking it opens it.
+      final row = find.byKey(ValueKey('task-note-${n.id}'));
+      expect(row, findsOneWidget);
+      await tester.tap(row);
+      await settleApp(tester);
+      expect(find.byKey(const Key('note-editor')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      // Its card names the task.
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/notes');
+      await settleApp(tester);
+      expect(
+        tester.widget<Text>(find.byKey(ValueKey('note-footer-${n.id}'))).data,
+        endsWith(' · Launch · Book venue'),
+      );
+    });
+
+    testWidgets('the link is taken off in the note', (tester) async {
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+      );
+      await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue options',
+        taskId: task,
+      );
+      await open(tester);
+      await tester.tap(find.text('Venue options'));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('note-task-remove')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('note-task')), findsNothing);
+      await tester.tap(find.byKey(const Key('note-save')));
+      await settleApp(tester);
+      expect((await all(tester)).single.taskId, isNull);
+    });
+
+    testWidgets('a note of a deleted task says so, and keeps the link', (
+      tester,
+    ) async {
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue options',
+        taskId: task,
+      );
+      await tasks.softDelete([task]);
+      await open(tester);
+      expect(
+        tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
+        isNot(contains('Book venue')),
+      );
+      await tester.tap(find.text('Venue options'));
+      await settleApp(tester);
+      expect(find.text('A deleted task'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('note-close')));
+      await settleApp(tester);
+      expect((await all(tester)).single.taskId, task);
     });
   });
 

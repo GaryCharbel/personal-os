@@ -103,6 +103,7 @@ class NoteActions {
         body: draft.body,
         tags: draft.tags,
         projectId: draft.projectId,
+        taskId: draft.taskId,
       );
       return true;
     }
@@ -112,6 +113,7 @@ class NoteActions {
       body: draft.body,
       tags: draft.tags,
       projectId: Value(draft.projectId),
+      taskId: Value(draft.taskId),
     );
   }
 

@@ -75,6 +75,7 @@ class NoteRepository {
     List<String> tags = const [],
   }) => _db.transaction(() async {
     if (projectId != null) await _checkProject(projectId, environment);
+    if (taskId != null) await _checkTask(taskId, environment);
     final id = newId();
     await _db
         .into(_n)
@@ -105,16 +106,24 @@ class NoteRepository {
   /// as it was doesn't count as an edit (it keeps its place and its
   /// "edited" time); nor does a change of tags alone. False when the note
   /// is gone or deleted. With [projectId], links it to that project (null:
-  /// to none); that isn't an edit either.
+  /// to none), and with [taskId] to that task; neither is an edit.
   Future<bool> edit(
     String id, {
     required String title,
     required String body,
     List<String>? tags,
     Value<String?> projectId = const Value.absent(),
+    Value<String?> taskId = const Value.absent(),
   }) => _db.transaction(() async {
     final now = await _live(id);
     if (now == null) return false;
+    if (taskId.present && taskId.value != now.taskId) {
+      final to = taskId.value;
+      if (to != null) await _checkTask(to, now.environment);
+      await (_db.update(
+        _n,
+      )..where((n) => n.id.equals(id))).write(NotesCompanion(taskId: taskId));
+    }
     if (projectId.present && projectId.value != now.projectId) {
       final from = now.projectId, to = projectId.value;
       if (to != null) await _checkProject(to, now.environment);
@@ -155,6 +164,27 @@ class NoteRepository {
     if (tags != null) await _writeTags(id, now.environment, tags);
     return true;
   });
+
+  /// Throws when task [taskId] can't take a note of [environment]: it's
+  /// gone, or on the other side.
+  Future<void> _checkTask(String taskId, LifeEnvironment environment) async {
+    final t = await (_db.select(
+      _db.tasks,
+    )..where((t) => t.id.equals(taskId))).getSingleOrNull();
+    if (t == null || t.deletedAt != null) {
+      throw const NoteLinkException(
+        'that task no longer exists. Take the task off the note (the × '
+        'next to it)',
+      );
+    }
+    if (t.environment != environment) {
+      throw NoteLinkException(
+        '“${t.title}” is a ${t.environment.label} task and this is a '
+        '${environment.label} note. Take the task off the note (the × '
+        'next to it)',
+      );
+    }
+  }
 
   /// Throws when project [projectId] can't take a note of [environment]:
   /// it's gone, or on the other side.
