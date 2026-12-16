@@ -1,4 +1,5 @@
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/note_repository.dart';
 
 /// What the note editor is editing: a note being written or changed. Pure,
 /// so its rules are tested without a screen.
@@ -14,7 +15,6 @@ class NoteDraft {
   const NoteDraft.fresh(LifeEnvironment environment)
     : this(environment: environment);
 
-  /// [n] as it is now.
   /// [n] as it is now, with its [tags].
   factory NoteDraft.of(Note n, {List<String> tags = const []}) => NoteDraft(
     environment: n.environment,
@@ -47,7 +47,7 @@ class NoteDraft {
   /// This with [name] added as a tag (cleaned; once only, whatever its
   /// capitals).
   NoteDraft withTag(String name) {
-    final clean = name.trim().replaceFirst(RegExp('^#+'), '').trim();
+    final clean = cleanTagName(name);
     if (clean.isEmpty || tags.any((t) => _key(t) == _key(clean))) return this;
     return copyWith(tags: [...tags, clean]);
   }

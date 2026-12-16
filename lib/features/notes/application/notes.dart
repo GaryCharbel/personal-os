@@ -174,22 +174,30 @@ final notesTagsInUseProvider =
       return tagsInUse(notes, tags);
     });
 
+/// The tag the page is actually narrowed to: the chosen one while a note
+/// in view has it (the other side's tag, or one just taken off its last
+/// note, narrows nothing; it applies again when it's back in view).
+final notesActiveTagProvider = Provider.autoDispose<String?>((ref) {
+  final wanted = ref.watch(notesTagFilterProvider);
+  if (wanted == null) return null;
+  return ref.watch(notesTagsInUseProvider).any((t) => t.tag.id == wanted)
+      ? wanted
+      : null;
+});
+
 /// The Notes page, live: once both the notes and their tags are in, and an
-/// error in either is the page's error. A tag filter whose tag isn't used
-/// in this view (the other side's, or one just removed) doesn't apply.
+/// error in either is the page's error.
 final notesPageProvider = Provider.autoDispose<AsyncValue<NotesPage>>((ref) {
   final tags = ref.watch(noteTagsProvider);
   final list = ref.watch(notesListProvider);
   final query = ref.watch(notesSearchProvider);
-  final wanted = ref.watch(notesTagFilterProvider);
+  final tagId = ref.watch(notesActiveTagProvider);
   if (!tags.hasValue) {
     return tags.hasError
         ? AsyncError(tags.error!, tags.stackTrace!)
         : const AsyncLoading();
   }
-  return list.whenData((list) {
-    final inUse = tagsInUse(list, tags.value!);
-    final tagId = inUse.any((t) => t.tag.id == wanted) ? wanted : null;
-    return notesPageOf(list, tags: tags.value!, query: query, tagId: tagId);
-  });
+  return list.whenData(
+    (list) => notesPageOf(list, tags: tags.value!, query: query, tagId: tagId),
+  );
 });

@@ -89,14 +89,14 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
     final page = ref.watch(notesPageProvider);
     final query = ref.watch(notesSearchProvider);
     final inUse = ref.watch(notesTagsInUseProvider);
-    final wanted = ref.watch(notesTagFilterProvider);
-    // (a tag not used in this view doesn't narrow it)
-    final tagId = inUse.any((t) => t.tag.id == wanted) ? wanted : null;
+    final tagId = ref.watch(notesActiveTagProvider);
+    final allShown = ref.watch(environmentFilterProvider).environment == null;
     final narrowed = query.trim().isNotEmpty || tagId != null;
     return Shortcuts(
       shortcuts: const {
         SingleActivator(LogicalKeyboardKey.keyN): _NewNoteIntent(),
-        SingleActivator(LogicalKeyboardKey.slash): _SearchIntent(),
+        // (by character: on some keyboards / is typed with Shift)
+        CharacterActivator('/'): _SearchIntent(),
       },
       child: Actions(
         actions: {
@@ -154,6 +154,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                           controller: _search,
                           focusNode: _searchFocus,
                           onChanged: _setSearch,
+                          // Enter keeps the keyboard here (the default
+                          // drops it, and the page's shortcuts with it).
+                          onEditingComplete: () {},
                           textInputAction: TextInputAction.search,
                           decoration: InputDecoration(
                             hintText: 'Search notes ( / )',
@@ -192,6 +195,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       : _TagFilter(
                           tags: inUse,
                           selected: tagId,
+                          showSide: allShown,
                           onSelected: (id) =>
                               ref.read(notesTagFilterProvider.notifier).set(id),
                         ),
@@ -252,44 +256,71 @@ class _TagFilter extends StatelessWidget {
   const _TagFilter({
     required this.tags,
     required this.selected,
+    required this.showSide,
     required this.onSelected,
   });
 
   final List<({Tag tag, int count})> tags;
   final String? selected;
+
+  /// Both sides are in view: a name used on both says which is which.
+  final bool showSide;
   final ValueChanged<String?> onSelected;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    key: const Key('notes-tags'),
-    height: 34,
-    // One line, scrolling sideways when there are many.
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      itemCount: tags.length,
-      separatorBuilder: (_, _) => const SizedBox(width: Insets.sm),
-      itemBuilder: (context, i) {
-        final t = tags[i];
-        final on = t.tag.id == selected;
-        return Tooltip(
-          message: on
-              ? 'Show all notes'
-              : t.count == 1
-              ? 'Only the note tagged #${t.tag.name}'
-              : 'Only the ${t.count} notes tagged #${t.tag.name}',
-          child: FilterChip(
-            key: ValueKey('notes-tag-${t.tag.id}'),
-            label: Text('#${t.tag.name}  ${t.count}'),
-            selected: on,
-            showCheckmark: false,
-            selectedColor: context.glass.accent.withValues(alpha: 0.35),
-            visualDensity: VisualDensity.compact,
-            onSelected: (_) => onSelected(on ? null : t.tag.id),
-          ),
-        );
-      },
-    ),
-  );
+  Widget build(BuildContext context) {
+    final names = <String, int>{};
+    for (final t in tags) {
+      final k = t.tag.name.toLowerCase();
+      names[k] = (names[k] ?? 0) + 1;
+    }
+    return ConstrainedBox(
+      key: const Key('notes-tags'),
+      // Up to two lines; more scroll (down, never sideways).
+      constraints: const BoxConstraints(maxHeight: 84),
+      child: SingleChildScrollView(
+        child: Wrap(
+          spacing: Insets.sm,
+          runSpacing: Insets.sm,
+          children: [
+            for (final t in tags)
+              _chip(
+                context,
+                t,
+                twice: showSide && names[t.tag.name.toLowerCase()]! > 1,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chip(
+    BuildContext context,
+    ({Tag tag, int count}) t, {
+    required bool twice,
+  }) {
+    final on = t.tag.id == selected;
+    final name = twice
+        ? '#${t.tag.name} (${t.tag.environment.label})'
+        : '#${t.tag.name}';
+    return Tooltip(
+      message: on
+          ? 'Show all notes'
+          : t.count == 1
+          ? 'Only the note tagged $name'
+          : 'Only the ${t.count} notes tagged $name',
+      child: FilterChip(
+        key: ValueKey('notes-tag-${t.tag.id}'),
+        label: Text('$name  ${t.count}'),
+        selected: on,
+        showCheckmark: false,
+        selectedColor: context.glass.accent.withValues(alpha: 0.35),
+        visualDensity: VisualDensity.compact,
+        onSelected: (_) => onSelected(on ? null : t.tag.id),
+      ),
+    );
+  }
 }
 
 class _Notes extends StatelessWidget {

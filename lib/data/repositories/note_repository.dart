@@ -3,6 +3,11 @@ import 'package:drift/drift.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
 
+/// [name] as a tag is written: without the #s and spaces before it, or
+/// the spaces after.
+String cleanTagName(String name) =>
+    name.replaceFirst(RegExp(r'^[#\s]+'), '').trim();
+
 class NoteRepository {
   NoteRepository(this._db, this._activity);
   final AppDatabase _db;
@@ -112,13 +117,10 @@ class NoteRepository {
     return true;
   });
 
-  /// [name] as a tag is written: trimmed, without a leading #.
-  static String cleanTag(String name) =>
-      name.trim().replaceFirst(RegExp('^#+'), '').trim();
-
   /// Sets note [id]'s tags to exactly [names]: the tags of those names on
   /// [environment]'s side, made where there isn't one. Names are matched
-  /// here, not in SQL (SQLite lower-cases ASCII only).
+  /// here, not in SQL (SQLite lower-cases ASCII only). A tag no note has
+  /// any more stays (as for projects): it may be on a task or project.
   Future<void> _writeTags(
     String id,
     LifeEnvironment environment,
@@ -130,7 +132,7 @@ class NoteRepository {
     final byName = {for (final t in sameSide) t.name.toLowerCase(): t};
     final wanted = <String>{};
     for (final raw in names) {
-      final clean = cleanTag(raw);
+      final clean = cleanTagName(raw);
       if (clean.isEmpty) continue;
       final tag = byName[clean.toLowerCase()] ??= await _db
           .into(_db.tags)

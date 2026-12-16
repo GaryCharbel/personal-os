@@ -11,8 +11,14 @@ import '../application/note_draft.dart';
 import '../application/note_markdown.dart';
 import 'note_markdown_view.dart';
 
-/// Opens the editor for a new note, or to change [note].
+/// Whether a note is being opened (its tags read) right now.
+var _opening = false;
+
+/// Opens the editor for a new note, or to change [note]. A second call
+/// while one is opening does nothing (two editors on one note would save
+/// over each other).
 Future<void> showNoteEditor(BuildContext context, {Note? note}) async {
+  if (_opening) return;
   final container = ProviderScope.containerOf(context, listen: false);
   // The actions report through the app's messenger, which outlives the
   // dialog.
@@ -25,7 +31,13 @@ Future<void> showNoteEditor(BuildContext context, {Note? note}) async {
           LifeEnvironment.work,
     );
   } else {
-    final tags = await actions.tagsOf(note);
+    final List<String>? tags;
+    _opening = true;
+    try {
+      tags = await actions.tagsOf(note);
+    } finally {
+      _opening = false;
+    }
     // (it said why; without its tags, saving would take them off)
     if (tags == null || !navigator.mounted) return;
     draft = NoteDraft.of(note, tags: tags);
@@ -362,14 +374,14 @@ class _NoteEditorState extends State<NoteEditor> {
                             child: TextField(
                               key: const Key('note-add-tag'),
                               controller: _tag,
-                              maxLength: NoteDraft.maxTag,
                               textInputAction: TextInputAction.done,
-                              onSubmitted: (_) => _addTag(),
+                              // Enter adds it and stays for the next one
+                              // (the default drops the keyboard).
+                              onEditingComplete: _addTag,
                               onChanged: (_) => setState(() {}),
                               decoration: const InputDecoration(
                                 hintText: 'Add a tag',
                                 isDense: true,
-                                counterText: '',
                               ),
                             ),
                           ),

@@ -213,6 +213,14 @@ void main() {
       expect(d.sameAs(d.copyWith(tags: ['ideas'])), isFalse);
     });
 
+    test('a tag is what follows its #s; nothing but #s is no tag', () {
+      expect(empty.withTag('# #x').tags, ['x']);
+      expect(empty.withTag('##big idea ').tags, ['big idea']);
+      expect(empty.withTag('# #').tags, isEmpty);
+      // (a # inside stays)
+      expect(empty.withTag('c#').tags, ['c#']);
+    });
+
     test('too many tags, or one too long, says so', () {
       final many = empty.copyWith(
         title: 'T',

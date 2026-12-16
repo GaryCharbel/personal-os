@@ -646,6 +646,87 @@ void main() {
       expect(find.text('#2027  #Italy  #summer'), findsOneWidget);
     });
 
+    testWidgets('Enter keeps the keyboard in the tag field and the search', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      bool typingIn(String key) => tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(Key(key)),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .focusNode
+          .hasFocus;
+      await tester.enterText(find.byKey(const Key('notes-search')), 'rome');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await settleApp(tester);
+      expect(typingIn('notes-search'), isTrue);
+      await tester.tap(find.text('Trip to Rome'));
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('note-add-tag')), 'one');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(typingIn('note-add-tag'), isTrue);
+      expect(find.byKey(const ValueKey('note-tag-one')), findsOneWidget);
+      // So the dialog's shortcuts still work: Ctrl+Enter saves.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleApp(tester);
+      expect(find.byKey(const Key('note-editor')), findsNothing);
+      expect(find.text('#one  #travel'), findsOneWidget);
+    });
+
+    testWidgets('a second click while a note opens doesn’t open it twice', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      await tester.tap(find.text('Trip to Rome'));
+      await tester.tap(find.text('Trip to Rome'), warnIfMissed: false);
+      await settleApp(tester);
+      expect(find.byKey(const Key('note-editor')), findsOneWidget);
+    });
+
+    testWidgets('a tick keeps the note’s tags', (tester) async {
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'List',
+        body: '- [ ] one',
+        tags: ['keep'],
+      );
+      await open(tester);
+      await tester.tap(find.text('List'));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const ValueKey('note-task-0')));
+      await settleApp(tester);
+      final tags = await tester.runAsync(() => notes.getNoteTags(id));
+      expect(tags!.single.name, 'keep');
+      expect((await all(tester)).single.body, '- [x] one');
+    });
+
+    testWidgets('the same tag name on both sides says which is which', (
+      tester,
+    ) async {
+      await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'A',
+        tags: ['home'],
+      );
+      await notes.create(
+        environment: LifeEnvironment.personal,
+        title: 'B',
+        tags: ['home', 'garden'],
+      );
+      await open(tester);
+      expect(find.text('#home (Work)  1'), findsOneWidget);
+      expect(find.text('#home (Personal)  1'), findsOneWidget);
+      expect(find.text('#garden  1'), findsOneWidget);
+    });
+
     testWidgets('a new note takes tags', (tester) async {
       await open(tester);
       await tester.tap(find.byKey(const Key('notes-new')));
