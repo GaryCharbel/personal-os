@@ -7,3 +7,4 @@ Frames in landing order. Sample data only.
 3. **03_projects_archived.png**: archived projects shown (#89).
 4. **04_project_new.png**: a new project being written, picking its priority (#94).
 5. **05_project_edit.png**: changing a project (#94).
+6. **06_project_dashboard.png**: a project's dashboard: progress, open tasks, activity (#98).
