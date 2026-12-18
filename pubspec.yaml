@@ -45,7 +45,7 @@ dependencies:
   tray_manager: ^0.5.3
   uuid: ^4.7.0
   intl: ^0.20.3
-  file_picker: ^13.6.1
+  file_picker: ^13.6.3
   package_info_plus: ^10.2.2
   url_launcher: ^6.3.3
   material_ui: ^1.13.0
