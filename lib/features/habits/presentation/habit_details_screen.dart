@@ -94,9 +94,11 @@ class _Details extends ConsumerWidget {
     final streak = streakOf(h, done, today, weekStart: weekStart);
     final best = bestStreakOf(h, done, today, weekStart: weekStart);
     final recent = recentCompletion(h, done, today, weekStart: weekStart);
-    final first = done.isEmpty
+    // (a tick left on a day that's no longer one of its days isn't one)
+    final counted = countedDays(h, done);
+    final first = counted.isEmpty
         ? null
-        : parseDayKey(done.reduce((a, b) => a.compareTo(b) < 0 ? a : b));
+        : parseDayKey(counted.reduce((a, b) => a.compareTo(b) < 0 ? a : b));
     final streakHint = streak.inWeeks
         ? 'Weeks in a row that reached its number (this week counts once '
               'it does)'
@@ -142,11 +144,11 @@ class _Details extends ConsumerWidget {
         ),
       ),
       Tooltip(
-        message: 'Every day it was ticked',
+        message: 'The days it was done, of those that count for it',
         child: StatTile(
           key: const Key('habit-tile-total'),
           label: 'Days done',
-          value: '${done.length}',
+          value: '${counted.length}',
           footnote: first == null
               ? 'Not ticked yet'
               : 'Since ${formats.shortDate(first)} ${first.year}',
@@ -164,7 +166,9 @@ class _Details extends ConsumerWidget {
           info:
               'How this habit has gone: its streaks, the last 30 days (or 4 '
               'weeks), a calendar of the last 26 weeks and its last 8 weeks. '
-              'Click a day on the calendar to tick it or take the tick back. '
+              'Click a day on the calendar to tick it or take the tick back '
+              '(or Tab to the calendar, move with the arrow keys and press '
+              'Enter). '
               'Esc goes back to all habits.',
           actions: [
             Tooltip(
@@ -234,24 +238,29 @@ class _Details extends ConsumerWidget {
                       ],
                     );
                   }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  // A table row: the calendar is as tall as it comes out
+                  // (its legend may wrap, the text may be larger), and
+                  // the weeks are made as tall as it.
+                  return Table(
+                    columnWidths: const {
+                      0: FixedColumnWidth(calendar),
+                      1: FixedColumnWidth(Insets.lg),
+                      2: FlexColumnWidth(),
+                    },
                     children: [
-                      SizedBox(
-                        width: calendar,
-                        child: HabitHeatmap(
-                          habit: h,
-                          done: done,
-                          height: heatmapSideHeight,
-                        ),
-                      ),
-                      const SizedBox(width: Insets.lg),
-                      Expanded(
-                        child: HabitWeeksChart(
-                          habit: h,
-                          done: done,
-                          height: heatmapSideHeight,
-                        ),
+                      TableRow(
+                        children: [
+                          HabitHeatmap(habit: h, done: done),
+                          const SizedBox.shrink(),
+                          TableCell(
+                            verticalAlignment: TableCellVerticalAlignment.fill,
+                            child: HabitWeeksChart(
+                              habit: h,
+                              done: done,
+                              fill: true,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   );

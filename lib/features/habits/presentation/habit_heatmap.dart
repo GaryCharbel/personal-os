@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,20 +22,10 @@ const _maxCell = 32.0;
 /// A day's square when the calendar stands next to the weekly statistics.
 const _sideCell = 24.0;
 const _monthsHeight = 16.0;
-const _legendHeight = 20.0;
 
 /// The calendar's width when it stands next to the weekly statistics.
 const heatmapSideWidth =
     _labelWidth + heatmapWeekCount * (_sideCell + _gap) - _gap;
-
-/// Its height there, legend included.
-const heatmapSideHeight =
-    _monthsHeight +
-    Insets.xs +
-    7 * (_sideCell + _gap) -
-    _gap +
-    Insets.md +
-    _legendHeight;
 
 /// How the calendar fits [width]: the side of a day's square, and how many
 /// weeks are shown. Squares shrink to fit; under the smallest, the oldest
@@ -54,21 +45,12 @@ const heatmapSideHeight =
 }
 
 /// A habit's calendar: the last 26 weeks, a square a day. Days that have
-/// come can be ticked and unticked here.
+/// come can be ticked and unticked here, with the mouse or the keyboard.
 class HabitHeatmap extends ConsumerWidget {
-  const HabitHeatmap({
-    super.key,
-    required this.habit,
-    required this.done,
-    this.height,
-  });
+  const HabitHeatmap({super.key, required this.habit, required this.done});
 
   final Habit habit;
   final Set<String> done;
-
-  /// The height of what's in the card, when it stands next to another card
-  /// and the two are to be as tall.
-  final double? height;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -86,37 +68,26 @@ class HabitHeatmap extends ConsumerWidget {
       key: const Key('habit-heatmap'),
       title: 'Calendar',
       info:
-          'The last 26 weeks, a square a day. Click a day that has come (or '
-          'press Enter on it) to tick it or take the tick back.',
+          'The last 26 weeks, a square a day; today is ringed. Click a day '
+          'that has come to tick it or take the tick back. With the '
+          'keyboard: Tab to the calendar, move with the arrow keys (Home '
+          'and End for the first and last day), then Enter or Space.',
       child: LayoutBuilder(
         builder: (context, c) {
           final fit = heatLayout(c.maxWidth);
-          final weeks = all.sublist(all.length - fit.weeks);
-          final grid = _Grid(
-            habit: habit,
-            weeks: weeks,
-            cell: fit.cell,
-            today: today,
-            formats: formats,
-          );
-          final legend = _Legend(habit: habit);
-          if (height == null) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                grid,
-                const SizedBox(height: Insets.md),
-                legend,
-              ],
-            );
-          }
-          return SizedBox(
-            height: height,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [grid, legend],
-            ),
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Grid(
+                habit: habit,
+                weeks: all.sublist(all.length - fit.weeks),
+                cell: fit.cell,
+                today: today,
+                formats: formats,
+              ),
+              const SizedBox(height: Insets.md),
+              _Legend(habit: habit),
+            ],
           );
         },
       ),
@@ -124,7 +95,27 @@ class HabitHeatmap extends ConsumerWidget {
   }
 }
 
-class _Grid extends StatelessWidget {
+/// Moves the calendar's cursor by [weeks] columns and [days] rows.
+class _MoveIntent extends Intent {
+  const _MoveIntent({this.weeks = 0, this.days = 0});
+
+  final int weeks;
+  final int days;
+}
+
+/// Moves the calendar's cursor to the first or the [last] day that can be
+/// ticked.
+class _EdgeIntent extends Intent {
+  const _EdgeIntent({required this.last});
+
+  final bool last;
+}
+
+/// The squares, with the months above and the days of the week beside.
+///
+/// The squares are one tab stop: Tab enters and leaves the calendar once,
+/// and inside it a cursor (starting on today) moves with the arrow keys.
+class _Grid extends StatefulWidget {
   const _Grid({
     required this.habit,
     required this.weeks,
@@ -140,8 +131,75 @@ class _Grid extends StatelessWidget {
   final DateFormats formats;
 
   @override
+  State<_Grid> createState() => _GridState();
+}
+
+class _GridState extends State<_Grid> {
+  final _focus = FocusNode(debugLabel: 'habit calendar');
+
+  /// The day the cursor was last put on (null: where it starts).
+  DateTime? _cursor;
+
+  /// Whether the cursor's ring shows: the calendar has the focus, from
+  /// the keyboard.
+  bool _ring = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// Where the cursor is, as (week, day of the week): the day it was put
+  /// on while that's shown; otherwise today, or the last day that can be
+  /// ticked.
+  (int, int) _position() {
+    final weeks = widget.weeks;
+    (int, int)? lastTickable;
+    (int, int)? today;
+    for (final (w, week) in weeks.indexed) {
+      for (final (d, c) in week.indexed) {
+        if (_cursor != null && c.day.isSameDay(_cursor!)) return (w, d);
+        if (c.day.isSameDay(widget.today)) today = (w, d);
+        if (c.canTick) lastTickable = (w, d);
+      }
+    }
+    return today ?? lastTickable ?? (weeks.length - 1, 0);
+  }
+
+  void _putOn(int week, int day) =>
+      setState(() => _cursor = widget.weeks[week][day].day);
+
+  void _move(_MoveIntent by) {
+    final (w, d) = _position();
+    _putOn(
+      (w + by.weeks).clamp(0, widget.weeks.length - 1),
+      (d + by.days).clamp(0, 6),
+    );
+  }
+
+  void _edge(_EdgeIntent to) {
+    final cells = [for (final week in widget.weeks) ...week];
+    final i = to.last
+        ? cells.lastIndexWhere((c) => c.canTick)
+        : cells.indexWhere((c) => c.canTick);
+    if (i >= 0) _putOn(i ~/ 7, i % 7);
+  }
+
+  /// Ticks or unticks [c], when it's a day that can be.
+  void _toggle(HeatCell c) {
+    if (!c.canTick) return;
+    HabitActions.of(
+      context,
+    ).setDone(widget.habit, c.day, done: c.state != HeatState.done);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final g = context.glass;
+    final habit = widget.habit;
+    final weeks = widget.weeks;
+    final cell = widget.cell;
     final label = context.text.labelSmall?.copyWith(
       color: g.textSecondary,
       fontWeight: FontWeight.w700,
@@ -152,6 +210,7 @@ class _Grid extends StatelessWidget {
     final marks = monthMarks([for (final w in weeks) w.first.day]);
     // (small squares: every other day is named, or the names would touch)
     final everyRow = cell >= 14;
+    final cursor = _position();
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -173,6 +232,7 @@ class _Grid extends StatelessWidget {
                             maxLines: 1,
                             softWrap: false,
                             overflow: TextOverflow.visible,
+                            textScaler: TextScaler.noScaling,
                             style: label,
                           )
                         : null,
@@ -204,6 +264,7 @@ class _Grid extends StatelessWidget {
                             DateFormat('MMM').format(m.month),
                             maxLines: 1,
                             softWrap: false,
+                            textScaler: TextScaler.noScaling,
                             style: label,
                           ),
                         ),
@@ -212,29 +273,97 @@ class _Grid extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: Insets.xs),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final (i, week) in weeks.indexed)
-                    Padding(
-                      padding: EdgeInsets.only(left: i > 0 ? _gap : 0),
-                      child: Column(
-                        children: [
-                          for (final (r, c) in week.indexed)
-                            Padding(
-                              padding: EdgeInsets.only(top: r > 0 ? _gap : 0),
-                              child: _Cell(
-                                habit: habit,
-                                cell: c,
-                                size: cell,
-                                date:
-                                    '${formats.longDate(c.day)} ${c.day.year}',
-                              ),
-                            ),
-                        ],
-                      ),
+              Semantics(
+                container: true,
+                explicitChildNodes: true,
+                label:
+                    '${habit.name}, calendar. Arrow keys move by day, Enter '
+                    'ticks the day.',
+                child: FocusableActionDetector(
+                  key: const Key('habit-heat-grid'),
+                  focusNode: _focus,
+                  onShowFocusHighlight: (v) => setState(() => _ring = v),
+                  shortcuts: const {
+                    SingleActivator(LogicalKeyboardKey.arrowUp): _MoveIntent(
+                      days: -1,
                     ),
-                ],
+                    SingleActivator(LogicalKeyboardKey.arrowDown): _MoveIntent(
+                      days: 1,
+                    ),
+                    SingleActivator(LogicalKeyboardKey.arrowLeft): _MoveIntent(
+                      weeks: -1,
+                    ),
+                    SingleActivator(LogicalKeyboardKey.arrowRight): _MoveIntent(
+                      weeks: 1,
+                    ),
+                    SingleActivator(LogicalKeyboardKey.home): _EdgeIntent(
+                      last: false,
+                    ),
+                    SingleActivator(LogicalKeyboardKey.end): _EdgeIntent(
+                      last: true,
+                    ),
+                  },
+                  actions: {
+                    _MoveIntent: CallbackAction<_MoveIntent>(
+                      onInvoke: (i) {
+                        _move(i);
+                        return null;
+                      },
+                    ),
+                    _EdgeIntent: CallbackAction<_EdgeIntent>(
+                      onInvoke: (i) {
+                        _edge(i);
+                        return null;
+                      },
+                    ),
+                    ActivateIntent: CallbackAction<ActivateIntent>(
+                      onInvoke: (_) {
+                        final (w, d) = _position();
+                        _toggle(weeks[w][d]);
+                        return null;
+                      },
+                    ),
+                  },
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final (i, week) in weeks.indexed)
+                        Padding(
+                          padding: EdgeInsets.only(left: i > 0 ? _gap : 0),
+                          child: Column(
+                            children: [
+                              for (final (r, c) in week.indexed)
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    top: r > 0 ? _gap : 0,
+                                  ),
+                                  child: _Cell(
+                                    key: ValueKey(
+                                      'habit-heat-${habit.id}-${dayKey(c.day)}',
+                                    ),
+                                    cell: c,
+                                    color: Color(habit.color | 0xFF000000),
+                                    size: cell,
+                                    date:
+                                        '${widget.formats.longDate(c.day)} '
+                                        '${c.day.year}',
+                                    isToday: c.day.isSameDay(widget.today),
+                                    cursor: _ring && cursor == (i, r),
+                                    // A click puts the cursor there too:
+                                    // the keyboard carries on from it.
+                                    onTap: () {
+                                      _putOn(i, r);
+                                      _focus.requestFocus();
+                                      _toggle(c);
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -245,69 +374,51 @@ class _Grid extends StatelessWidget {
 }
 
 /// One day's square: coloured by what the day was, with its date and
-/// state in a tooltip; a button when it can be ticked.
+/// state in a tooltip (spoken once: the label is the tooltip's words).
 class _Cell extends StatelessWidget {
   const _Cell({
-    required this.habit,
+    super.key,
     required this.cell,
+    required this.color,
     required this.size,
     required this.date,
+    required this.isToday,
+    required this.cursor,
+    required this.onTap,
   });
 
-  final Habit habit;
   final HeatCell cell;
+  final Color color;
   final double size;
   final String date;
+  final bool isToday;
+
+  /// Whether the calendar's keyboard cursor is on it, and showing.
+  final bool cursor;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final g = context.glass;
-    final color = Color(habit.color | 0xFF000000);
-    final isDone = cell.state == HeatState.done;
-    final key = ValueKey('habit-heat-${habit.id}-${dayKey(cell.day)}');
-    final message = '$date: ${cell.label}';
-
-    Widget square({bool focused = false}) => Container(
-      width: size,
-      height: size,
-      decoration: _decoration(cell.state, color, g.textSecondary, size)
-          .copyWith(
-            border: focused ? Border.all(color: g.textPrimary, width: 2) : null,
-          ),
-    );
-
-    if (!cell.canTick) {
-      return Tooltip(
-        message: message,
-        child: Semantics(
-          label: message,
-          child: KeyedSubtree(key: key, child: square()),
-        ),
-      );
-    }
-    void toggle() =>
-        HabitActions.of(context).setDone(habit, cell.day, done: !isDone);
+    final message = '${isToday ? 'Today, ' : ''}$date: ${cell.label}';
     return Tooltip(
       message: message,
+      excludeFromSemantics: true,
       child: Semantics(
-        button: true,
-        checked: isDone,
-        label: '${habit.name}, $message',
-        child: FocusableActionDetector(
-          key: key,
-          mouseCursor: SystemMouseCursors.click,
-          actions: {
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (_) {
-                toggle();
-                return null;
-              },
-            ),
-          },
-          child: Builder(
-            builder: (context) => GestureDetector(
-              onTap: toggle,
-              child: square(focused: Focus.of(context).hasPrimaryFocus),
+        label: message,
+        button: cell.canTick,
+        checked: cell.canTick ? cell.state == HeatState.done : null,
+        focused: cursor,
+        child: MouseRegion(
+          cursor: cell.canTick ? SystemMouseCursors.click : MouseCursor.defer,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: _Square(
+              state: cell.state,
+              isToday: isToday,
+              cursor: cursor,
+              color: color,
+              size: size,
             ),
           ),
         ),
@@ -316,37 +427,89 @@ class _Cell extends StatelessWidget {
   }
 }
 
-BoxDecoration _decoration(
-  HeatState state,
-  Color color,
-  Color muted,
-  double size,
-) {
-  final radius = BorderRadius.circular(size * 0.24);
-  return switch (state) {
-    HeatState.done => BoxDecoration(color: color, borderRadius: radius),
-    HeatState.missed => BoxDecoration(
-      color: muted.withValues(alpha: 0.22),
-      borderRadius: radius,
-      border: Border.all(color: muted.withValues(alpha: 0.6), width: 1.2),
-    ),
-    HeatState.open => BoxDecoration(
-      color: color.withValues(alpha: 0.14),
-      borderRadius: radius,
-      border: Border.all(color: color, width: 1.6),
-    ),
-    HeatState.off => BoxDecoration(
-      color: muted.withValues(alpha: 0.1),
-      borderRadius: radius,
-    ),
-    HeatState.upcoming => BoxDecoration(
-      color: muted.withValues(alpha: 0.04),
-      borderRadius: radius,
-    ),
-  };
+/// A day's square. Today wears a ring in the habit's colour whatever its
+/// state (filled inside it once done); the keyboard cursor is a ring in
+/// the text colour, drawn over the square.
+class _Square extends StatelessWidget {
+  const _Square({
+    required this.state,
+    required this.color,
+    required this.size,
+    this.isToday = false,
+    this.cursor = false,
+  });
+
+  final HeatState state;
+  final Color color;
+  final double size;
+  final bool isToday;
+  final bool cursor;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final muted = g.textSecondary;
+    final radius = BorderRadius.circular(size * 0.24);
+    final done = state == HeatState.done;
+    final BoxDecoration decoration;
+    Widget? inside;
+    if (isToday || state == HeatState.open) {
+      final inset = (size * 0.12).clamp(1.5, 3.0);
+      decoration = BoxDecoration(
+        color: done ? null : color.withValues(alpha: 0.14),
+        borderRadius: radius,
+        border: Border.all(color: color, width: 1.6),
+      );
+      if (done) {
+        inside = Padding(
+          padding: EdgeInsets.all(inset),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(
+                (size * 0.24 - inset - 1.6).clamp(1.0, size),
+              ),
+            ),
+            child: const SizedBox.expand(),
+          ),
+        );
+      }
+    } else {
+      decoration = switch (state) {
+        HeatState.done => BoxDecoration(color: color, borderRadius: radius),
+        HeatState.missed => BoxDecoration(
+          color: muted.withValues(alpha: 0.22),
+          borderRadius: radius,
+          border: Border.all(color: muted.withValues(alpha: 0.6), width: 1.2),
+        ),
+        // A day nothing was asked of is a quiet solid square; a day
+        // still to come is only an outline.
+        HeatState.off || HeatState.open => BoxDecoration(
+          color: muted.withValues(alpha: 0.14),
+          borderRadius: radius,
+        ),
+        HeatState.upcoming => BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: muted.withValues(alpha: 0.2)),
+        ),
+      };
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: decoration,
+      foregroundDecoration: cursor
+          ? BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: g.textPrimary, width: 2),
+            )
+          : null,
+      child: inside,
+    );
+  }
 }
 
-/// What the squares' colours mean, for this habit's kind of schedule.
+/// What the squares mean, for this habit's kind of schedule.
 class _Legend extends StatelessWidget {
   const _Legend({required this.habit});
 
@@ -359,11 +522,7 @@ class _Legend extends StatelessWidget {
     Widget item(HeatState state, String label) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: _decoration(state, color, g.textSecondary, 12),
-        ),
+        _Square(state: state, color: color, size: 12),
         const SizedBox(width: 6),
         Text(
           label,
@@ -384,6 +543,7 @@ class _Legend extends StatelessWidget {
           HabitSchedule.weekly => [
             item(HeatState.done, 'Done'),
             item(HeatState.off, 'Not done'),
+            item(HeatState.open, 'Today'),
             item(HeatState.upcoming, 'To come'),
           ],
           HabitSchedule.daily => [

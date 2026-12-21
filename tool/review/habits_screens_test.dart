@@ -253,6 +253,26 @@ Future<void> main() async {
       await shot('details_weekly_end');
       await tester.tap(find.byKey(const Key('habit-back')));
       await settle();
+      // Chosen days: missed days and days that aren't its days, together.
+      await tester.tap(find.text('Boxing'));
+      await shot('details_days');
+      // The calendar from the keyboard: the cursor's ring, two weeks back.
+      Focus.of(
+        tester.element(
+          find
+              .descendant(
+                of: find.byKey(const Key('habit-heat-grid')),
+                matching: find.byType(Row),
+              )
+              .first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await shot('details_days_focused');
+      await tester.tap(find.byKey(const Key('habit-back')));
+      await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);
       await shot('deleted_undo');

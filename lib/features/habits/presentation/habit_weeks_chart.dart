@@ -18,15 +18,15 @@ class HabitWeeksChart extends ConsumerWidget {
     super.key,
     required this.habit,
     required this.done,
-    this.height,
+    this.fill = false,
   });
 
   final Habit habit;
   final Set<String> done;
 
-  /// The height of what's in the card, when it stands next to another card
-  /// and the two are to be as tall.
-  final double? height;
+  /// Whether the card is given its height (it stands next to another card
+  /// and is made as tall): the bars take what's left of it.
+  final bool fill;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -75,8 +75,9 @@ class HabitWeeksChart extends ConsumerWidget {
           'The last 8 weeks: how many times it was done each week, of how '
           'many it’s meant to be (a full bar reached it). The average '
           'leaves out this week, which is still open.',
+      fill: fill,
       child: SizedBox(
-        height: height ?? 190,
+        height: fill ? null : 200,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -90,7 +91,7 @@ class HabitWeeksChart extends ConsumerWidget {
   }
 }
 
-/// One week: its count over a bar that fills up to the week's target,
+/// One week: its count and target over a bar that fills up to the target,
 /// and the day the week starts.
 class _Bar extends StatelessWidget {
   const _Bar({
@@ -120,8 +121,23 @@ class _Bar extends StatelessWidget {
         child: ExcludeSemantics(
           child: Column(
             children: [
-              Text(
-                '${c.done}',
+              // The count, with what it's out of: "3/7".
+              Text.rich(
+                TextSpan(
+                  text: '${c.done}',
+                  children: [
+                    TextSpan(
+                      text: '/${c.target}',
+                      style: context.text.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.fade,
                 style: context.text.labelLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: c.done == 0 ? g.textSecondary : g.textPrimary,

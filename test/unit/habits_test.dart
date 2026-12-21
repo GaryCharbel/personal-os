@@ -67,6 +67,19 @@ void main() {
       scheduleLabel(habit(schedule: HabitSchedule.custom, weekdayMask: 127)),
       'Every day',
     );
+    // Three or more days in a row are a range; fewer stay a list.
+    String chosen(List<int> days) => scheduleLabel(
+      habit(schedule: HabitSchedule.custom, weekdayMask: maskOf(days)),
+    );
+    expect(chosen([1, 2, 3, 4, 5]), 'Mon–Fri');
+    expect(chosen([1, 2, 3, 4, 5, 6]), 'Mon–Sat');
+    expect(chosen([1, 2, 3, 5]), 'Mon–Wed, Fri');
+    expect(chosen([1, 3, 4, 5, 6]), 'Mon, Wed–Sat');
+    expect(chosen([1, 2, 3, 5, 6, 7]), 'Mon–Wed, Fri–Sun');
+    expect(chosen([6, 7]), 'Sat, Sun');
+    expect(chosen([1, 2, 4, 5]), 'Mon, Tue, Thu, Fri');
+    expect(chosen([2, 4]), 'Tue, Thu');
+    expect(chosen([3]), 'Wed');
   });
 
   test('how many times a week it is meant to be done', () {

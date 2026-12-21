@@ -30,7 +30,8 @@ int weekTarget(Habit h) => switch (h.schedule) {
   HabitSchedule.custom => weekdaysOf(h.weekdayMask).length.clamp(1, 7),
 };
 
-/// [h]'s schedule in words: "Every day", "3 times a week", "Mon, Wed, Fri".
+/// [h]'s schedule in words: "Every day", "3 times a week", "Mon, Wed, Fri",
+/// "Mon–Fri".
 String scheduleLabel(Habit h) {
   switch (h.schedule) {
     case HabitSchedule.daily:
@@ -46,7 +47,26 @@ String scheduleLabel(Habit h) {
     case HabitSchedule.custom:
       final days = weekdaysOf(h.weekdayMask);
       if (days.length == 7 || days.isEmpty) return 'Every day';
-      return [for (final d in days) _weekdayNames[d - 1]].join(', ');
+      // Three or more days in a row are a range ("Mon–Fri"): the list
+      // stays short enough to read in a row of the page.
+      final parts = <String>[];
+      for (var i = 0; i < days.length;) {
+        var j = i;
+        while (j + 1 < days.length && days[j + 1] == days[j] + 1) {
+          j++;
+        }
+        if (j - i >= 2) {
+          parts.add(
+            '${_weekdayNames[days[i] - 1]}–${_weekdayNames[days[j] - 1]}',
+          );
+        } else {
+          for (var k = i; k <= j; k++) {
+            parts.add(_weekdayNames[days[k] - 1]);
+          }
+        }
+        i = j + 1;
+      }
+      return parts.join(', ');
   }
 }
 

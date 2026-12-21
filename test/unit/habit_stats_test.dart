@@ -143,6 +143,15 @@ void main() {
       expect(streakOf(habit(), autumn, afterAutumn).count, 9);
     });
 
+    test('the days done that count: on chosen days, only those days', () {
+      final done = march([9, 10, 11]);
+      expect(countedDays(habit(), done), done);
+      expect(countedDays(twiceAWeek, done), done);
+      // (Tuesday the 10th isn't one of its days)
+      expect(countedDays(monWedFri, done), march([9, 11]));
+      expect(countedDays(monWedFri, const {}), isEmpty);
+    });
+
     test('a streak as a figure', () {
       expect(streakFigure((count: 0, inWeeks: false)), '0 days');
       expect(streakFigure((count: 1, inWeeks: false)), '1 day');
@@ -183,10 +192,23 @@ void main() {
     });
 
     test('weeks from before it started aren’t full weeks', () {
-      // Added on Wednesday 25 February: the week of the 23rd is its first.
+      // Added on Wednesday 25 February: the week of 2 March is its first
+      // whole one (the one it started in isn't).
       final h = habit(added: DateTime(2026, 2, 25));
       expect(
         [for (final c in weekCounts(h, const {}, today)) c.full],
+        [false, false, false, false, false, false, true, false],
+      );
+      // Added on a Monday: that week is whole.
+      expect(
+        [
+          for (final c in weekCounts(
+            habit(added: DateTime(2026, 2, 23)),
+            const {},
+            today,
+          ))
+            c.full,
+        ],
         [false, false, false, false, false, true, true, false],
       );
     });
@@ -255,16 +277,75 @@ void main() {
     });
 
     test('the average is over the full weeks', () {
-      final h = habit(added: DateTime(2026, 2, 25));
-      // 2 in its first week, 3 in the next; this week isn't in it.
+      // Added on a Monday: 2 in its first week, 3 in the next; this week
+      // isn't in it.
+      final h = habit(added: DateTime(2026, 2, 23));
       final counts = weekCounts(h, {
-        ...february([25, 26]),
+        ...february([23, 24]),
         ...march([2, 3, 4, 9, 10, 11]),
       }, today);
       expect(averagePerWeek(counts), 2.5);
       expect(
         averageLabel(counts),
         'On average 2.5 of 7 a week, over the last 2 full weeks.',
+      );
+    });
+
+    test('the week it started part-way through isn’t in the average', () {
+      // Added on Wednesday 25 February: its 2 days that week don't pull
+      // the average down.
+      final h = habit(added: DateTime(2026, 2, 25));
+      final counts = weekCounts(h, {
+        ...february([25, 26]),
+        ...march([2, 3, 4, 9, 10, 11]),
+      }, today);
+      expect(averagePerWeek(counts), 3);
+      expect(
+        averageLabel(counts),
+        'On average 3 of 7 a week, over the last full week.',
+      );
+    });
+
+    test('added on a Saturday and never missed: 7 of 7, once there’s a '
+        'whole week', () {
+      final h = habit(added: DateTime(2026, 2, 28));
+      final done = span(DateTime(2026, 2, 28), DateTime(2026, 3, 10));
+      // That weekend, and the week after while it's still open: no
+      // average yet (not "2 of 7").
+      for (final day in [DateTime(2026, 3, 1), DateTime(2026, 3, 4)]) {
+        final early = weekCounts(h, done, day);
+        expect(averagePerWeek(early), isNull);
+        expect(
+          averageLabel(early),
+          'No full week yet: the average starts next week.',
+        );
+      }
+      final counts = weekCounts(h, done, today);
+      expect(
+        [for (final c in counts.skip(5)) (c.done, c.full)],
+        [(2, false), (7, true), (2, false)],
+      );
+      expect(
+        averageLabel(counts),
+        'On average 7 of 7 a week, over the last full week.',
+      );
+    });
+
+    test('a number of times a week, added on a Saturday: its weekend isn’t '
+        'a week', () {
+      final h = habit(
+        schedule: HabitSchedule.weekly,
+        timesPerWeek: 3,
+        added: DateTime(2026, 2, 28),
+      );
+      final done = {
+        ...february([28]),
+        ...march([1, 2, 3, 4]),
+      };
+      expect(averagePerWeek(weekCounts(h, done, DateTime(2026, 3, 4))), isNull);
+      expect(
+        averageLabel(weekCounts(h, done, today)),
+        'On average 3 of 3 a week, over the last full week.',
       );
     });
 
@@ -550,24 +631,47 @@ void main() {
       ));
     });
 
-    test('a number of times a week: only the weeks since it started', () {
+    test('a number of times a week: only the whole weeks since it '
+        'started', () {
       const weekly = HabitSchedule.weekly;
+      // Added on Monday 2 March: last week is its one whole week.
+      expect(
+        recentCompletion(
+          habit(schedule: weekly, added: DateTime(2026, 3, 2)),
+          const {},
+          today,
+        ),
+        (done: 0, of: 1, inWeeks: true),
+      );
+      // Added on the Wednesday: that week isn't one.
       expect(
         recentCompletion(
           habit(schedule: weekly, added: DateTime(2026, 3, 4)),
           const {},
           today,
         ),
-        (done: 0, of: 1, inWeeks: true),
-      );
-      expect(
-        recentCompletion(
-          habit(schedule: weekly, added: DateTime(2026, 3, 10)),
-          const {},
-          today,
-        ),
         (done: 0, of: 0, inWeeks: true),
       );
+    });
+
+    test('a number of times a week, added on a Saturday: no week yet, '
+        'then its first whole one', () {
+      final h = habit(
+        schedule: HabitSchedule.weekly,
+        timesPerWeek: 3,
+        added: DateTime(2026, 2, 28),
+      );
+      final done = {
+        ...february([28]),
+        ...march([1, 2, 3, 4]),
+      };
+      // (not "0 of 1 weeks on target")
+      expect(recentCompletion(h, done, DateTime(2026, 3, 4)), (
+        done: 0,
+        of: 0,
+        inWeeks: true,
+      ));
+      expect(recentCompletion(h, done, today), (done: 1, of: 1, inWeeks: true));
     });
 
     test('weeks follow the day the week starts on', () {
@@ -711,6 +815,45 @@ void main() {
         habitsSummary(entries, today, weekStart: DateTime.sunday).weekDone,
         1,
       );
+    });
+
+    test('started this week: asked only for the days it has had', () {
+      // Added on Tuesday 10 March: Tuesday to Sunday.
+      final daily = habit(added: DateTime(2026, 3, 10));
+      var s = habitsSummary([
+        entry(daily, march([10])),
+      ], today);
+      expect((s.weekDone, s.weekTarget), (1, 6));
+      // Mondays, Wednesdays and Fridays: Wednesday and Friday are left.
+      final days = habit(
+        schedule: HabitSchedule.custom,
+        weekdayMask: maskOf([1, 3, 5]),
+        added: DateTime(2026, 3, 10),
+      );
+      s = habitsSummary([
+        entry(days, march([11])),
+      ], today);
+      expect((s.weekDone, s.weekTarget), (1, 2));
+      // Ticked on the Monday, before it was added: it started then.
+      s = habitsSummary([
+        entry(daily, march([9, 10])),
+      ], today);
+      expect((s.weekDone, s.weekTarget), (2, 7));
+    });
+
+    test('a number of times a week that started this week isn’t in the '
+        'week’s figure', () {
+      HabitEntry weekly(DateTime added) => entry(
+        habit(schedule: HabitSchedule.weekly, timesPerWeek: 2, added: added),
+        march([10, 11]),
+      );
+      var s = habitsSummary([weekly(DateTime(2026, 3, 10))], today);
+      expect((s.weekDone, s.weekTarget), (0, 0));
+      // (still due, and done, today)
+      expect((s.doneToday, s.dueToday), (1, 1));
+      // Added on the Monday: the week is whole.
+      s = habitsSummary([weekly(DateTime(2026, 3, 9))], today);
+      expect((s.weekDone, s.weekTarget), (2, 2));
     });
 
     test('a share as a percentage', () {

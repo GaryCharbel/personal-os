@@ -62,6 +62,17 @@ Streak bestStreakOf(
   return (count: best, inWeeks: false);
 }
 
+/// The days [h] was done that count for it: on chosen days, only those
+/// days (a tick left on another day, from before its days were changed,
+/// doesn't), like [doneThisWeek].
+Set<String> countedDays(Habit h, Set<String> done) =>
+    h.schedule != HabitSchedule.custom
+    ? done
+    : {
+        for (final k in done)
+          if (isScheduledOn(h, parseDayKey(k))) k,
+      };
+
 /// [s] as a figure: "5 days", "1 week".
 String streakFigure(Streak s) {
   final unit = s.inWeeks ? 'week' : 'day';
@@ -70,8 +81,8 @@ String streakFigure(Streak s) {
 
 /// One week of a habit: the day it starts, how many times it was done (of
 /// what counts for it) and how many it's meant to be. [full] when the week
-/// is over and the habit had started by its end: only those go in an
-/// average.
+/// is over and the habit had started by its first day: only those go in an
+/// average (a week it started part-way through would pull it down).
 typedef WeekCount = ({DateTime start, int done, int target, bool full});
 
 /// [h]'s last [weeks] weeks, oldest first, ending with the week of
@@ -94,7 +105,7 @@ List<WeekCount> weekCounts(
           start: start,
           done: doneThisWeek(h, done, start, weekStart: weekStart),
           target: target,
-          full: i > 0 && !_plus(start, 6).isBefore(first),
+          full: i > 0 && !start.isBefore(first),
         );
       }(),
   ];
@@ -257,7 +268,8 @@ typedef RecentCompletion = ({int done, int of, bool inWeeks});
 /// [h] over the last 30 days up to [today]: the scheduled days done, of
 /// the scheduled days since it started (today only once it's done: it's
 /// still open). For "a number of times a week": the weeks that reached the
-/// number, of the last 4 full weeks since it started. Pure.
+/// number, of the last 4 full weeks (the week it started part-way through
+/// isn't one). Pure.
 RecentCompletion recentCompletion(
   Habit h,
   Set<String> done,
@@ -273,7 +285,7 @@ RecentCompletion recentCompletion(
     final thisWeek = now.startOfWeek(weekStart);
     for (var i = 1; i <= 4; i++) {
       final w = _plus(thisWeek, -7 * i);
-      if (_plus(w, 6).isBefore(first)) continue;
+      if (w.isBefore(first)) continue;
       of++;
       if (doneThisWeek(h, done, w, weekStart: weekStart) >= target) n++;
     }
@@ -306,7 +318,9 @@ typedef HabitsSummary = ({
 /// Due today: scheduled today; "a number of times a week" is due until
 /// its number is reached (and counts once done today). A habit done more
 /// often than meant doesn't make up for another: each counts up to its
-/// number. Streaks in weeks are compared with streaks in days by their
+/// number. A habit that started this week is only asked for the scheduled
+/// days it has had (a number of times a week isn't in the week's figure
+/// until its first whole week). Streaks in weeks are compared with streaks in days by their
 /// length in days; the first in the list wins a tie.
 HabitsSummary habitsSummary(
   List<HabitEntry> entries,
@@ -325,8 +339,21 @@ HabitsSummary habitsSummary(
     final h = e.habit;
     final t = weekTarget(h);
     final n = doneThisWeek(h, e.done, today, weekStart: weekStart);
-    weekDone += n > t ? t : n;
-    target += t;
+    final week = today.startOfWeek(weekStart);
+    final first = habitStart(h, e.done);
+    if (!first.isAfter(week)) {
+      weekDone += n > t ? t : n;
+      target += t;
+    } else if (h.schedule != HabitSchedule.weekly) {
+      // Started this week: of its days since then.
+      var had = 0;
+      for (var d = 0; d < 7; d++) {
+        final day = _plus(week, d);
+        if (!day.isBefore(first) && isScheduledOn(h, day)) had++;
+      }
+      weekDone += n > had ? had : n;
+      target += had;
+    }
     final isDone = e.done.contains(key) && isScheduledOn(h, today);
     final due = h.schedule == HabitSchedule.weekly
         ? isDone || n < t

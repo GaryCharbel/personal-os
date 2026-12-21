@@ -303,6 +303,9 @@ class StatTile extends StatelessWidget {
                   style: context.text.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: g.textPrimary,
+                    // Figures of one width: a narrow "1" otherwise closes
+                    // up on the word after it ("1of 6").
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 if (footnote != null) ...[
@@ -354,6 +357,7 @@ class SectionCard extends StatelessWidget {
     this.trailing,
     this.info,
     this.padding = const EdgeInsets.all(Insets.lg),
+    this.fill = false,
   });
 
   final String title;
@@ -361,6 +365,11 @@ class SectionCard extends StatelessWidget {
   final Widget? trailing;
   final String? info;
   final EdgeInsetsGeometry padding;
+
+  /// Whether [child] takes all the height the card is given (a card made
+  /// as tall as the one next to it). Otherwise the card is as tall as its
+  /// child.
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -391,7 +400,12 @@ class SectionCard extends StatelessWidget {
           ),
           const SizedBox(height: Insets.md),
           // Ink (ListTile hover, InkWell) must paint above the card fill.
-          Material(type: MaterialType.transparency, child: child),
+          if (fill)
+            Expanded(
+              child: Material(type: MaterialType.transparency, child: child),
+            )
+          else
+            Material(type: MaterialType.transparency, child: child),
         ],
       ),
     );

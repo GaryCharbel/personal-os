@@ -228,11 +228,29 @@ class _HabitEditorState extends State<HabitEditor> {
                             message: _dayLong[day - 1],
                             child: FilterChip(
                               key: Key('habit-day-$day'),
-                              label: Text(_dayNames[day - 1]),
+                              label: Text(
+                                _dayNames[day - 1],
+                                style: TextStyle(
+                                  fontWeight: d.weekdays.contains(day)
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: d.weekdays.contains(day)
+                                      ? context.glass.textPrimary
+                                      : context.glass.textSecondary,
+                                ),
+                              ),
                               selected: d.weekdays.contains(day),
                               showCheckmark: false,
                               selectedColor: context.glass.accent.withValues(
                                 alpha: 0.35,
+                              ),
+                              // A picked day is outlined in the accent
+                              // (not told apart by its fill alone).
+                              side: BorderSide(
+                                color: d.weekdays.contains(day)
+                                    ? context.glass.accent
+                                    : context.glass.border,
+                                width: d.weekdays.contains(day) ? 1.8 : 1,
                               ),
                               visualDensity: VisualDensity.compact,
                               onSelected: (_) => _set(d.toggleWeekday(day)),

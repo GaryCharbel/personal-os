@@ -91,6 +91,38 @@ void main() {
   Finder heat(String id, String day) =>
       find.byKey(ValueKey('habit-heat-$id-$day'));
 
+  /// A day's tooltip on the calendar (it isn't in the semantics, where
+  /// the day's label says the same: `find.byTooltip` wouldn't see it).
+  Finder tip(String message) =>
+      find.byWidgetPredicate((w) => w is Tooltip && w.message == message);
+
+  /// The calendar's one focus node (its days aren't tab stops).
+  FocusNode calendar(WidgetTester tester) => Focus.of(
+    tester.element(
+      find
+          .descendant(
+            of: find.byKey(const Key('habit-heat-grid')),
+            matching: find.byType(Row),
+          )
+          .first,
+    ),
+  );
+
+  /// The square drawn for a day.
+  Container square(WidgetTester tester, String id, String day) =>
+      tester.widget<Container>(
+        find.descendant(of: heat(id, day), matching: find.byType(Container)),
+      );
+
+  /// Whether the keyboard cursor's ring is on a day.
+  bool ringed(WidgetTester tester, String id, String day) =>
+      square(tester, id, day).foregroundDecoration != null;
+
+  Future<void> press(WidgetTester tester, LogicalKeyboardKey k) async {
+    await tester.sendKeyEvent(k);
+    await settleApp(tester);
+  }
+
   Future<void> tapHeat(WidgetTester tester, String id, String day) async {
     await tester.ensureVisible(heat(id, day));
     await tester.pump();
@@ -305,9 +337,49 @@ void main() {
       expect(tile(tester, 'habit-tile-total').value, '8');
       expect(find.byTooltip('Week of 23 Feb: 3 of 2'), findsOneWidget);
       // (a day it wasn't done isn't a miss)
-      expect(find.byTooltip('Sunday, 8 March 2026: not done'), findsOneWidget);
+      expect(tip('Sunday, 8 March 2026: not done'), findsOneWidget);
       expect(find.text('Not done'), findsOneWidget);
       expect(find.text('Missed'), findsNothing);
+    });
+
+    testWidgets('days done: a tick left on a day that’s no longer one of '
+        'its days isn’t one', (tester) async {
+      // Done Monday to Wednesday, then changed to Mondays and Fridays.
+      final id = await add('Gym', done: [march(9), march(10), march(11)]);
+      await habits.edit(
+        id,
+        name: 'Gym',
+        color: 0xFF4D8DFF,
+        schedule: HabitSchedule.custom,
+        timesPerWeek: 3,
+        weekdayMask: maskOf([1, 5]),
+      );
+      await open(tester, id: id);
+      final total = tile(tester, 'habit-tile-total');
+      expect((total.value, total.footnote), ('1', 'Since 9 Mar 2026'));
+      // (still on the calendar, to untick)
+      expect(tip('Tuesday, 10 March 2026: done'), findsOneWidget);
+    });
+
+    testWidgets('a habit added part-way through last week: no full week '
+        'yet', (tester) async {
+      final id = await add(
+        'Reading',
+        schedule: HabitSchedule.weekly,
+        timesPerWeek: 3,
+      );
+      await habits.update(
+        id,
+        HabitsCompanion(createdAt: Value(DateTime(2026, 3, 7))),
+      );
+      await habits.setDone(id, march(7), true, today: today);
+      await open(tester, id: id);
+      final recent = tile(tester, 'habit-tile-recent');
+      expect((recent.value, recent.footnote), ('–', 'No full week yet'));
+      expect(
+        tester.widget<Text>(find.byKey(const Key('habit-week-average'))).data,
+        'No full week yet: the average starts next week.',
+      );
     });
 
     testWidgets('nothing ticked yet', (tester) async {
@@ -330,18 +402,15 @@ void main() {
       expect(heat(id, '2025-09-14'), findsNothing);
       expect(heat(id, key(15)), findsOneWidget);
       expect(heat(id, key(16)), findsNothing);
-      expect(find.byTooltip('Monday, 9 March 2026: done'), findsOneWidget);
-      expect(find.byTooltip('Tuesday, 10 March 2026: missed'), findsOneWidget);
+      expect(tip('Monday, 9 March 2026: done'), findsOneWidget);
+      expect(tip('Tuesday, 10 March 2026: missed'), findsOneWidget);
       expect(
-        find.byTooltip('Wednesday, 11 March 2026: not done yet'),
+        tip('Today, Wednesday, 11 March 2026: not done yet'),
         findsOneWidget,
       );
+      expect(tip('Thursday, 12 March 2026: still to come'), findsOneWidget);
       expect(
-        find.byTooltip('Thursday, 12 March 2026: still to come'),
-        findsOneWidget,
-      );
-      expect(
-        find.byTooltip('Monday, 15 September 2025: before it started'),
+        tip('Monday, 15 September 2025: before it started'),
         findsOneWidget,
       );
     });
@@ -377,7 +446,7 @@ void main() {
       expect(await doneDays(tester, id), [key(9), key(10), key(11)]);
       expect(tile(tester, 'habit-tile-streak').value, '3 days');
       expect(tile(tester, 'habit-tile-total').value, '3');
-      expect(find.byTooltip('Wednesday, 11 March 2026: done'), findsOneWidget);
+      expect(tip('Today, Wednesday, 11 March 2026: done'), findsOneWidget);
       // An earlier day, missed: ticking it joins the run.
       await tapHeat(tester, id, key(8));
       expect(tile(tester, 'habit-tile-streak').value, '4 days');
@@ -389,24 +458,125 @@ void main() {
       expect(tile(tester, 'habit-tile-best').value, '2 days');
     });
 
-    testWidgets('a day is ticked with Enter or Space', (tester) async {
+    testWidgets('the cursor starts on today; Enter or Space ticks it', (
+      tester,
+    ) async {
       final id = await add('Gym');
       await open(tester, id: id);
-      Focus.of(
-        tester.element(
-          find.descendant(
-            of: heat(id, key(10)),
-            matching: find.byType(GestureDetector),
-          ),
-        ),
-      ).requestFocus();
+      calendar(tester).requestFocus();
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await settleApp(tester);
-      expect(await doneDays(tester, id), [key(10)]);
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await settleApp(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(await doneDays(tester, id), [key(11)]);
+      expect(ringed(tester, id, key(11)), isTrue);
+      await press(tester, LogicalKeyboardKey.space);
       expect(await doneDays(tester, id), isEmpty);
+      // (the cursor stays where it was)
+      expect(ringed(tester, id, key(11)), isTrue);
+    });
+
+    testWidgets('the arrow keys move the cursor by day and by week', (
+      tester,
+    ) async {
+      final id = await add('Gym');
+      await open(tester, id: id);
+      calendar(tester).requestFocus();
+      await tester.pump();
+      // Up: Tuesday the 10th. Left: the Tuesday before.
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(ringed(tester, id, key(10)), isTrue);
+      expect(ringed(tester, id, key(11)), isFalse);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(ringed(tester, id, key(3)), isTrue);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(await doneDays(tester, id), [key(3)]);
+      // Down and right: back on today; it stops at the edges.
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(ringed(tester, id, key(11)), isTrue);
+      for (var i = 0; i < 9; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      }
+      await settleApp(tester);
+      expect(ringed(tester, id, key(9)), isTrue);
+      // A day still to come can be reached, not ticked.
+      for (var i = 0; i < 9; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      }
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(ringed(tester, id, key(15)), isTrue);
+      expect(await doneDays(tester, id), [key(3)]);
+      expect(find.byType(SnackBar), findsNothing);
+      // Home and End: the first and the last day that can be ticked.
+      await press(tester, LogicalKeyboardKey.home);
+      expect(ringed(tester, id, '2025-09-15'), isTrue);
+      await press(tester, LogicalKeyboardKey.end);
+      expect(ringed(tester, id, key(11)), isTrue);
+    });
+
+    testWidgets('the calendar is one tab stop: Tab leaves it in one press', (
+      tester,
+    ) async {
+      final id = await add('Gym');
+      await open(tester, id: id);
+      final node = calendar(tester);
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasPrimaryFocus, isTrue);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(node.hasPrimaryFocus, isTrue);
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(node.hasFocus, isFalse);
+      expect(ringed(tester, id, key(4)), isFalse);
+      // And back in with one: the cursor is where it was left.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await settleApp(tester);
+      expect(node.hasPrimaryFocus, isTrue);
+      expect(ringed(tester, id, key(4)), isTrue);
+    });
+
+    testWidgets('a click puts the cursor there; the keyboard carries on', (
+      tester,
+    ) async {
+      final id = await add('Gym');
+      await open(tester, id: id);
+      await tapHeat(tester, id, key(5));
+      expect(await doneDays(tester, id), [key(5)]);
+      expect(calendar(tester).hasPrimaryFocus, isTrue);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(await doneDays(tester, id), [key(5), key(6)]);
+    });
+
+    testWidgets('today stays ringed once it’s ticked', (tester) async {
+      final id = await add('Gym', done: [march(10)]);
+      await open(tester, id: id);
+      BoxBorder? ring(String day) =>
+          (square(tester, id, day).decoration! as BoxDecoration).border;
+      expect(ring(key(11)), isNotNull);
+      await tapHeat(tester, id, key(11));
+      expect(await doneDays(tester, id), [key(10), key(11)]);
+      expect(ring(key(11)), isNotNull);
+      // (a done day that isn't today is a plain filled square)
+      expect(ring(key(10)), isNull);
+    });
+
+    testWidgets('each day is spoken once: its date and state', (tester) async {
+      final id = await add('Gym', done: [march(10)]);
+      await open(tester, id: id);
+      final handle = tester.ensureSemantics();
+      expect(
+        find.bySemanticsLabel('Tuesday, 10 March 2026: done'),
+        findsOneWidget,
+      );
+      final node = tester.getSemantics(
+        find.bySemanticsLabel('Tuesday, 10 March 2026: done'),
+      );
+      expect(node.label, 'Tuesday, 10 March 2026: done');
+      expect(node.tooltip, isEmpty);
+      handle.dispose();
     });
 
     testWidgets('days still to come, and days that aren’t its days, can’t '
@@ -420,7 +590,7 @@ void main() {
       );
       await open(tester, id: id);
       expect(
-        find.byTooltip('Tuesday, 10 March 2026: not one of its days'),
+        tip('Tuesday, 10 March 2026: not one of its days'),
         findsOneWidget,
       );
       await tapHeat(tester, id, key(10));
@@ -445,17 +615,62 @@ void main() {
     });
   });
 
-  testWidgets('a wide window: the calendar and the weeks side by side, as '
-      'tall as each other', (tester) async {
-    final id = await add('Gym', done: [march(9), march(10)]);
-    await open(tester, id: id, size: const Size(1920, 1080));
-    expect(tester.takeException(), isNull);
-    final calendar = tester.getRect(find.byKey(const Key('habit-heatmap')));
-    final weeks = tester.getRect(find.byKey(const Key('habit-weeks')));
-    expect(weeks.left, greaterThan(calendar.right));
-    expect(weeks.top, calendar.top);
-    expect(weeks.height, calendar.height);
-    expect(heat(id, '2025-09-15'), findsOneWidget);
+  group('a wide window', () {
+    testWidgets('the calendar and the weeks side by side, as tall as each '
+        'other', (tester) async {
+      final id = await add('Gym', done: [march(9), march(10)]);
+      await open(tester, id: id, size: const Size(1920, 1080));
+      expect(tester.takeException(), isNull);
+      final calendar = tester.getRect(find.byKey(const Key('habit-heatmap')));
+      final weeks = tester.getRect(find.byKey(const Key('habit-weeks')));
+      expect(weeks.left, greaterThan(calendar.right));
+      expect(weeks.top, calendar.top);
+      expect(weeks.height, calendar.height);
+      expect(heat(id, '2025-09-15'), findsOneWidget);
+    });
+
+    testWidgets('with larger text: nothing overflows, still as tall', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      // (chosen days: the longest legend)
+      final id = await add(
+        'Boxing',
+        schedule: HabitSchedule.custom,
+        weekdays: [1, 3, 5],
+        done: [march(9)],
+      );
+      await open(tester, id: id, size: const Size(1920, 1080));
+      expect(tester.takeException(), isNull);
+      expect(
+        MediaQuery.textScalerOf(
+          tester.element(find.byKey(const Key('habit-heatmap'))),
+        ).scale(10),
+        14,
+      );
+      final calendar = tester.getRect(find.byKey(const Key('habit-heatmap')));
+      final weeks = tester.getRect(find.byKey(const Key('habit-weeks')));
+      expect(weeks.left, greaterThan(calendar.right));
+      expect(weeks.height, calendar.height);
+      // The legend is inside its card, whatever height it came out at.
+      final legend = tester.getRect(find.byKey(const Key('habit-heat-legend')));
+      expect(legend.bottom, lessThan(calendar.bottom));
+    });
+
+    testWidgets('with larger text at the smallest window: nothing '
+        'overflows', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final id = await add(
+        'Boxing',
+        schedule: HabitSchedule.custom,
+        weekdays: [1, 3, 5],
+        done: [march(9)],
+      );
+      await open(tester, id: id, size: const Size(1100, 700));
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('fits the smallest window', () {

@@ -298,7 +298,7 @@ class _HabitRow extends ConsumerWidget {
           const SizedBox(width: Insets.md),
           SizedBox(
             // (room for "26-week streak")
-            width: 120,
+            width: 112,
             child: Tooltip(
               message: streak.inWeeks
                   ? 'Weeks in a row that reached its number'
@@ -320,12 +320,15 @@ class _HabitRow extends ConsumerWidget {
           IconButton(
             key: ValueKey('habit-edit-${h.id}'),
             tooltip: 'Edit',
+            // (compact: the room goes to the row's details line)
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.edit_outlined, size: 20),
             onPressed: () => showHabitEditor(context, habit: h),
           ),
           IconButton(
             key: ValueKey('habit-delete-${h.id}'),
             tooltip: 'Delete',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.delete_outline_rounded, size: 20),
             onPressed: () => _delete(context),
           ),
