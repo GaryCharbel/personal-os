@@ -45,7 +45,7 @@ Future<void> _seed(AppDatabase db) async {
   final habits = HabitRepository(db);
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
-  Future<void> habit(
+  Future<String> habit(
     String name, {
     LifeEnvironment env = LifeEnvironment.personal,
     HabitSchedule schedule = HabitSchedule.daily,
@@ -73,7 +73,16 @@ Future<void> _seed(AppDatabase db) async {
       final day = DateTime(today.year, today.month, today.day - i);
       if (done(i, day)) await habits.setDone(id, day, true);
     }
+    return id;
   }
+
+  /// Archives [id], [daysAgo] days ago.
+  Future<void> archive(String id, int daysAgo) => habits.update(
+    id,
+    HabitsCompanion(
+      archivedAt: Value(DateTime(today.year, today.month, today.day - daysAgo)),
+    ),
+  );
 
   await habit(
     'Daily planning',
@@ -112,6 +121,25 @@ Future<void> _seed(AppDatabase db) async {
     weekdays: [1, 2, 3, 4, 5],
     color: 0xFF22D3EE,
     done: (i, d) => false,
+  );
+  // Two that were stopped: off the list, their history kept.
+  await archive(
+    await habit(
+      'Language class',
+      schedule: HabitSchedule.custom,
+      weekdays: [2, 4],
+      color: 0xFF10B981,
+      done: (i, d) => (d.weekday == 2 || d.weekday == 4) && i > 40 && i < 150,
+    ),
+    40,
+  );
+  await archive(
+    await habit(
+      'Journaling before bed, a page a night',
+      color: 0xFFEC4899,
+      done: (i, d) => i > 90 && i % 5 != 0,
+    ),
+    90,
   );
 }
 
@@ -272,6 +300,25 @@ Future<void> main() async {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await shot('details_days_focused');
       await tester.tap(find.byKey(const Key('habit-back')));
+      await settle();
+      // Archiving one, with Undo.
+      await tester.tap(find.byTooltip('Archive (its history is kept)').last);
+      await shot('archived_undo');
+      await tester.pump(const Duration(seconds: 8));
+      await settle();
+      // The archived ones shown, below the active ones.
+      await tester.tap(find.byKey(const Key('habits-show-archived')));
+      await settle();
+      await tester.ensureVisible(find.byKey(const Key('habits-archived')));
+      await shot('archived');
+      // An archived habit's history: only to look at.
+      await tester.ensureVisible(find.text('Language class'));
+      await settle();
+      await tester.tap(find.text('Language class'));
+      await shot('details_archived');
+      await tester.tap(find.byKey(const Key('habit-back')));
+      await settle();
+      await tester.tap(find.byKey(const Key('habits-show-archived')));
       await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);

@@ -141,14 +141,61 @@ int doneThisWeek(
   return n;
 }
 
+/// Whether [h] is archived: off the list and out of the figures, with
+/// what it has done kept.
+bool isArchived(Habit h) => h.archivedAt != null;
+
 /// A habit with the days it was done.
 typedef HabitEntry = ({Habit habit, Set<String> done});
 
-/// Every habit in the current Work/Personal view, in its order.
+/// What the Habits page lists: the active habits, the archived ones (only
+/// while they're shown), and how many archived ones are hidden.
+typedef HabitsPage = ({
+  List<HabitEntry> active,
+  List<HabitEntry> archived,
+  int archivedHidden,
+});
+
+/// [entries] split into the active habits and the archived ones, each in
+/// their order; the archived ones are listed only with [showArchived].
+/// Pure.
+HabitsPage habitsPageOf(
+  List<HabitEntry> entries, {
+  required bool showArchived,
+}) {
+  final active = <HabitEntry>[];
+  final archived = <HabitEntry>[];
+  for (final e in entries) {
+    (isArchived(e.habit) ? archived : active).add(e);
+  }
+  return (
+    active: active,
+    archived: showArchived ? archived : const [],
+    archivedHidden: showArchived ? 0 : archived.length,
+  );
+}
+
+/// Whether the Habits page lists archived habits too.
+class ShowArchivedHabits extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
+}
+
+final showArchivedHabitsProvider = NotifierProvider<ShowArchivedHabits, bool>(
+  ShowArchivedHabits.new,
+);
+
+/// Every habit in the current Work/Personal view, archived included, in
+/// its order.
 final habitsListProvider = StreamProvider.autoDispose<List<Habit>>(
   (ref) => ref
       .watch(habitRepositoryProvider)
-      .watchAll(environment: ref.watch(environmentFilterProvider).environment),
+      .watchAll(
+        environment: ref.watch(environmentFilterProvider).environment,
+        includeArchived: true,
+      ),
 );
 
 /// How far back the page reads what was done (streaks are counted within
@@ -175,20 +222,19 @@ final habitDoneDaysProvider =
 /// The Habits page, live: once both the habits and what was done are in
 /// (a habit never shows an empty week while that loads), and an error in
 /// either is the page's error.
-final habitsPageProvider = Provider.autoDispose<AsyncValue<List<HabitEntry>>>((
-  ref,
-) {
+final habitsPageProvider = Provider.autoDispose<AsyncValue<HabitsPage>>((ref) {
   final done = ref.watch(habitDoneDaysProvider);
   final list = ref.watch(habitsListProvider);
+  final showArchived = ref.watch(showArchivedHabitsProvider);
   if (!done.hasValue) {
     return done.hasError
         ? AsyncError(done.error!, done.stackTrace!)
         : const AsyncLoading();
   }
   return list.whenData(
-    (list) => [
+    (list) => habitsPageOf([
       for (final h in list)
         (habit: h, done: done.value![h.id] ?? const <String>{}),
-    ],
+    ], showArchived: showArchived),
   );
 });

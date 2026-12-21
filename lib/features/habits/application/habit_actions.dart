@@ -118,6 +118,43 @@ class HabitActions {
     }
   }
 
+  /// Archives [h] (it leaves the list; its history is kept), with Undo; or,
+  /// with [archived] false, brings it back.
+  Future<void> setArchived(Habit h, {required bool archived}) async {
+    final ok = await _guard(
+      archived ? 'archive the habit' : 'unarchive the habit',
+      () => _repo.setArchived(h.id, archived: archived),
+    );
+    if (ok == null) return;
+    if (!ok) {
+      _gone(
+        h.name,
+        archived ? 'it wasn’t archived' : 'it couldn’t be brought back',
+      );
+      return;
+    }
+    if (!_messenger.mounted) return;
+    if (!archived) {
+      Toast.successOn(_messenger, 'Unarchived “${h.name}”.');
+      return;
+    }
+    Toast.successOn(
+      _messenger,
+      'Archived “${h.name}”. Its history is kept.',
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          final back = await _guard(
+            'undo that',
+            () => _repo.setArchived(h.id, archived: false),
+          );
+          if (back == false) _gone(h.name, 'it couldn’t be brought back');
+        },
+      ),
+    );
+  }
+
   /// Deletes [h]. With Undo (it comes back with everything it has done).
   Future<void> delete(Habit h) async {
     final ok = await _guard('delete the habit', () => _repo.softDelete(h.id));

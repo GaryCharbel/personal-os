@@ -10,6 +10,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../application/habit_actions.dart';
 import '../application/habit_stats.dart';
+import '../application/habits.dart';
 
 /// How many weeks the calendar shows when there's room for them all.
 const heatmapWeekCount = 26;
@@ -67,11 +68,14 @@ class HabitHeatmap extends ConsumerWidget {
     return SectionCard(
       key: const Key('habit-heatmap'),
       title: 'Calendar',
-      info:
-          'The last 26 weeks, a square a day; today is ringed. Click a day '
-          'that has come to tick it or take the tick back. With the '
-          'keyboard: Tab to the calendar, move with the arrow keys (Home '
-          'and End for the first and last day), then Enter or Space.',
+      info: isArchived(habit)
+          ? 'The last 26 weeks, a square a day; today is ringed. It’s '
+                'archived: unarchive it to tick its days again.'
+          : 'The last 26 weeks, a square a day; today is ringed. Click a '
+                'day that has come to tick it or take the tick back. With '
+                'the keyboard: Tab to the calendar, move with the arrow keys '
+                '(Home and End for the first and last day), then Enter or '
+                'Space.',
       child: LayoutBuilder(
         builder: (context, c) {
           final fit = heatLayout(c.maxWidth);
@@ -276,9 +280,11 @@ class _GridState extends State<_Grid> {
               Semantics(
                 container: true,
                 explicitChildNodes: true,
-                label:
-                    '${habit.name}, calendar. Arrow keys move by day, Enter '
-                    'ticks the day.',
+                label: isArchived(habit)
+                    ? '${habit.name}, calendar, archived. Arrow keys move by '
+                          'day.'
+                    : '${habit.name}, calendar. Arrow keys move by day, Enter '
+                          'ticks the day.',
                 child: FocusableActionDetector(
                   key: const Key('habit-heat-grid'),
                   focusNode: _focus,

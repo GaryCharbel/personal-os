@@ -135,6 +135,41 @@ void main() {
     expect(await habits.setDone('nope', today, true, today: today), isFalse);
   });
 
+  test('archiving takes it off the list and keeps its days; unarchiving '
+      'brings it back', () async {
+    final id = await add('Gym');
+    await add('Reading');
+    await habits.setDone(id, today, true, today: today);
+    expect(await habits.setArchived(id, archived: true), isTrue);
+    final archived = (await habits.getHabit(id))!;
+    expect(archived.archivedAt, isNotNull);
+    expect((await habits.watchAll().first).map((h) => h.name), ['Reading']);
+    expect(
+      (await habits.watchAll(includeArchived: true).first).map((h) => h.name),
+      ['Gym', 'Reading'],
+    );
+    expect(await doneDays(id), ['2026-03-11']);
+    // Archiving it again keeps the day it was archived.
+    expect(await habits.setArchived(id, archived: true), isTrue);
+    expect((await habits.getHabit(id))!.archivedAt, archived.archivedAt);
+    expect(await habits.setArchived(id, archived: false), isTrue);
+    expect((await habits.getHabit(id))!.archivedAt, isNull);
+    expect((await habits.watchAll().first).map((h) => h.name), [
+      'Gym',
+      'Reading',
+    ]);
+    expect(await doneDays(id), ['2026-03-11']);
+  });
+
+  test('a deleted or missing habit is not archived, and says so', () async {
+    final id = await add('Gym');
+    await habits.softDelete(id);
+    expect(await habits.setArchived(id, archived: true), isFalse);
+    expect((await habits.getHabit(id))!.archivedAt, isNull);
+    expect(await habits.setArchived('nope', archived: true), isFalse);
+    expect(await habits.setArchived('nope', archived: false), isFalse);
+  });
+
   test(
     'one habit, live: changed, deleted (still there), or never there',
     () async {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -286,6 +287,207 @@ void main() {
     expect(text(tester, 'habit-streak-$id'), '1-day streak');
     // (still there to untick)
     expect(find.byKey(ValueKey('habit-day-$id-${key(10)}')), findsOneWidget);
+  });
+
+  Future<void> archive(String id, {DateTime? on}) => habits.update(
+    id,
+    HabitsCompanion(archivedAt: Value(on ?? DateTime(2026, 3, 2, 18))),
+  );
+
+  StatTile tile(WidgetTester tester, String k) =>
+      tester.widget<StatTile>(find.byKey(Key(k)));
+
+  testWidgets('Archive takes it off the list and out of the figures; Undo '
+      'brings it back', (tester) async {
+    final gym = await add('Gym', done: [9, 10, 11]);
+    await add('Reading', done: [10]);
+    await open(tester);
+    expect(tile(tester, 'habits-tile-today').value, '1 of 2');
+    final button = find.byKey(ValueKey('habit-archive-$gym'));
+    expect(
+      tester.widget<IconButton>(button).tooltip,
+      'Archive (its history is kept)',
+    );
+    await tester.tap(button);
+    await settleApp(tester);
+    expect(find.text('Archived “Gym”. Its history is kept.'), findsOneWidget);
+    expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
+    expect(tile(tester, 'habits-tile-today').value, '0 of 1');
+    // (Reading's first tick, on Tuesday, is when it started)
+    expect(tile(tester, 'habits-tile-week').footnote, '1 of 6 times');
+    expect(tile(tester, 'habits-tile-streak').footnote, '“Reading”');
+    // Its days are kept.
+    expect(await doneDays(tester, gym), [key(9), key(10), key(11)]);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(find.byKey(ValueKey('habit-$gym')), findsOneWidget);
+    expect(tile(tester, 'habits-tile-today').value, '1 of 2');
+    expect(text(tester, 'habit-streak-$gym'), '3-day streak');
+  });
+
+  testWidgets('archived from the keyboard: the page keeps it, and N still '
+      'adds a habit', (tester) async {
+    final gym = await add('Gym');
+    await add('Reading');
+    await open(tester);
+    final button = find.byKey(ValueKey('habit-archive-$gym'));
+    Focus.of(
+      tester.element(find.descendant(of: button, matching: find.byType(Icon))),
+    ).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
+    final focused = FocusManager.instance.primaryFocus!;
+    expect(
+      focused.context!.findAncestorWidgetOfExactType<HabitsScreen>(),
+      isNotNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await settleApp(tester);
+    expect(find.byKey(const Key('habit-editor')), findsOneWidget);
+  });
+
+  testWidgets('only archived habits: it says so, and shows them on asking', (
+    tester,
+  ) async {
+    final gym = await add('Gym', done: [9, 10]);
+    await archive(gym);
+    await open(tester);
+    expect(find.text('Only archived habits'), findsOneWidget);
+    final toggle = find.byKey(const Key('habits-show-archived'));
+    expect(tester.widget<IconButton>(toggle).tooltip, 'Show archived habits');
+    await tester.tap(toggle);
+    await settleApp(tester);
+    expect(tester.widget<IconButton>(toggle).tooltip, 'Hide archived habits');
+    expect(find.byKey(const Key('habits-empty')), findsNothing);
+    expect(find.byKey(const Key('habits-archived')), findsOneWidget);
+    // (nothing active: no figures to show)
+    expect(find.byKey(const Key('habits-summary')), findsNothing);
+    expect(find.byKey(ValueKey('habit-$gym')), findsOneWidget);
+    await tester.tap(toggle);
+    await settleApp(tester);
+    expect(find.text('Only archived habits'), findsOneWidget);
+  });
+
+  testWidgets('shown: below the active ones, quieter, read-only, with '
+      'Unarchive and Delete', (tester) async {
+    final gym = await add('Gym', done: [9, 10]);
+    final reading = await add('Reading', done: [9]);
+    await archive(gym);
+    await open(tester);
+    expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
+    await tester.tap(find.byKey(const Key('habits-show-archived')));
+    await settleApp(tester);
+    final archived = find.byKey(const Key('habits-archived'));
+    expect(
+      tester.getTopLeft(archived).dy,
+      greaterThan(
+        tester.getBottomLeft(find.byKey(const Key('habits-active'))).dy,
+      ),
+    );
+    expect(
+      find.descendant(
+        of: archived,
+        matching: find.byKey(ValueKey('habit-$gym')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: archived,
+        matching: find.byKey(ValueKey('habit-$reading')),
+      ),
+      findsNothing,
+    );
+    expect(
+      text(tester, 'habit-details-$gym'),
+      'Archived on 2 Mar 2026 · Personal · Every day',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('habit-$gym')),
+        matching: find.byType(Opacity),
+      ),
+      findsOneWidget,
+    );
+    // Its days are only to look at; the figures are still the active one's.
+    expect(find.byKey(ValueKey('habit-day-$gym-${key(9)}')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('habit-$gym')),
+        matching: find.byType(AnimatedCheck),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(ValueKey('habit-day-seen-$gym-${key(11)}')));
+    await settleApp(tester);
+    expect(await doneDays(tester, gym), [key(9), key(10)]);
+    expect(tile(tester, 'habits-tile-today').value, '0 of 1');
+    expect(find.byKey(ValueKey('habit-edit-$gym')), findsNothing);
+    expect(find.byKey(ValueKey('habit-archive-$gym')), findsNothing);
+    expect(find.byKey(ValueKey('habit-delete-$gym')), findsOneWidget);
+    // Unarchived: back with the active ones, its ticks with it.
+    await tester.tap(find.byKey(ValueKey('habit-unarchive-$gym')));
+    await settleApp(tester);
+    expect(find.text('Unarchived “Gym”.'), findsOneWidget);
+    expect(find.byKey(const Key('habits-archived')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('habits-active')),
+        matching: find.byKey(ValueKey('habit-$gym')),
+      ),
+      findsOneWidget,
+    );
+    expect(text(tester, 'habit-streak-$gym'), '2-day streak');
+    expect(tile(tester, 'habits-tile-today').value, '0 of 2');
+  });
+
+  testWidgets('an archived habit can be deleted, asking first', (tester) async {
+    final gym = await add('Gym', done: [9]);
+    await archive(gym);
+    await open(tester);
+    await tester.tap(find.byKey(const Key('habits-show-archived')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('habit-delete-$gym')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('habit-delete-yes')));
+    await settleApp(tester);
+    expect(find.text('Deleted “Gym”.'), findsOneWidget);
+    expect(find.text('No habits yet'), findsOneWidget);
+  });
+
+  testWidgets('fits the smallest window with archived habits shown', (
+    tester,
+  ) async {
+    for (var i = 0; i < 6; i++) {
+      await add('Habit $i', done: [9]);
+    }
+    for (var i = 0; i < 8; i++) {
+      final id = await add(
+        'An archived habit with a very long name that goes on past the row $i',
+        schedule: HabitSchedule.custom,
+        weekdays: [1, 3, 5],
+        done: [9, 11],
+      );
+      await archive(id);
+    }
+    await open(tester, size: const Size(1100, 700));
+    await tester.tap(find.byKey(const Key('habits-show-archived')));
+    await settleApp(tester);
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(
+      find.text(
+        'An archived habit with a very long name that goes on past the row 7',
+      ),
+      200,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('habits-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await settleApp(tester);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('fits the smallest window with a long name', (tester) async {

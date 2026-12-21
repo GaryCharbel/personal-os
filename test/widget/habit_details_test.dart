@@ -339,6 +339,94 @@ void main() {
       expect(find.byKey(const Key('habit-gone')), findsOneWidget);
       expect(find.byKey(const Key('habit-details')), findsNothing);
     });
+
+    String archiveLabel(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('habit-details-archive')),
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+
+    testWidgets('archived: says since when, its figures still show, its '
+        'days can’t be ticked; Unarchive brings ticking back', (tester) async {
+      final id = await add('Gym', done: [march(9), march(10)]);
+      await habits.update(
+        id,
+        HabitsCompanion(archivedAt: Value(DateTime(2026, 3, 10, 18))),
+      );
+      await open(tester, id: id);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('habit-details-archived')),
+          matching: find.textContaining('Archived on 10 Mar 2026'),
+        ),
+        findsOneWidget,
+      );
+      expect(archiveLabel(tester), 'Unarchive');
+      expect(tile(tester, 'habit-tile-streak').value, '2 days');
+      expect(tile(tester, 'habit-tile-total').value, '2');
+      // Neither a click nor the keyboard ticks a day.
+      await tester.tap(heat(id, key(11)));
+      await settleApp(tester);
+      await tester.tap(heat(id, key(9)));
+      await settleApp(tester);
+      calendar(tester).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(await doneDays(tester, id), [key(9), key(10)]);
+      expect(find.textContaining('can’t be ticked'), findsNothing);
+      // Unarchived: the line goes, and the calendar ticks again.
+      await tester.tap(find.byKey(const Key('habit-details-archive')));
+      await settleApp(tester);
+      expect(find.text('Unarchived “Gym”.'), findsOneWidget);
+      expect(find.byKey(const Key('habit-details-archived')), findsNothing);
+      expect(archiveLabel(tester), 'Archive');
+      await tester.tap(heat(id, key(11)));
+      await settleApp(tester);
+      expect(await doneDays(tester, id), [key(9), key(10), key(11)]);
+    });
+
+    testWidgets('Archive from its header: it stays open, archived, with '
+        'Undo; the keyboard stays on the button', (tester) async {
+      final id = await add('Gym', done: [march(10)]);
+      await open(tester, id: id);
+      final button = find.byKey(const Key('habit-details-archive'));
+      expect(archiveLabel(tester), 'Archive');
+      Focus.of(
+        tester.element(
+          find.descendant(of: button, matching: find.byType(Text)),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(find.text('Archived “Gym”. Its history is kept.'), findsOneWidget);
+      expect(find.byKey(const Key('habit-details-archived')), findsOneWidget);
+      expect(archiveLabel(tester), 'Unarchive');
+      expect(
+        Focus.of(
+          tester.element(
+            find.descendant(of: button, matching: find.byType(Text)),
+          ),
+        ).hasPrimaryFocus,
+        isTrue,
+      );
+      expect(
+        (await tester.runAsync(() => habits.getHabit(id)))!.archivedAt,
+        isNotNull,
+      );
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(find.byKey(const Key('habit-details-archived')), findsNothing);
+      expect(
+        (await tester.runAsync(() => habits.getHabit(id)))!.archivedAt,
+        isNull,
+      );
+      expect(await doneDays(tester, id), [key(10)]);
+    });
   });
 
   group('its figures', () {
@@ -769,6 +857,23 @@ void main() {
       }
       await open(tester, size: const Size(1100, 700));
       expect(find.byKey(const Key('habits-summary')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an archived habit’s history, with a long name', (
+      tester,
+    ) async {
+      final id = await add(
+        'An archived habit with a very long name that goes on and on past '
+        'the header',
+        done: [for (var d = 1; d <= 10; d++) march(d)],
+      );
+      await habits.update(
+        id,
+        HabitsCompanion(archivedAt: Value(DateTime(2026, 3, 10, 18))),
+      );
+      await open(tester, id: id, size: const Size(1100, 700));
+      expect(find.byKey(const Key('habit-details-archived')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

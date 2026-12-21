@@ -11,6 +11,7 @@ Habit habit({
   int timesPerWeek = 3,
   int weekdayMask = 127,
   DateTime? added,
+  DateTime? archived,
 }) {
   final at = added ?? DateTime(2026);
   return Habit(
@@ -25,6 +26,7 @@ Habit habit({
     timesPerWeek: timesPerWeek,
     weekdayMask: weekdayMask,
     sortOrder: 0,
+    archivedAt: archived,
   );
 }
 
@@ -482,6 +484,26 @@ void main() {
       );
     });
 
+    test('archived: no day can be ticked or unticked; what it was stays', () {
+      final h = habit(archived: DateTime(2026, 3, 10));
+      final done = march([9]);
+      final ticked = cell(h, done, DateTime(2026, 3, 9));
+      expect((ticked.state, ticked.canTick), (HeatState.done, false));
+      final missed = cell(h, done, DateTime(2026, 3, 6));
+      expect((missed.state, missed.canTick), (HeatState.missed, false));
+      expect(cell(h, done, today).canTick, isFalse);
+      expect(
+        heatCells(
+          h,
+          done,
+          DateTime(2026, 3, 1),
+          today,
+          today,
+        ).where((c) => c.canTick),
+        isEmpty,
+      );
+    });
+
     test('a range of days, a cell each', () {
       final cells = heatCells(
         habit(),
@@ -882,6 +904,32 @@ void main() {
         entry(gym, march([9])),
       ], today);
       expect((s.weekDone, s.weekTarget, s.weekWaiting), (1, 7, 1));
+    });
+
+    test('archived habits aren’t in it', () {
+      final archived = habit(
+        id: 'old',
+        name: 'Old',
+        archived: DateTime(2026, 3, 2),
+      );
+      // (done today, and the longest streak by far, but archived)
+      final s = habitsSummary([
+        entry(gym, march([10])),
+        entry(archived, {
+          ...february([for (var d = 1; d <= 28; d++) d]),
+          ...march([for (var d = 1; d <= 11; d++) d]),
+        }),
+      ], today);
+      expect((s.doneToday, s.dueToday), (0, 1));
+      expect((s.weekDone, s.weekTarget, s.weekWaiting), (1, 7, 0));
+      expect(s.streakHabit, gym);
+      expect(s.streak, (count: 1, inWeeks: false));
+      // Only archived ones: as if there were none.
+      final none = habitsSummary([
+        entry(archived, march([11])),
+      ], today);
+      expect((none.doneToday, none.dueToday, none.weekTarget), (0, 0, 0));
+      expect(none.streakHabit, isNull);
     });
 
     test('a share as a percentage', () {

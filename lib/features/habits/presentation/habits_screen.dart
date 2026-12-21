@@ -24,6 +24,7 @@ class HabitsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final page = ref.watch(habitsPageProvider);
+    final showArchived = ref.watch(showArchivedHabitsProvider);
     void add() => showHabitEditor(context);
     return CallbackShortcuts(
       bindings: {
@@ -43,9 +44,22 @@ class HabitsScreen extends ConsumerWidget {
                   'of this week). A streak counts the scheduled days done in '
                   'a row, or the weeks that reached their number; today and '
                   'this week still being open don’t break it. Click a '
-                  'habit’s name for its history. Follows the Work/Personal '
+                  'habit’s name for its history. Archive a habit you’ve '
+                  'stopped: its history is kept, and archived habits are '
+                  'hidden until you show them. Follows the Work/Personal '
                   'view. Add one with N.',
               actions: [
+                IconButton(
+                  key: const Key('habits-show-archived'),
+                  isSelected: showArchived,
+                  tooltip: showArchived
+                      ? 'Hide archived habits'
+                      : 'Show archived habits',
+                  icon: const Icon(Icons.inventory_2_outlined, size: 20),
+                  selectedIcon: const Icon(Icons.inventory_2_rounded, size: 20),
+                  onPressed: () =>
+                      ref.read(showArchivedHabitsProvider.notifier).toggle(),
+                ),
                 Tooltip(
                   message: 'New habit (N)',
                   child: FilledButton.icon(
@@ -69,12 +83,17 @@ class HabitsScreen extends ConsumerWidget {
                     ref.invalidate(habitDoneDaysProvider);
                   },
                 ),
-                data: (habits) => habits.isEmpty
-                    ? const EmptyState(
-                        key: Key('habits-empty'),
+                data: (page) => page.active.isEmpty && page.archived.isEmpty
+                    ? EmptyState(
+                        key: const Key('habits-empty'),
                         icon: Icons.repeat_rounded,
-                        title: 'No habits yet',
-                        message: 'Add one with N: Gym, Reading, Sleep by 11…',
+                        title: page.archivedHidden > 0
+                            ? 'Only archived habits'
+                            : 'No habits yet',
+                        message: page.archivedHidden > 0
+                            ? 'Show them with the archive button above, or '
+                                  'add one with N.'
+                            : 'Add one with N: Gym, Reading, Sleep by 11…',
                       )
                     : ListView(
                         key: const Key('habits-list'),
@@ -85,23 +104,31 @@ class HabitsScreen extends ConsumerWidget {
                           Insets.xxl,
                         ),
                         children: [
-                          _Summary(habits: habits),
-                          const SizedBox(height: Insets.lg),
-                          GlassCard(
-                            padding: const EdgeInsets.fromLTRB(
-                              Insets.lg,
-                              Insets.sm,
-                              Insets.md,
-                              Insets.sm,
+                          if (page.active.isNotEmpty) ...[
+                            _Summary(habits: page.active),
+                            const SizedBox(height: Insets.lg),
+                            GlassCard(
+                              key: const Key('habits-active'),
+                              padding: const EdgeInsets.fromLTRB(
+                                Insets.lg,
+                                Insets.sm,
+                                Insets.md,
+                                Insets.sm,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (final e in page.active)
+                                    _HabitRow(habit: e.habit, done: e.done),
+                                ],
+                              ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                for (final e in habits)
-                                  _HabitRow(habit: e.habit, done: e.done),
-                              ],
-                            ),
-                          ),
+                          ],
+                          if (page.archived.isNotEmpty) ...[
+                            if (page.active.isNotEmpty)
+                              const SizedBox(height: Insets.lg),
+                            _ArchivedCard(habits: page.archived),
+                          ],
                         ],
                       ),
               ),
@@ -180,12 +207,67 @@ class _Summary extends ConsumerWidget {
   }
 }
 
+/// The archived habits, below the active ones: quieter, their days only
+/// to look at, each with Unarchive and Delete.
+class _ArchivedCard extends StatelessWidget {
+  const _ArchivedCard({required this.habits});
+
+  final List<HabitEntry> habits;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return GlassCard(
+      key: const Key('habits-archived'),
+      padding: const EdgeInsets.fromLTRB(
+        Insets.lg,
+        Insets.md,
+        Insets.md,
+        Insets.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Tooltip(
+                message:
+                    'Off the list and out of the figures, with their history '
+                    'kept. Unarchive one to tick its days again.',
+                child: Text(
+                  'Archived',
+                  style: context.text.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: g.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: Insets.sm),
+              Pill(label: '${habits.length}'),
+            ],
+          ),
+          const SizedBox(height: Insets.xs),
+          for (final e in habits) _HabitRow(habit: e.habit, done: e.done),
+        ],
+      ),
+    );
+  }
+}
+
 class _HabitRow extends ConsumerWidget {
   _HabitRow({required this.habit, required this.done})
     : super(key: ValueKey('habit-${habit.id}'));
 
   final Habit habit;
   final Set<String> done;
+
+  /// Archives it, or brings it back. The page keeps the keyboard (the row
+  /// goes from where it was), so N and Tab carry on from there.
+  Future<void> _setArchived(BuildContext context, bool archived) async {
+    final page = Focus.maybeOf(context);
+    await HabitActions.of(context).setArchived(habit, archived: archived);
+    if (page != null && page.context != null) page.requestFocus();
+  }
 
   /// Deletes it; asks first when it has days done (the Undo that follows
   /// is brief, and that history is what a habit is worth).
@@ -228,108 +310,150 @@ class _HabitRow extends ConsumerWidget {
     final today = ref.watch(todayProvider);
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final allShown = ref.watch(environmentFilterProvider).environment == null;
+    final formats = ref.watch(dateFormatsProvider);
+    final archivedAt = h.archivedAt?.toLocal();
     final color = Color(h.color | 0xFF000000);
     final streak = streakOf(h, done, today, weekStart: weekStart);
     final thisWeek = doneThisWeek(h, done, today, weekStart: weekStart);
     final target = weekTarget(h);
     final details = [
+      // (an archived one says so first: in a narrow window the line ends
+      // early)
+      if (archivedAt != null)
+        'Archived on ${formats.shortDate(archivedAt)} ${archivedAt.year}',
       if (allShown) h.environment.label,
       scheduleLabel(h),
-      '$thisWeek of $target this week',
+      if (archivedAt == null) '$thisWeek of $target this week',
     ].join(' · ');
     final start = today.startOfWeek(weekStart);
+
+    final content = Row(
+      children: [
+        ExcludeSemantics(
+          child: Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+        ),
+        const SizedBox(width: Insets.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Tooltip(
+                message: 'Open its history',
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: ValueKey('habit-open-${h.id}'),
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                    onTap: () => context.go(
+                      Uri(
+                        path: '/habits',
+                        queryParameters: {'id': h.id},
+                      ).toString(),
+                    ),
+                    child: Text(
+                      h.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: g.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: details,
+                waitDuration: const Duration(milliseconds: 500),
+                child: Text(
+                  details,
+                  key: ValueKey('habit-details-${h.id}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.labelMedium?.copyWith(
+                    color: g.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: Insets.md),
+        for (var i = 0; i < 7; i++)
+          _Day(
+            habit: h,
+            day: start.addDays(i),
+            today: today,
+            done: done,
+            readOnly: archivedAt != null,
+          ),
+        const SizedBox(width: Insets.md),
+        SizedBox(
+          // (room for "26-week streak")
+          width: 112,
+          child: Tooltip(
+            message: streak.inWeeks
+                ? 'Weeks in a row that reached its number'
+                : 'Scheduled days done in a row',
+            child: Text(
+              streakLabel(streak),
+              key: ValueKey('habit-streak-${h.id}'),
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: streak.count == 0 ? g.textSecondary : g.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          ExcludeSemantics(
-            child: Container(
-              width: 12,
-              height: 12,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-          ),
-          const SizedBox(width: Insets.md),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Tooltip(
-                  message: 'Open its history',
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      key: ValueKey('habit-open-${h.id}'),
-                      borderRadius: BorderRadius.circular(Radii.sm),
-                      onTap: () => context.go(
-                        Uri(
-                          path: '/habits',
-                          queryParameters: {'id': h.id},
-                        ).toString(),
-                      ),
-                      child: Text(
-                        h.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: g.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Tooltip(
-                  message: details,
-                  waitDuration: const Duration(milliseconds: 500),
-                  child: Text(
-                    details,
-                    key: ValueKey('habit-details-${h.id}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.labelMedium?.copyWith(
-                      color: g.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: Insets.md),
-          for (var i = 0; i < 7; i++)
-            _Day(habit: h, day: start.addDays(i), today: today, done: done),
-          const SizedBox(width: Insets.md),
-          SizedBox(
-            // (room for "26-week streak")
-            width: 112,
-            child: Tooltip(
-              message: streak.inWeeks
-                  ? 'Weeks in a row that reached its number'
-                  : 'Scheduled days done in a row',
-              child: Text(
-                streakLabel(streak),
-                key: ValueKey('habit-streak-${h.id}'),
-                textAlign: TextAlign.end,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: streak.count == 0 ? g.textSecondary : g.textPrimary,
-                ),
-              ),
-            ),
+            child: archivedAt == null
+                ? content
+                // (quieter: it's out of the running)
+                : Opacity(opacity: 0.6, child: content),
           ),
           const SizedBox(width: Insets.xs),
-          IconButton(
-            key: ValueKey('habit-edit-${h.id}'),
-            tooltip: 'Edit',
-            // (compact: the room goes to the row's details line)
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.edit_outlined, size: 20),
-            onPressed: () => showHabitEditor(context, habit: h),
-          ),
+          if (archivedAt == null) ...[
+            IconButton(
+              key: ValueKey('habit-edit-${h.id}'),
+              tooltip: 'Edit',
+              // (compact: the room goes to the row's details line)
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.edit_outlined, size: 20),
+              onPressed: () => showHabitEditor(context, habit: h),
+            ),
+            IconButton(
+              key: ValueKey('habit-archive-${h.id}'),
+              tooltip: 'Archive (its history is kept)',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.archive_outlined, size: 20),
+              onPressed: () => _setArchived(context, true),
+            ),
+          ] else ...[
+            // (where Edit is on an active row: the buttons line up)
+            const SizedBox(width: 40),
+            IconButton(
+              key: ValueKey('habit-unarchive-${h.id}'),
+              tooltip: 'Unarchive',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.unarchive_outlined, size: 20),
+              onPressed: () => _setArchived(context, false),
+            ),
+          ],
           IconButton(
             key: ValueKey('habit-delete-${h.id}'),
             tooltip: 'Delete',
@@ -351,12 +475,16 @@ class _Day extends StatelessWidget {
     required this.day,
     required this.today,
     required this.done,
+    this.readOnly = false,
   });
 
   final Habit habit;
   final DateTime day;
   final DateTime today;
   final Set<String> done;
+
+  /// Only to look at (an archived habit): no tick to click or Tab to.
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -391,6 +519,26 @@ class _Day extends StatelessWidget {
               width: 1.5,
             ),
           ),
+        ),
+      );
+    } else if (readOnly) {
+      mark = Tooltip(
+        message: isDone ? '$name: done' : '$name: not done',
+        child: Container(
+          key: ValueKey('habit-day-seen-${habit.id}-${dayKey(day)}'),
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isDone ? color : null,
+            border: Border.all(
+              color: isDone ? color : color.withValues(alpha: 0.7),
+              width: 1.8,
+            ),
+          ),
+          child: isDone
+              ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
+              : null,
         ),
       );
     } else {

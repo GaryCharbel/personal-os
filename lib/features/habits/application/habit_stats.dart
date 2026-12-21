@@ -183,7 +183,7 @@ typedef HeatCell = ({
 });
 
 /// What [day] is to [h]. [start] is [habitStart], when the caller has it
-/// already. Pure.
+/// already. An archived habit's days can't be ticked. Pure.
 HeatCell heatCellOf(
   Habit h,
   Set<String> done,
@@ -216,7 +216,8 @@ HeatCell heatCellOf(
     day: d,
     state: state,
     label: label,
-    canTick: !d.isAfter(now) && (scheduled || isDone),
+    // (an archived habit's days are only looked at)
+    canTick: !isArchived(h) && !d.isAfter(now) && (scheduled || isDone),
   );
 }
 
@@ -342,7 +343,8 @@ typedef HabitsSummary = ({
 /// number. A habit that started this week is only asked for the scheduled
 /// days it has had (a number of times a week isn't in the week's figure
 /// until its first whole week). Streaks in weeks are compared with streaks in days by their
-/// length in days; the first in the list wins a tie.
+/// length in days; the first in the list wins a tie. Archived habits
+/// aren't in it.
 HabitsSummary habitsSummary(
   List<HabitEntry> entries,
   DateTime today, {
@@ -359,6 +361,7 @@ HabitsSummary habitsSummary(
   var bestDays = 0;
   for (final e in entries) {
     final h = e.habit;
+    if (isArchived(h)) continue;
     final t = weekTarget(h);
     final n = doneThisWeek(h, e.done, today, weekStart: weekStart);
     final week = today.startOfWeek(weekStart);

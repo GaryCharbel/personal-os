@@ -143,10 +143,24 @@ class HabitRepository {
     return true;
   });
 
-  Future<void> archive(String id, bool archived) => update(
-    id,
-    HabitsCompanion(archivedAt: Value(archived ? DateTime.now() : null)),
-  );
+  /// Archives habit [id] (it leaves the list; the days it was done stay)
+  /// or, with [archived] false, brings it back. Archiving one that is
+  /// archived already keeps the day it was. False when it's gone or
+  /// deleted.
+  Future<bool> setArchived(String id, {required bool archived}) =>
+      _db.transaction(() async {
+        final h = await _live(id);
+        if (h == null) return false;
+        if ((h.archivedAt != null) == archived) return true;
+        final now = DateTime.now();
+        await (_db.update(_db.habits)..where((x) => x.id.equals(id))).write(
+          HabitsCompanion(
+            archivedAt: Value(archived ? now : null),
+            updatedAt: Value(now),
+          ),
+        );
+        return true;
+      });
 
   /// Deletes habit [id] (it can be restored, with everything it has done).
   /// False when it's already gone.

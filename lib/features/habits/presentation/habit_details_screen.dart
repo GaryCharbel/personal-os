@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../application/habit_actions.dart';
 import '../application/habit_stats.dart';
 import '../application/habits.dart';
 import 'habit_editor.dart';
@@ -114,6 +115,13 @@ class _Details extends ConsumerWidget {
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final formats = ref.watch(dateFormatsProvider);
     final color = Color(h.color | 0xFF000000);
+    final archivedAt = h.archivedAt?.toLocal();
+    final ticking = archivedAt == null
+        ? 'Click a day on the calendar to tick it or take the tick back (or '
+              'Tab to the calendar, move with the arrow keys and press '
+              'Enter).'
+        : 'It’s archived: its days are only to look at until you unarchive '
+              'it.';
     final streak = streakOf(h, done, today, weekStart: weekStart);
     final best = bestStreakOf(h, done, today, weekStart: weekStart);
     final recent = recentCompletion(h, done, today, weekStart: weekStart);
@@ -189,11 +197,29 @@ class _Details extends ConsumerWidget {
           info:
               'How this habit has gone: its streaks, the last 30 days (or 4 '
               'weeks), a calendar of the last 26 weeks and its last 8 weeks. '
-              'Click a day on the calendar to tick it or take the tick back '
-              '(or Tab to the calendar, move with the arrow keys and press '
-              'Enter). '
-              'Esc goes back to all habits.',
+              '$ticking Esc goes back to all habits.',
           actions: [
+            Tooltip(
+              message: archivedAt == null
+                  ? 'Archive it: off the list and out of the figures, with '
+                        'its history kept'
+                  : 'Back on the list, to tick its days again',
+              // (one button that changes its words: the keyboard stays on
+              // it)
+              child: OutlinedButton.icon(
+                key: const Key('habit-details-archive'),
+                onPressed: () => HabitActions.of(
+                  context,
+                ).setArchived(h, archived: archivedAt == null),
+                icon: Icon(
+                  archivedAt == null
+                      ? Icons.archive_outlined
+                      : Icons.unarchive_outlined,
+                  size: 18,
+                ),
+                label: Text(archivedAt == null ? 'Archive' : 'Unarchive'),
+              ),
+            ),
             Tooltip(
               message: 'Change its name, colour or schedule',
               child: OutlinedButton.icon(
@@ -243,6 +269,33 @@ class _Details extends ConsumerWidget {
                   ),
                 ],
               ),
+              if (archivedAt != null) ...[
+                const SizedBox(height: Insets.sm),
+                Row(
+                  key: const Key('habit-details-archived'),
+                  children: [
+                    const Icon(
+                      Icons.inventory_2_rounded,
+                      size: 16,
+                      color: AppPalette.warning,
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    Expanded(
+                      child: Text(
+                        'Archived on ${formats.shortDate(archivedAt)} '
+                        '${archivedAt.year}: off the list and out of the '
+                        'figures. Unarchive it to tick its days again.',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: g.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: Insets.lg),
               HabitTileRow(tiles: tiles),
               const SizedBox(height: Insets.lg),
