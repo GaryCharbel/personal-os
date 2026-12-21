@@ -1104,9 +1104,15 @@ class TaskRepository {
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(deletedAt: Value(now), updatedAt: Value(now)),
       );
-      // Cancel reminders attached to a deleted task (and their queued
-      // notifications).
-      await _db.dismissRemindersWhere((r) => r.taskId.equals(id));
+      // Cancel the active reminders attached to a deleted task (and their
+      // queued notifications), stamped with the deletion time so [restore]
+      // brings back exactly these. Completed or dismissed ones are left as
+      // they are.
+      await _db.dismissRemindersWhere(
+        (r) =>
+            r.taskId.equals(id) & r.status.equalsValue(ReminderStatus.active),
+        at: now,
+      );
       // (with its title and project, so its project's history has it)
       await _activity.log(
         EntityType.task,
@@ -1118,14 +1124,18 @@ class TaskRepository {
     }
   });
 
+  /// Undeletes (Undo, or from the Archive). The reminders deleting dismissed
+  /// come back too; ones whose time passed meanwhile count as delivered.
   Future<void> restore(Iterable<String> ids) => _db.transaction(() async {
     for (final id in ids) {
+      final deletedAt = (await getTask(id))?.deletedAt;
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now()),
         ),
       );
+      if (deletedAt != null) await _reminderSync?.restored(id, deletedAt);
       final task = await getTask(id);
       await _activity.log(
         EntityType.task,

@@ -10,7 +10,8 @@ import 'reminder_repository.dart';
 ///   distance from its own due date;
 /// - renaming the task renames its reminders (their notification text);
 /// - reopening a finished task doesn't fire reminders whose time passed
-///   while it was done.
+///   while it was done;
+/// - restoring a deleted task brings back the reminders deleting dismissed.
 ///
 /// Distances are measured in wall-clock time (calendar days, hours,
 /// minutes), so "1 day before at 9:00" stays at 9:00 across daylight-saving
@@ -121,6 +122,40 @@ class TaskReminderSync {
       if (fired || r.remindAt.isAfter(now)) continue;
       await (_db.update(_db.reminders)..where((x) => x.id.equals(r.id))).write(
         RemindersCompanion(lastFiredAt: Value(r.remindAt)),
+      );
+      await _reminders.syncQueue(r.id);
+    }
+  }
+
+  /// A deleted task was restored: the reminders its delete dismissed (the
+  /// ones stamped with its [deletedAt]) are active again; reminders
+  /// dismissed by hand before stay dismissed. A time that passed while the
+  /// task was deleted counts as delivered instead of firing now as "missed".
+  Future<void> restored(String taskId, DateTime deletedAt) async {
+    final now = _clock();
+    final dismissed =
+        await (_db.select(_db.reminders)..where(
+              (r) =>
+                  r.taskId.equals(taskId) &
+                  r.deletedAt.isNull() &
+                  r.status.equalsValue(ReminderStatus.dismissed),
+            ))
+            .get();
+    for (final r in dismissed) {
+      if (!r.updatedAt.isAtSameMomentAs(deletedAt)) continue;
+      final fired =
+          r.lastFiredAt != null && !r.lastFiredAt!.isBefore(r.remindAt);
+      final snoozePassed =
+          r.snoozedUntil != null && !r.snoozedUntil!.isAfter(now);
+      await (_db.update(_db.reminders)..where((x) => x.id.equals(r.id))).write(
+        RemindersCompanion(
+          status: const Value(ReminderStatus.active),
+          updatedAt: Value(now),
+          snoozedUntil: snoozePassed ? const Value(null) : const Value.absent(),
+          lastFiredAt: !fired && !r.remindAt.isAfter(now)
+              ? Value(r.remindAt)
+              : const Value.absent(),
+        ),
       );
       await _reminders.syncQueue(r.id);
     }
