@@ -8,6 +8,7 @@ import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
 import '../application/note_actions.dart';
+import '../application/note_markdown.dart';
 import '../application/notes.dart';
 import 'note_editor.dart';
 
@@ -35,8 +36,9 @@ class NotesScreen extends ConsumerWidget {
               info:
                   'Your notes, pinned ones first, then the most recently '
                   'edited. Follows the Work/Personal view. Click a note to '
-                  'read or change it; pin it to keep it on top, or delete '
-                  'it, from its card. Write one with N.',
+                  'read it (formatted, with checklists you can tick) or '
+                  'change it; pin it to keep it on top, or delete it, '
+                  'from its card. Write one with N; Markdown works.',
               actions: [
                 Tooltip(
                   message: 'New note (N)',
@@ -166,6 +168,8 @@ class _NoteCard extends ConsumerWidget {
     final preview = notePreview(n);
     final footer = [
       if (allShown) n.environment.label,
+      // (how far its checklist is, short enough to stay on the line)
+      if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),
     ].join(' · ');
     return Semantics(

@@ -8,6 +8,8 @@ import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../application/note_actions.dart';
 import '../application/note_draft.dart';
+import '../application/note_markdown.dart';
+import 'note_markdown_view.dart';
 
 /// Opens the editor for a new note, or to change [note].
 Future<void> showNoteEditor(BuildContext context, {Note? note}) {
@@ -52,8 +54,19 @@ class _NoteEditorState extends State<NoteEditor> {
   late final _title = TextEditingController(text: widget.initial.title);
   late final _body = TextEditingController(text: widget.initial.body);
   final _bodyFocus = FocusNode();
+
+  /// Holds the keyboard while reading, so the dialog's shortcuts work
+  /// before anything is clicked.
+  final _readingFocus = FocusNode(skipTraversal: true);
   String? _problem;
   bool _saving = false;
+
+  /// What's saved: the note as opened, then as last saved from here.
+  late NoteDraft _saved = widget.initial;
+
+  /// Reading (formatted, checklists tickable) or writing (the text). A
+  /// note with text opens for reading.
+  late bool _reading = _editing && widget.initial.body.trim().isNotEmpty;
 
   bool get _editing => widget.note != null;
 
@@ -64,13 +77,14 @@ class _NoteEditorState extends State<NoteEditor> {
   );
 
   /// Whether closing now would lose something typed.
-  bool get _dirty => !_current.sameAs(widget.initial);
+  bool get _dirty => !_current.sameAs(_saved);
 
   @override
   void dispose() {
     _title.dispose();
     _body.dispose();
     _bodyFocus.dispose();
+    _readingFocus.dispose();
     super.dispose();
   }
 
@@ -80,6 +94,42 @@ class _NoteEditorState extends State<NoteEditor> {
     setState(() {
       if (_problem != null) _problem = _current.problem;
     });
+  }
+
+  void _setReading(bool reading) {
+    if (reading == _reading) return;
+    setState(() => _reading = reading);
+    (reading ? _readingFocus : _bodyFocus).requestFocus();
+  }
+
+  /// Ticks (or unticks) checklist line [index]. With nothing else unsaved
+  /// the tick is saved at once; otherwise it's one more unsaved change.
+  Future<void> _toggleTask(int index) async {
+    if (_saving) return;
+    final clean = _editing && !_dirty;
+    final before = _body.text;
+    final ticked = toggleTask(before, index);
+    if (ticked == before) return;
+    setState(() => _body.text = ticked);
+    if (!clean) return;
+    final draft = _current;
+    setState(() => _saving = true);
+    var saved = false;
+    try {
+      saved = await widget.actions.saveTick(draft, widget.note!);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          if (saved) {
+            _saved = draft;
+          } else {
+            // It said why; the box goes back, as nothing was changed.
+            _body.text = before;
+          }
+        });
+      }
+    }
   }
 
   Future<void> _save() async {
@@ -152,117 +202,209 @@ class _NoteEditorState extends State<NoteEditor> {
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+          const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
+              _setReading(!_reading),
           // (a dialog that a click outside doesn't close ignores Escape)
           const SingleActivator(LogicalKeyboardKey.escape): _leave,
         },
-        child: AlertDialog(
-          key: const Key('note-editor'),
-          title: Text(_editing ? 'Edit note' : 'New note'),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    key: const Key('note-title'),
-                    controller: _title,
-                    autofocus: !_editing,
-                    maxLength: NoteDraft.maxTitle,
-                    textInputAction: TextInputAction.next,
-                    onSubmitted: (_) => _bodyFocus.requestFocus(),
-                    onChanged: (_) => _typed(),
-                    style: context.text.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Title',
-                      counterText: '',
-                    ),
-                  ),
-                  const SizedBox(height: Insets.md),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Tooltip(
-                      message: _editing
-                          ? 'A note stays on the side it was written on'
-                          : 'Work or Personal',
-                      child: IgnorePointer(
-                        ignoring: _editing,
-                        child: Opacity(
-                          opacity: _editing ? 0.6 : 1,
-                          child: SegmentToggle<LifeEnvironment>(
-                            value: _environment,
-                            options: [
-                              for (final e in LifeEnvironment.values)
-                                SegmentOption(e, e.label.toUpperCase()),
-                            ],
-                            onChanged: (e) => setState(() => _environment = e),
-                          ),
-                        ),
+        child: Focus(
+          focusNode: _readingFocus,
+          // (when writing, the text field takes the keyboard instead)
+          autofocus: _reading,
+          child: AlertDialog(
+            key: const Key('note-editor'),
+            title: Text(
+              !_editing
+                  ? 'New note'
+                  : _reading
+                  ? 'Note'
+                  : 'Edit note',
+            ),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      key: const Key('note-title'),
+                      controller: _title,
+                      autofocus: !_editing,
+                      maxLength: NoteDraft.maxTitle,
+                      textInputAction: TextInputAction.next,
+                      onSubmitted: (_) => _bodyFocus.requestFocus(),
+                      onChanged: (_) => _typed(),
+                      style: context.text.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: const InputDecoration(
+                        hintText: 'Title',
+                        counterText: '',
                       ),
                     ),
-                  ),
-                  const SizedBox(height: Insets.md),
-                  TextField(
-                    key: const Key('note-body'),
-                    controller: _body,
-                    focusNode: _bodyFocus,
-                    autofocus: _editing,
-                    minLines: 8,
-                    maxLines: 14,
-                    keyboardType: TextInputType.multiline,
-                    textCapitalization: TextCapitalization.sentences,
-                    onChanged: (_) => _typed(),
-                    decoration: const InputDecoration(
-                      hintText: 'Write your note',
-                    ),
-                  ),
-                  if (_problem != null) ...[
                     const SizedBox(height: Insets.md),
                     Row(
-                      key: const Key('note-problem'),
                       children: [
-                        const Icon(
-                          Icons.error_outline_rounded,
-                          size: 18,
-                          color: AppPalette.danger,
-                        ),
-                        const SizedBox(width: Insets.sm),
-                        Expanded(
-                          child: Text(
-                            _problem!,
-                            style: context.text.bodyMedium?.copyWith(
-                              color: AppPalette.danger,
-                              fontWeight: FontWeight.w600,
+                        Tooltip(
+                          message: _editing
+                              ? 'A note stays on the side it was written on'
+                              : 'Work or Personal',
+                          child: IgnorePointer(
+                            ignoring: _editing,
+                            child: Opacity(
+                              opacity: _editing ? 0.6 : 1,
+                              child: SegmentToggle<LifeEnvironment>(
+                                value: _environment,
+                                options: [
+                                  for (final e in LifeEnvironment.values)
+                                    SegmentOption(e, e.label.toUpperCase()),
+                                ],
+                                onChanged: (e) =>
+                                    setState(() => _environment = e),
+                              ),
                             ),
+                          ),
+                        ),
+                        const Spacer(),
+                        Tooltip(
+                          message:
+                              'Read it formatted (checklists can be ticked), '
+                              'or write its text. Ctrl+E switches.',
+                          child: SegmentToggle<bool>(
+                            key: const Key('note-mode'),
+                            value: _reading,
+                            options: const [
+                              SegmentOption(true, 'READ'),
+                              SegmentOption(false, 'WRITE'),
+                            ],
+                            onChanged: _setReading,
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: Insets.md),
+                    if (_reading)
+                      _ReadingPane(
+                        body: _body.text,
+                        onToggleTask: _toggleTask,
+                        onOpenLink: widget.actions.openLink,
+                      )
+                    else
+                      TextField(
+                        key: const Key('note-body'),
+                        controller: _body,
+                        focusNode: _bodyFocus,
+                        autofocus: _editing,
+                        minLines: 8,
+                        maxLines: 14,
+                        keyboardType: TextInputType.multiline,
+                        textCapitalization: TextCapitalization.sentences,
+                        onChanged: (_) => _typed(),
+                        decoration: const InputDecoration(
+                          hintText:
+                              'Write your note. Markdown works: # heading, '
+                              '- list, - [ ] checklist, **bold**',
+                        ),
+                      ),
+                    if (_problem != null) ...[
+                      const SizedBox(height: Insets.md),
+                      Row(
+                        key: const Key('note-problem'),
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 18,
+                            color: AppPalette.danger,
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Expanded(
+                            child: Text(
+                              _problem!,
+                              style: context.text.bodyMedium?.copyWith(
+                                color: AppPalette.danger,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
+            actions: [
+              // Nothing to save or lose: just a way out.
+              if (_editing && !_dirty)
+                FilledButton(
+                  key: const Key('note-close'),
+                  onPressed: _leave,
+                  child: const Text('Close'),
+                )
+              else ...[
+                TextButton(
+                  key: const Key('note-cancel'),
+                  onPressed: _leave,
+                  child: const Text('Cancel'),
+                ),
+                Tooltip(
+                  message: 'Save (Ctrl+Enter)',
+                  child: FilledButton(
+                    key: const Key('note-save'),
+                    onPressed: _saving ? null : _save,
+                    child: Text(_editing ? 'Save' : 'Add note'),
+                  ),
+                ),
+              ],
+            ],
           ),
-          actions: [
-            TextButton(
-              key: const Key('note-cancel'),
-              onPressed: _leave,
-              child: const Text('Cancel'),
-            ),
-            Tooltip(
-              message: 'Save (Ctrl+Enter)',
-              child: FilledButton(
-                key: const Key('note-save'),
-                onPressed: _saving ? null : _save,
-                child: Text(_editing ? 'Save' : 'Add note'),
-              ),
-            ),
-          ],
         ),
       ),
+    );
+  }
+}
+
+/// A note's text, formatted: where the text field is when writing.
+class _ReadingPane extends StatelessWidget {
+  const _ReadingPane({
+    required this.body,
+    required this.onToggleTask,
+    required this.onOpenLink,
+  });
+
+  final String body;
+  final ValueChanged<int> onToggleTask;
+  final ValueChanged<String> onOpenLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Container(
+      key: const Key('note-reading'),
+      constraints: const BoxConstraints(minHeight: 200, maxHeight: 340),
+      decoration: BoxDecoration(
+        color: g.surface,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: g.border),
+      ),
+      child: body.trim().isEmpty
+          ? Center(
+              child: Text(
+                'Nothing written yet. Switch to Write.',
+                style: context.text.bodyMedium?.copyWith(
+                  color: g.textSecondary,
+                ),
+              ),
+            )
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(Insets.lg),
+              child: NoteMarkdown(
+                body: body,
+                onToggleTask: onToggleTask,
+                onOpenLink: onOpenLink,
+              ),
+            ),
     );
   }
 }
