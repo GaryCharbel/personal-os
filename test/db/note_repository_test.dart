@@ -465,6 +465,14 @@ void main() {
       expect(log.single.entityId, id);
       expect(log.single.projectId, site);
       expect(log.single.details, 'Venue options');
+      // And that the task left it.
+      final moved =
+          (await (db.select(
+            db.activityLogs,
+          )..where((l) => l.entityId.equals(task))).get()).where(
+            (l) => l.action == 'moved to Personal',
+          );
+      expect(moved.single.projectId, site);
     });
 
     test(
@@ -503,6 +511,17 @@ void main() {
           taskId: task,
           projectId: shop,
         );
+        // Linked to the task and to the project itself.
+        final ofBoth = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Guest list',
+          taskId: task,
+          projectId: site,
+        );
+        Future<List<ActivityLog>> logOf(String note) => (db.select(
+          db.activityLogs,
+        )..where((l) => l.entityId.equals(note))).get();
+        final bothBefore = await logOf(ofBoth);
         await projects.moveToEnvironment(site, LifeEnvironment.personal);
         final a = (await notes.getNote(ofTask))!;
         expect(a.environment, LifeEnvironment.personal);
@@ -521,6 +540,15 @@ void main() {
         expect(log.single.entityId, ofTaskElsewhere);
         expect(log.single.projectId, shop);
         expect(log.single.details, 'Catering');
+        // In both: moves once, keeps both links, and its history is as it was.
+        final d = (await notes.getNote(ofBoth))!;
+        expect(d.environment, LifeEnvironment.personal);
+        expect(d.taskId, task);
+        expect(d.projectId, site);
+        expect(
+          (await logOf(ofBoth)).map((l) => l.id),
+          bothBefore.map((l) => l.id),
+        );
       },
     );
 

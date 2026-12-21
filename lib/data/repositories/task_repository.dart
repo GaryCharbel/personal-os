@@ -1069,6 +1069,9 @@ class TaskRepository {
         id,
         'moved to ${env.label}',
         details: task.title,
+        // (the project it left, read before the move took it off: its
+        // history shows the task going)
+        projectId: task.projectId,
       );
     }
   });

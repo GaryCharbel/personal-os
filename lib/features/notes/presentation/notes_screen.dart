@@ -432,11 +432,16 @@ class _NoteCard extends ConsumerWidget {
       // (how far its checklist is, short enough to stay on the line)
       if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),
-      // (last: long names are what shortens; the task before the project,
-      // so a long project name can't hide it)
+    ].join(' · ');
+    // What it's linked to, on a line of its own (the task first, so a long
+    // project name can't hide it).
+    final links = [
       if (task != null && task.deletedAt == null) 'Task: ${task.title}',
       ?project?.name,
     ].join(' · ');
+    // (the card's height is fixed: a line less of text per extra row, so
+    // nothing is cut mid-line)
+    final extraRows = (tags.isEmpty ? 0 : 1) + (links.isEmpty ? 0 : 1);
     return Semantics(
       button: true,
       label: 'Open note: $heading',
@@ -492,8 +497,7 @@ class _NoteCard extends ConsumerWidget {
                 child: Text(
                   preview,
                   key: ValueKey('note-preview-${n.id}'),
-                  // (a line less with tags, so nothing is cut mid-line)
-                  maxLines: tags.isEmpty ? 5 : 4,
+                  maxLines: 5 - extraRows,
                   overflow: TextOverflow.ellipsis,
                   style: context.text.bodyMedium?.copyWith(
                     color: g.textSecondary,
@@ -512,6 +516,22 @@ class _NoteCard extends ConsumerWidget {
                 style: context.text.labelMedium?.copyWith(
                   color: g.accent,
                   fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            if (links.isNotEmpty) ...[
+              const SizedBox(height: Insets.xs),
+              Tooltip(
+                message: links,
+                child: Text(
+                  links,
+                  key: ValueKey('note-links-${n.id}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.labelMedium?.copyWith(
+                    color: g.textSecondary,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],

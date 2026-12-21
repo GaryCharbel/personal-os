@@ -823,7 +823,12 @@ void main() {
       expect((await all(tester)).single.projectId, site);
       expect(
         tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
-        allOf(startsWith('Work · Edited '), endsWith(' · Website')),
+        allOf(startsWith('Work · Edited '), isNot(contains('Website'))),
+      );
+      // (the project has a line of its own)
+      expect(
+        tester.widget<Text>(find.byKey(ValueKey('note-links-$id'))).data,
+        'Website',
       );
       // And taken off again.
       await tester.tap(find.text('Plan'));
@@ -946,10 +951,7 @@ void main() {
       await projects.softDelete(site);
       await open(tester);
       // (its card doesn't name a project that isn't there)
-      expect(
-        tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
-        isNot(contains('Website')),
-      );
+      expect(find.byKey(ValueKey('note-links-$id')), findsNothing);
       await tester.tap(find.text('Plan'));
       await settleApp(tester);
       expect(find.text('A deleted project'), findsOneWidget);
@@ -1088,8 +1090,8 @@ void main() {
       GoRouter.of(tester.element(find.byType(AppShell))).go('/notes');
       await settleApp(tester);
       expect(
-        tester.widget<Text>(find.byKey(ValueKey('note-footer-${n.id}'))).data,
-        endsWith(' · Task: Book venue · Launch'),
+        tester.widget<Text>(find.byKey(ValueKey('note-links-${n.id}'))).data,
+        'Task: Book venue · Launch',
       );
     });
 
@@ -1164,10 +1166,7 @@ void main() {
       );
       await tasks.softDelete([task]);
       await open(tester);
-      expect(
-        tester.widget<Text>(find.byKey(ValueKey('note-footer-$id'))).data,
-        isNot(contains('Book venue')),
-      );
+      expect(find.byKey(ValueKey('note-links-$id')), findsNothing);
       await tester.tap(find.text('Venue options'));
       await settleApp(tester);
       expect(find.text('A deleted task'), findsOneWidget);
@@ -1236,4 +1235,45 @@ void main() {
     await settleApp(tester);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'fits the smallest window with a long task, project and tags on a card',
+    (tester) async {
+      final projects = ProjectRepository(db, ActivityRepository(db));
+      final tasks = TaskRepository(db, ActivityRepository(db));
+      const projectName =
+          'Website relaunch for the whole product line, phase two and three';
+      const taskTitle =
+          'Book a venue for the launch party with room for everyone invited';
+      final site = await projects.create(
+        name: projectName,
+        environment: LifeEnvironment.work,
+      );
+      final task = await tasks.create(
+        title: taskTitle,
+        environment: LifeEnvironment.work,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title:
+            'A very long title that goes on and on well past what a card can '
+            'show',
+        body: 'One\nTwo\nThree\nFour\nFive',
+        taskId: task,
+        projectId: site,
+        tags: ['launch', 'venues'],
+      );
+      await open(tester, size: const Size(1100, 700));
+      expect(tester.takeException(), isNull);
+      final links = tester.widget<Text>(find.byKey(ValueKey('note-links-$id')));
+      expect(links.data, 'Task: $taskTitle · $projectName');
+      // (tags and links each take a line from the text)
+      expect(
+        tester.widget<Text>(find.byKey(ValueKey('note-preview-$id'))).maxLines,
+        3,
+      );
+      expect(find.byKey(ValueKey('note-tags-$id')), findsOneWidget);
+      expect(find.byKey(ValueKey('note-footer-$id')), findsOneWidget);
+    },
+  );
 }
