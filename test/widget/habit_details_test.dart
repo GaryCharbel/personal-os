@@ -188,6 +188,61 @@ void main() {
     });
   });
 
+  group('the week’s figure, with only habits a number of times a week '
+      'started this week', () {
+    Future<String> started(String name) async {
+      final id = await add(
+        name,
+        schedule: HabitSchedule.weekly,
+        timesPerWeek: 2,
+      );
+      // (added on Tuesday the 10th)
+      await habits.update(
+        id,
+        HabitsCompanion(createdAt: Value(DateTime(2026, 3, 10))),
+      );
+      return id;
+    }
+
+    testWidgets('one: it says when it counts, and ticking still counts '
+        'for today', (tester) async {
+      final id = await started('Reading');
+      await open(tester);
+      var week = tile(tester, 'habits-tile-week');
+      expect(
+        (week.value, week.footnote),
+        ('–', 'Counts from its first whole week'),
+      );
+      await tester.tap(find.byKey(ValueKey('habit-day-$id-${key(11)}')));
+      await settleApp(tester);
+      week = tile(tester, 'habits-tile-week');
+      expect(
+        (week.value, week.footnote),
+        ('–', 'Counts from its first whole week'),
+      );
+      expect(tile(tester, 'habits-tile-today').value, '1 of 1');
+    });
+
+    testWidgets('several: "their"; with another habit, the usual figure', (
+      tester,
+    ) async {
+      await started('Reading');
+      await started('Gym');
+      // (a daily habit, out of sight until it's brought back)
+      final planning = await add('Planning', done: [march(9)]);
+      await habits.softDelete(planning);
+      await open(tester);
+      expect(
+        tile(tester, 'habits-tile-week').footnote,
+        'Counts from their first whole week',
+      );
+      await tester.runAsync(() => habits.restore(planning));
+      await settleApp(tester);
+      final week = tile(tester, 'habits-tile-week');
+      expect((week.value, week.footnote), ('14%', '1 of 7 times'));
+    });
+  });
+
   group('opening a habit', () {
     testWidgets('its name opens its history; back returns to the list', (
       tester,
@@ -627,6 +682,36 @@ void main() {
       expect(weeks.top, calendar.top);
       expect(weeks.height, calendar.height);
       expect(heat(id, '2025-09-15'), findsOneWidget);
+    });
+
+    testWidgets('resizing between side by side and stacked keeps the '
+        'calendar’s focus and cursor', (tester) async {
+      final id = await add('Gym');
+      await open(tester, id: id);
+      Rect card(String k) => tester.getRect(find.byKey(Key(k)));
+      // Stacked to start with.
+      expect(card('habit-weeks').top, greaterThan(card('habit-heatmap').top));
+      calendar(tester).requestFocus();
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(ringed(tester, id, key(3)), isTrue);
+      // Wider: side by side.
+      tester.view.physicalSize = const Size(1920, 1080);
+      await settleApp(tester);
+      expect(tester.takeException(), isNull);
+      expect(card('habit-weeks').top, card('habit-heatmap').top);
+      expect(calendar(tester).hasPrimaryFocus, isTrue);
+      expect(ringed(tester, id, key(3)), isTrue);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(await doneDays(tester, id), [key(3)]);
+      // And narrow again.
+      tester.view.physicalSize = const Size(1100, 700);
+      await settleApp(tester);
+      expect(tester.takeException(), isNull);
+      expect(card('habit-weeks').top, greaterThan(card('habit-heatmap').top));
+      expect(calendar(tester).hasPrimaryFocus, isTrue);
+      expect(ringed(tester, id, key(3)), isTrue);
     });
 
     testWidgets('with larger text: nothing overflows, still as tall', (

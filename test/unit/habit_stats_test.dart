@@ -310,16 +310,29 @@ void main() {
         'whole week', () {
       final h = habit(added: DateTime(2026, 2, 28));
       final done = span(DateTime(2026, 2, 28), DateTime(2026, 3, 10));
-      // That weekend, and the week after while it's still open: no
-      // average yet (not "2 of 7").
-      for (final day in [DateTime(2026, 3, 1), DateTime(2026, 3, 4)]) {
-        final early = weekCounts(h, done, day);
-        expect(averagePerWeek(early), isNull);
+      // That weekend: no average yet (not "2 of 7"), and not next week
+      // either: its first whole week only starts then.
+      final weekend = weekCounts(h, done, DateTime(2026, 3, 1));
+      expect(averagePerWeek(weekend), isNull);
+      expect(
+        averageLabel(weekend),
+        'No full week yet: the average starts once its first whole week '
+        'is over.',
+      );
+      // All of the week after, its first whole one, still open: next week.
+      for (final day in [DateTime(2026, 3, 2), DateTime(2026, 3, 8)]) {
+        final open = weekCounts(h, done, day);
+        expect(averagePerWeek(open), isNull);
         expect(
-          averageLabel(early),
+          averageLabel(open),
           'No full week yet: the average starts next week.',
         );
       }
+      // The Monday after that: there it is.
+      expect(
+        averageLabel(weekCounts(h, done, DateTime(2026, 3, 9))),
+        'On average 7 of 7 a week, over the last full week.',
+      );
       final counts = weekCounts(h, done, today);
       expect(
         [for (final c in counts.skip(5)) (c.done, c.full)],
@@ -369,8 +382,17 @@ void main() {
         today,
       );
       expect(averagePerWeek(counts), isNull);
+      // (added on the Tuesday: this week isn't its first whole one)
       expect(
         averageLabel(counts),
+        'No full week yet: the average starts once its first whole week '
+        'is over.',
+      );
+      // Added on the Monday: this week is, and next week it's over.
+      expect(
+        averageLabel(
+          weekCounts(habit(added: DateTime(2026, 3, 9)), march([10]), today),
+        ),
         'No full week yet: the average starts next week.',
       );
     });
@@ -848,12 +870,18 @@ void main() {
         march([10, 11]),
       );
       var s = habitsSummary([weekly(DateTime(2026, 3, 10))], today);
-      expect((s.weekDone, s.weekTarget), (0, 0));
+      expect((s.weekDone, s.weekTarget, s.weekWaiting), (0, 0, 1));
       // (still due, and done, today)
       expect((s.doneToday, s.dueToday), (1, 1));
       // Added on the Monday: the week is whole.
       s = habitsSummary([weekly(DateTime(2026, 3, 9))], today);
-      expect((s.weekDone, s.weekTarget), (2, 2));
+      expect((s.weekDone, s.weekTarget, s.weekWaiting), (2, 2, 0));
+      // Next to a daily habit: the week's figure is the daily one's.
+      s = habitsSummary([
+        weekly(DateTime(2026, 3, 10)),
+        entry(gym, march([9])),
+      ], today);
+      expect((s.weekDone, s.weekTarget, s.weekWaiting), (1, 7, 1));
     });
 
     test('a share as a percentage', () {

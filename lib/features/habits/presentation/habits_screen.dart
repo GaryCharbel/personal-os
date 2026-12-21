@@ -155,7 +155,12 @@ class _Summary extends ConsumerWidget {
             key: const Key('habits-tile-week'),
             label: 'This week',
             value: percentLabel(s.weekDone, s.weekTarget),
-            footnote: '${s.weekDone} of ${s.weekTarget} times',
+            // (only habits a number of times a week, started this week:
+            // nothing to be a share of yet)
+            footnote: s.weekTarget == 0 && s.weekWaiting > 0
+                ? 'Counts from ${s.weekWaiting == 1 ? 'its' : 'their'} '
+                      'first whole week'
+                : '${s.weekDone} of ${s.weekTarget} times',
             icon: Icons.date_range_rounded,
           ),
         ),

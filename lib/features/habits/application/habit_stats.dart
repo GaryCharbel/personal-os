@@ -83,7 +83,16 @@ String streakFigure(Streak s) {
 /// what counts for it) and how many it's meant to be. [full] when the week
 /// is over and the habit had started by its first day: only those go in an
 /// average (a week it started part-way through would pull it down).
-typedef WeekCount = ({DateTime start, int done, int target, bool full});
+///
+/// [whole] when the habit had started by the week's first day, whether or
+/// not the week is over yet.
+typedef WeekCount = ({
+  DateTime start,
+  int done,
+  int target,
+  bool full,
+  bool whole,
+});
 
 /// [h]'s last [weeks] weeks, oldest first, ending with the week of
 /// [today]. Pure.
@@ -106,6 +115,7 @@ List<WeekCount> weekCounts(
           done: doneThisWeek(h, done, start, weekStart: weekStart),
           target: target,
           full: i > 0 && !start.isBefore(first),
+          whole: !start.isBefore(first),
         );
       }(),
   ];
@@ -123,10 +133,18 @@ double? averagePerWeek(List<WeekCount> counts) {
 }
 
 /// The average of [counts] in words: "On average 4.5 of 7 a week, over the
-/// last 7 full weeks."
+/// last 7 full weeks." Before there's a full week it says when the average
+/// starts: next week when this week is the habit's first whole one;
+/// otherwise (it started part-way through this week) only once the whole
+/// week after this one is over."
 String averageLabel(List<WeekCount> counts) {
   final avg = averagePerWeek(counts);
-  if (avg == null) return 'No full week yet: the average starts next week.';
+  if (avg == null) {
+    return counts.last.whole
+        ? 'No full week yet: the average starts next week.'
+        : 'No full week yet: the average starts once its first whole week '
+              'is over.';
+  }
   final n = counts.where((c) => c.full).length;
   final target = counts.last.target;
   var figure = avg.toStringAsFixed(1);
@@ -303,12 +321,15 @@ RecentCompletion recentCompletion(
 
 /// The Habits page in three figures: of the habits due today, how many are
 /// done; this week's times done of the times meant; and the habit with the
-/// longest streak going (null when none has one).
+/// longest streak going (null when none has one). [weekWaiting]: the
+/// habits not in the week's figure yet (a number of times a week, started
+/// part-way through this week).
 typedef HabitsSummary = ({
   int doneToday,
   int dueToday,
   int weekDone,
   int weekTarget,
+  int weekWaiting,
   Habit? streakHabit,
   Streak streak,
 });
@@ -332,6 +353,7 @@ HabitsSummary habitsSummary(
   var dueToday = 0;
   var weekDone = 0;
   var target = 0;
+  var waiting = 0;
   Habit? streakHabit;
   Streak best = (count: 0, inWeeks: false);
   var bestDays = 0;
@@ -353,6 +375,8 @@ HabitsSummary habitsSummary(
       }
       weekDone += n > had ? had : n;
       target += had;
+    } else {
+      waiting++;
     }
     final isDone = e.done.contains(key) && isScheduledOn(h, today);
     final due = h.schedule == HabitSchedule.weekly
@@ -373,6 +397,7 @@ HabitsSummary habitsSummary(
     dueToday: dueToday,
     weekDone: weekDone,
     weekTarget: target,
+    weekWaiting: waiting,
     streakHabit: streakHabit,
     streak: best,
   );

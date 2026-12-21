@@ -17,13 +17,25 @@ import 'habit_weeks_chart.dart';
 
 /// One habit's history: its streaks, how well it was kept up lately, its
 /// calendar and its weeks.
-class HabitDetailsScreen extends ConsumerWidget {
+class HabitDetailsScreen extends ConsumerStatefulWidget {
   const HabitDetailsScreen({super.key, required this.habitId});
 
   final String habitId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HabitDetailsScreen> createState() => _HabitDetailsScreenState();
+}
+
+class _HabitDetailsScreenState extends ConsumerState<HabitDetailsScreen> {
+  /// The calendar's key: it moves between two places as the window is
+  /// resized (beside the weeks, or above them) and keeps its keyboard
+  /// focus and cursor through the move. (One per habit: the screen is
+  /// keyed by the habit's id.)
+  final _calendarKey = GlobalKey(debugLabel: 'habit calendar');
+
+  @override
+  Widget build(BuildContext context) {
+    final habitId = widget.habitId;
     final details = ref.watch(habitDetailsProvider(habitId));
     void goBack() => context.go('/habits');
     final back = IconButton(
@@ -69,7 +81,12 @@ class HabitDetailsScreen extends ConsumerWidget {
                     ),
                   ],
                 )
-              : _Details(habit: entry.habit, done: entry.done, back: back),
+              : _Details(
+                  habit: entry.habit,
+                  done: entry.done,
+                  back: back,
+                  calendarKey: _calendarKey,
+                ),
         ),
       ),
     );
@@ -77,11 +94,17 @@ class HabitDetailsScreen extends ConsumerWidget {
 }
 
 class _Details extends ConsumerWidget {
-  const _Details({required this.habit, required this.done, required this.back});
+  const _Details({
+    required this.habit,
+    required this.done,
+    required this.back,
+    required this.calendarKey,
+  });
 
   final Habit habit;
   final Set<String> done;
   final Widget back;
+  final GlobalKey calendarKey;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -232,7 +255,7 @@ class _Details extends ConsumerWidget {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        HabitHeatmap(habit: h, done: done),
+                        HabitHeatmap(key: calendarKey, habit: h, done: done),
                         const SizedBox(height: Insets.lg),
                         HabitWeeksChart(habit: h, done: done),
                       ],
@@ -250,7 +273,7 @@ class _Details extends ConsumerWidget {
                     children: [
                       TableRow(
                         children: [
-                          HabitHeatmap(habit: h, done: done),
+                          HabitHeatmap(key: calendarKey, habit: h, done: done),
                           const SizedBox.shrink(),
                           TableCell(
                             verticalAlignment: TableCellVerticalAlignment.fill,
