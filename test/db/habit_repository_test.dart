@@ -134,4 +134,36 @@ void main() {
     expect(await habits.restore('nope'), isFalse);
     expect(await habits.setDone('nope', today, true, today: today), isFalse);
   });
+
+  test(
+    'one habit, live: changed, deleted (still there), or never there',
+    () async {
+      final id = await add('Gym');
+      final seen = <String?>[];
+      final sub = habits
+          .watchHabit(id)
+          .listen(
+            (h) => seen.add(
+              h == null
+                  ? null
+                  : '${h.name}${h.deletedAt == null ? '' : ' (deleted)'}',
+            ),
+          );
+      await pumpEventQueue();
+      await habits.edit(
+        id,
+        name: 'Boxing',
+        color: 0xFFF43F5E,
+        schedule: HabitSchedule.daily,
+        timesPerWeek: 3,
+        weekdayMask: 127,
+      );
+      await pumpEventQueue();
+      await habits.softDelete(id);
+      await pumpEventQueue();
+      await sub.cancel();
+      expect(seen, ['Gym', 'Boxing', 'Boxing (deleted)']);
+      expect(await habits.watchHabit('nope').first, isNull);
+    },
+  );
 }

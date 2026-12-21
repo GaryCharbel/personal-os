@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/habits/presentation/habit_details_screen.dart';
 import '../features/habits/presentation/habits_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
@@ -110,7 +111,11 @@ final List<AppSection> appSections = [
     icon: Icons.repeat_rounded,
     path: '/habits',
     usesEnvironment: true,
-    builder: (context, state) => const HabitsScreen(),
+    // One habit's history is the same page with `?id=`, like a project.
+    builder: (context, state) => switch (state.uri.queryParameters['id']) {
+      final id? => HabitDetailsScreen(key: ValueKey(id), habitId: id),
+      null => const HabitsScreen(),
+    },
   ),
   AppSection(
     id: 'settings',
