@@ -1099,6 +1099,7 @@ class TaskRepository {
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
     final now = DateTime.now();
+    await TaskReminderSync.markDeletesRestorable(_db, now);
     for (final id in ids) {
       final task = await getTask(id);
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
