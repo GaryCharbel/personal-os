@@ -11,20 +11,39 @@ import '../application/note_draft.dart';
 import '../application/note_markdown.dart';
 import 'note_markdown_view.dart';
 
-/// Opens the editor for a new note, or to change [note].
-Future<void> showNoteEditor(BuildContext context, {Note? note}) {
+/// Whether a note is being opened (its tags read) right now.
+var _opening = false;
+
+/// Opens the editor for a new note, or to change [note]. A second call
+/// while one is opening does nothing (two editors on one note would save
+/// over each other).
+Future<void> showNoteEditor(BuildContext context, {Note? note}) async {
+  if (_opening) return;
   final container = ProviderScope.containerOf(context, listen: false);
-  final draft = note != null
-      ? NoteDraft.of(note)
-      : NoteDraft.fresh(
-          container.read(environmentFilterProvider).environment ??
-              LifeEnvironment.work,
-        );
   // The actions report through the app's messenger, which outlives the
   // dialog.
   final actions = NoteActions.of(context);
-  return showDialog<void>(
-    context: context,
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final NoteDraft draft;
+  if (note == null) {
+    draft = NoteDraft.fresh(
+      container.read(environmentFilterProvider).environment ??
+          LifeEnvironment.work,
+    );
+  } else {
+    final List<String>? tags;
+    _opening = true;
+    try {
+      tags = await actions.tagsOf(note);
+    } finally {
+      _opening = false;
+    }
+    // (it said why; without its tags, saving would take them off)
+    if (tags == null || !navigator.mounted) return;
+    draft = NoteDraft.of(note, tags: tags);
+  }
+  await showDialog<void>(
+    context: navigator.context,
     // A click outside doesn't throw away what was typed.
     barrierDismissible: false,
     builder: (_) => NoteEditor(initial: draft, note: note, actions: actions),
@@ -54,6 +73,8 @@ class _NoteEditorState extends State<NoteEditor> {
   late final _title = TextEditingController(text: widget.initial.title);
   late final _body = TextEditingController(text: widget.initial.body);
   final _bodyFocus = FocusNode();
+  final _tag = TextEditingController();
+  late List<String> _tags = widget.initial.tags;
 
   /// Holds the keyboard while reading, so the dialog's shortcuts work
   /// before anything is clicked.
@@ -74,16 +95,18 @@ class _NoteEditorState extends State<NoteEditor> {
     environment: _environment,
     title: _title.text,
     body: _body.text,
+    tags: _tags,
   );
 
   /// Whether closing now would lose something typed.
-  bool get _dirty => !_current.sameAs(_saved);
+  bool get _dirty => !_current.sameAs(_saved) || _tag.text.trim().isNotEmpty;
 
   @override
   void dispose() {
     _title.dispose();
     _body.dispose();
     _bodyFocus.dispose();
+    _tag.dispose();
     _readingFocus.dispose();
     super.dispose();
   }
@@ -95,6 +118,24 @@ class _NoteEditorState extends State<NoteEditor> {
       if (_problem != null) _problem = _current.problem;
     });
   }
+
+  /// Adds what's typed in the tag field (several at once with commas).
+  void _addTag() {
+    var d = _current;
+    for (final name in _tag.text.split(',')) {
+      d = d.withTag(name);
+    }
+    _tag.clear();
+    setState(() {
+      _tags = d.tags;
+      if (_problem != null) _problem = _current.problem;
+    });
+  }
+
+  void _removeTag(String name) => setState(() {
+    _tags = _current.withoutTag(name).tags;
+    if (_problem != null) _problem = _current.problem;
+  });
 
   void _setReading(bool reading) {
     if (reading == _reading) return;
@@ -134,6 +175,8 @@ class _NoteEditorState extends State<NoteEditor> {
 
   Future<void> _save() async {
     if (_saving) return;
+    // A tag typed but not yet added is meant to be saved too.
+    if (_tag.text.trim().isNotEmpty) _addTag();
     final draft = _current;
     final problem = draft.problem;
     if (problem != null) {
@@ -307,6 +350,44 @@ class _NoteEditorState extends State<NoteEditor> {
                               '- list, - [ ] checklist, **bold**',
                         ),
                       ),
+                    const SizedBox(height: Insets.md),
+                    Wrap(
+                      key: const Key('note-tags'),
+                      spacing: Insets.sm,
+                      runSpacing: Insets.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final t in _tags)
+                          InputChip(
+                            key: ValueKey('note-tag-$t'),
+                            label: Text('#$t'),
+                            visualDensity: VisualDensity.compact,
+                            deleteButtonTooltipMessage: 'Remove #$t',
+                            onDeleted: () => _removeTag(t),
+                          ),
+                        SizedBox(
+                          width: 170,
+                          child: Tooltip(
+                            message:
+                                'Tags group notes on the same side (Work or '
+                                'Personal). Enter adds it; commas add several.',
+                            child: TextField(
+                              key: const Key('note-add-tag'),
+                              controller: _tag,
+                              textInputAction: TextInputAction.done,
+                              // Enter adds it and stays for the next one
+                              // (the default drops the keyboard).
+                              onEditingComplete: _addTag,
+                              onChanged: (_) => setState(() {}),
+                              decoration: const InputDecoration(
+                                hintText: 'Add a tag',
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     if (_problem != null) ...[
                       const SizedBox(height: Insets.md),
                       Row(

@@ -121,4 +121,79 @@ void main() {
     expect(await notes.softDelete('nope'), isFalse);
     expect(await notes.restore('nope'), isFalse);
   });
+  group('tags', () {
+    Future<List<String>> names(String id) async => [
+      for (final t in await notes.getNoteTags(id)) t.name,
+    ];
+
+    test(
+      'a new note with tags: made once per side, whatever the capitals',
+      () async {
+        final a = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'A',
+          tags: ['#Travel', ' école ', 'travel', ''],
+        );
+        final b = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'B',
+          tags: ['TRAVEL', 'École'],
+        );
+        expect(await names(a), ['Travel', 'école']);
+        expect(await names(b), ['Travel', 'école']);
+        expect(await db.select(db.tags).get(), hasLength(2));
+        // The other side has its own.
+        final c = await notes.create(
+          environment: LifeEnvironment.personal,
+          title: 'C',
+          tags: ['travel'],
+        );
+        expect(await db.select(db.tags).get(), hasLength(3));
+        expect(
+          (await notes.getNoteTags(c)).single.environment,
+          LifeEnvironment.personal,
+        );
+      },
+    );
+
+    test('editing sets the tags to exactly those given; not an edit', () async {
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'A',
+        body: 'B',
+        tags: ['one', 'two'],
+      );
+      final then = await age(id);
+      expect(
+        await notes.edit(id, title: 'A', body: 'B', tags: ['two', 'three']),
+        isTrue,
+      );
+      expect(await names(id), ['three', 'two']);
+      expect((await notes.getNote(id))!.updatedAt, then);
+      // Without tags given, they stay.
+      expect(await notes.edit(id, title: 'A', body: 'B2'), isTrue);
+      expect(await names(id), ['three', 'two']);
+      // A tag taken off stays for other notes.
+      expect(await db.select(db.tags).get(), hasLength(3));
+    });
+
+    test('tags by note, live', () async {
+      final a = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'A',
+        tags: ['b', 'a'],
+      );
+      await add('No tags');
+      final map = await notes.watchTagsByNote().first;
+      expect(map.keys, [a]);
+      expect(map[a]!.map((t) => t.name), ['a', 'b']);
+    });
+
+    test('a deleted note takes no tags', () async {
+      final id = await add('A');
+      await notes.softDelete(id);
+      expect(await notes.edit(id, title: 'A', body: '', tags: ['x']), isFalse);
+      expect(await db.select(db.tags).get(), isEmpty);
+    });
+  });
 }
