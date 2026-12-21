@@ -432,9 +432,10 @@ class _NoteCard extends ConsumerWidget {
       // (how far its checklist is, short enough to stay on the line)
       if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),
-      // (last: long names are what shortens)
-      ?project?.name,
+      // (last: long names are what shortens; the task before the project,
+      // so a long project name can't hide it)
       if (task != null && task.deletedAt == null) 'Task: ${task.title}',
+      ?project?.name,
     ].join(' · ');
     return Semantics(
       button: true,

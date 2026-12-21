@@ -458,6 +458,13 @@ void main() {
       expect(await notes.getNoteTags(id), isEmpty);
       expect(n.updatedAt, then);
       expect((await notes.getNote(other))!.environment, LifeEnvironment.work);
+      // The project's history says the note left it.
+      final log = await (db.select(
+        db.activityLogs,
+      )..where((l) => l.action.equals('unlinked'))).get();
+      expect(log.single.entityId, id);
+      expect(log.single.projectId, site);
+      expect(log.single.details, 'Venue options');
     });
 
     test(
@@ -485,6 +492,17 @@ void main() {
           title: 'Plan',
           projectId: site,
         );
+        // Linked to the task and to another project.
+        final shop = await projects.create(
+          name: 'Shop',
+          environment: LifeEnvironment.work,
+        );
+        final ofTaskElsewhere = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Catering',
+          taskId: task,
+          projectId: shop,
+        );
         await projects.moveToEnvironment(site, LifeEnvironment.personal);
         final a = (await notes.getNote(ofTask))!;
         expect(a.environment, LifeEnvironment.personal);
@@ -493,8 +511,54 @@ void main() {
         final b = (await notes.getNote(ofProject))!;
         expect(b.environment, LifeEnvironment.personal);
         expect(b.projectId, site);
+        final c = (await notes.getNote(ofTaskElsewhere))!;
+        expect(c.environment, LifeEnvironment.personal);
+        expect(c.projectId, isNull);
+        // Only the project it left says so.
+        final log = await (db.select(
+          db.activityLogs,
+        )..where((l) => l.action.equals('unlinked'))).get();
+        expect(log.single.entityId, ofTaskElsewhere);
+        expect(log.single.projectId, shop);
+        expect(log.single.details, 'Catering');
       },
     );
+
+    test('a project moved to the other side leaves a note of another task with '
+        'its task, off the project', () async {
+      final projects = ProjectRepository(db, ActivityRepository(db));
+      final site = await projects.create(
+        name: 'Website',
+        environment: LifeEnvironment.work,
+      );
+      // A task outside the project; the note is in both.
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue options',
+        taskId: task,
+        projectId: site,
+        tags: ['venues'],
+      );
+      final then = await age(id);
+      await projects.moveToEnvironment(site, LifeEnvironment.personal);
+      final n = (await notes.getNote(id))!;
+      expect(n.environment, LifeEnvironment.work);
+      expect(n.taskId, task);
+      expect(n.projectId, isNull);
+      expect((await notes.getNoteTags(id)).map((t) => t.name), ['venues']);
+      expect(n.updatedAt, then);
+      // The project's history says the note left it.
+      final log = await (db.select(
+        db.activityLogs,
+      )..where((l) => l.action.equals('unlinked'))).get();
+      expect(log.single.entityId, id);
+      expect(log.single.projectId, site);
+      expect(log.single.details, 'Venue options');
+    });
 
     test('a note keeps its link when its task is deleted (for Undo)', () async {
       final task = await tasks.create(

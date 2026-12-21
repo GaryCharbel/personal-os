@@ -1089,7 +1089,7 @@ void main() {
       await settleApp(tester);
       expect(
         tester.widget<Text>(find.byKey(ValueKey('note-footer-${n.id}'))).data,
-        endsWith(' · Launch · Task: Book venue'),
+        endsWith(' · Task: Book venue · Launch'),
       );
     });
 
