@@ -4,6 +4,7 @@
 // Output: build/review_frames/palette_*.png
 //
 // Uses an in-memory database with made-up records: no personal data.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -26,6 +27,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/search_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/palette/application/palette.dart';
@@ -57,6 +59,16 @@ Future<void> _seed(AppDatabase db) async {
     status: ProjectStatus.planning,
   );
   final tasks = TaskRepository(db, activity);
+  await tasks.create(
+    title: 'Relaunch press kit',
+    environment: LifeEnvironment.work,
+    projectId: project,
+    status: TaskStatus.completed,
+  );
+  await tasks.create(
+    title: 'Call the venue about the party',
+    environment: LifeEnvironment.personal,
+  );
   for (final (title, env, inProject) in [
     ('Website relaunch: final copy review', LifeEnvironment.work, true),
     ('Relaunch day: check the redirects', LifeEnvironment.work, true),
@@ -90,6 +102,28 @@ Future<void> _seed(AppDatabase db) async {
     timesPerWeek: 2,
   );
 }
+
+/// The search, held back or failing on demand, for the frames of its
+/// states.
+class _ReviewSearch extends SearchRepository {
+  _ReviewSearch(super.db);
+  Completer<void>? hold;
+  bool fail = false;
+
+  @override
+  Future<List<TaskHit>> findTasks(
+    String query, {
+    LifeEnvironment? environment,
+    int limit = SearchRepository.defaultLimit,
+  }) async {
+    await hold?.future;
+    if (fail) throw StateError('the database file is locked');
+    return super.findTasks(query, environment: environment, limit: limit);
+  }
+}
+
+/// The clock the frames are drawn at, so their dates never change.
+final _now = DateTime(2026, 12, 22, 10, 30);
 
 /// Made-up entries with long names, for the overflow check: more than the
 /// 50 the palette shows.
@@ -146,6 +180,7 @@ Future<void> main() async {
       ('light', AppThemeMode.light),
       ('long', AppThemeMode.dark),
       ('large', AppThemeMode.dark),
+      ('states', AppThemeMode.dark),
     ]) {
       final name = '${variant}_$sizeName';
       testWidgets('palette $name', (tester) async {
@@ -169,6 +204,7 @@ Future<void> main() async {
         final bootstrap = await tester.runAsync(
           () => BootstrapConfig.load(tmp),
         );
+        final search = _ReviewSearch(db);
         final boundary = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(
@@ -181,6 +217,8 @@ Future<void> main() async {
                 ),
                 bootstrapConfigProvider.overrideWithValue(bootstrap!),
                 appDataDirProvider.overrideWithValue(() async => tmp),
+                nowProvider.overrideWithValue(_now),
+                searchRepositoryProvider.overrideWithValue(search),
                 if (variant == 'long')
                   paletteItemsProvider.overrideWithValue(_longItems),
               ],
@@ -263,11 +301,39 @@ Future<void> main() async {
             await shot('typed');
             await tester.enterText(field, 'relaunch');
             await shot('grouped');
+            // The keyboard on the project, below the tasks' group.
+            for (var i = 0; i < 3; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            }
+            await shot('item_selected');
             await tester.enterText(field, 'zebra');
             await shot('no_match');
             await closePalette();
             go('/settings?tab=shortcuts');
             await shot('settings_shortcuts');
+          case 'states':
+            await openPalette();
+            // Only tasks and a habit match; no page.
+            await tester.enterText(field, 'review');
+            await shot('items_only');
+            // A finished task says so.
+            await tester.enterText(field, 'press kit');
+            await shot('done');
+            // The search held back: pages at once, the rest on its way.
+            // (Typed into an empty box: once something was found, the
+            // last finds stand in while the next search runs.)
+            await tester.enterText(field, '');
+            search.hold = Completer<void>();
+            await tester.enterText(field, 'cal');
+            await shot('searching');
+            search.hold!.complete();
+            search.hold = null;
+            await settle();
+            // The search failing: pages still listed, and what to do.
+            search.fail = true;
+            await tester.enterText(field, 'tasks');
+            await shot('search_failed');
+            search.fail = false;
           default:
             await shot('top_bar');
             final mouse = await tester.createGesture(
@@ -303,7 +369,7 @@ Future<void> main() async {
             await tester.enterText(field, 'relaunch');
             await shot('grouped');
             // The keyboard on the project, below the tasks' group.
-            for (var i = 0; i < 2; i++) {
+            for (var i = 0; i < 3; i++) {
               await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
             }
             await shot('item_selected');
