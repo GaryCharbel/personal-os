@@ -317,7 +317,8 @@ class _Profile extends ConsumerWidget {
     );
 
     return Tooltip(
-      message: status.detail,
+      // The label too: with large text it can still be cut.
+      message: '${status.label}\n${status.detail}',
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: collapsed ? 0 : Insets.sm),
         child: Row(
@@ -340,6 +341,8 @@ class _Profile extends ConsumerWidget {
                     Text(
                       status.label,
                       style: context.text.bodySmall,
+                      // One line at normal size; two with large text.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],

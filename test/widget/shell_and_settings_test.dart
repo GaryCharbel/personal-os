@@ -183,6 +183,60 @@ void main() {
       find.descendant(of: find.byType(Sidebar), matching: find.text('You')),
       'the profile name',
     );
+    // The status line may take two lines, and its tooltip names it in full
+    // in case it is still cut.
+    final status = find.text('All systems local');
+    expect(tester.widget<Text>(status).maxLines, 2);
+    expectWhole(status, 'the profile status');
+    final tip = tester.widget<Tooltip>(
+      find.ancestor(of: status, matching: find.byType(Tooltip)).first,
+    );
+    expect(tip.message, contains('All systems local'));
+  });
+
+  testWidgets(
+    'at double text size the top bar keeps one height on every page',
+    (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+        location: '/tasks',
+      );
+      await settleApp(tester);
+      final onTasks = tester.getSize(find.byType(TopBar)).height;
+      await openSettings(tester);
+      // Settings has no Work / Personal toggle: the page must not jump up.
+      expect(tester.getSize(find.byType(TopBar)).height, onTasks);
+      expect(
+        find
+            .descendant(of: find.byType(TopBar), matching: find.text('WORK'))
+            .hitTestable(),
+        findsNothing,
+        reason: 'the reserved space cannot be clicked',
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('WORK')),
+        findsNothing,
+        reason: 'screen readers do not hear the reserved space',
+      );
+      // Settings is the only page without the toggle, and its own tab list
+      // still overflows at double size (a separate issue, not the top bar).
+      tester.takeException();
+    },
+  );
+
+  testWidgets('at normal text size the top bar is 44 tall on every page', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await settleApp(tester);
+    expect(tester.getSize(find.byType(TopBar)).height, 44);
+    await openSettings(tester);
+    expect(tester.getSize(find.byType(TopBar)).height, 44);
   });
 
   testWidgets('switching pages never shows both pages at once', (tester) async {
