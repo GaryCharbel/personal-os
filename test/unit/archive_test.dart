@@ -105,8 +105,131 @@ Note _note(
   taskId: taskId,
 );
 
+Habit _habit(
+  String id,
+  DateTime? deletedAt, {
+  LifeEnvironment env = _work,
+  HabitSchedule schedule = HabitSchedule.daily,
+  int timesPerWeek = 3,
+  DateTime? archivedAt,
+}) => Habit(
+  id: id,
+  createdAt: _made,
+  updatedAt: _made,
+  deletedAt: deletedAt,
+  name: 'Habit $id',
+  environment: env,
+  icon: 0xe5ca,
+  color: 0xFF4D8DFF,
+  schedule: schedule,
+  timesPerWeek: timesPerWeek,
+  weekdayMask: 127,
+  sortOrder: 0,
+  archivedAt: archivedAt,
+);
+
 void main() {
   DateTime day(int d, [int hour = 9]) => DateTime(2026, 12, d, hour);
+
+  group('deleted habits', () {
+    test('a group of their own, last, newest first, with their details', () {
+      final groups = archiveGroupsOf(
+        notes: [_note('n', day(3), title: 'Ideas')],
+        habits: [
+          (habit: _habit('old', day(1)), loggedDays: 1),
+          (habit: _habit('live', null), loggedDays: 9),
+          (
+            habit: _habit(
+              'new',
+              day(5),
+              schedule: HabitSchedule.weekly,
+              env: _personal,
+            ),
+            loggedDays: 12,
+          ),
+        ],
+      );
+      expect(groups.map((g) => g.kind), [ArchiveKind.note, ArchiveKind.habit]);
+      final habits = groups.last.entries;
+      expect(habits.map((e) => e.key), ['habit:new', 'habit:old']);
+      expect(habits.first.title, 'Habit new');
+      expect(habits.first.environment, _personal);
+      expect(habits.first.detail, '3 times a week · 12 logged days');
+      expect(habits.last.detail, 'Every day · 1 logged day');
+      expect(habits.first.wasArchived, isFalse);
+      expect(ArchiveKind.habit.label, 'Habits');
+      expect(ArchiveKind.habit.noun, 'habit');
+    });
+
+    test('one that was archived before it was deleted says so', () {
+      final e = archiveGroupsOf(
+        habits: [
+          (habit: _habit('h', day(4), archivedAt: day(2)), loggedDays: 0),
+        ],
+      ).single.entries.single;
+      expect(e.wasArchived, isTrue);
+      expect(e.detail, 'Every day · no logged days');
+    });
+
+    test('follows the Work/Personal view', () {
+      final habits = [
+        (habit: _habit('w', day(2)), loggedDays: 1),
+        (habit: _habit('p', day(2), env: _personal), loggedDays: 1),
+      ];
+      expect(
+        archiveGroupsOf(habits: habits, env: _work).single.entries.single.id,
+        'w',
+      );
+    });
+
+    test('restored: an archived one says where it went back to', () {
+      final plain = archiveGroupsOf(
+        habits: [(habit: _habit('h', day(4)), loggedDays: 2)],
+      ).single.entries.single;
+      final archived = archiveGroupsOf(
+        habits: [
+          (habit: _habit('h', day(4), archivedAt: day(1)), loggedDays: 2),
+        ],
+      ).single.entries.single;
+      expect(restoredMessage(plain), 'Restored “Habit h”.');
+      expect(
+        restoredMessage(archived),
+        'Restored “Habit h”. It was archived, so it’s back among the archived '
+        'habits: Show archived habits on the Habits page.',
+      );
+      final task = archiveGroupsOf(
+        tasks: [_task('t', day(4))],
+      ).single.entries.single;
+      expect(restoredMessage(task), 'Restored “Task t”.');
+      expect(
+        restoredMessage(task, quiet: true),
+        'Restored “Task t”. Its time passed while it was deleted, so it '
+        'won\'t go off.',
+      );
+    });
+
+    test('the kinds the Archive holds, in words', () {
+      expect(
+        archiveKindsInWords(),
+        'tasks, projects, events, reminders, notes and habits',
+      );
+    });
+
+    test('deleting one forever: how many logged days go with it', () {
+      expect(purgeGoes(const PurgeImpact(goes: {PurgePart.habitLog: 12})), [
+        '12 logged days',
+      ]);
+      expect(purgeGoes(const PurgeImpact(goes: {PurgePart.habitLog: 1})), [
+        '1 logged day',
+      ]);
+      expect(
+        emptyItems(
+          const EmptyImpact(items: {EntityType.habit: 2, EntityType.task: 1}),
+        ),
+        ['1 task', '2 habits'],
+      );
+    });
+  });
 
   group('archiveGroupsOf', () {
     test('groups by kind in a fixed order, empty groups left out', () {
@@ -469,6 +592,7 @@ void main() {
         EntityType.event,
         EntityType.reminder,
         EntityType.note,
+        EntityType.habit,
       ]);
     });
   });

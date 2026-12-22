@@ -250,8 +250,10 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 ),
             ],
             info:
-                'What you delete lands here: tasks, projects, events, '
-                'reminders and notes, the most recently deleted first. '
+                'What you delete lands here: ${archiveKindsInWords()}, the '
+                'most recently deleted first. An archived habit isn’t here: it stays on the '
+                'Habits page, under Show archived habits; a deleted one '
+                'that was archived first comes back archived. '
                 'Follows the Work/Personal view. Restore one with its '
                 'button, or with R on its row (Tab moves between rows); '
                 'Undo deletes it again. Something whose project or task is '
@@ -293,7 +295,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                             ? 'Nothing deleted'
                             : 'Nothing deleted in ${side.label}',
                         message:
-                            'What you delete lands here, ready to restore.',
+                            'Deleted ${archiveKindsInWords()} land here, '
+                            'ready to restore.',
                       )
                     : _list(groups);
               },

@@ -13,6 +13,7 @@ IconData archiveKindIcon(ArchiveKind k) => switch (k) {
   ArchiveKind.event => Icons.calendar_month_rounded,
   ArchiveKind.reminder => Icons.notifications_rounded,
   ArchiveKind.note => Icons.sticky_note_2_rounded,
+  ArchiveKind.habit => Icons.repeat_rounded,
 };
 
 /// One deleted thing: what it is, when it was deleted, Restore and Delete
@@ -79,7 +80,12 @@ class ArchiveRow extends StatelessWidget {
       onKeyEvent: _onKey,
       child: Semantics(
         container: true,
-        label: '${e.kind.noun} ${e.title}, $ago',
+        label: [
+          '${e.kind.noun} ${e.title}',
+          ago,
+          ?e.detail,
+          if (e.wasArchived) 'was archived',
+        ].join(', '),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: focusNode.requestFocus,
@@ -142,22 +148,49 @@ class ArchiveRow extends StatelessWidget {
   Widget _details(BuildContext context, String ago) {
     final g = context.glass;
     final e = entry;
+    final meta = context.text.labelMedium?.copyWith(
+      color: g.textSecondary,
+      fontWeight: FontWeight.w600,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Tooltip(
-          message: e.title,
-          waitDuration: const Duration(milliseconds: 500),
-          child: Text(
-            e.title,
-            key: ValueKey('archive-title-${e.key}'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.text.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: g.textPrimary,
+        Row(
+          children: [
+            Flexible(
+              child: Tooltip(
+                message: e.title,
+                waitDuration: const Duration(milliseconds: 500),
+                child: Text(
+                  e.title,
+                  key: ValueKey('archive-title-${e.key}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: g.textPrimary,
+                  ),
+                ),
+              ),
             ),
-          ),
+            // A habit archived before it was deleted: not the same as the
+            // Habits page's archived ones, so it says where it goes back.
+            if (e.wasArchived) ...[
+              const SizedBox(width: Insets.sm),
+              Tooltip(
+                message:
+                    'It was archived before it was deleted. Restored, it '
+                    'goes back among the archived habits (Show archived '
+                    'habits on the Habits page).',
+                child: Pill(
+                  key: ValueKey('archive-was-archived-${e.key}'),
+                  label: 'was archived',
+                  icon: Icons.inventory_2_rounded,
+                  color: g.accent,
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: Insets.xs),
         Row(
@@ -175,10 +208,7 @@ class ArchiveRow extends StatelessWidget {
                 key: ValueKey('archive-ago-${e.key}'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: context.text.labelMedium?.copyWith(
-                  color: g.textSecondary,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: meta,
               ),
             ),
             if (e.parentDeleted) ...[
@@ -189,6 +219,21 @@ class ArchiveRow extends StatelessWidget {
             ],
           ],
         ),
+        // A line of its own, so neither it nor when it was deleted is cut
+        // short in a small window.
+        if (e.detail case final detail?) ...[
+          const SizedBox(height: Insets.xs),
+          Text(
+            detail,
+            key: ValueKey('archive-detail-${e.key}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: meta?.copyWith(
+              color: g.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ],
     );
   }
