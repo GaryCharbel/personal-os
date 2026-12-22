@@ -14,7 +14,9 @@ import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
 import '../data/repositories/focus_repository.dart';
 import '../data/repositories/habit_repository.dart';
+import '../data/repositories/inbox_repository.dart';
 import '../data/repositories/note_repository.dart';
+import '../data/repositories/planning_repository.dart';
 import '../data/repositories/project_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/settings_repository.dart';
@@ -85,8 +87,14 @@ final noteRepositoryProvider = Provider(
     ref.watch(activityRepositoryProvider),
   ),
 );
+final inboxRepositoryProvider = Provider(
+  (ref) => InboxRepository(ref.watch(databaseProvider)),
+);
 final habitRepositoryProvider = Provider(
   (ref) => HabitRepository(ref.watch(databaseProvider)),
+);
+final planningRepositoryProvider = Provider(
+  (ref) => PlanningRepository(ref.watch(databaseProvider)),
 );
 final tagRepositoryProvider = Provider(
   (ref) => TagRepository(ref.watch(databaseProvider)),

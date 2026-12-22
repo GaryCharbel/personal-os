@@ -1,0 +1,116 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/widgets/common.dart';
+import '../../../data/repositories/reminder_repository.dart';
+import '../../../services/logger.dart';
+import 'archive.dart';
+
+/// What the Archive page does: each reports what happened (with Undo) or
+/// an actionable error. Like ProjectActions, they hold the app's container
+/// and messenger so messages survive the row going.
+class ArchiveActions {
+  ArchiveActions._(this._container, this._messenger);
+
+  factory ArchiveActions.of(BuildContext context) => ArchiveActions._(
+    ProviderScope.containerOf(context, listen: false),
+    ScaffoldMessenger.of(context),
+  );
+
+  final ProviderContainer _container;
+  final ScaffoldMessengerState _messenger;
+
+  Future<T?> _guard<T>(String what, Future<T> Function() op) async {
+    try {
+      return await op();
+    } on Object catch (e, st) {
+      log.error('archive action failed: $what', e, st);
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          "Couldn't $what: $e. Nothing was changed. Try again; if it keeps "
+          'failing, restart Personal OS and check Settings → Data.',
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Brings [e] back where it was: [ReminderRestore.gone] when it's
+  /// already gone (restored or deleted for good elsewhere); then nothing
+  /// changes and it says so. Only a reminder can come back quiet.
+  Future<ReminderRestore> _restore(ArchiveEntry e) {
+    Future<ReminderRestore> back(Future<bool> done) async =>
+        await done ? ReminderRestore.restored : ReminderRestore.gone;
+    return switch (e.kind) {
+      ArchiveKind.task => back(
+        _container.read(taskRepositoryProvider).restore([e.id]),
+      ),
+      ArchiveKind.project => back(
+        _container.read(projectRepositoryProvider).restore(e.id),
+      ),
+      ArchiveKind.event => back(
+        _container.read(eventRepositoryProvider).restore(e.id),
+      ),
+      ArchiveKind.reminder =>
+        _container.read(reminderRepositoryProvider).restore(e.id),
+      ArchiveKind.note => back(
+        _container.read(noteRepositoryProvider).restore(e.id),
+      ),
+    };
+  }
+
+  /// Deletes [e] again (Undo of a restore).
+  Future<void> _delete(ArchiveEntry e) async {
+    switch (e.kind) {
+      case ArchiveKind.task:
+        await _container.read(taskRepositoryProvider).softDelete([e.id]);
+      case ArchiveKind.project:
+        await _container.read(projectRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.event:
+        await _container.read(eventRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.reminder:
+        await _container.read(reminderRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.note:
+        await _container.read(noteRepositoryProvider).softDelete(e.id);
+    }
+  }
+
+  /// Restores [e], with Undo (which deletes it again). True when it came
+  /// back; otherwise it said why.
+  Future<bool> restore(ArchiveEntry e) async {
+    // A one-time reminder whose time passed while it was deleted comes back
+    // as delivered: the message says so (the restore itself decides).
+    final outcome = await _guard('restore “${e.title}”', () => _restore(e));
+    if (outcome == null) return false;
+    final ok = outcome.isBack;
+    final quiet = outcome == ReminderRestore.restoredQuiet;
+    if (!_messenger.mounted) return ok;
+    if (!ok) {
+      Toast.errorOn(
+        _messenger,
+        '“${e.title}” is no longer in the Archive: it was restored or '
+        'deleted for good elsewhere, so nothing was changed. Look for it '
+        'on its page.',
+      );
+      return false;
+    }
+    Toast.successOn(
+      _messenger,
+      quiet
+          ? 'Restored “${e.title}”. Its time passed while it was deleted, '
+                "so it won't go off."
+          : 'Restored “${e.title}”.',
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _guard('undo that', () async {
+          await _delete(e);
+          return true;
+        }),
+      ),
+    );
+    return true;
+  }
+}

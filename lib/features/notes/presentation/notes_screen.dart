@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
+import '../../tasks/application/task_list.dart';
 import '../application/note_actions.dart';
 import '../application/note_markdown.dart';
 import '../application/notes.dart';
@@ -86,6 +87,11 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // The search can be cleared from outside (a captured note's Open):
+    // the field follows.
+    ref.listen(notesSearchProvider, (_, q) {
+      if (_search.text != q) _search.text = q;
+    });
     final page = ref.watch(notesPageProvider);
     final query = ref.watch(notesSearchProvider);
     final inUse = ref.watch(notesTagsInUseProvider);
@@ -415,12 +421,27 @@ class _NoteCard extends ConsumerWidget {
         const <Tag>[];
     final heading = noteHeading(n);
     final preview = notePreview(n);
+    final project = ref.watch(
+      projectsByIdProvider.select((m) => m.value?[n.projectId]),
+    );
+    final task = n.taskId == null
+        ? null
+        : ref.watch(noteTaskProvider(n.taskId!)).value;
     final footer = [
       if (allShown) n.environment.label,
       // (how far its checklist is, short enough to stay on the line)
       if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),
     ].join(' · ');
+    // What it's linked to, on a line of its own (the task first, so a long
+    // project name can't hide it).
+    final links = [
+      if (task != null && task.deletedAt == null) 'Task: ${task.title}',
+      ?project?.name,
+    ].join(' · ');
+    // (the card's height is fixed: a line less of text per extra row, so
+    // nothing is cut mid-line)
+    final extraRows = (tags.isEmpty ? 0 : 1) + (links.isEmpty ? 0 : 1);
     return Semantics(
       button: true,
       label: 'Open note: $heading',
@@ -476,8 +497,7 @@ class _NoteCard extends ConsumerWidget {
                 child: Text(
                   preview,
                   key: ValueKey('note-preview-${n.id}'),
-                  // (a line less with tags, so nothing is cut mid-line)
-                  maxLines: tags.isEmpty ? 5 : 4,
+                  maxLines: 5 - extraRows,
                   overflow: TextOverflow.ellipsis,
                   style: context.text.bodyMedium?.copyWith(
                     color: g.textSecondary,
@@ -496,6 +516,22 @@ class _NoteCard extends ConsumerWidget {
                 style: context.text.labelMedium?.copyWith(
                   color: g.accent,
                   fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            if (links.isNotEmpty) ...[
+              const SizedBox(height: Insets.xs),
+              Tooltip(
+                message: links,
+                child: Text(
+                  links,
+                  key: ValueKey('note-links-${n.id}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.labelMedium?.copyWith(
+                    color: g.textSecondary,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],

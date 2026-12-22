@@ -10,6 +10,19 @@ import 'package:personal_os/services/reminder_scheduler.dart';
 
 import '../helpers/test_db.dart';
 
+/// Waits until [done] holds, checking every few milliseconds, for up to
+/// [timeout]: as short as the machine allows, and long enough for a busy
+/// one. (The assertions after it say what was expected if it never held.)
+Future<void> until(
+  Future<bool> Function() done, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!await done() && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
 void main() {
   late AppDatabase db;
   late ReminderRepository reminders;
@@ -146,7 +159,11 @@ void main() {
       notifications.simulate(
         NotificationAction(NotificationActionKind.complete, id),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // (handled in the background: wait for it, not for a fixed time)
+      await until(
+        () async =>
+            (await tasks.getTask(taskId))!.status == TaskStatus.completed,
+      );
       expect(
         (await reminders.getReminder(id))!.status,
         ReminderStatus.completed,
@@ -215,7 +232,10 @@ void main() {
         expect(notifications.shown, isEmpty);
         expect(await pending(), hasLength(1), reason: 'nothing consumed');
         s.enabled = true;
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await until(
+          () async =>
+              notifications.shown.isNotEmpty && (await pending()).isEmpty,
+        );
         expect(notifications.shown, ['Held']);
         expect(await pending(), isEmpty);
         s.stop();

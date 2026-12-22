@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -324,6 +324,242 @@ void main() {
       await taskWithReminder();
       await sub.cancel();
       expect(events, greaterThan(0));
+    });
+  });
+
+  group('restoring a deleted task', () {
+    Future<List<QueuedNotification>> pendingFor(String reminderId) =>
+        (db.select(db.notificationQueue)..where(
+              (q) =>
+                  q.reminderId.equals(reminderId) &
+                  q.status.equalsValue(QueueStatus.pending),
+            ))
+            .get();
+
+    test('brings its reminder back, active and queued', () async {
+      final id = await taskWithReminder();
+      final r = (await remindersOf(id)).single;
+      await tasks.softDelete([id]);
+      expect(
+        (await reminders.getReminder(r.id))!.status,
+        ReminderStatus.dismissed,
+      );
+      expect(await pendingFor(r.id), isEmpty);
+
+      await tasks.restore([id]);
+      final back = (await reminders.getReminder(r.id))!;
+      expect(back.status, ReminderStatus.active);
+      expect(await pendingFor(r.id), hasLength(1));
+      expect(
+        await reminders.dueAt(due.add(const Duration(days: 1))),
+        hasLength(1),
+      );
+    });
+
+    test(
+      'a reminder dismissed by hand before the delete stays dismissed',
+      () async {
+        final id = await taskWithReminder();
+        final kept = (await remindersOf(id)).single;
+        final dismissed = await reminders.create(
+          title: 'Demo',
+          environment: LifeEnvironment.work,
+          remindAt: due.subtract(const Duration(hours: 2)),
+          taskId: id,
+        );
+        await reminders.dismiss(dismissed);
+        // Dismissed some time before the task was deleted.
+        await (db.update(
+          db.reminders,
+        )..where((x) => x.id.equals(dismissed))).write(
+          RemindersCompanion(
+            updatedAt: Value(DateTime.now().subtract(const Duration(hours: 1))),
+          ),
+        );
+        await tasks.softDelete([id]);
+        await tasks.restore([id]);
+        expect(
+          (await reminders.getReminder(kept.id))!.status,
+          ReminderStatus.active,
+        );
+        expect(
+          (await reminders.getReminder(dismissed))!.status,
+          ReminderStatus.dismissed,
+        );
+        expect(await pendingFor(dismissed), isEmpty);
+      },
+    );
+
+    test('a reminder completed before the delete stays completed', () async {
+      final id = await taskWithReminder();
+      final r = (await remindersOf(id)).single;
+      await reminders.complete(r.id);
+      await tasks.softDelete([id]);
+      await tasks.restore([id]);
+      expect(
+        (await reminders.getReminder(r.id))!.status,
+        ReminderStatus.completed,
+      );
+    });
+
+    test('a reminder whose time passed while deleted does not fire', () async {
+      final id = await taskWithReminder();
+      final r = (await remindersOf(id)).single;
+      await tasks.softDelete([id]);
+      // Restored the day after the task was due: the reminder's time passed.
+      final later = due.add(const Duration(days: 1));
+      final restoring = TaskRepository(
+        db,
+        ActivityRepository(db),
+        reminders: TaskReminderSync(db, reminders, clock: () => later),
+      );
+      await restoring.restore([id]);
+      final back = (await reminders.getReminder(r.id))!;
+      expect(back.status, ReminderStatus.active);
+      expect(back.lastFiredAt, back.remindAt, reason: 'counts as delivered');
+      expect(await reminders.dueAt(later), isEmpty);
+      expect(await pendingFor(r.id), isEmpty);
+    });
+
+    TaskRepository restoringAt(DateTime clock) => TaskRepository(
+      db,
+      ActivityRepository(db),
+      reminders: TaskReminderSync(db, reminders, clock: () => clock),
+    );
+
+    Future<void> snooze(String reminderId, DateTime until) async {
+      final r = (await reminders.getReminder(reminderId))!;
+      await (db.update(
+        db.reminders,
+      )..where((x) => x.id.equals(reminderId))).write(
+        RemindersCompanion(
+          lastFiredAt: Value(r.remindAt),
+          snoozedUntil: Value(until),
+        ),
+      );
+      await reminders.syncQueue(reminderId);
+    }
+
+    test('a snooze still ahead is kept and queued', () async {
+      final id = await taskWithReminder();
+      final r = (await remindersOf(id)).single;
+      final later = due.add(const Duration(days: 1));
+      final until = later.add(const Duration(hours: 1));
+      await snooze(r.id, until);
+      await tasks.softDelete([id]);
+      await restoringAt(later).restore([id]);
+      final back = (await reminders.getReminder(r.id))!;
+      expect(back.status, ReminderStatus.active);
+      expect(back.snoozedUntil, until);
+      expect((await pendingFor(r.id)).single.fireAt, until);
+    });
+
+    test('a snooze that passed while deleted is cleared, no firing', () async {
+      final id = await taskWithReminder();
+      final r = (await remindersOf(id)).single;
+      final later = due.add(const Duration(days: 1));
+      await snooze(r.id, later.subtract(const Duration(hours: 1)));
+      await tasks.softDelete([id]);
+      await restoringAt(later).restore([id]);
+      final back = (await reminders.getReminder(r.id))!;
+      expect(back.status, ReminderStatus.active);
+      expect(back.snoozedUntil, isNull);
+      expect(await reminders.dueAt(later), isEmpty);
+      expect(await pendingFor(r.id), isEmpty);
+    });
+
+    /// Deletes [id] the way the code before the fix did: every reminder
+    /// dismissed, stamped in the same second as the task.
+    Future<void> deleteTheOldWay(String id, DateTime at) async {
+      await (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+        TasksCompanion(deletedAt: Value(at), updatedAt: Value(at)),
+      );
+      await db.dismissRemindersWhere((r) => r.taskId.equals(id), at: at);
+    }
+
+    Future<void> setRestoreSince(DateTime at) => db
+        .into(db.settings)
+        .insertOnConflictUpdate(
+          SettingsCompanion.insert(
+            key: TaskReminderSync.restoreSinceKey,
+            value: '${at.millisecondsSinceEpoch ~/ 1000}',
+          ),
+        );
+
+    test('a task deleted before the fix keeps its reminders off', () async {
+      final id = await taskWithReminder();
+      final active = (await remindersOf(id)).single;
+      final completed = await reminders.create(
+        title: 'Demo',
+        environment: LifeEnvironment.work,
+        remindAt: due.subtract(const Duration(hours: 2)),
+        taskId: id,
+      );
+      await reminders.complete(completed);
+      final deletedAt = DateTime.now().subtract(const Duration(days: 3));
+      await deleteTheOldWay(id, deletedAt);
+      await setRestoreSince(deletedAt.add(const Duration(days: 1)));
+      await tasks.restore([id]);
+      expect((await tasks.getTask(id))!.deletedAt, isNull);
+      for (final r in [active.id, completed]) {
+        expect(
+          (await reminders.getReminder(r))!.status,
+          ReminderStatus.dismissed,
+        );
+        expect(await pendingFor(r), isEmpty);
+      }
+    });
+
+    test(
+      'without the marker (e.g. an older backup) nothing comes back',
+      () async {
+        final id = await taskWithReminder();
+        final r = (await remindersOf(id)).single;
+        await deleteTheOldWay(id, DateTime.now());
+        await tasks.restore([id]);
+        expect(
+          (await reminders.getReminder(r.id))!.status,
+          ReminderStatus.dismissed,
+        );
+      },
+    );
+
+    test(
+      'the marker is written once; later deletes restore as usual',
+      () async {
+        final first = await taskWithReminder();
+        final second = await taskWithReminder();
+        final markedAt = DateTime.now().subtract(const Duration(days: 1));
+        await setRestoreSince(markedAt);
+        await tasks.softDelete([first]);
+        final row =
+            await (db.select(
+                  db.settings,
+                )..where((s) => s.key.equals(TaskReminderSync.restoreSinceKey)))
+                .getSingle();
+        expect(row.value, '${markedAt.millisecondsSinceEpoch ~/ 1000}');
+        await tasks.softDelete([second]);
+        await tasks.restore([first, second]);
+        for (final id in [first, second]) {
+          expect((await remindersOf(id)).single.status, ReminderStatus.active);
+        }
+      },
+    );
+
+    test('restoring several tasks brings back each one\'s reminders', () async {
+      final a = await taskWithReminder();
+      final b = await taskWithReminder();
+      final c = await taskWithReminder();
+      await tasks.softDelete([a, b, c]);
+      await tasks.restore([a, b]);
+      for (final id in [a, b]) {
+        expect((await remindersOf(id)).single.status, ReminderStatus.active);
+      }
+      expect((await remindersOf(c)).single.status, ReminderStatus.dismissed);
+      expect(
+        await reminders.dueAt(due.add(const Duration(days: 1))),
+        hasLength(2),
+      );
     });
   });
 
