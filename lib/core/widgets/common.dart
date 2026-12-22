@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,40 +43,88 @@ class PageHeader extends StatelessWidget {
           Row(
             children: [
               if (leading != null) ...[leading!, const SizedBox(width: 12)],
-              // The title (and its info icon) gets all the room up to the
-              // actions; it only shortens when it really doesn't fit.
-              // (A Flexible title next to a Spacer was capped at half.)
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: context.text.headlineMedium,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (info != null) ...[
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: info!,
-                        child: Icon(
-                          Icons.info_outline_rounded,
-                          size: 18,
-                          color: context.glass.textSecondary,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // The title (and its info icon) gets all the room up to
+                    // the actions; it only shortens when it really doesn't
+                    // fit. (A Flexible title next to a Spacer was capped at
+                    // half.) The actions wrap onto more lines rather than
+                    // squeeze the title below its width (or a quarter of
+                    // the row): this only happens with very large text.
+                    final titleRoom =
+                        math.min(
+                          _titleWidth(context),
+                          constraints.maxWidth / 4,
+                        ) +
+                        (info != null ? 8.0 + 18 : 0); // the info icon
+                    final actionsRoom = math.max(
+                      0.0,
+                      constraints.maxWidth - titleRoom - 8,
+                    );
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  style: context.text.headlineMedium,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (info != null) ...[
+                                const SizedBox(width: 8),
+                                Tooltip(
+                                  message: info!,
+                                  child: Icon(
+                                    Icons.info_outline_rounded,
+                                    size: 18,
+                                    color: context.glass.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
+                        if (actions.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: actionsRoom),
+                            child: Wrap(
+                              alignment: WrapAlignment.end,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: actions,
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
-              ...actions.expand((a) => [const SizedBox(width: 8), a]),
             ],
           ),
           if (bottom != null) ...[const SizedBox(height: Insets.lg), bottom!],
         ],
       ),
     );
+  }
+
+  /// The title's width on one line at the current text size.
+  double _titleWidth(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: title, style: context.text.headlineMedium),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 }
 
@@ -157,8 +207,10 @@ class SegmentToggle<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.md),
         border: Border.all(color: g.border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      // One line when it fits; with very large text it wraps rather than
+      // overflow.
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           for (final o in options)
             Tooltip(
@@ -431,47 +483,51 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    return Center(
-      child:
-          Padding(
-                padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconChip(
-                      icon: icon,
-                      color: g.accent,
-                      size: compact ? 36 : 52,
-                    ),
-                    SizedBox(height: compact ? 10 : 16),
-                    Text(
-                      title,
-                      style: compact
-                          ? context.text.titleSmall
-                          : context.text.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    if (message != null) ...[
-                      const SizedBox(height: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 360),
-                        child: Text(
-                          message!,
-                          style: context.text.bodySmall,
-                          textAlign: TextAlign.center,
-                        ),
+    final content =
+        Padding(
+              padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconChip(
+                    icon: icon,
+                    color: g.accent,
+                    size: compact ? 36 : 52,
+                  ),
+                  SizedBox(height: compact ? 10 : 16),
+                  Text(
+                    title,
+                    style: compact
+                        ? context.text.titleSmall
+                        : context.text.titleMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                  if (message != null) ...[
+                    const SizedBox(height: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Text(
+                        message!,
+                        style: context.text.bodySmall,
+                        textAlign: TextAlign.center,
                       ),
-                    ],
-                    if (action != null) ...[
-                      const SizedBox(height: 16),
-                      action!,
-                    ],
+                    ),
                   ],
-                ),
-              )
-              .animate(target: context.reduceMotion ? 1 : null)
-              .fadeIn(duration: context.motion(Motion.medium))
-              .slideY(begin: 0.04, end: 0),
+                  if (action != null) ...[const SizedBox(height: 16), action!],
+                ],
+              ),
+            )
+            .animate(target: context.reduceMotion ? 1 : null)
+            .fadeIn(duration: context.motion(Motion.medium))
+            .slideY(begin: 0.04, end: 0);
+    // In a short space (very large text, a small window) it scrolls instead
+    // of overflowing; it can't scroll where its height is unbounded.
+    return Center(
+      child: LayoutBuilder(
+        builder: (context, constraints) => constraints.hasBoundedHeight
+            ? SingleChildScrollView(child: content)
+            : content,
+      ),
     );
   }
 }
