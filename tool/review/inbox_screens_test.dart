@@ -378,6 +378,28 @@ Future<void> main() async {
     await shot('editor_too_long');
   });
 
+  // Kept on the side the view hides: the toast names the side, with Undo.
+  scenario('kept_other_side', (tester, shot, settle, key) async {
+    await tester.tap(find.text('WORK').first);
+    await settle();
+    await capture(tester, 'Pick up the dry cleaning #personal');
+    await settle();
+    await altEnter(tester);
+    await shot('kept_other_side_toast');
+  });
+
+  // Adding too much in the editor: the reason under the field.
+  scenario('editor_error', (tester, shot, settle, key) async {
+    await key(LogicalKeyboardKey.keyN);
+    await tester.enterText(
+      find.byKey(const Key('inbox-text')),
+      'Pasted meeting notes ${'and a long list of points ' * 160}',
+    );
+    await settle();
+    await tester.tap(find.byKey(const Key('inbox-save')));
+    await shot('editor_error');
+  });
+
   // A 4000-character item.
   scenario('longest', seed: _seedLongest, (tester, shot, settle, key) async {
     await shot('longest_item');

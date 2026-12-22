@@ -682,6 +682,52 @@ void main() {
     ProviderContainer app(WidgetTester tester) =>
         ProviderScope.containerOf(tester.element(find.byType(AppShell)));
 
+    testWidgets('quitting while the box saves keeps nothing extra: the task '
+        'only', (tester) async {
+      final gate = _SlowTasks(db);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [taskRepositoryProvider.overrideWithValue(gate)],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      final c = app(tester);
+      expect(c.read(unsavedCaptureProvider), 'Call mum');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(c.read(unsavedCaptureProvider), isNull, reason: 'saving');
+      expect(await tester.runAsync(() => keepUnsavedCapture(c)), isFalse);
+      gate.release();
+      await settleApp(tester);
+      expect((await tasks()).single.title, 'Call mum');
+      expect(await kept(), isEmpty);
+    });
+
+    testWidgets('when the save fails and the box stays open, quitting keeps '
+        'the text again', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+          inboxRepositoryProvider.overrideWithValue(_FailingInbox(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy milk');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsOneWidget);
+      expect(app(tester).read(unsavedCaptureProvider), 'Buy milk');
+    });
+
     testWidgets('quitting with text typed in the box keeps it in the Inbox', (
       tester,
     ) async {

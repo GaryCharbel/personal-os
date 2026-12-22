@@ -171,11 +171,15 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
       _saving = true;
       _problem = null;
     });
+    // Being saved: a quit now mustn't keep a second copy in the Inbox.
+    final unsaved = ref.read(unsavedCaptureProvider.notifier)..set(null);
     final saved = await save();
     if (!mounted) return;
     if (saved) {
       Navigator.of(context).pop(true);
     } else {
+      // Not saved, the box stays open: quitting keeps the text again.
+      unsaved.set(_dirty ? _text : null);
       setState(() => _saving = false);
       // The field was disabled while saving: give it the keyboard back.
       WidgetsBinding.instance.addPostFrameCallback((_) {

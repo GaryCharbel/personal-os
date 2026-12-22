@@ -1,11 +1,21 @@
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/core/utils/dates.dart';
-import 'package:personal_os/domain/models/enums.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/domain/models/parsed_capture.dart';
 import 'package:personal_os/domain/services/capture_parser.dart';
 import 'package:personal_os/features/capture/application/capture.dart';
 import 'package:personal_os/features/inbox/application/inbox.dart';
 import 'package:personal_os/features/inbox/application/inbox_actions.dart';
+import 'package:personal_os/services/logger.dart';
+
+import '../helpers/test_db.dart';
 
 void main() {
   test('a capture is kept as the kind it was read as', () {
@@ -115,4 +125,94 @@ void main() {
       );
     });
   });
+
+  group('quitting with text typed', () {
+    late AppDatabase db;
+    late ProviderContainer container;
+
+    void start(List<Override> overrides) {
+      db = newTestDatabase();
+      container = ProviderContainer(
+        overrides: [databaseProvider.overrideWithValue(db), ...overrides],
+      );
+    }
+
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    Future<List<InboxItem>> kept() => InboxRepository(db).watchOpen().first;
+
+    test('two overlapping quits keep it once', () async {
+      start([]);
+      container.read(unsavedCaptureProvider.notifier).set('Half a thought');
+      final both = await Future.wait([
+        keepUnsavedCapture(container),
+        keepUnsavedCapture(container),
+      ]);
+      expect(both.where((k) => k), hasLength(1));
+      expect((await kept()).map((i) => i.content), ['Half a thought']);
+      expect(container.read(unsavedCaptureProvider), isNull);
+    });
+
+    test('text over the Inbox limit is kept shortened, with a note, never '
+        'dropped', () async {
+      start([]);
+      final long = 'word ' * 1000; // 5000
+      container.read(unsavedCaptureProvider.notifier).set(long);
+      expect(await keepUnsavedCapture(container), isTrue);
+      final item = (await kept()).single;
+      expect(
+        InboxRepository.lengthOf(item.content),
+        lessThanOrEqualTo(InboxRepository.maxLength),
+      );
+      expect(item.content, startsWith('word word'));
+      expect(item.content, endsWith(shortenedNote));
+    });
+
+    test('shortening never splits an emoji', () {
+      final text = 'a${'👍' * 2100}';
+      final kept = textForInbox(text);
+      expect(InboxRepository.lengthOf(kept), lessThanOrEqualTo(4000));
+      final body = kept.substring(0, kept.length - shortenedNote.length);
+      expect(body.runes.every((r) => r == 0x61 || r == 0x1F44D), isTrue);
+      expect(textForInbox('short'), 'short');
+    });
+
+    test('a failed save puts the text back, and the log line holds only '
+        'the error type, never the text', () async {
+      final dir = await Directory.systemTemp.createTemp('pos_quit_log');
+      addTearDown(() async {
+        log.close();
+        await dir.delete(recursive: true);
+      });
+      await log.init(dir);
+      start([inboxRepositoryProvider.overrideWithValue(_LeakyInbox())]);
+      const secret = 'Private words typed at quit';
+      container.read(unsavedCaptureProvider.notifier).set(secret);
+      expect(await keepUnsavedCapture(container), isFalse);
+      expect(container.read(unsavedCaptureProvider), secret);
+      await log.flush();
+      final written = File(
+        p.join(dir.path, 'personal_os.log'),
+      ).readAsStringSync();
+      expect(written, contains('keeping unsaved capture text on quit failed'));
+      expect(written, contains('StateError'));
+      expect(written, isNot(contains('Private words')));
+    });
+  });
+}
+
+/// Fails the way a database error does: its message repeats the values.
+class _LeakyInbox implements InboxRepository {
+  @override
+  Future<String> add(
+    String content, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async => throw StateError('insert failed with parameters [$content]');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

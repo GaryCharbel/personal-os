@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/inbox_repository.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/capture_parser.dart';
 import '../../../domain/services/category_suggester.dart';
@@ -36,23 +37,47 @@ final unsavedCaptureProvider = NotifierProvider<UnsavedCapture, String?>(
   UnsavedCapture.new,
 );
 
+/// Ends text that had to be shortened to fit the Inbox.
+const shortenedNote = ' … (shortened to fit the Inbox)';
+
+/// [text] as the Inbox can hold it: trimmed, and when it's longer than the
+/// Inbox's limit, cut to fit with [shortenedNote] at the end (never in the
+/// middle of an emoji), so it's never refused.
+String textForInbox(String text) {
+  final t = text.trim();
+  if (InboxRepository.lengthOf(t) <= InboxRepository.maxLength) return t;
+  var cut = InboxRepository.maxLength - shortenedNote.length;
+  // (don't leave half of a two-unit character)
+  final unit = t.codeUnitAt(cut - 1);
+  if (unit >= 0xD800 && unit <= 0xDBFF) cut--;
+  return '${t.substring(0, cut).trimRight()}$shortenedNote';
+}
+
 /// On quit: keeps text still typed in the quick capture box in the Inbox
-/// (as typed, for both sides), so quitting never loses it. True when
-/// something was kept. Bounded in time; a failure is logged, not thrown
-/// (the app is closing).
+/// (as typed, for both sides; shortened when over the limit), so quitting
+/// never loses it. True when something was kept.
+///
+/// The text is taken before saving, so a second quit while this one saves
+/// finds nothing (one copy); it's put back when saving fails. Bounded in
+/// time. A failure is logged with the error's type only: an error's text can
+/// repeat what was typed.
 Future<bool> keepUnsavedCapture(ProviderContainer container) async {
   final text = container.read(unsavedCaptureProvider);
   if (text == null) return false;
+  final unsaved = container.read(unsavedCaptureProvider.notifier)..set(null);
   try {
     await container
         .read(inboxRepositoryProvider)
-        .add(text)
+        .add(textForInbox(text))
         .timeout(const Duration(seconds: 2));
-    container.read(unsavedCaptureProvider.notifier).set(null);
     log.info('kept unsaved capture text in the Inbox on quit');
     return true;
-  } on Object catch (e, st) {
-    log.error('keeping unsaved capture text on quit failed', e, st);
+  } on Object catch (e) {
+    if (container.read(unsavedCaptureProvider) == null) unsaved.set(text);
+    log.error(
+      'keeping unsaved capture text on quit failed',
+      e.runtimeType.toString(),
+    );
     return false;
   }
 }
