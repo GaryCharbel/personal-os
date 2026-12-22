@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/shell/sidebar.dart';
+import 'package:personal_os/app/shell/top_bar.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -125,6 +127,62 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(tester.takeException(), isNull, reason: 'tab $tab overflowed');
     }
+  });
+
+  testWidgets('at double text size the top bar and sidebar show whole text', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+      location: '/tasks',
+    );
+    await settleApp(tester);
+    expect(tester.takeException(), isNull);
+
+    /// Fails when [text] is squeezed shorter than its own lines (clipped
+    /// mid-letter) or, with [noEllipsis], cut short with an ellipsis. (Long
+    /// sidebar labels may end in "…" in the wide test font; their tooltips
+    /// name them.)
+    void expectWhole(Finder text, String what, {bool noEllipsis = false}) {
+      final p = tester.renderObject<RenderParagraph>(text);
+      final needed = p.getMaxIntrinsicHeight(p.size.width);
+      expect(
+        p.size.height,
+        greaterThanOrEqualTo(needed),
+        reason: '$what is ${p.size.height}px tall but its text needs $needed',
+      );
+      if (noEllipsis) {
+        expect(p.didExceedMaxLines, isFalse, reason: '$what is cut short');
+      }
+    }
+
+    for (final label in ['ALL', 'WORK', 'PERSONAL']) {
+      expectWhole(
+        find.descendant(of: find.byType(TopBar), matching: find.text(label)),
+        'the $label toggle',
+        noEllipsis: true,
+      );
+    }
+    expectWhole(
+      find.textContaining('Personal OS', findRichText: true),
+      'the sidebar name',
+      noEllipsis: true,
+    );
+    for (final label in ['Overview', 'Tasks', 'Archive', 'Settings']) {
+      expectWhole(
+        find.descendant(of: find.byType(Sidebar), matching: find.text(label)),
+        'the $label sidebar item',
+      );
+    }
+    expectWhole(
+      find.descendant(of: find.byType(Sidebar), matching: find.text('You')),
+      'the profile name',
+    );
   });
 
   testWidgets('switching pages never shows both pages at once', (tester) async {
