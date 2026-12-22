@@ -105,8 +105,8 @@ class ArchiveEntry {
   /// More about it on its row (a habit's schedule and logged days).
   final String? detail;
 
-  /// A habit that was archived before it was deleted: restored, it goes
-  /// back among the archived habits.
+  /// A habit or task that was archived before it was deleted: restored, it
+  /// goes back among the archived ones (a task to Archived tasks, here).
   final bool wasArchived;
 
   /// An archived task: the status unarchiving gives it back.
@@ -207,6 +207,7 @@ List<ArchiveGroup> archiveGroupsOf({
     String? taskId,
     String? detail,
     TaskStatus? backTo,
+    bool wasArchived = false,
   }) {
     final task = taskId == null ? null : deletedTasks[taskId];
     final project = projectId == null ? null : deletedProjects[projectId];
@@ -227,6 +228,7 @@ List<ArchiveGroup> archiveGroupsOf({
       parentKind: parentKind,
       detail: detail,
       backTo: backTo,
+      wasArchived: wasArchived,
     );
   }
 
@@ -240,6 +242,7 @@ List<ArchiveGroup> archiveGroupsOf({
           t.environment,
           at,
           projectId: t.projectId,
+          wasArchived: t.status == TaskStatus.archived,
         ),
     for (final p in projects)
       if (p.deletedAt case final at?)
@@ -352,20 +355,29 @@ String habitDetail(Habit h, int loggedDays) =>
     '${loggedDays == 0 ? 'no logged days' : _n(loggedDays, 'logged day', 'logged days')}';
 
 /// The message after [e] was restored; [quiet]: a reminder whose time
-/// passed while it was deleted (it won't go off). A habit that was
-/// archived before it was deleted says where it went back to; an
-/// unarchived task, with what status. Pure.
+/// passed while it was deleted (it won't go off). A habit or task that
+/// was archived before it was deleted says where it went back to; a live
+/// habit, that the days it spent deleted count as missed; an unarchived
+/// task, with what status. Pure.
 String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
     e.kind == ArchiveKind.archivedTask
     ? 'Unarchived “${e.quote}”: it’s back in your tasks, '
           '${(e.backTo ?? TaskStatus.todo).label}.'
     : [
-        'Restored “${e.quote}”.',
+        if (!e.wasArchived)
+          'Restored “${e.quote}”.'
+        else if (e.kind == ArchiveKind.task)
+          'Restored “${e.quote}”, still archived: it’s back among your '
+              'archived tasks.'
+        else
+          'Restored “${e.quote}”, still archived: Habits page → Show archived '
+              'habits.',
         if (e.kind == ArchiveKind.inbox) 'It’s back in your Inbox, waiting.',
         if (quiet) "Its time passed while it was deleted, so it won't go off.",
-        if (e.wasArchived)
-          'It was archived, so it’s back among the archived habits: Show '
-              'archived habits on the Habits page.',
+        // A live habit's figures run from the day it was added, so the days
+        // it spent deleted count as missed.
+        if (e.kind == ArchiveKind.habit && !e.wasArchived)
+          'Days while it was deleted count as missed; tick any you did.',
       ].join(' ');
 
 /// What deleting an item forever takes with it, one line each, in a fixed

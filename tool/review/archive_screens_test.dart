@@ -1011,6 +1011,7 @@ Future<void> main() async {
     ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
     ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
     ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
   ]) {
     frames(
       'habits_$name',
@@ -1075,6 +1076,7 @@ Future<void> main() async {
     ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
     ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
     ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
   ]) {
     frames(
       'archived_tasks_$name',
@@ -1108,6 +1110,25 @@ Future<void> main() async {
     );
   }
 
+  // Only archived tasks: nothing deleted, so no Empty button.
+  frames(
+    'archived_tasks_dark_1600_only',
+    const Size(1600, 1000),
+    seed: (db) async {
+      final tasks = TaskRepository(db, ActivityRepository(db));
+      for (final title in ['Pick a font', 'Ask the printer for a quote']) {
+        final id = await tasks.create(
+          title: title,
+          environment: LifeEnvironment.work,
+        );
+        await tasks.archive([id]);
+      }
+    },
+    body: (tester, db, shot, settle) async {
+      await shot('page');
+    },
+  );
+
   frames(
     'archived_tasks_dark_min_1100_large_text',
     min,
@@ -1116,6 +1137,9 @@ Future<void> main() async {
       tester.platformDispatcher.textScaleFactorTestValue = 1.6;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await settle();
+      final link = find.text('project deleted too');
+      await tester.ensureVisible(link);
+      await shot('link');
       final list = tester.state<ScrollableState>(
         find
             .descendant(

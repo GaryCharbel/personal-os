@@ -12,8 +12,9 @@ import 'archive_row.dart';
 import 'purge_dialog.dart';
 
 /// Everything deleted, by kind, most recently deleted first, each with
-/// Restore and Delete forever; Empty deletes everything shown forever.
-/// Follows the Work/Personal view.
+/// Restore and Delete forever; then the archived tasks (not deleted), each
+/// with Unarchive only. Empty deletes every deleted item shown forever;
+/// archived tasks stay. Follows the Work/Personal view.
 class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
 
@@ -431,9 +432,10 @@ class _EmptyButton extends StatelessWidget {
       message: busy
           ? 'Emptying the Archive…'
           : env == null
-          ? 'Delete everything in the Archive forever, asking first'
-          : 'Delete every ${env.label} item in the Archive forever, asking '
-                'first',
+          ? 'Delete every deleted item shown here forever, asking first; '
+                'archived tasks stay'
+          : 'Delete every deleted ${env.label} item shown here forever, '
+                'asking first; archived tasks stay',
       child: OutlinedButton.icon(
         key: const Key('archive-empty-button'),
         focusNode: focusNode,

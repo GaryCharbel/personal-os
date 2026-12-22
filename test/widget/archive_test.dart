@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value, Variable;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -1246,6 +1247,8 @@ void main() {
         find.byKey(ValueKey('archive-was-archived-habit:$shelved')),
         findsOneWidget,
       );
+      // Not "this row is archived": what it was before it was deleted.
+      expect(find.text('archived before it was deleted'), findsOneWidget);
       expect(
         find.byKey(ValueKey('archive-was-archived-habit:$id')),
         findsNothing,
@@ -1260,7 +1263,13 @@ void main() {
       await tester.tap(find.byKey(ValueKey('archive-restore-habit:$id')));
       await settleApp(tester);
       expect((await habit(tester, id))!.deletedAt, isNull);
-      expect(find.text('Restored “Read 20 pages”.'), findsOneWidget);
+      expect(
+        find.text(
+          'Restored “Read 20 pages”. Days while it was deleted count as '
+          'missed; tick any you did.',
+        ),
+        findsOneWidget,
+      );
       expect(row('habit:$id'), findsNothing);
       final logs = await tester.runAsync(() => habits.watchHabitLogs(id).first);
       expect(logs, hasLength(3));
@@ -1286,7 +1295,7 @@ void main() {
       expect(back.deletedAt, isNull);
       expect(back.archivedAt, isNotNull);
       expect(
-        find.textContaining('It was archived, so it’s back among the archived'),
+        find.textContaining('still archived: Habits page → Show archived'),
         findsOneWidget,
       );
     });
@@ -1683,6 +1692,89 @@ void main() {
         final button = find.byKey(ValueKey('archive-restore-archivedTask:$id'));
         expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
       }
+    });
+
+    testWidgets('the tooltips say what Unarchive, its project link and Empty '
+        'do', (tester) async {
+      final project = await projects.create(
+        name: 'Website relaunch',
+        environment: work,
+      );
+      final id = await tasks.create(
+        title: 'Pick a font',
+        environment: work,
+        projectId: project,
+      );
+      await tasks.archive([id]);
+      await projects.softDelete(project);
+      await open(tester);
+      expect(
+        find.byTooltip(
+          'Unarchive “Pick a font” (R). Archived tasks aren’t deleted: to '
+          'delete one, unarchive it first.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip(
+          'Its project, “Website relaunch”, is deleted too. Unarchiving this '
+          "doesn't bring the project back: go to it to restore it as well.",
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip(
+          'Delete every deleted item shown here forever, asking first; '
+          'archived tasks stay',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('large text: the project link wraps rather than being cut', (
+      tester,
+    ) async {
+      final project = await projects.create(
+        name: 'Website relaunch',
+        environment: work,
+      );
+      final id = await tasks.create(
+        title: 'Pick a font for the new homepage',
+        environment: work,
+        projectId: project,
+      );
+      await tasks.archive([id]);
+      await projects.softDelete(project);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await open(tester, size: const Size(1100, 700));
+      expect(tester.takeException(), isNull);
+      final link = tester.renderObject<RenderParagraph>(
+        find.text('project deleted too'),
+      );
+      expect(link.didExceedMaxLines, isFalse);
+    });
+
+    testWidgets('restoring a deleted task that was archived says where it '
+        'went', (tester) async {
+      final id = await tasks.create(title: 'Old idea', environment: work);
+      await tasks.archive([id]);
+      await tasks.softDelete([id]);
+      await open(tester);
+      expect(
+        find.byKey(ValueKey('archive-was-archived-task:$id')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(ValueKey('archive-restore-task:$id')));
+      await settleApp(tester);
+      expect(
+        find.text(
+          'Restored “Old idea”, still archived: it’s back among your archived '
+          'tasks.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('archivedTask:$id'), findsOneWidget);
     });
   });
 }

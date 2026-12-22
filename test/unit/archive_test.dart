@@ -285,6 +285,24 @@ void main() {
       );
     });
 
+    test('a deleted task that was archived: restored, still archived', () {
+      final e = archiveGroupsOf(
+        tasks: [_task('t', day(3)).copyWith(status: TaskStatus.archived)],
+      ).single.entries.single;
+      expect(e.wasArchived, isTrue);
+      expect(
+        restoredMessage(e),
+        'Restored “Task t”, still archived: it’s back among your archived '
+        'tasks.',
+      );
+      expect(
+        archiveGroupsOf(
+          tasks: [_task('u', day(3))],
+        ).single.entries.single.wasArchived,
+        isFalse,
+      );
+    });
+
     test('in words: archived, unarchived, and kept by Empty', () {
       final e = archiveGroupsOf(
         archivedTasks: [archived('a', day(1))],
@@ -378,11 +396,16 @@ void main() {
           (habit: _habit('h', day(4), archivedAt: day(1)), loggedDays: 2),
         ],
       ).single.entries.single;
-      expect(restoredMessage(plain), 'Restored “Habit h”.');
+      // A live one: the days it spent deleted count against it.
+      expect(
+        restoredMessage(plain),
+        'Restored “Habit h”. Days while it was deleted count as missed; tick '
+        'any you did.',
+      );
       expect(
         restoredMessage(archived),
-        'Restored “Habit h”. It was archived, so it’s back among the archived '
-        'habits: Show archived habits on the Habits page.',
+        'Restored “Habit h”, still archived: Habits page → Show archived '
+        'habits.',
       );
       final task = archiveGroupsOf(
         tasks: [_task('t', day(4))],
