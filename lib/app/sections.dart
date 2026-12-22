@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +8,8 @@ import '../features/archive/presentation/archive_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/habits/presentation/habit_details_screen.dart';
 import '../features/habits/presentation/habits_screen.dart';
+import '../features/inbox/application/inbox.dart';
+import '../features/inbox/presentation/inbox_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
@@ -27,6 +31,7 @@ class AppSection {
     this.group = SectionGroup.main,
     this.usesEnvironment = false,
     this.routes = const [],
+    this.badge,
     this.keywords = const [],
   });
 
@@ -42,6 +47,9 @@ class AppSection {
 
   /// Nested routes (e.g. /projects/:id).
   final List<RouteBase> routes;
+
+  /// A count shown next to it in the sidebar (hidden at 0).
+  final ProviderListenable<AsyncValue<int>>? badge;
 
   /// Other words that find this page in the command palette (Ctrl+K).
   final List<String> keywords;
@@ -139,6 +147,16 @@ final List<AppSection> appSections = [
     keywords: ['stats', 'charts', 'reports'],
     usesEnvironment: true,
     builder: (context, state) => const AnalyticsScreen(),
+  ),
+  AppSection(
+    id: 'inbox',
+    label: 'Inbox',
+    icon: Icons.inbox_rounded,
+    path: '/inbox',
+    keywords: ['capture', 'unsorted', 'later'],
+    usesEnvironment: true,
+    badge: inboxCountProvider,
+    builder: (context, state) => const InboxScreen(),
   ),
   AppSection(
     id: 'archive',
