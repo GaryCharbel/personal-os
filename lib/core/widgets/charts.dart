@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -122,6 +123,12 @@ class _BarChartState extends State<BarChart> {
       _cursor = next;
       _hovered = null;
     });
+    // Screen readers hear the day the cursor moved to.
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      widget.bars[next].tooltip,
+      Directionality.of(context),
+    );
     return KeyEventResult.handled;
   }
 
@@ -225,6 +232,9 @@ class _BarChartState extends State<BarChart> {
                                     onHover: (inside) => setState(() {
                                       if (inside) {
                                         _hovered = i;
+                                        // With the chart focused, the keyboard
+                                        // carries on from the hovered bar.
+                                        if (_focused) _cursor = i;
                                       } else if (_hovered == i) {
                                         _hovered = null;
                                       }

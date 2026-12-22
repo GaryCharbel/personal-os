@@ -376,4 +376,74 @@ void main() {
     await tester.pump();
     expect(tip(tester), isNull);
   });
+
+  /// Collects what the app announces to screen readers.
+  List<String> listenToAnnouncements(WidgetTester tester) {
+    final said = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+      SystemChannels.accessibility,
+      (message) async {
+        final m = message as Map<dynamic, dynamic>;
+        if (m['type'] == 'announce') {
+          said.add((m['data'] as Map<dynamic, dynamic>)['message'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<dynamic>(
+            SystemChannels.accessibility,
+            null,
+          ),
+    );
+    return said;
+  }
+
+  testWidgets('arrow moves are announced to screen readers', (tester) async {
+    await finished(tester, DateTime(2026, 3, 17, 9));
+    await open(tester);
+    final said = listenToAnnouncements(tester);
+    for (var n = 0; n < 40 && !chartFocused(); n++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(chartFocused(), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(said, ['Tue 17 Mar: 1 completed (1 Work, 0 Personal)']);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pump();
+    expect(said.last, 'Thu 12 Mar: 0 completed');
+  });
+
+  testWidgets('with the chart focused, the cursor carries on from a hover', (
+    tester,
+  ) async {
+    await finished(tester, DateTime(2026, 3, 15, 9));
+    await open(tester);
+    for (var n = 0; n < 40 && !chartFocused(); n++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(chartFocused(), isTrue);
+    expect(tip(tester), 'Wed 18 Mar: 0 completed');
+    // Hover the fourth bar (Sun 15 Mar): the bars start after the axis
+    // gutter, 28 px at this text size.
+    final chart = tester.getRect(
+      find.byKey(const Key('analytics-per-day-chart')),
+    );
+    final slot = (chart.width - 28) / 7;
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(Offset(chart.left + 28 + slot * 3.5, chart.bottom - 40));
+    await tester.pump();
+    expect(tip(tester), 'Sun 15 Mar: 1 completed (1 Work, 0 Personal)');
+    // Left goes to the day before the hovered one, not before today.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(tip(tester), 'Sat 14 Mar: 0 completed');
+    expect(chartFocused(), isTrue);
+  });
 }
