@@ -8,15 +8,21 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
 
+/// A year ahead of the real one, so reminders set on the app's clock are
+/// still to come by the system clock.
+final _year = DateTime.now().year + 1;
+
 /// The app's clock, moved by the test.
 class _FakeClock extends Notifier<DateTime> {
   @override
-  DateTime build() => DateTime(2026, 3, 17, 23, 58);
+  DateTime build() => DateTime(_year, 3, 17, 23, 58);
 
   void set(DateTime at) => state = at;
 }
@@ -33,7 +39,7 @@ void main() {
   late TaskRepository repo;
 
   // Just before midnight on the 17th; the task is due on the 18th.
-  final tomorrow = DateTime(2026, 3, 18);
+  final tomorrow = DateTime(_year, 3, 18);
 
   setUp(() async {
     db = newTestDatabase();
@@ -45,15 +51,16 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
-  Future<void> pumpApp(WidgetTester tester) => pumpPersonalOs(
-    tester,
-    db: db,
-    dataDir: tmp,
-    location: '/tasks',
-    overrides: [
-      nowProvider.overrideWith((ref) => ref.watch(_fakeClockProvider)),
-    ],
-  );
+  Future<void> pumpApp(WidgetTester tester, {String? location = '/tasks'}) =>
+      pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: location,
+        overrides: [
+          nowProvider.overrideWith((ref) => ref.watch(_fakeClockProvider)),
+        ],
+      );
 
   Future<void> seed(WidgetTester tester) async => tester.runAsync(
     () => repo.create(
@@ -67,7 +74,7 @@ void main() {
   Future<void> passMidnight(WidgetTester tester) async {
     ProviderScope.containerOf(
       tester.element(find.byType(AppShell)),
-    ).read(_fakeClockProvider.notifier).set(DateTime(2026, 3, 18, 0, 1));
+    ).read(_fakeClockProvider.notifier).set(DateTime(_year, 3, 18, 0, 1));
     await settleApp(tester);
   }
 
@@ -130,5 +137,87 @@ void main() {
       find.bySemanticsLabel(RegExp('starts Today, due Today')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('task details: a reminder line follows the app clock', (
+    tester,
+  ) async {
+    final id = (await tester.runAsync(
+      () =>
+          repo.create(title: 'Pay invoice', environment: LifeEnvironment.work),
+    ))!;
+    await tester.runAsync(
+      () => ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Pay invoice',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(_year, 3, 18, 9),
+        taskId: id,
+      ),
+    );
+    await pumpApp(tester);
+    await tester.tap(find.text('Pay invoice').first);
+    await settleApp(tester);
+    final panel = find.descendant(
+      of: find.byType(RightPanel),
+      matching: find.byType(Scrollable),
+    );
+    Finder line(String day) => find.descendant(
+      of: find.byType(RightPanel),
+      matching: find.textContaining(RegExp('^$day ')),
+    );
+    await tester.scrollUntilVisible(
+      line('Tomorrow'),
+      200,
+      scrollable: panel.first,
+    );
+    expect(line('Tomorrow'), findsOneWidget);
+
+    await passMidnight(tester);
+    expect(line('Today'), findsOneWidget);
+    expect(line('Tomorrow'), findsNothing);
+  });
+
+  testWidgets('overview: the due pills and next reminder use the app clock', (
+    tester,
+  ) async {
+    final today = DateTime(_year, 3, 17);
+    final once = (await tester.runAsync(
+      () => repo.create(
+        title: 'Ship the build',
+        environment: LifeEnvironment.work,
+        dueAt: today,
+      ),
+    ))!;
+    final repeating = (await tester.runAsync(
+      () => repo.create(
+        title: 'Daily standup',
+        environment: LifeEnvironment.work,
+        dueAt: today,
+        recurrence: RecurrenceRule.daily,
+      ),
+    ))!;
+    await tester.runAsync(
+      () => ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(_year, 3, 18, 9),
+      ),
+    );
+    await pumpApp(tester, location: null);
+
+    Finder pill(String id, String text) => find.descendant(
+      of: find.byKey(ValueKey('priority-due-$id')),
+      matching: find.text(text),
+    );
+    Finder nextReminder(String day) => find.descendant(
+      of: find.byKey(const Key('tile-next-reminder')),
+      matching: find.textContaining(RegExp('^$day ')),
+    );
+    expect(pill(once, 'Today'), findsOneWidget);
+    expect(pill(repeating, 'Today'), findsOneWidget);
+    expect(nextReminder('Tomorrow'), findsOneWidget);
+
+    await passMidnight(tester);
+    expect(nextReminder('Today'), findsOneWidget);
   });
 }
