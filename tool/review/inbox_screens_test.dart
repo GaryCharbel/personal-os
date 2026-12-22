@@ -12,6 +12,8 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -166,6 +168,19 @@ class _FailingInbox extends InboxRepository {
   }) async => throw StateError('disk is full');
 }
 
+/// Every item has already left the Inbox when it's organised (organised
+/// or deleted elsewhere meanwhile).
+class _GoneInbox extends InboxRepository {
+  _GoneInbox(super.db);
+
+  @override
+  Future<String?> organise(
+    String id,
+    EntityType type,
+    Future<String> Function() create,
+  ) async => null;
+}
+
 /// The steps of one scenario: [shot] saves a frame, [settle] lets it
 /// render, [key] presses a key (with Ctrl).
 typedef _Script =
@@ -211,6 +226,7 @@ Future<void> main() async {
     Future<void> Function(AppDatabase)? seed,
     AppThemeMode theme = AppThemeMode.dark,
     List<Override> Function(AppDatabase)? overrides,
+    bool desktop = false,
   }) {
     for (final (sizeName, size) in [
       ('1600', const Size(1600, 1000)),
@@ -228,6 +244,11 @@ Future<void> main() async {
           tmp.deleteSync(recursive: true);
         });
         if (seed != null) await tester.runAsync(() => seed(db));
+        // As on the desktop (no touch selection handles on text fields):
+        // set before the app's theme is made, unset before the test ends.
+        if (desktop) {
+          debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        }
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -290,7 +311,11 @@ Future<void> main() async {
         await settle();
         GoRouter.of(tester.element(find.byType(AppShell))).go('/inbox');
         await settle();
-        await script(tester, shot, settle, key);
+        try {
+          await script(tester, shot, settle, key);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       });
     }
   }
@@ -369,51 +394,150 @@ Future<void> main() async {
     });
   }
 
+  /// Gives the row starting with [start] the keyboard, as Tab would: no
+  /// pointer, so no touch selection handles or hover tooltips show in the
+  /// frames that follow.
+  Future<void> pickRow(
+    WidgetTester tester,
+    Future<void> Function() settle,
+    String start,
+  ) async {
+    FocusNode? row;
+    tester.element(find.textContaining(start).first).visitAncestorElements((e) {
+      final w = e.widget;
+      if (w is Focus && (w.focusNode?.debugLabel ?? '').startsWith('inbox ')) {
+        row = w.focusNode;
+        return false;
+      }
+      return true;
+    });
+    row!.requestFocus();
+    await settle();
+  }
+
+  /// Lets a dialog's opening (and a row's leaving) run to the end, and
+  /// takes away the last toast, so a frame shows only what it's about.
+  Future<void> calm(WidgetTester tester, {bool keepToast = false}) async {
+    if (!keepToast) {
+      ScaffoldMessenger.of(
+        tester.element(find.byType(AppShell)),
+      ).removeCurrentSnackBar();
+    }
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
+
   // Organising: the menu, each kind's editor filled in from the item, and
-  // the toast with Undo.
+  // the toast with Undo. The editors read the app clock (frozen here).
   for (final theme in [AppThemeMode.dark, AppThemeMode.light]) {
-    scenario('organise', theme: theme, seed: _seed, (
+    scenario('organise', theme: theme, seed: _seed, desktop: true, (
       tester,
       shot,
       settle,
       key,
     ) async {
-      Future<void> pickRow(String start) async {
-        await tester.tap(find.textContaining(start).first);
-        await settle();
-      }
-
       final first = find.byWidgetPredicate(
         (w) =>
             w.key is ValueKey<String> &&
             (w.key! as ValueKey<String>).value.startsWith('inbox-organise-'),
       );
       await tester.tap(first.first);
+      await calm(tester);
       await shot('organise_menu');
       await key(LogicalKeyboardKey.escape);
-      await pickRow('Ask Sam about');
+      await pickRow(tester, settle, 'Ask Sam about');
+      await calm(tester);
+      await shot('organise_row_keys');
       await key(LogicalKeyboardKey.keyT);
       await tester.enterText(
         find.byKey(const Key('capture-field')),
         'Ask Sam about the press kit deadline tomorrow at 10am #launch !!',
       );
+      await calm(tester);
       await shot('organise_task');
       await tester.testTextInput.receiveAction(TextInputAction.done);
+      await calm(tester, keepToast: true);
       await shot('organised_toast');
-      if (theme == AppThemeMode.light) return;
-      await pickRow('Idea: a short video');
-      await key(LogicalKeyboardKey.keyN);
-      await shot('organise_note');
-      await key(LogicalKeyboardKey.escape);
-      await pickRow('Remind me to renew');
-      await key(LogicalKeyboardKey.keyR);
-      await shot('organise_reminder');
-      await key(LogicalKeyboardKey.escape);
-      await pickRow('Lunch with Alex Doe');
-      await key(LogicalKeyboardKey.keyE);
-      await shot('organise_event');
+      for (final (start, k, name) in [
+        ('Idea: a short video', LogicalKeyboardKey.keyN, 'organise_note'),
+        ('Lunch with Alex Doe', LogicalKeyboardKey.keyE, 'organise_event'),
+        ('Remind me to renew', LogicalKeyboardKey.keyR, 'organise_reminder'),
+      ]) {
+        await pickRow(tester, settle, start);
+        await calm(tester);
+        await key(k);
+        await calm(tester);
+        await shot(name);
+        if (k != LogicalKeyboardKey.keyR) {
+          await Navigator.of(
+            tester.element(find.byType(AlertDialog).last),
+          ).maybePop();
+          await calm(tester);
+        }
+      }
+      // The reminder made: its toast says when it goes off.
+      await tester.tap(find.byKey(const Key('reminder-save')));
+      await calm(tester, keepToast: true);
+      await shot('organised_reminder_toast');
     });
   }
+
+  // Large text: the rows, the menu and an editor.
+  scenario('organise_large_text', seed: _seed, desktop: true, (
+    tester,
+    shot,
+    settle,
+    key,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await calm(tester);
+    await pickRow(tester, settle, 'Ask Sam about');
+    await calm(tester);
+    await shot('organise_large_text_rows');
+    await key(LogicalKeyboardKey.keyN);
+    await calm(tester);
+    await shot('organise_large_text_note');
+    await key(LogicalKeyboardKey.escape);
+    await key(LogicalKeyboardKey.keyT);
+    await calm(tester);
+    await shot('organise_large_text_task');
+  });
+
+  // Making it fails: the box says why and stays open; nothing changed.
+  scenario(
+    'organise_fails',
+    seed: _seed,
+    desktop: true,
+    overrides: (db) => [
+      taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+    ],
+    (tester, shot, settle, key) async {
+      await pickRow(tester, settle, 'Ask Sam about');
+      await key(LogicalKeyboardKey.keyT);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await calm(tester);
+      await shot('organise_failed');
+    },
+  );
+
+  // The item left the Inbox meanwhile (organised or deleted elsewhere).
+  scenario(
+    'organise_gone',
+    seed: _seed,
+    desktop: true,
+    overrides: (db) => [
+      inboxRepositoryProvider.overrideWithValue(_GoneInbox(db)),
+    ],
+    (tester, shot, settle, key) async {
+      await pickRow(tester, settle, 'Ask Sam about');
+      await key(LogicalKeyboardKey.keyN);
+      await tester.tap(find.byKey(const Key('note-save')));
+      await calm(tester, keepToast: true);
+      await shot('organise_gone');
+    },
+  );
 
   // The editor near and past its limit.
   scenario('editor_limit', (tester, shot, settle, key) async {
