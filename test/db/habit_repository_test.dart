@@ -1,0 +1,137 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
+
+import '../helpers/test_db.dart';
+
+void main() {
+  late AppDatabase db;
+  late HabitRepository habits;
+
+  setUp(() {
+    db = newTestDatabase();
+    habits = HabitRepository(db);
+  });
+  tearDown(() => db.close());
+
+  final today = DateTime(2026, 3, 11);
+
+  Future<String> add(
+    String name, {
+    LifeEnvironment env = LifeEnvironment.personal,
+  }) => habits.create(name: name, environment: env);
+
+  Future<List<String>> doneDays(String id) async => [
+    for (final l in await habits.watchHabitLogs(id).first) l.day,
+  ];
+
+  test('new habits go last; the list follows the side', () async {
+    await add('Gym');
+    await add('Standup', env: LifeEnvironment.work);
+    await add('Reading');
+    expect((await habits.watchAll().first).map((h) => h.name), [
+      'Gym',
+      'Standup',
+      'Reading',
+    ]);
+    expect(
+      (await habits.watchAll(environment: LifeEnvironment.personal).first).map(
+        (h) => h.name,
+      ),
+      ['Gym', 'Reading'],
+    );
+  });
+
+  test('a habit is saved trimmed, with its schedule kept in range', () async {
+    final id = await habits.create(
+      name: '  Gym ',
+      environment: LifeEnvironment.personal,
+      schedule: HabitSchedule.weekly,
+      timesPerWeek: 12,
+      weekdayMask: 0,
+    );
+    final h = (await habits.getHabit(id))!;
+    expect(h.name, 'Gym');
+    expect(h.timesPerWeek, 7);
+    expect(h.weekdayMask, 127);
+  });
+
+  test(
+    'editing changes its name, colour and schedule, not its days done',
+    () async {
+      final id = await add('Gym');
+      await habits.setDone(id, today, true, today: today);
+      expect(
+        await habits.edit(
+          id,
+          name: ' Boxing ',
+          color: 0xFFF43F5E,
+          schedule: HabitSchedule.custom,
+          timesPerWeek: 3,
+          weekdayMask: 0x15,
+        ),
+        isTrue,
+      );
+      final h = (await habits.getHabit(id))!;
+      expect(h.name, 'Boxing');
+      expect(h.color, 0xFFF43F5E);
+      expect(h.schedule, HabitSchedule.custom);
+      expect(h.weekdayMask, 0x15);
+      expect(await doneDays(id), ['2026-03-11']);
+    },
+  );
+
+  test('a day is ticked once, and unticked', () async {
+    final id = await add('Gym');
+    expect(await habits.setDone(id, today, true, today: today), isTrue);
+    expect(await habits.setDone(id, today, true, today: today), isTrue);
+    expect(
+      await habits.setDone(id, DateTime(2026, 3, 9, 18), true, today: today),
+      isTrue,
+    );
+    expect(await doneDays(id), ['2026-03-09', '2026-03-11']);
+    expect(await habits.setDone(id, today, false, today: today), isTrue);
+    expect(await doneDays(id), ['2026-03-09']);
+  });
+
+  test('a day that hasn’t come can’t be ticked', () async {
+    final id = await add('Gym');
+    expect(
+      await habits.setDone(id, DateTime(2026, 3, 12), true, today: today),
+      isFalse,
+    );
+    expect(await doneDays(id), isEmpty);
+  });
+
+  test('deleting hides it; restoring brings it back with its days', () async {
+    final id = await add('Gym');
+    await habits.setDone(id, today, true, today: today);
+    expect(await habits.softDelete(id), isTrue);
+    expect(await habits.watchAll().first, isEmpty);
+    expect(await habits.restore(id), isTrue);
+    expect((await habits.watchAll().first).single.name, 'Gym');
+    expect(await doneDays(id), ['2026-03-11']);
+  });
+
+  test('a deleted or missing habit is not changed, and says so', () async {
+    final id = await add('Gym');
+    await habits.softDelete(id);
+    expect(await habits.setDone(id, today, true, today: today), isFalse);
+    expect(await habits.softDelete(id), isFalse);
+    expect(
+      await habits.edit(
+        id,
+        name: 'Other',
+        color: 0xFF000000,
+        schedule: HabitSchedule.daily,
+        timesPerWeek: 3,
+        weekdayMask: 127,
+      ),
+      isFalse,
+    );
+    expect((await habits.getHabit(id))!.name, 'Gym');
+    expect(await doneDays(id), isEmpty);
+    expect(await habits.restore('nope'), isFalse);
+    expect(await habits.setDone('nope', today, true, today: today), isFalse);
+  });
+}

@@ -1,0 +1,213 @@
+// Renders the Habits page from the REAL widget tree to PNGs for visual review
+// (and PR screenshots). Not part of the test suite.
+// Run:  flutter test tool/review/habits_screens_test.dart
+// Output: build/review_frames/habits_*.png
+//
+// Uses an in-memory database with made-up habits: no
+// personal data.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/app/app.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/habits/application/habits.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
+
+const outDir = 'build/review_frames';
+
+Future<void> _loadFont(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  for (final f in files) {
+    final bytes = File(f).readAsBytesSync();
+    loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+}
+
+/// A believable set of habits, with the last weeks filled in.
+Future<void> _seed(AppDatabase db) async {
+  final habits = HabitRepository(db);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  Future<void> habit(
+    String name, {
+    LifeEnvironment env = LifeEnvironment.personal,
+    HabitSchedule schedule = HabitSchedule.daily,
+    int times = 3,
+    List<int> weekdays = const [1, 2, 3, 4, 5, 6, 7],
+    int? color,
+    // Which of the last days it was done on (0 = today).
+    required bool Function(int daysAgo, DateTime day) done,
+  }) async {
+    final id = await habits.create(
+      name: name,
+      environment: env,
+      schedule: schedule,
+      timesPerWeek: times,
+      weekdayMask: maskOf(weekdays),
+      color: color,
+    );
+    for (var i = 0; i < 60; i++) {
+      final day = today.subtract(Duration(days: i));
+      if (done(i, day)) await habits.setDone(id, day, true);
+    }
+  }
+
+  await habit(
+    'Daily planning',
+    env: LifeEnvironment.work,
+    done: (i, d) => i >= 1 && i <= 23,
+  );
+  await habit('Reading', color: 0xFF14B8A6, done: (i, d) => i <= 8);
+  await habit(
+    'Gym',
+    schedule: HabitSchedule.weekly,
+    times: 3,
+    color: 0xFFF59E0B,
+    done: (i, d) => const {1, 3, 6}.contains(d.weekday) && i >= 1,
+  );
+  await habit(
+    'Boxing',
+    schedule: HabitSchedule.custom,
+    weekdays: [2, 4],
+    color: 0xFFF43F5E,
+    done: (i, d) => (d.weekday == 2 || d.weekday == 4) && i >= 1 && i < 30,
+  );
+  await habit(
+    'Sleep by 11',
+    color: 0xFF8B5CF6,
+    done: (i, d) => i == 2 || i == 3,
+  );
+  await habit(
+    'Inbox to zero',
+    env: LifeEnvironment.work,
+    schedule: HabitSchedule.custom,
+    weekdays: [1, 2, 3, 4, 5],
+    color: 0xFF22D3EE,
+    done: (i, d) => false,
+  );
+}
+
+Future<void> main() async {
+  var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
+      root.parent.path != root.path) {
+    root = root.parent;
+  }
+
+  setUpAll(() async {
+    await _loadFont('Inter', [
+      for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold'])
+        'assets/fonts/Inter-$w.ttf',
+    ]);
+    await _loadFont('MaterialIcons', [
+      p.join(
+        root.path,
+        'bin',
+        'cache',
+        'artifacts',
+        'material_fonts',
+        'materialicons-regular.otf',
+      ),
+    ]);
+    Directory(outDir).createSync(recursive: true);
+  });
+
+  for (final (name, size) in [
+    ('dark_1600', const Size(1600, 1000)),
+    ('dark_min_1100', const Size(1100, 700)),
+  ]) {
+    testWidgets('habits $name', (tester) async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() => _seed(db));
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                const AppSettings(userName: 'Alex Doe'),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'habits_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/habits');
+      await shot('page');
+      // A new habit, on chosen days.
+      await tester.tap(find.byKey(const Key('habits-new')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('habit-name')),
+        'Language class',
+      );
+      await tester.tap(find.text('CHOSEN DAYS'));
+      await shot('editor_new');
+      await tester.tap(find.text('TIMES A WEEK'));
+      await shot('editor_times');
+      await tester.tap(find.text('Cancel'));
+      await settle();
+      // Deleting one, with Undo.
+      await tester.tap(find.byTooltip('Delete').last);
+      await shot('deleted_undo');
+    });
+  }
+}
