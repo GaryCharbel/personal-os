@@ -6,6 +6,7 @@ import '../../../data/repositories/habit_repository.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../../domain/models/purge_impact.dart';
 import '../../habits/application/habits.dart';
+import '../../inbox/application/inbox_actions.dart';
 import '../../notes/application/notes.dart';
 
 /// The kinds of things the Archive holds, in the order the page shows them.
@@ -22,6 +23,9 @@ enum ArchiveKind {
   /// page, under Show archived habits).
   habit('Habits', 'habit', EntityType.habit),
 
+  /// Deleted Inbox items (not processed ones: those were organised).
+  inbox('Inbox', 'Inbox item', EntityType.inbox, plural: 'Inbox items'),
+
   /// Archived tasks: not deleted (they stay out of the Tasks page until
   /// unarchived), so never deleted forever or emptied from here.
   archivedTask(
@@ -31,7 +35,13 @@ enum ArchiveKind {
     isDeleted: false,
   );
 
-  const ArchiveKind(this.label, this.noun, this.type, {this.isDeleted = true});
+  const ArchiveKind(
+    this.label,
+    this.noun,
+    this.type, {
+    this.isDeleted = true,
+    this.plural,
+  });
 
   /// The group's title.
   final String label;
@@ -45,6 +55,12 @@ enum ArchiveKind {
   /// Deleted things (Restore, Delete forever, Empty); false for archived
   /// tasks (Unarchive only).
   final bool isDeleted;
+
+  /// Several of them in a sentence, when it isn't the [label] in lower case.
+  final String? plural;
+
+  /// Several of them in a sentence ("tasks", "Inbox items").
+  String get inWords => plural ?? label.toLowerCase();
 }
 
 /// One deleted thing on the Archive page.
@@ -62,12 +78,16 @@ class ArchiveEntry {
     this.detail,
     this.wasArchived = false,
     this.backTo,
+    this.fullText,
   });
 
   final ArchiveKind kind;
   final String id;
   final String title;
-  final LifeEnvironment environment;
+
+  /// Its side; null for an Inbox item kept without one (it belongs to
+  /// both views).
+  final LifeEnvironment? environment;
 
   /// When it was deleted (for an archived task, when it was archived).
   final DateTime deletedAt;
@@ -92,6 +112,13 @@ class ArchiveEntry {
   /// An archived task: the status unarchiving gives it back.
   final TaskStatus? backTo;
 
+  /// The whole text when [title] is only its first line (an Inbox item).
+  final String? fullText;
+
+  /// [title] as a message quotes it: an Inbox item's shortened (its first
+  /// line can be very long).
+  String get quote => kind == ArchiveKind.inbox ? inboxQuote(title) : title;
+
   /// Unique across kinds (ids are only unique within one table).
   String get key => '${kind.name}:$id';
 
@@ -114,7 +141,8 @@ class ArchiveEntry {
       other.parentKind == parentKind &&
       other.detail == detail &&
       other.wasArchived == wasArchived &&
-      other.backTo == backTo;
+      other.backTo == backTo &&
+      other.fullText == fullText;
 
   @override
   int get hashCode => Object.hash(
@@ -130,6 +158,7 @@ class ArchiveEntry {
     detail,
     wasArchived,
     backTo,
+    fullText,
   );
 
   @override
@@ -140,7 +169,8 @@ class ArchiveEntry {
 typedef ArchiveGroup = ({ArchiveKind kind, List<ArchiveEntry> entries});
 
 /// The Archive page: the deleted [tasks], [projects], [events], [reminders],
-/// [notes] and [habits] (each with its logged days), then the
+/// [notes], [habits] (each with its logged days) and [inboxItems] (not
+/// processed ones: those were organised, not deleted), then the
 /// [archivedTasks] (archived, not deleted: their own group, last), grouped by kind in [ArchiveKind] order, each group most
 /// recently deleted first; only [env]'s when given, and empty groups left
 /// out. A task or note whose project is in [projects], or a reminder or
@@ -155,6 +185,7 @@ List<ArchiveGroup> archiveGroupsOf({
   List<Reminder> reminders = const [],
   List<Note> notes = const [],
   List<DeletedHabit> habits = const [],
+  List<InboxItem> inboxItems = const [],
   List<Task> archivedTasks = const [],
   LifeEnvironment? env,
 }) {
@@ -248,6 +279,20 @@ List<ArchiveGroup> archiveGroupsOf({
           detail: habitDetail(habit, loggedDays),
           wasArchived: habit.archivedAt != null,
         ),
+    for (final i in inboxItems)
+      if (i.deletedAt case final at? when i.processedAt == null)
+        ArchiveEntry(
+          kind: ArchiveKind.inbox,
+          id: i.id,
+          title: i.content.trim().split('\n').first.trim(),
+          fullText: i.content,
+          environment: i.environment,
+          deletedAt: at,
+          detail: [
+            i.kind.label,
+            if (i.environment == null) 'no side, so in both views',
+          ].join(' · '),
+        ),
     for (final t in archivedTasks)
       if (t.deletedAt == null && t.status == TaskStatus.archived)
         entry(
@@ -265,7 +310,10 @@ List<ArchiveGroup> archiveGroupsOf({
   ];
   final by = <ArchiveKind, List<ArchiveEntry>>{};
   for (final e in all) {
-    if (env != null && e.environment != env) continue;
+    // (an Inbox item with no side is in both views)
+    if (env != null && e.environment != null && e.environment != env) {
+      continue;
+    }
     by.putIfAbsent(e.kind, () => []).add(e);
   }
   for (final list in by.values) {
@@ -285,7 +333,7 @@ List<ArchiveGroup> archiveGroupsOf({
 String archiveKindsInWords() {
   final all = [
     for (final k in ArchiveKind.values)
-      if (k.isDeleted) k.label.toLowerCase(),
+      if (k.isDeleted) k.inWords,
   ];
   return '${all.sublist(0, all.length - 1).join(', ')} and ${all.last}';
 }
@@ -309,10 +357,11 @@ String habitDetail(Habit h, int loggedDays) =>
 /// unarchived task, with what status. Pure.
 String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
     e.kind == ArchiveKind.archivedTask
-    ? 'Unarchived “${e.title}”: it’s back in your tasks, '
+    ? 'Unarchived “${e.quote}”: it’s back in your tasks, '
           '${(e.backTo ?? TaskStatus.todo).label}.'
     : [
-        'Restored “${e.title}”.',
+        'Restored “${e.quote}”.',
+        if (e.kind == ArchiveKind.inbox) 'It’s back in your Inbox, waiting.',
         if (quiet) "Its time passed while it was deleted, so it won't go off.",
         if (e.wasArchived)
           'It was archived, so it’s back among the archived habits: Show '
@@ -419,7 +468,7 @@ String emptyTitle(EmptyImpact impact, LifeEnvironment? env) => impact.total == 1
 List<String> emptyItems(EmptyImpact impact) => [
   for (final k in ArchiveKind.values)
     if (k.isDeleted && (impact.items[k.type] ?? 0) > 0)
-      _n(impact.items[k.type]!, k.noun, k.label.toLowerCase()),
+      _n(impact.items[k.type]!, k.noun, k.inWords),
 ];
 
 /// What goes with the items when the Archive is emptied, one line each,
@@ -546,6 +595,11 @@ final archivedTasksProvider = StreamProvider.autoDispose<List<Task>>(
   (ref) => ref.watch(taskRepositoryProvider).watchArchived(),
 );
 
+/// Deleted Inbox items (not processed ones), live.
+final deletedInboxItemsProvider = StreamProvider.autoDispose<List<InboxItem>>(
+  (ref) => ref.watch(inboxRepositoryProvider).watchDeleted(),
+);
+
 /// The Archive page, live, for the Work/Personal view: loading until every
 /// kind is in, and an error in any one is the page's error.
 final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
@@ -558,6 +612,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
   final reminders = ref.watch(deletedRemindersProvider);
   final notes = ref.watch(deletedNotesProvider);
   final habits = ref.watch(deletedHabitsProvider);
+  final inbox = ref.watch(deletedInboxItemsProvider);
   final archived = ref.watch(archivedTasksProvider);
   for (final v in <AsyncValue<Object>>[
     tasks,
@@ -566,6 +621,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
     reminders,
     notes,
     habits,
+    inbox,
     archived,
   ]) {
     if (v.hasError) return AsyncError(v.error!, v.stackTrace!);
@@ -576,6 +632,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       !reminders.hasValue ||
       !notes.hasValue ||
       !habits.hasValue ||
+      !inbox.hasValue ||
       !archived.hasValue) {
     return const AsyncLoading();
   }
@@ -587,6 +644,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       reminders: reminders.value!,
       notes: notes.value!,
       habits: habits.value!,
+      inboxItems: inbox.value!,
       archivedTasks: archived.value!,
       env: env,
     ),
@@ -601,5 +659,6 @@ void reloadArchive(WidgetRef ref) {
   ref.invalidate(deletedRemindersProvider);
   ref.invalidate(deletedNotesProvider);
   ref.invalidate(deletedHabitsProvider);
+  ref.invalidate(deletedInboxItemsProvider);
   ref.invalidate(archivedTasksProvider);
 }

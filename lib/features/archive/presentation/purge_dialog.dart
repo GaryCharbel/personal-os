@@ -49,7 +49,7 @@ class PurgeDialog extends StatelessWidget {
       title: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: maxWidth),
         child: Tooltip(
-          message: entry.title,
+          message: entry.fullText ?? entry.title,
           waitDuration: const Duration(milliseconds: 500),
           child: Text(
             'Delete “${entry.title}” forever?',

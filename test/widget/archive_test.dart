@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Value, Variable;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -17,6 +17,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
@@ -35,6 +36,7 @@ void main() {
   late ProjectRepository projects;
   late NoteRepository notes;
   late HabitRepository habits;
+  late InboxRepository inbox;
 
   setUp(() async {
     db = newTestDatabase();
@@ -43,6 +45,7 @@ void main() {
     projects = ProjectRepository(db, activity);
     notes = NoteRepository(db, activity);
     habits = HabitRepository(db);
+    inbox = InboxRepository(db);
     tmp = await Directory.systemTemp.createTemp('pos_archive_test');
   });
   tearDown(() async {
@@ -103,8 +106,8 @@ void main() {
     expect(find.text('Nothing deleted'), findsOneWidget);
     expect(
       find.text(
-        'Deleted tasks, projects, events, reminders, notes and habits land '
-        'here, ready to restore.',
+        'Deleted tasks, projects, events, reminders, notes, habits and Inbox '
+        'items land here, ready to restore.',
       ),
       findsOneWidget,
     );
@@ -1365,6 +1368,165 @@ void main() {
         await settleApp(tester);
         expect(tester.takeException(), isNull, reason: 'dialog at $scale');
         expect(tester.getRect(purgeConfirm).bottom, lessThanOrEqualTo(700));
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settleApp(tester);
+      }
+    });
+  });
+
+  group('deleted Inbox items', () {
+    /// A deleted Inbox item, deleted at [at].
+    Future<String> deletedItem(
+      String text,
+      DateTime at, {
+      LifeEnvironment? env,
+      InboxKind kind = InboxKind.task,
+    }) async {
+      final id = await inbox.add(text, env: env, kind: kind);
+      await inbox.softDelete(id);
+      await deletedAt('inbox_items', id, at);
+      return id;
+    }
+
+    Future<InboxItem?> item(WidgetTester tester, String id) =>
+        tester.runAsync<InboxItem?>(() => inbox.getItem(id));
+
+    testWidgets('a group of their own: first line, kind and side; the whole '
+        'text on hover', (tester) async {
+      final id = await deletedItem(
+        'Buy stamps\nand envelopes for the cards',
+        DateTime(2030, 3, 9),
+        kind: InboxKind.idea,
+      );
+      final work = await deletedItem(
+        'Call the plumber',
+        DateTime(2030, 3, 8),
+        env: LifeEnvironment.work,
+      );
+      // Organised, not deleted: never here.
+      final done = await deletedItem('Book a table', DateTime(2030, 3, 7));
+      await (db.update(db.inboxItems)..where((i) => i.id.equals(done))).write(
+        InboxItemsCompanion(processedAt: Value(DateTime(2030, 3, 7))),
+      );
+      await open(tester);
+      expect(find.byKey(const Key('archive-group-inbox')), findsOneWidget);
+      expect(find.text('Buy stamps'), findsOneWidget);
+      expect(
+        find.byTooltip('Buy stamps\nand envelopes for the cards'),
+        findsOneWidget,
+      );
+      expect(find.text('Idea · no side, so in both views'), findsOneWidget);
+      expect(find.text('Task'), findsOneWidget);
+      expect(row('inbox:$work'), findsOneWidget);
+      expect(row('inbox:$done'), findsNothing);
+      expect(row('inbox:$id'), findsOneWidget);
+
+      // In the Personal view, the one with no side is still there.
+      ProviderScope.containerOf(tester.element(find.byType(ArchiveScreen)))
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.personal);
+      await settleApp(tester);
+      expect(row('inbox:$id'), findsOneWidget);
+      expect(row('inbox:$work'), findsNothing);
+    });
+
+    testWidgets('Restore puts it back in the Inbox, waiting; Undo deletes it '
+        'again', (tester) async {
+      final id = await deletedItem('Call the plumber', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-restore-inbox:$id')));
+      await settleApp(tester);
+      final back = (await item(tester, id))!;
+      expect(back.deletedAt, isNull);
+      expect(back.processedAt, isNull);
+      expect(
+        find.text(
+          'Restored “Call the plumber”. It’s back in your Inbox, '
+          'waiting.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('inbox:$id'), findsNothing);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await item(tester, id))!.deletedAt, isNotNull);
+      expect(row('inbox:$id'), findsOneWidget);
+    });
+
+    testWidgets('Delete forever: only it goes; the next row gets the keys', (
+      tester,
+    ) async {
+      final first = await deletedItem('Call the plumber', DateTime(2030, 3, 9));
+      final second = await deletedItem('Buy stamps', DateTime(2030, 3, 8));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-title-inbox:$first')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(find.text('Delete “Call the plumber” forever?'), findsOneWidget);
+      expect(find.text('Only this Inbox item goes.'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('archive-purge-confirm')));
+      await settleApp(tester);
+      expect(await item(tester, first), isNull);
+      expect(find.text('Deleted “Call the plumber” forever.'), findsOneWidget);
+      expect(focused(), 'archive-inbox:$second');
+    });
+
+    testWidgets('Empty in the Work view: Work’s and the ones with no side', (
+      tester,
+    ) async {
+      final mine = await deletedItem(
+        'Call the plumber',
+        DateTime(2030, 3, 9),
+        env: LifeEnvironment.work,
+      );
+      final none = await deletedItem('Buy stamps', DateTime(2030, 3, 8));
+      final theirs = await deletedItem(
+        'Water the plants',
+        DateTime(2030, 3, 8),
+        env: LifeEnvironment.personal,
+      );
+      await open(tester);
+      ProviderScope.containerOf(
+        tester.element(find.byType(ArchiveScreen)),
+      ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('archive-empty-button')));
+      await settleApp(tester);
+      expect(find.text('2 Inbox items'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('archive-empty-understood')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await settleApp(tester);
+      expect(await item(tester, mine), isNull);
+      expect(await item(tester, none), isNull);
+      expect((await item(tester, theirs))!.deletedAt, isNotNull);
+    });
+
+    testWidgets('fits the smallest window with long text and many rows', (
+      tester,
+    ) async {
+      final long =
+          '${'Ask the landlord about the boiler service and the window ' * 8}'
+          '\nand the second line';
+      final id = await deletedItem(long, DateTime(2030, 3, 9));
+      for (var i = 0; i < 15; i++) {
+        await deletedItem(
+          'Inbox thought number $i',
+          DateTime(2030, 3, 1 + i % 9),
+          env: i.isEven ? LifeEnvironment.work : null,
+        );
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        final button = find.byKey(ValueKey('archive-purge-inbox:$id'));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+        await tester.tap(button);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'dialog at $scale');
         await tester.tap(find.byKey(const Key('archive-purge-cancel')));
         await settleApp(tester);
       }

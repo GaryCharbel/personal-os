@@ -268,7 +268,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 'first. An archived habit isn’t here at all: it stays on the '
                 'Habits page, under Show archived habits; a deleted habit '
                 'that was archived first comes back archived. Follows the '
-                'Work/Personal view.',
+                'Work/Personal view; an Inbox item kept without a side '
+                'shows in both.',
           ),
           Expanded(
             child: page.when(

@@ -129,8 +129,101 @@ Habit _habit(
   archivedAt: archivedAt,
 );
 
+InboxItem _inbox(
+  String id,
+  DateTime? deletedAt, {
+  String content = 'Call the plumber',
+  InboxKind kind = InboxKind.task,
+  LifeEnvironment? env,
+  DateTime? processedAt,
+}) => InboxItem(
+  id: id,
+  createdAt: _made,
+  updatedAt: _made,
+  deletedAt: deletedAt,
+  content: content,
+  kind: kind,
+  environment: env,
+  processedAt: processedAt,
+);
+
 void main() {
   DateTime day(int d, [int hour = 9]) => DateTime(2026, 12, d, hour);
+
+  group('deleted Inbox items', () {
+    test('a group after habits, before archived tasks, newest first', () {
+      final groups = archiveGroupsOf(
+        habits: [(habit: _habit('h', day(2)), loggedDays: 1)],
+        archivedTasks: [_task('a', null).copyWith(status: TaskStatus.archived)],
+        inboxItems: [
+          _inbox('old', day(1), env: _work, kind: InboxKind.idea),
+          _inbox('live', null),
+          _inbox('new', day(5), content: 'Buy stamps\nand envelopes'),
+        ],
+      );
+      expect(groups.map((g) => g.kind), [
+        ArchiveKind.habit,
+        ArchiveKind.inbox,
+        ArchiveKind.archivedTask,
+      ]);
+      final rows = groups[1].entries;
+      expect(rows.map((e) => e.key), ['inbox:new', 'inbox:old']);
+      // The first line as its title, the whole text in its tooltip.
+      expect(rows.first.title, 'Buy stamps');
+      expect(rows.first.fullText, 'Buy stamps\nand envelopes');
+      expect(rows.first.environment, isNull);
+      expect(rows.first.detail, 'Task · no side, so in both views');
+      expect(rows.last.detail, 'Idea');
+      expect(rows.last.environment, _work);
+      expect(ArchiveKind.inbox.label, 'Inbox');
+    });
+
+    test('a processed item is not a deleted one: left out', () {
+      final groups = archiveGroupsOf(
+        inboxItems: [_inbox('p', day(3), processedAt: day(2))],
+      );
+      expect(groups, isEmpty);
+    });
+
+    test('one with no side shows in both views', () {
+      final items = [
+        _inbox('w', day(2), env: _work),
+        _inbox('p', day(2), env: _personal),
+        _inbox('n', day(2)),
+      ];
+      List<String> ids(LifeEnvironment? env) => [
+        for (final g in archiveGroupsOf(inboxItems: items, env: env))
+          for (final e in g.entries) e.id,
+      ];
+      expect(ids(null), unorderedEquals(['w', 'p', 'n']));
+      expect(ids(_work), unorderedEquals(['w', 'n']));
+      expect(ids(_personal), unorderedEquals(['p', 'n']));
+    });
+
+    test('in words: quoted short, restored as waiting, counted', () {
+      const long =
+          'Ask the landlord about the boiler service and the window '
+          'in the back room';
+      final e = archiveGroupsOf(
+        inboxItems: [_inbox('i', day(2), content: long)],
+      ).single.entries.single;
+      expect(e.quote, 'Ask the landlord about the boiler servi…');
+      expect(
+        restoredMessage(e),
+        'Restored “Ask the landlord about the boiler servi…”. It’s back in '
+        'your Inbox, waiting.',
+      );
+      expect(
+        emptyItems(
+          const EmptyImpact(items: {EntityType.inbox: 2, EntityType.note: 1}),
+        ),
+        ['1 note', '2 Inbox items'],
+      );
+      expect(emptyItems(const EmptyImpact(items: {EntityType.inbox: 1})), [
+        '1 Inbox item',
+      ]);
+    });
+  });
 
   group('archived tasks', () {
     Task archived(
@@ -203,7 +296,7 @@ void main() {
       );
       expect(
         archiveKindsInWords(),
-        'tasks, projects, events, reminders, notes and habits',
+        'tasks, projects, events, reminders, notes, habits and Inbox items',
       );
       expect(
         emptyItems(
@@ -305,7 +398,7 @@ void main() {
     test('the kinds the Archive holds, in words', () {
       expect(
         archiveKindsInWords(),
-        'tasks, projects, events, reminders, notes and habits',
+        'tasks, projects, events, reminders, notes, habits and Inbox items',
       );
     });
 
@@ -692,6 +785,7 @@ void main() {
           EntityType.reminder,
           EntityType.note,
           EntityType.habit,
+          EntityType.inbox,
         ],
       );
     });

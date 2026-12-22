@@ -14,6 +14,7 @@ IconData archiveKindIcon(ArchiveKind k) => switch (k) {
   ArchiveKind.reminder => Icons.notifications_rounded,
   ArchiveKind.note => Icons.sticky_note_2_rounded,
   ArchiveKind.habit => Icons.repeat_rounded,
+  ArchiveKind.inbox => Icons.inbox_rounded,
   ArchiveKind.archivedTask => Icons.inventory_2_rounded,
 };
 
@@ -86,7 +87,7 @@ class ArchiveRow extends StatelessWidget {
       child: Semantics(
         container: true,
         label: [
-          '${e.kind.noun} ${e.title}',
+          '${e.kind.noun} ${e.fullText ?? e.title}',
           ago,
           ?e.detail,
           if (e.wasArchived) 'was archived',
@@ -166,7 +167,7 @@ class ArchiveRow extends StatelessWidget {
           children: [
             Flexible(
               child: Tooltip(
-                message: e.title,
+                message: e.fullText ?? e.title,
                 waitDuration: const Duration(milliseconds: 500),
                 child: Text(
                   e.title,
@@ -202,10 +203,11 @@ class ArchiveRow extends StatelessWidget {
         const SizedBox(height: Insets.xs),
         Row(
           children: [
-            if (showEnvironment) ...[
+            // (an Inbox item with no side has none; its detail says so)
+            if (showEnvironment && e.environment != null) ...[
               Pill(
-                label: e.environment.label,
-                color: AppPalette.environment(e.environment),
+                label: e.environment!.label,
+                color: AppPalette.environment(e.environment!),
               ),
               const SizedBox(width: Insets.sm),
             ],
@@ -347,7 +349,7 @@ class _RestoreButton extends StatelessWidget {
     );
     final focus = archiveFocusOutline(context.glass.accent);
     return Tooltip(
-      message: '$verb “${entry.title}” (R)',
+      message: '$verb “${entry.quote}” (R)',
       child: compact
           ? IconButton.outlined(
               key: key,
@@ -386,7 +388,7 @@ class _DeleteForeverButton extends StatelessWidget {
     final side = BorderSide(color: danger.withValues(alpha: 0.7), width: 1.5);
     const icon = Icon(Icons.delete_forever_rounded, size: 18);
     return Tooltip(
-      message: 'Delete “${entry.title}” forever, asking first (Delete)',
+      message: 'Delete “${entry.quote}” forever, asking first (Delete)',
       child: compact
           ? IconButton.outlined(
               key: key,
