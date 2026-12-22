@@ -261,4 +261,67 @@ void main() {
     expect(OrganiseKind.note.entity, EntityType.note);
     expect(OrganiseKind.reminder.entity, EntityType.reminder);
   });
+
+  group('a long item loses nothing', () {
+    final long =
+        'Call Alex Doe about the venue tomorrow at 10 AM. ${'Bring up the '
+                'chairs, the projector and the guest list at the door. ' * 22}'
+        'Last line.';
+
+    test('(the test item is 1,500 characters or more)', () {
+      expect(long.length, greaterThanOrEqualTo(1500));
+    });
+
+    test('as a reminder: the whole text goes in its notes', () {
+      final d = organiseReminderDraft(
+        read(long, OrganiseKind.reminder),
+        now,
+        whole: long,
+      );
+      expect(d.notes, long);
+      expect(d.title.length, lessThanOrEqualTo(300));
+    });
+
+    test('as an event: the whole text goes in its description', () {
+      final d = organiseEventDraft(
+        read(long, OrganiseKind.event),
+        now,
+        whole: long,
+      );
+      expect(d.description, long);
+      expect(d.validate(), isNull);
+    });
+
+    test('a title over the limit: the whole text goes in too', () {
+      final title = 'x' * 400;
+      expect(
+        organiseReminderDraft(
+          read(title, OrganiseKind.reminder),
+          now,
+          whole: title,
+        ).notes,
+        title,
+      );
+    });
+
+    test('a short item that the title carries adds nothing', () {
+      const text = 'Call Alex Doe tomorrow at 10 AM';
+      expect(
+        organiseReminderDraft(
+          read(text, OrganiseKind.reminder),
+          now,
+          whole: text,
+        ).notes,
+        '',
+      );
+      expect(
+        organiseEventDraft(
+          read(text, OrganiseKind.event),
+          now,
+          whole: text,
+        ).description,
+        '',
+      );
+    });
+  });
 }

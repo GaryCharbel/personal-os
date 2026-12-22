@@ -115,12 +115,27 @@ String _titleOf(ParsedCapture c) {
   return t.length > _maxTitle ? t.substring(0, _maxTitle).trimRight() : t;
 }
 
+/// The item's [whole] text when the title made of [c] doesn't carry all of
+/// it (it was read only from its start, or the title had to be cut), so
+/// it goes in the notes and nothing is lost; '' when the title does.
+String _overflow(ParsedCapture c, String whole) {
+  final w = whole.trim();
+  return w.length > capturePreviewMax || captureTitle(c).length > _maxTitle
+      ? w
+      : '';
+}
+
 /// The reminder [c] (read as a reminder) becomes, as the reminder editor
 /// opens with it, at [now]: at the time it names (a day without a time at
 /// 9:00; a repeat from its next time), or the next full hour when it names
 /// none. A time that has passed is kept as written: the editor says so
-/// when saving.
-ReminderDraft organiseReminderDraft(ParsedCapture c, DateTime now) {
+/// when saving. When the title can't carry the item's [whole] text, the
+/// whole text goes in its notes.
+ReminderDraft organiseReminderDraft(
+  ParsedCapture c,
+  DateTime now, {
+  String whole = '',
+}) {
   final env = c.environment ?? LifeEnvironment.work;
   final fresh = ReminderDraft.fresh(env, now);
   final written = c.date != null && c.minuteOfDay == null
@@ -139,6 +154,7 @@ ReminderDraft organiseReminderDraft(ParsedCapture c, DateTime now) {
     hour: at?.hour,
     minute: at?.minute,
     recurrence: () => c.recurrence,
+    notes: _overflow(c, whole),
   );
 }
 
@@ -147,9 +163,12 @@ ReminderDraft organiseReminderDraft(ParsedCapture c, DateTime now) {
 /// hour when it doesn't); all day on a day named without a time; today
 /// from the next whole hour when it names no day. A timed one gets
 /// [defaultReminder] (Settings), an all-day one none, as a new event does.
+/// When the title can't carry the item's [whole] text, the whole text
+/// goes in its description.
 EventDraft organiseEventDraft(
   ParsedCapture c,
   DateTime now, {
+  String whole = '',
   int? defaultReminder,
   Map<String, LifeEnvironment> projectSides = const {},
 }) {
@@ -184,5 +203,6 @@ EventDraft organiseEventDraft(
     recurrence: () => c.recurrence,
     reminderMinutes: () => base.allDay ? null : defaultReminder,
     projectId: () => _projectOn(c.projectId, env, projectSides),
+    description: _overflow(c, whole),
   );
 }
