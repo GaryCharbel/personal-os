@@ -4,6 +4,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 
 import '../helpers/test_db.dart';
 
@@ -332,5 +333,185 @@ void main() {
         expect((await notes.getNote(id))!.projectId, site);
       },
     );
+  });
+  group('a note and its task', () {
+    late TaskRepository tasks;
+    setUp(() => tasks = TaskRepository(db, ActivityRepository(db)));
+
+    test('linked when written, taken off later; not an edit', () async {
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue options',
+        taskId: task,
+      );
+      expect((await notes.watchAll(taskId: task).first).single.id, id);
+      final then = await age(id);
+      // Not given: stays.
+      await notes.edit(id, title: 'Venue options', body: 'x');
+      expect((await notes.getNote(id))!.taskId, task);
+      await age(id);
+      expect(
+        await notes.edit(
+          id,
+          title: 'Venue options',
+          body: 'x',
+          taskId: const Value(null),
+        ),
+        isTrue,
+      );
+      final n = (await notes.getNote(id))!;
+      expect(n.taskId, isNull);
+      expect(n.updatedAt, then);
+      expect(await notes.watchAll(taskId: task).first, isEmpty);
+    });
+
+    test('a task on the other side, or deleted, is refused', () async {
+      final mine = await tasks.create(
+        title: 'Dentist',
+        environment: LifeEnvironment.personal,
+      );
+      final gone = await tasks.create(
+        title: 'Old',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.softDelete([gone]);
+      await expectLater(
+        notes.create(
+          environment: LifeEnvironment.work,
+          title: 'N',
+          taskId: mine,
+        ),
+        throwsA(
+          isA<NoteLinkException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('Personal task'), contains('Work note')),
+          ),
+        ),
+      );
+      await expectLater(
+        notes.create(
+          environment: LifeEnvironment.work,
+          title: 'N',
+          taskId: gone,
+        ),
+        throwsA(isA<NoteLinkException>()),
+      );
+      expect(await notes.watchAll().first, isEmpty);
+    });
+
+    test(
+      'linking by edit checks the task too; a refusal changes nothing',
+      () async {
+        final mine = await tasks.create(
+          title: 'Dentist',
+          environment: LifeEnvironment.personal,
+        );
+        final ok = await tasks.create(
+          title: 'Book venue',
+          environment: LifeEnvironment.work,
+        );
+        final id = await add('Plan');
+        await expectLater(
+          notes.edit(id, title: 'Changed', body: '', taskId: Value(mine)),
+          throwsA(isA<NoteLinkException>()),
+        );
+        expect((await notes.getNote(id))!.title, 'Plan');
+        expect(
+          await notes.edit(id, title: 'Plan', body: '', taskId: Value(ok)),
+          isTrue,
+        );
+        expect((await notes.getNote(id))!.taskId, ok);
+      },
+    );
+
+    test('a task moved to the other side takes its notes along', () async {
+      final projects = ProjectRepository(db, ActivityRepository(db));
+      final site = await projects.create(
+        name: 'Website',
+        environment: LifeEnvironment.work,
+      );
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+        projectId: site,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue options',
+        taskId: task,
+        projectId: site,
+        tags: ['venues'],
+      );
+      final other = await add('Stays');
+      final then = await age(id);
+      await tasks.moveToEnvironment([task], LifeEnvironment.personal);
+      final n = (await notes.getNote(id))!;
+      expect(n.environment, LifeEnvironment.personal);
+      expect(n.taskId, task);
+      // (the project and the tag stay on the Work side)
+      expect(n.projectId, isNull);
+      expect(await notes.getNoteTags(id), isEmpty);
+      expect(n.updatedAt, then);
+      expect((await notes.getNote(other))!.environment, LifeEnvironment.work);
+    });
+
+    test(
+      'a project moved to the other side takes its tasks’ notes along',
+      () async {
+        final projects = ProjectRepository(db, ActivityRepository(db));
+        final site = await projects.create(
+          name: 'Website',
+          environment: LifeEnvironment.work,
+        );
+        final task = await tasks.create(
+          title: 'Book venue',
+          environment: LifeEnvironment.work,
+          projectId: site,
+        );
+        // Linked to the task only, and to the project only.
+        final ofTask = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Venue options',
+          taskId: task,
+          tags: ['venues'],
+        );
+        final ofProject = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Plan',
+          projectId: site,
+        );
+        await projects.moveToEnvironment(site, LifeEnvironment.personal);
+        final a = (await notes.getNote(ofTask))!;
+        expect(a.environment, LifeEnvironment.personal);
+        expect(a.taskId, task);
+        expect(await notes.getNoteTags(ofTask), isEmpty);
+        final b = (await notes.getNote(ofProject))!;
+        expect(b.environment, LifeEnvironment.personal);
+        expect(b.projectId, site);
+      },
+    );
+
+    test('a note keeps its link when its task is deleted (for Undo)', () async {
+      final task = await tasks.create(
+        title: 'Book venue',
+        environment: LifeEnvironment.work,
+      );
+      final id = await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue options',
+        taskId: task,
+      );
+      await tasks.softDelete([task]);
+      expect(
+        await notes.edit(id, title: 'Venue', body: '', taskId: Value(task)),
+        isTrue,
+      );
+      expect((await notes.getNote(id))!.taskId, task);
+    });
   });
 }

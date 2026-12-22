@@ -424,13 +424,17 @@ class _NoteCard extends ConsumerWidget {
     final project = ref.watch(
       projectsByIdProvider.select((m) => m.value?[n.projectId]),
     );
+    final task = n.taskId == null
+        ? null
+        : ref.watch(noteTaskProvider(n.taskId!)).value;
     final footer = [
       if (allShown) n.environment.label,
       // (how far its checklist is, short enough to stay on the line)
       if (taskProgress(n.body) case final p?) '${p.done}/${p.total} done',
       editedLabel(n, formats, today),
-      // (last: a long name is what shortens)
+      // (last: long names are what shortens)
       ?project?.name,
+      if (task != null && task.deletedAt == null) 'Task: ${task.title}',
     ].join(' · ');
     return Semantics(
       button: true,
