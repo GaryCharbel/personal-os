@@ -5,6 +5,10 @@
 //   flutter test tool/dev/seed_demo_data_test.dart \
 //     --dart-define=POS_DB=<path to personal_os.sqlite>
 //
+// Add `--dart-define=POS_ONLY=notes` to add only the sample notes to a
+// database that already has the sample tasks and projects (notes whose
+// title is already there are left alone).
+//
 // Uses the app's own repositories, so every rule (sort order, recurrence,
 // activity log) applies exactly as if the tasks were entered in the UI.
 import 'dart:io';
@@ -14,12 +18,14 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 const dbPath = String.fromEnvironment('POS_DB');
+const only = String.fromEnvironment('POS_ONLY');
 
 void main() {
   test('seed demo data', () async {
@@ -33,6 +39,13 @@ void main() {
     final tasks = TaskRepository(db, activity);
     final projects = ProjectRepository(db, activity);
     final tags = TagRepository(db);
+
+    if (only == 'notes') {
+      final added = await seedNotes(db, activity);
+      // ignore: avoid_print
+      print('Seeded: $added notes.');
+      return;
+    }
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -311,9 +324,180 @@ void main() {
       due: day(-2),
     );
 
-    final count = (await tasks.fetch(const TaskQuery(includeArchived: true)))
-        .length;
+    final count = (await tasks.fetch(
+      const TaskQuery(includeArchived: true),
+    )).length;
+    final notes = await seedNotes(db, activity);
     // ignore: avoid_print
-    print('Seeded: $count tasks, 5 projects, 6 tags.');
+    print('Seeded: $count tasks, 5 projects, 6 tags, $notes notes.');
   });
+}
+
+/// Adds the sample notes, linked to the sample projects and tasks by name
+/// where those exist. A note whose title is already there is skipped, so
+/// this can run again. Returns how many it added.
+Future<int> seedNotes(AppDatabase db, ActivityRepository activity) async {
+  final notes = NoteRepository(db, activity);
+  const work = LifeEnvironment.work;
+  const personal = LifeEnvironment.personal;
+
+  final projects = await (db.select(
+    db.projects,
+  )..where((p) => p.deletedAt.isNull())).get();
+  final tasks = await (db.select(
+    db.tasks,
+  )..where((t) => t.deletedAt.isNull())).get();
+  final have = {
+    for (final n in await (db.select(
+      db.notes,
+    )..where((n) => n.deletedAt.isNull())).get())
+      n.title,
+  };
+  // Only a link on the note's own side is kept; the rest are left off.
+  String? project(String name, LifeEnvironment env) => projects
+      .where((p) => p.name == name && p.environment == env)
+      .firstOrNull
+      ?.id;
+  String? task(String title, LifeEnvironment env) => tasks
+      .where((t) => t.title == title && t.environment == env)
+      .firstOrNull
+      ?.id;
+
+  var added = 0;
+  Future<void> note(
+    String title,
+    LifeEnvironment env,
+    String body, {
+    bool pinned = false,
+    String? projectName,
+    String? taskTitle,
+    List<String> tags = const [],
+  }) async {
+    if (have.contains(title)) return;
+    await notes.create(
+      environment: env,
+      title: title,
+      body: body,
+      pinned: pinned,
+      projectId: projectName == null ? null : project(projectName, env),
+      taskId: taskTitle == null ? null : task(taskTitle, env),
+      tags: tags,
+    );
+    added++;
+  }
+
+  // Oldest first: the page shows pinned notes, then the latest edit.
+  await note(
+    'Books to read',
+    personal,
+    '- [x] Designing Data-Intensive Applications\n'
+        '- [ ] The Pragmatic Programmer\n'
+        '- [ ] A Philosophy of Software Design\n'
+        '- [ ] Deep Work',
+    tags: ['reading'],
+  );
+  await note(
+    'Weekend trip ideas',
+    personal,
+    '## Where\n'
+        '- The mountains: two nights, a cabin with a fireplace\n'
+        '- The coast: one night, leave early on Saturday\n\n'
+        '## To sort out\n'
+        '- [ ] Check the weather on Thursday\n'
+        '- [ ] Book a place\n'
+        '- [ ] Car: tyres and fuel',
+    taskTitle: 'Plan weekend trip',
+    tags: ['travel'],
+  );
+  await note(
+    'Gym plan',
+    personal,
+    '**Monday** legs\n\n**Wednesday** boxing\n\n**Friday** upper body\n\n'
+        '> Add weight only when the last set feels easy.',
+    projectName: 'Fitness',
+    tags: ['health'],
+  );
+  await note(
+    'Desk setup wishlist',
+    personal,
+    '- [x] Monitor arm\n- [ ] Desk mat\n- [ ] A lamp that does not glare\n'
+        '- [ ] Cable tray',
+    projectName: 'Home',
+  );
+  await note(
+    'Backup strategy: options',
+    work,
+    '## Options\n'
+        '1. Nightly full dump, kept 14 days\n'
+        '2. Continuous archiving with a weekly base backup\n'
+        '3. Managed snapshots\n\n'
+        '## Leaning towards\n'
+        'Option 2: restores to a point in time, and the cost is storage only.\n\n'
+        '`pg_basebackup` weekly, WAL shipped every 5 minutes.',
+    projectName: 'Acme',
+    taskTitle: 'Database backup strategy for Acme',
+    tags: ['backend'],
+  );
+  await note(
+    'Harbour demo feedback',
+    work,
+    'From the call on Tuesday:\n\n'
+        '- They liked the booking flow, *especially* the reminders\n'
+        '- Pricing page was unclear: show the monthly total first\n'
+        '- Asked for a staff calendar view\n\n'
+        '**Next:** send proposal v2 with the calendar as an add-on.',
+    projectName: 'Harbour salon',
+    taskTitle: 'Client follow-up: Harbour demo feedback',
+    tags: ['client', 'meeting'],
+  );
+  await note(
+    'Landing page copy',
+    work,
+    '# Headline\n'
+        'Run the whole shop from one screen.\n\n'
+        '## Three points\n'
+        '- Set up in an afternoon\n'
+        '- Works when the internet does not\n'
+        '- One price, no add-ons\n\n'
+        '[Reference layout](https://example.com/layout)',
+    projectName: 'Acme',
+    taskTitle: 'Finish Acme landing page',
+    tags: ['design'],
+  );
+  await note(
+    'Q1 roadmap: first thoughts',
+    work,
+    '- [x] Collect requests from support\n'
+        '- [x] Sort by effort and value\n'
+        '- [ ] Pick three themes\n'
+        '- [ ] Write the one-page summary\n'
+        '- [ ] Share with the team',
+    taskTitle: 'Plan Q1 roadmap',
+    tags: ['planning'],
+  );
+  await note(
+    'Weekly team sync',
+    work,
+    '## This week\n'
+        '- Release 0.1.0 goes out on Thursday\n'
+        '- Login timeout fix is in review\n\n'
+        '## Decisions\n'
+        '- Support tickets are reviewed every morning, not weekly\n\n'
+        '## Actions\n'
+        '- [ ] Alex: write the release notes\n'
+        '- [ ] Sam: check the invoice template',
+    pinned: true,
+    taskTitle: 'Weekly team sync notes',
+    tags: ['meeting'],
+  );
+  await note(
+    'Ideas',
+    personal,
+    'A place for anything that comes to mind.\n\n'
+        '- A reading corner by the window\n'
+        '- Learn to make proper bread\n'
+        '- Photo book of last summer',
+    pinned: true,
+  );
+  return added;
 }
