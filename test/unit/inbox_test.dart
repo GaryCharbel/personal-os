@@ -1,0 +1,58 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/domain/models/enums.dart';
+import 'package:personal_os/domain/models/parsed_capture.dart';
+import 'package:personal_os/features/inbox/application/inbox.dart';
+import 'package:personal_os/features/inbox/application/inbox_actions.dart';
+
+void main() {
+  test('a capture is kept as the kind it was read as', () {
+    expect(inboxKindFor(CaptureKind.task), InboxKind.task);
+    expect(inboxKindFor(CaptureKind.reminder), InboxKind.reminder);
+    expect(inboxKindFor(CaptureKind.event), InboxKind.event);
+    expect(inboxKindFor(CaptureKind.note), InboxKind.note);
+  });
+
+  group('timeAgo', () {
+    final now = DateTime(2026, 3, 18, 15, 30);
+    String ago(Duration d) => timeAgo(now.subtract(d), now);
+
+    test('under a minute, or ahead of the clock, is just now', () {
+      expect(ago(const Duration(seconds: 59)), 'just now');
+      expect(timeAgo(now.add(const Duration(hours: 2)), now), 'just now');
+    });
+
+    test('minutes, then hours, in the singular and plural', () {
+      expect(ago(const Duration(minutes: 1)), '1 minute ago');
+      expect(ago(const Duration(minutes: 59)), '59 minutes ago');
+      expect(ago(const Duration(hours: 1)), '1 hour ago');
+      expect(ago(const Duration(hours: 3, minutes: 50)), '3 hours ago');
+      expect(ago(const Duration(hours: 23, minutes: 59)), '23 hours ago');
+    });
+
+    test('past a day, by calendar days', () {
+      expect(timeAgo(DateTime(2026, 3, 17, 9), now), 'yesterday');
+      // 24h+ but only the day before by the calendar.
+      expect(timeAgo(DateTime(2026, 3, 17, 15), now), 'yesterday');
+      expect(timeAgo(DateTime(2026, 3, 16, 23), now), '2 days ago');
+      expect(timeAgo(DateTime(2026, 3, 12, 9), now), '6 days ago');
+    });
+
+    test('weeks, months, years', () {
+      expect(timeAgo(DateTime(2026, 3, 11, 9), now), '1 week ago');
+      expect(timeAgo(DateTime(2026, 2, 20, 9), now), '3 weeks ago');
+      expect(timeAgo(DateTime(2026, 2, 16, 9), now), '1 month ago');
+      expect(timeAgo(DateTime(2025, 9, 18, 9), now), '6 months ago');
+      expect(timeAgo(DateTime(2025, 3, 18, 9), now), '1 year ago');
+      expect(timeAgo(DateTime(2023, 1, 1), now), '3 years ago');
+    });
+  });
+
+  test('a toast quotes an item by its first line, shortened', () {
+    expect(inboxQuote('  Call the plumber  '), 'Call the plumber');
+    expect(inboxQuote('Groceries\nmilk\neggs'), 'Groceries');
+    final long = inboxQuote('word ' * 20);
+    expect(long.length, lessThanOrEqualTo(40));
+    expect(long, endsWith('…'));
+  });
+}

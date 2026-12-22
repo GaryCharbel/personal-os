@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/services/desktop/hotkey_service.dart';
 
 import '../helpers/app_harness.dart';
@@ -342,6 +344,133 @@ void main() {
     });
   });
 
+  group('keeping it in the Inbox', () {
+    Future<List<InboxItem>> kept() =>
+        (db.select(db.inboxItems)..where((i) => i.deletedAt.isNull())).get();
+    final field = find.byKey(const Key('capture-field'));
+
+    Future<void> altEnter(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await settleApp(tester);
+    }
+
+    testWidgets('Alt+Enter keeps the text as typed, not as a task; Undo '
+        'takes it out', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      expect(
+        find.textContaining('Alt+Enter to keep in Inbox'),
+        findsOneWidget,
+        reason: 'the hint line says how',
+      );
+      const typed = 'Remind me to call Sam tomorrow at 3 PM #personal !!';
+      await tester.enterText(field, typed);
+      await tester.pump();
+      await altEnter(tester);
+      expect(field, findsNothing, reason: 'the box closed');
+      expect(await tasks(), isEmpty, reason: 'not interpreted');
+      final item = (await kept()).single;
+      expect(item.content, typed);
+      expect(item.kind, InboxKind.reminder);
+      expect(item.environment, isNull, reason: 'viewing both sides');
+      expect(find.text('Kept in your Inbox.'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await kept(), isEmpty);
+    });
+
+    testWidgets('text that can’t be a task yet can still be kept, with the '
+        'button', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'tomorrow');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-keep')));
+      await settleApp(tester);
+      final item = (await kept()).single;
+      expect(item.content, 'tomorrow');
+      expect(item.environment, LifeEnvironment.work, reason: 'the view');
+    });
+
+    testWidgets('when adding the task fails, the text goes to the Inbox '
+        'instead', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy milk tomorrow');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsNothing);
+      expect(await tasks(), isEmpty);
+      expect((await kept()).single.content, 'Buy milk tomorrow');
+      expect(
+        find.text('Couldn’t add it as a task; it is kept in your Inbox.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Buy milk tomorrow'), findsOneWidget);
+    });
+
+    testWidgets('when even the Inbox fails, the box stays open with the '
+        'text, and says what to do', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+          inboxRepositoryProvider.overrideWithValue(_FailingInbox(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy milk');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsOneWidget, reason: 'still open');
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.controller.text, 'Buy milk');
+      expect(editable.focusNode.hasFocus, isTrue, reason: 'ready to retry');
+      expect(
+        find.textContaining(
+          'Couldn’t add it as a task, nor keep it in your '
+          'Inbox',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Your text is still in the box'),
+        findsOneWidget,
+      );
+
+      // Alt+Enter failing the same way also keeps the box and its text.
+      await altEnter(tester);
+      expect(field, findsOneWidget);
+      expect(editable.controller.text, 'Buy milk');
+    });
+  });
+
   group('global shortcut', () {
     test('the unavailable message names the cause per platform', () {
       expect(
@@ -430,4 +559,41 @@ class _FakeHotkeys implements GlobalHotkeys {
 
   @override
   Future<void> disable() async => _onPressed = null;
+}
+
+/// Adding a task always fails (a full disk, a locked database).
+class _FailingTasks extends TaskRepository {
+  _FailingTasks(AppDatabase db) : super(db, ActivityRepository(db));
+
+  @override
+  Future<String> create({
+    required String title,
+    required LifeEnvironment environment,
+    String description = '',
+    String? category,
+    String? projectId,
+    Priority priority = Priority.none,
+    TaskStatus status = TaskStatus.todo,
+    DateTime? startDate,
+    DateTime? dueAt,
+    bool hasDueTime = false,
+    int? estimatedMinutes,
+    String? notes,
+    RecurrenceRule? recurrence,
+    DateTime? seriesStart,
+    String? myDayDate,
+    List<String> tagIds = const [],
+  }) async => throw StateError('database is locked');
+}
+
+/// Keeping in the Inbox always fails too.
+class _FailingInbox extends InboxRepository {
+  _FailingInbox(super.db);
+
+  @override
+  Future<String> add(
+    String content, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async => throw StateError('disk is full');
 }

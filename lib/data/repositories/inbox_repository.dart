@@ -1,0 +1,114 @@
+import 'package:drift/drift.dart';
+
+import '../db/app_database.dart';
+
+/// Thrown for Inbox text that can't be kept, with a message that says what
+/// to do.
+class InboxException implements Exception {
+  const InboxException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Raw captures waiting to be organised: the Inbox. An item stays until it
+/// is deleted (or, later, turned into a task, note or event).
+class InboxRepository {
+  InboxRepository(this._db);
+  final AppDatabase _db;
+
+  /// The most an item can hold (the column's limit).
+  static const maxLength = 4000;
+
+  $InboxItemsTable get _i => _db.inboxItems;
+
+  /// What's waiting, newest first. With [env], that side's items and the
+  /// ones kept without a side (they belong to both).
+  Stream<List<InboxItem>> watchOpen({LifeEnvironment? env}) {
+    final s = _db.select(_i)
+      ..where((i) => i.deletedAt.isNull() & i.processedAt.isNull());
+    if (env != null) {
+      s.where((i) => i.environment.equalsValue(env) | i.environment.isNull());
+    }
+    s.orderBy([
+      (i) => OrderingTerm.desc(i.createdAt),
+      // (captures in the same second: the later one first)
+      (i) => OrderingTerm.desc(i.rowId),
+    ]);
+    return s.watch();
+  }
+
+  /// How many items are waiting, on both sides.
+  Stream<int> watchOpenCount() {
+    final count = _i.id.count();
+    final q = _db.selectOnly(_i)
+      ..addColumns([count])
+      ..where(_i.deletedAt.isNull() & _i.processedAt.isNull());
+    return q.watchSingle().map((r) => r.read(count) ?? 0);
+  }
+
+  Future<InboxItem?> getItem(String id) =>
+      (_db.select(_i)..where((i) => i.id.equals(id))).getSingleOrNull();
+
+  /// Keeps [content] (trimmed) as a new item and returns its id. Throws an
+  /// [InboxException] saying what to do when there's nothing to keep or it
+  /// is longer than [maxLength].
+  Future<String> add(
+    String content, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async {
+    final text = content.trim();
+    if (text.isEmpty) {
+      throw const InboxException(
+        'There’s nothing to keep: type what you want to remember first.',
+      );
+    }
+    if (text.length > maxLength) {
+      throw InboxException(
+        'That’s ${text.length} characters; an Inbox item holds up to '
+        '$maxLength. Shorten it, or keep it as a note instead.',
+      );
+    }
+    final id = newId();
+    await _db
+        .into(_i)
+        .insert(
+          InboxItemsCompanion.insert(
+            id: Value(id),
+            content: text,
+            kind: Value(kind),
+            environment: Value(env),
+          ),
+        );
+    return id;
+  }
+
+  /// Deletes item [id] (it can be restored). False when it's already gone.
+  Future<bool> softDelete(String id) async {
+    final n =
+        await (_db.update(_i)
+              ..where((i) => i.id.equals(id) & i.deletedAt.isNull()))
+            .write(InboxItemsCompanion(deletedAt: Value(DateTime.now())));
+    return n > 0;
+  }
+
+  /// Brings a deleted item back. False when it no longer exists at all.
+  Future<bool> restore(String id) async {
+    final n = await (_db.update(_i)..where((i) => i.id.equals(id))).write(
+      const InboxItemsCompanion(deletedAt: Value(null)),
+    );
+    return n > 0;
+  }
+
+  Future<void> purge(String id) =>
+      (_db.delete(_i)..where((i) => i.id.equals(id))).go();
+
+  /// Deleted items, the most recently deleted first.
+  Stream<List<InboxItem>> watchDeleted() =>
+      (_db.select(_i)
+            ..where((i) => i.deletedAt.isNotNull())
+            ..orderBy([(i) => OrderingTerm.desc(i.deletedAt)]))
+          .watch();
+}

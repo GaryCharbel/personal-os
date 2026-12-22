@@ -1,7 +1,11 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/inbox/application/inbox.dart';
+import '../features/inbox/presentation/inbox_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
@@ -23,6 +27,7 @@ class AppSection {
     this.group = SectionGroup.main,
     this.usesEnvironment = false,
     this.routes = const [],
+    this.badge,
   });
 
   final String id;
@@ -37,6 +42,9 @@ class AppSection {
 
   /// Nested routes (e.g. /projects/:id).
   final List<RouteBase> routes;
+
+  /// A count shown next to it in the sidebar (hidden at 0).
+  final ProviderListenable<AsyncValue<int>>? badge;
 }
 
 enum SectionGroup { main, spaces, system }
@@ -102,6 +110,16 @@ final List<AppSection> appSections = [
     path: '/notes',
     usesEnvironment: true,
     builder: (context, state) => const NotesScreen(),
+  ),
+  // After the existing pages, so their Ctrl+1…7 stay where they were.
+  AppSection(
+    id: 'inbox',
+    label: 'Inbox',
+    icon: Icons.inbox_rounded,
+    path: '/inbox',
+    usesEnvironment: true,
+    badge: inboxCountProvider,
+    builder: (context, state) => const InboxScreen(),
   ),
   AppSection(
     id: 'settings',

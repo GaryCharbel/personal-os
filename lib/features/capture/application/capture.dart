@@ -9,6 +9,8 @@ import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/capture_parser.dart';
 import '../../../domain/services/category_suggester.dart';
 import '../../../services/logger.dart';
+import '../../inbox/application/inbox.dart';
+import '../../inbox/application/inbox_actions.dart';
 import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 
@@ -110,11 +112,26 @@ class CaptureActions {
   final ScaffoldMessengerState _messenger;
   final GoRouter _router;
 
-  /// Creates the task the capture describes. Returns its id, or null (with
-  /// an actionable message) if it couldn't be saved.
-  Future<String?> saveAsTask(ParsedCapture c, {String? category}) async {
+  late final _inbox = InboxActions(_container, _messenger, _router);
+
+  /// Keeps what was typed ([raw], as typed) in the Inbox, to organise
+  /// later: Alt+Enter. On the current view's side (none when viewing both).
+  /// True when it was kept (it says so, with Undo); otherwise it said why.
+  Future<bool> keepInInbox(String raw, {required CaptureKind kind}) async =>
+      await _inbox.keep(
+        raw,
+        kind: inboxKindFor(kind),
+        env: _container.read(environmentFilterProvider).environment,
+      ) !=
+      null;
+
+  /// Creates the task the capture describes. True when the text was saved:
+  /// as that task, or, when adding the task failed, in the Inbox instead
+  /// (so it's never lost). False when there's no title yet, or when even
+  /// the Inbox couldn't keep it (it said why; the text stays in the box).
+  Future<bool> saveAsTask(ParsedCapture c, {String? category}) async {
     final title = captureTitle(c);
-    if (title.isEmpty) return null;
+    if (title.isEmpty) return false;
     final LifeEnvironment env =
         c.environment ?? _container.read(captureEnvironmentProvider);
     final now = DateTime.now();
@@ -123,6 +140,7 @@ class CaptureActions {
     final reminder = reminderTimeFor(c, now, grace: const Duration(minutes: 2));
     // A reminder for a day without a time is due when it goes off.
     final due = reminder.at ?? c.dateTime(now);
+    String? id;
     try {
       final tags = _container.read(tagRepositoryProvider);
       final tagIds = [
@@ -131,7 +149,7 @@ class CaptureActions {
       // A project from the other environment can't hold this task.
       final projects = _container.read(projectsByIdProvider).value ?? const {};
       final project = c.projectId == null ? null : projects[c.projectId];
-      final id = await _container
+      final taskId = await _container
           .read(taskRepositoryProvider)
           .create(
             title: title,
@@ -145,6 +163,7 @@ class CaptureActions {
             projectId: project?.environment == env ? project!.id : null,
             tagIds: tagIds,
           );
+      id = taskId;
       final remindAt = reminder.at;
       // What the toast adds about the reminder: when, or why there's none.
       var reminderNote = switch (reminder.problem) {
@@ -160,7 +179,7 @@ class CaptureActions {
                 title: title.length > 300 ? title.substring(0, 300) : title,
                 environment: env,
                 remindAt: remindAt,
-                taskId: id,
+                taskId: taskId,
               );
           // The scheduler sleeps until its next known reminder: wake it.
           _container.read(reminderSchedulerProvider).poke();
@@ -174,15 +193,16 @@ class CaptureActions {
             'Added “$title”, but couldn’t set its reminder: $e. Open the '
             'task and add the reminder from its details.',
           );
-          return id;
+          return true;
         }
       }
       // Say where it went when the current view wouldn't show it, so it
       // never seems lost.
       final view = _container.read(environmentFilterProvider);
       final otherEnv = !view.matches(env);
-      final filtered = !otherEnv && await hiddenByTaskFilters(_container, id);
-      if (!_messenger.mounted) return id;
+      final filtered =
+          !otherEnv && await hiddenByTaskFilters(_container, taskId);
+      if (!_messenger.mounted) return true;
       Toast.successOn(
         _messenger,
         (otherEnv
@@ -201,19 +221,27 @@ class CaptureActions {
                   .read(environmentFilterProvider.notifier)
                   .set(EnvironmentFilter.values.byName(env.name));
             }
-            _container.read(selectedTaskProvider.notifier).select(id);
+            _container.read(selectedTaskProvider.notifier).select(taskId);
             _router.go('/tasks');
           },
         ),
       );
-      return id;
+      return true;
     } on Object catch (e, st) {
       log.error('saving capture failed', e, st);
-      Toast.errorOn(
-        _messenger,
-        "Couldn't add “$title”: $e. Nothing was saved; try again.",
+      // The task was added; only saying so failed.
+      if (id != null) return true;
+      // Not lost: kept in the Inbox, as typed, to organise later.
+      final kept = await _inbox.keep(
+        c.raw,
+        kind: inboxKindFor(c.kind),
+        env: env,
+        announce: false,
+        failed: 'Couldn’t add it as a task, nor keep it in your Inbox',
       );
-      return null;
+      if (kept == null) return false;
+      _inbox.keptInstead();
+      return true;
     }
   }
 }

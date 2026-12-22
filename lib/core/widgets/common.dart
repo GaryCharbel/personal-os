@@ -758,14 +758,19 @@ abstract final class Toast {
     );
   }
 
-  static void errorOn(ScaffoldMessengerState messenger, String message) {
+  /// [action]: a way to deal with it (e.g. Open where the thing went).
+  static void errorOn(
+    ScaffoldMessengerState messenger,
+    String message, {
+    SnackBarAction? action,
+  }) {
     if (!messenger.mounted) return;
     _present(
       messenger,
       message,
       Icons.error_rounded,
       AppPalette.danger,
-      null,
+      action,
       const Duration(seconds: 6),
     );
   }
