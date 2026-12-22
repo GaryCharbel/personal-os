@@ -19,6 +19,12 @@ ActivityLog _log(EntityType type, String action, [String details = '']) {
 void main() {
   test('a history entry reads as a sentence', () {
     expect(
+      activityLine(_log(EntityType.note, 'linked', 'Plan')),
+      'Note “Plan”: linked',
+    );
+    // (a note with no title: still clearly a note, not the project)
+    expect(activityLine(_log(EntityType.note, 'created')), 'A note: created');
+    expect(
       activityLine(_log(EntityType.project, 'created', 'Website')),
       'Project created',
     );
