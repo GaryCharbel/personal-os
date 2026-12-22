@@ -533,10 +533,16 @@ class MeterRow {
     required this.value,
     required this.fraction,
     required this.tooltip,
+    this.id,
     this.detail,
+    this.note,
     this.color,
     this.tag,
   });
+
+  /// What the row stands for (a habit's or project's id): the keyboard
+  /// cursor stays on it when the rows are re-ranked.
+  final String? id;
 
   /// What the row is about (a habit's or a project's name).
   final String label;
@@ -553,11 +559,16 @@ class MeterRow {
   /// A short line beside the bar ("26 of 30 days").
   final String? detail;
 
+  /// A quiet line under the bar, for what the figure is measured on
+  /// ("Last full week, 9–15 Mar") or a count beside it ("+2 done in 7
+  /// days"), so the name keeps its room.
+  final String? note;
+
   /// The bar's colour; the list's when null.
   final Color? color;
 
-  /// A small label after the name ("Archived", "+2 in 7 days"); it
-  /// shrinks with an ellipsis before the figure does.
+  /// A small label after the name ("Archived"); it shrinks with an
+  /// ellipsis before the figure does.
   final String? tag;
 }
 
@@ -595,7 +606,17 @@ class _MeterListState extends State<MeterList> {
   @override
   void didUpdateWidget(MeterList old) {
     super.didUpdateWidget(old);
-    if (_cursor > _last) _cursor = math.max(0, _last);
+    // The cursor stays on its row when the rows are re-ranked; when that
+    // row is gone, it goes back to the first.
+    final id = _cursor >= 0 && _cursor < old.rows.length
+        ? old.rows[_cursor].id
+        : null;
+    if (id != null) {
+      final at = widget.rows.indexWhere((r) => r.id == id);
+      _cursor = at < 0 ? 0 : at;
+    } else if (_cursor > _last) {
+      _cursor = math.max(0, _last);
+    }
   }
 
   @override
@@ -788,6 +809,18 @@ class _Meter extends StatelessWidget {
                     ],
                   ],
                 ),
+                if (row.note != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    row.note!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.labelSmall?.copyWith(
+                      color: g.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
