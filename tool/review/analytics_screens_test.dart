@@ -409,10 +409,12 @@ Future<void> main() async {
 
     Future<void> toCards(WidgetTester tester) async {
       final scrollable = tester.state<ScrollableState>(
-        find.descendant(
-          of: find.byKey(const Key('analytics-body')),
-          matching: find.byType(Scrollable),
-        ),
+        find
+            .descendant(
+              of: find.byKey(const Key('analytics-body')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       // (the list learns its full length as it builds: jump until it stays)
       for (var i = 0; i < 4; i++) {

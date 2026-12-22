@@ -146,6 +146,15 @@ void main() {
       expect(dayRangeLabel(march, monthFirst), 'Mar 9–15');
       expect(dayRangeLabel(across, dayFirst), '16 Feb–15 Mar');
       expect(dayRangeLabel(across, monthFirst), 'Feb 16–Mar 15');
+      // Across the new year: still no year.
+      final newYear = (
+        first: DateTime(2025, 12, 29),
+        last: DateTime(2026, 1, 4),
+      );
+      expect(dayRangeLabel(newYear, dayFirst), '29 Dec–4 Jan');
+      expect(dayRangeLabel(newYear, monthFirst), 'Dec 29–Jan 4');
+      final edge = (first: DateTime(2025, 12, 31), last: DateTime(2026, 1, 1));
+      expect(dayRangeLabel(edge, dayFirst), '31 Dec–1 Jan');
     });
   });
 

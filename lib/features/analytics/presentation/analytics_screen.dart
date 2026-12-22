@@ -403,8 +403,8 @@ class _HabitsCard extends ConsumerWidget {
                 : c.outOfPeriod > 0
                 ? (
                     'No habits to count in ${period.phrase}',
-                    'Habits archived before ${period.phrase} aren’t counted '
-                        'here. Choose a longer period, or start a habit.',
+                    'Archived habits with nothing in ${period.phrase} '
+                        'aren’t counted here.',
                   )
                 : (
                     env == null

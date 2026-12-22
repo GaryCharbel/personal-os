@@ -426,6 +426,13 @@ void main() {
     );
     await open(tester);
     expect(find.text('No habits to count in the last 7 days'), findsOneWidget);
+    expect(
+      find.text(
+        'Archived habits with nothing in the last 7 days aren’t counted '
+        'here.',
+      ),
+      findsOneWidget,
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
     await settleApp(tester);
     // (archived on 3 March: inside the 30 days)
@@ -448,10 +455,12 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('analytics-habits-list')),
       200,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('analytics-body')),
-        matching: find.byType(Scrollable),
-      ),
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('analytics-body')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     expect(rows(tester, 'analytics-habits-list').single.label, 'Read');
     expect(tester.takeException(), isNull);
@@ -524,10 +533,12 @@ void main() {
       await tester.scrollUntilVisible(
         find.byKey(const Key('analytics-projects-list')),
         200,
-        scrollable: find.descendant(
-          of: find.byKey(const Key('analytics-body')),
-          matching: find.byType(Scrollable),
-        ),
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('analytics-body')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       expect(
         tester.getRect(find.byKey(const Key('analytics-habits'))).height,
@@ -551,6 +562,14 @@ void main() {
       ),
     );
     expect(title.bottom, lessThan(body.bottom));
+    // ...and its headline figure, whole.
+    final figure = tester.getRect(
+      find.descendant(
+        of: find.byKey(const Key('analytics-habits-overall')),
+        matching: find.text('14%'),
+      ),
+    );
+    expect(figure.bottom, lessThanOrEqualTo(body.bottom));
   });
 
   testWidgets('a list is one tab stop; Up, Down, Home and End move', (
@@ -637,10 +656,12 @@ void main() {
       await tester.scrollUntilVisible(
         find.byKey(const Key('analytics-projects-list')),
         200,
-        scrollable: find.descendant(
-          of: find.byKey(const Key('analytics-body')),
-          matching: find.byType(Scrollable),
-        ),
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('analytics-body')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       await settleApp(tester);
       expect(find.byKey(const Key('analytics-habits-list')), findsOneWidget);
