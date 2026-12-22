@@ -10,10 +10,15 @@ import '../../../core/utils/dates.dart';
 import '../../../core/widgets/charts.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../../habits/application/habit_stats.dart';
+import '../../habits/application/habits.dart';
+import '../../projects/application/projects.dart';
 import '../application/analytics.dart';
+import '../application/breakdowns.dart';
 
-/// Statistics from what is stored: for now, the tasks finished per day over
-/// the last 7 days, 30 days or 12 weeks, in the current Work/Personal view.
+/// Statistics from what is stored: the tasks finished per day over the last
+/// 7 days, 30 days or 12 weeks, how the habits were kept up and how far the
+/// active projects are, in the current Work/Personal view.
 class AnalyticsScreen extends ConsumerWidget {
   const AnalyticsScreen({super.key});
 
@@ -99,6 +104,15 @@ class _Body extends ConsumerWidget {
             _PerDayCard(
               days: days,
               chartHeight: chartHeightFor(constraints.maxHeight),
+            ),
+            const SizedBox(height: Insets.lg),
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _HabitsCard()),
+                SizedBox(width: Insets.lg),
+                Expanded(child: _ProjectsCard()),
+              ],
             ),
           ],
         ),
@@ -258,4 +272,281 @@ class _PerDayCard extends ConsumerWidget {
         LifeEnvironment.personal => AppPalette.violet,
         null => context.glass.accent,
       };
+}
+
+/// The bold figure at the top of a breakdown card, with what it is.
+class _Headline extends StatelessWidget {
+  const _Headline({super.key, required this.value, required this.caption});
+
+  final String value;
+  final String caption;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    // (the caption goes under the figure when there's no room beside it)
+    return Wrap(
+      spacing: Insets.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          value,
+          style: context.text.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: g.textPrimary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        Text(
+          caption,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: context.text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
+      ],
+    );
+  }
+}
+
+/// A quiet line under a list ("+2 more habits, 40% on average").
+class _Footnote extends StatelessWidget {
+  const _Footnote(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: Insets.sm, left: Insets.sm),
+    child: Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: context.text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+    ),
+  );
+}
+
+/// What a breakdown card shows while its numbers load.
+class _CardLoading extends StatelessWidget {
+  const _CardLoading();
+
+  @override
+  Widget build(BuildContext context) =>
+      const SizedBox(height: 120, child: LoadingState());
+}
+
+String _plural(int n, String one, [String? many]) =>
+    '$n ${n == 1 ? one : (many ?? '${one}s')}';
+
+/// Each habit kept up over the period, best first, and their average.
+class _HabitsCard extends ConsumerWidget {
+  const _HabitsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final period = ref.watch(analyticsPeriodProvider);
+    final env = ref.watch(environmentFilterProvider).environment;
+    final data = ref.watch(analyticsHabitsProvider);
+    final weeks = fullWeeksIn(period);
+    return SectionCard(
+      key: const Key('analytics-habits'),
+      title: 'Habits',
+      info:
+          'Each habit’s scheduled days done in ${period.phrase}, of its '
+          'scheduled days since it was added (today counts once it’s '
+          'done), as on the Habits page. A habit done a number of times a '
+          'week counts its full weeks that reached its number: the last '
+          '${_plural(weeks, 'full week')}. Archived habits count up to the '
+          'day they were archived. The figure at the top is the average of '
+          'the habits’ shares. Tab to the list and use Up and Down.',
+      child: data.when(
+        skipLoadingOnReload: true,
+        loading: () => const _CardLoading(),
+        error: (e, _) => ErrorState(
+          key: const Key('analytics-habits-error'),
+          error: e,
+          what: 'Couldn’t count your habits.',
+          onRetry: () => ref
+            ..invalidate(habitsListProvider)
+            ..invalidate(habitDoneDaysProvider),
+        ),
+        data: (c) {
+          if (c.shown.isEmpty) {
+            return EmptyState(
+              key: const Key('analytics-habits-empty'),
+              compact: true,
+              icon: Icons.repeat_rounded,
+              title: c.notYet > 0
+                  ? 'Nothing to count yet'
+                  : env == null
+                  ? 'No habits yet'
+                  : 'No ${env.label} habits yet',
+              message: c.notYet > 0
+                  ? 'Your ${_plural(c.notYet, 'habit')} started too '
+                        'recently: tick a day to see it here.'
+                  : 'Habits you keep are counted here, each against its '
+                        'own days.',
+              action: FilledButton.icon(
+                key: const Key('analytics-open-habits'),
+                onPressed: () => context.go('/habits'),
+                icon: const Icon(Icons.repeat_rounded, size: 18),
+                label: const Text('Open Habits'),
+              ),
+            );
+          }
+          final counted = c.shown.length + c.moreCount;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Headline(
+                key: const Key('analytics-habits-overall'),
+                value: rateLabel(c.overall),
+                caption: 'on average, of ${_plural(counted, 'habit')}',
+              ),
+              const SizedBox(height: Insets.sm),
+              MeterList(
+                key: const Key('analytics-habits-list'),
+                semanticLabel: 'Habits kept up in ${period.phrase}',
+                rows: [
+                  for (final r in c.shown)
+                    MeterRow(
+                      label: r.habit.name,
+                      value: rateLabel(r.rate),
+                      fraction: r.rate,
+                      detail:
+                          '${r.done} of ${_plural(r.of, r.inWeeks ? 'week' : 'day')}',
+                      color: Color(r.habit.color | 0xFF000000),
+                      tag: isArchived(r.habit) ? 'Archived' : null,
+                      tooltip: _habitTip(r, period, weeks),
+                    ),
+                ],
+              ),
+              if (c.moreCount > 0)
+                _Footnote(
+                  key: const Key('analytics-habits-more'),
+                  '+${_plural(c.moreCount, 'more habit')}, '
+                  '${rateLabel(c.moreRate)} on average',
+                ),
+              if (c.notYet > 0)
+                _Footnote(
+                  key: const Key('analytics-habits-not-yet'),
+                  '${_plural(c.notYet, 'habit')} with nothing to count yet',
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  static String _habitTip(HabitRate r, AnalyticsPeriod period, int weeks) {
+    final name = r.habit.name;
+    final share = rateLabel(r.rate);
+    if (r.inWeeks) {
+      return '$name: ${r.done} of ${_plural(r.of, 'full week')} on target, '
+          'of the last ${_plural(weeks, 'week')} ($share)';
+    }
+    return '$name: ${r.done} of ${_plural(r.of, 'scheduled day')} done in '
+        '${period.phrase} ($share)';
+  }
+}
+
+/// The active projects, most open tasks first.
+class _ProjectsCard extends ConsumerWidget {
+  const _ProjectsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final period = ref.watch(analyticsPeriodProvider);
+    final env = ref.watch(environmentFilterProvider).environment;
+    final data = ref.watch(analyticsProjectsProvider);
+    return SectionCard(
+      key: const Key('analytics-projects'),
+      title: 'Projects',
+      info:
+          'Active projects, most open tasks first: their tasks done of all '
+          'their tasks (archived and deleted tasks left out), as on the '
+          'Projects page. “+N” is how many of their tasks were finished in '
+          '${period.phrase}. Tab to the list and use Up and Down.',
+      child: data.when(
+        skipLoadingOnReload: true,
+        loading: () => const _CardLoading(),
+        error: (e, _) => ErrorState(
+          key: const Key('analytics-projects-error'),
+          error: e,
+          what: 'Couldn’t count your projects’ tasks.',
+          onRetry: () => ref
+            ..invalidate(projectsListProvider)
+            ..invalidate(projectProgressProvider)
+            ..invalidate(projectDoneInPeriodProvider),
+        ),
+        data: (p) {
+          if (p.shown.isEmpty) {
+            return EmptyState(
+              key: const Key('analytics-projects-empty'),
+              compact: true,
+              icon: Icons.folder_open_rounded,
+              title: env == null
+                  ? 'No active projects'
+                  : 'No active ${env.label} projects',
+              message:
+                  'Projects set to Active are shown here with how many of '
+                  'their tasks are done.',
+              action: FilledButton.icon(
+                key: const Key('analytics-open-projects'),
+                onPressed: () => context.go('/projects'),
+                icon: const Icon(Icons.folder_open_rounded, size: 18),
+                label: const Text('Open Projects'),
+              ),
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Headline(
+                key: const Key('analytics-projects-overall'),
+                value: '${p.done} of ${p.total}',
+                caption: 'tasks done, in ${_plural(p.count, 'active project')}',
+              ),
+              const SizedBox(height: Insets.sm),
+              MeterList(
+                key: const Key('analytics-projects-list'),
+                semanticLabel: 'Active projects, most open tasks first',
+                rows: [
+                  for (final r in p.shown)
+                    MeterRow(
+                      label: r.project.name,
+                      value: r.total == 0
+                          ? 'No tasks'
+                          : '${r.done} of ${r.total}',
+                      fraction: r.total == 0 ? 0 : r.done / r.total,
+                      detail: r.total == 0
+                          ? null
+                          : '${percentLabel(r.done, r.total)}'
+                                '${r.doneInPeriod > 0 ? ' · +${r.doneInPeriod} in ${period.label}' : ''}',
+                      color: Color(r.project.color | 0xFF000000),
+                      tooltip: _projectTip(r, period),
+                    ),
+                ],
+              ),
+              if (p.moreCount > 0)
+                _Footnote(
+                  key: const Key('analytics-projects-more'),
+                  '+${_plural(p.moreCount, 'more active project')}: '
+                  '${p.moreDone} of ${_plural(p.moreTotal, 'task')} done',
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  static String _projectTip(ProjectRow r, AnalyticsPeriod period) {
+    final name = r.project.name;
+    if (r.total == 0) return '$name: no tasks yet';
+    return '$name: ${r.done} of ${_plural(r.total, 'task')} done '
+        '(${percentLabel(r.done, r.total)}), ${r.open} open; '
+        '${r.doneInPeriod} finished in ${period.phrase}';
+  }
 }

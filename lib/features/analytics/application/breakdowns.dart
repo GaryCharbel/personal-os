@@ -254,3 +254,14 @@ final analyticsProjectsProvider =
         (list) => projectsProgress(list, progress.value!, inPeriod.value!),
       );
     });
+
+extension ProjectsProgressX on ProjectsProgress {
+  /// How many active projects there are, listed or not.
+  int get count => shown.length + moreCount;
+
+  /// Tasks done across all the active projects.
+  int get done => shown.fold(moreDone, (s, r) => s + r.done);
+
+  /// Tasks across all the active projects.
+  int get total => shown.fold(moreTotal, (s, r) => s + r.total);
+}

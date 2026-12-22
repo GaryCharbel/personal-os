@@ -6,7 +6,6 @@ import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/analytics/application/analytics.dart';
 import 'package:personal_os/features/analytics/application/breakdowns.dart';
 import 'package:personal_os/features/habits/application/habit_stats.dart';
-import 'package:personal_os/features/habits/application/habits.dart';
 
 Habit _habit(
   String id, {
@@ -356,6 +355,8 @@ void main() {
       // p6, p7, p8: 6 + 7 + 8 done of 60.
       expect((p.moreCount, p.moreDone, p.moreTotal), (3, 21, 60));
       expect(p.moreDoneInPeriod, 3);
+      // And all nine together.
+      expect((p.count, p.done, p.total), (9, 36, 180));
     });
 
     test('no active project: nothing shown', () {
