@@ -484,11 +484,11 @@ void main() {
     final impact = await purge.impactOf(EntityType.event, id);
     expect(impact!.repeats, isTrue);
     expect(impact.goes, {
-      PurgePart.skippedOccurrence: 2,
       PurgePart.reminder: 1,
       PurgePart.history: await historyWithReminders(EntityType.event, id),
     });
-    expect(impact.kept, isEmpty);
+    // Dates left out may be ones changed on their own (separate events).
+    expect(impact.kept, {PurgePart.skippedOccurrence: 2});
 
     expect(await purge.purge(EntityType.event, id), isNotNull);
     expect(await events.getEvent(id), isNull);
@@ -518,7 +518,8 @@ void main() {
     );
     await events.softDelete(id);
     final impact = await purge.impactOf(EntityType.event, id);
-    expect(impact!.goes[PurgePart.skippedOccurrence], 1);
+    expect(impact!.kept[PurgePart.skippedOccurrence], 1);
+    expect(impact.goes.containsKey(PurgePart.skippedOccurrence), isFalse);
     expect(await purge.purge(EntityType.event, id), isNotNull);
     expect(await events.getEvent(id), isNull);
     final kept = (await events.getEvent(separate))!;
@@ -548,6 +549,23 @@ void main() {
     );
     final note = await notes.create(environment: work, title: 'Ideas');
     await notes.setTags(note, [(await tags.getOrCreate('draft', work)).id]);
+    // An attachment record on each kind (files aren't the point here).
+    for (final (type, owner) in [
+      (EntityType.project, project),
+      (EntityType.event, series),
+      (EntityType.note, note),
+    ]) {
+      await db
+          .into(db.attachments)
+          .insert(
+            AttachmentsCompanion.insert(
+              ownerType: type,
+              ownerId: owner,
+              fileName: 'x.txt',
+              path: 'missing/x.txt',
+            ),
+          );
+    }
     await tasks.softDelete([t.id]);
     await projects.softDelete(project);
     await events.softDelete(series);
@@ -569,6 +587,12 @@ void main() {
     expect(await count('notes', "task_id = '${t.id}'"), 0);
     expect(await count('events', "task_id = '${t.id}'"), 0);
     expect(await count('focus_sessions', "task_id = '${t.id}'"), 0);
+    expect(await count('attachments'), 0);
+    expect(await history(EntityType.task, t.id), 0);
+    expect(await history(EntityType.project, project), 0);
+    expect(await history(EntityType.event, series), 0);
+    expect(await history(EntityType.note, note), 0);
+    expect(await count('activity_logs', "entity_type = 'reminder'"), 0);
     expect((await tasks.getTask(linked))!.projectId, isNull);
   });
 

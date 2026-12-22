@@ -16,7 +16,8 @@ enum PurgePart {
   deletedTask,
 
   /// A repeating event's dates left out of its series (deleted, or changed
-  /// on their own: a changed one is a separate event, which stays).
+  /// on their own: a changed one is a separate event, which stays). Counted
+  /// among what stays, as the two can't be told apart.
   skippedOccurrence,
 
   /// A project's tasks that aren't deleted.

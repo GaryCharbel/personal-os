@@ -63,6 +63,12 @@ void main() {
   Future<String> note(String title) =>
       notes.create(environment: work, title: title);
 
+  /// Archive → Delete forever (no attachments involved).
+  Future<void> forever(EntityType type, String id) => ArchivePurgeRepository(
+    db,
+    AttachmentRepository(db, () async => Directory.systemTemp),
+  ).purge(type, id);
+
   group('restore says whether it came back', () {
     test('a task', () async {
       final id = await task('Send the invoice');
@@ -72,7 +78,7 @@ void main() {
       expect((await tasks.getTask(id))!.deletedAt, isNull);
       expect(await tasks.restore([id]), isFalse, reason: 'already back');
       await tasks.softDelete([id]);
-      await tasks.purge([id]);
+      await forever(EntityType.task, id);
       expect(await tasks.restore([id]), isFalse, reason: 'deleted for good');
     });
 
@@ -84,10 +90,7 @@ void main() {
       expect((await projects.getProject(id))!.deletedAt, isNull);
       expect(await projects.restore(id), isFalse);
       await projects.softDelete(id);
-      await ArchivePurgeRepository(
-        db,
-        AttachmentRepository(db, () async => Directory.systemTemp),
-      ).purge(EntityType.project, id);
+      await forever(EntityType.project, id);
       expect(await projects.restore(id), isFalse);
     });
 
@@ -111,7 +114,7 @@ void main() {
       expect((await reminders.getReminder(id))!.deletedAt, isNull);
       expect(await reminders.restore(id), ReminderRestore.gone);
       await reminders.softDelete(id);
-      await reminders.purge(id);
+      await forever(EntityType.reminder, id);
       expect(await reminders.restore(id), ReminderRestore.gone);
     });
 
@@ -123,7 +126,7 @@ void main() {
       expect((await notes.getNote(id))!.deletedAt, isNull);
       expect(await notes.restore(id), isFalse);
       await notes.softDelete(id);
-      await notes.purge(id);
+      await forever(EntityType.note, id);
       expect(await notes.restore(id), isFalse);
     });
   });

@@ -471,9 +471,6 @@ class ReminderRepository {
     return quiet ? ReminderRestore.restoredQuiet : ReminderRestore.restored;
   });
 
-  Future<void> purge(String id) =>
-      (_db.delete(_r)..where((r) => r.id.equals(id))).go();
-
   /// Deleted reminders, the most recently deleted first.
   Stream<List<Reminder>> watchDeleted() =>
       (_db.select(_r)

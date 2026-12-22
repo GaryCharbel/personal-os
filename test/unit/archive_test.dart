@@ -323,16 +323,18 @@ void main() {
     test('a repeating event: the whole series first', () {
       const impact = PurgeImpact(
         repeats: true,
-        goes: {PurgePart.skippedOccurrence: 2, PurgePart.queuedNotification: 1},
+        goes: {PurgePart.queuedNotification: 1},
+        kept: {PurgePart.skippedOccurrence: 2},
       );
       expect(purgeGoes(impact), [
         'every occurrence of the series',
-        '2 dates left out of the series',
         '1 queued notification',
       ]);
       expect(purgeKept(impact), [
-        'Occurrences changed on their own stay, as separate events',
+        'Any occurrence changed on its own stays, as a separate event',
       ]);
+      // No dates left out: nothing can have been changed on its own.
+      expect(purgeKept(const PurgeImpact(repeats: true)), isEmpty);
     });
 
     test('a note: its task and project stay', () {

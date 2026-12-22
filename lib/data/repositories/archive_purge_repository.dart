@@ -254,10 +254,14 @@ class ArchivePurgeRepository {
     final reminders = await _remindersOf('event_id', [id]);
     return PurgeImpact(
       repeats: e.recurrence != null,
-      goes: _nonZero({
+      // Dates left out of the series: deleted ones, or ones changed on
+      // their own (separate events, which stay).
+      kept: _nonZero({
         PurgePart.skippedOccurrence: e.recurrence == null
             ? 0
             : EventRepository.skippedOf(e).length,
+      }),
+      goes: _nonZero({
         PurgePart.reminder: reminders.length,
         PurgePart.queuedNotification: await _queued(reminders),
         PurgePart.attachment:

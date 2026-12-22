@@ -31,6 +31,7 @@ import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_row.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
@@ -644,4 +645,37 @@ Future<void> main() async {
       await shot('toast');
     },
   );
+
+  // A repeating event with a date left out: the whole series goes; an
+  // occurrence changed on its own stays.
+  for (final (label, size) in sizes) {
+    frames(
+      'purge_dark_${label}_event',
+      size,
+      seed: (db) async {
+        final activity = ActivityRepository(db);
+        final events = EventRepository(
+          db,
+          activity,
+          reminders: ReminderRepository(db, activity),
+        );
+        final now = DateTime.now();
+        final start = DateTime(now.year, now.month, now.day + 1, 9);
+        final id = await events.create(
+          title: 'Team stand-up',
+          environment: LifeEnvironment.work,
+          startAt: start,
+          endAt: start.add(const Duration(minutes: 15)),
+          recurrence: RecurrenceRule.daily,
+          reminderMinutesBefore: 10,
+        );
+        await events.skipOccurrence(id, start.add(const Duration(days: 2)));
+        await events.softDelete(id);
+      },
+      body: (tester, db, shot, settle) async {
+        await tester.tap(purgeButton('Team stand-up'));
+        await shot('confirm');
+      },
+    );
+  }
 }

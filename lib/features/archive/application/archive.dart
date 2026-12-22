@@ -219,10 +219,6 @@ List<String> purgeGoes(PurgeImpact impact) {
   return [
     if (impact.repeats) 'every occurrence of the series',
     ?line(PurgePart.milestone, (n) => _n(n, 'milestone', 'milestones')),
-    ?line(
-      PurgePart.skippedOccurrence,
-      (n) => '${_n(n, 'date', 'dates')} left out of the series',
-    ),
     ?line(PurgePart.subtask, (n) => _n(n, 'subtask', 'subtasks')),
     ?line(
       PurgePart.checklistItem,
@@ -286,9 +282,12 @@ List<String> purgeKept(PurgeImpact impact) {
           '${_n(n, 'focus session', 'focus sessions')} ${stays(n)} in your '
           'stats, without the link',
     ),
-    // ("Only this one" changes are separate events, with no link back.)
-    if (impact.repeats)
-      'Occurrences changed on their own stay, as separate events',
+    // ("Only this one" changes are separate events with no link back, so
+    // they can't be told from deleted dates: said once there are any.)
+    ?line(
+      PurgePart.skippedOccurrence,
+      (_) => 'Any occurrence changed on its own stays, as a separate event',
+    ),
     ?line(PurgePart.ownTask, (_) => 'Its task stays'),
     ?line(PurgePart.ownProject, (_) => 'Its project stays'),
   ];

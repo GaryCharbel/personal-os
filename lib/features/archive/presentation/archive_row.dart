@@ -246,21 +246,30 @@ class _ParentLink extends StatelessWidget {
 /// A button's keyboard focus shown as an outline in [color] (the accent,
 /// as on a focused row: its border, thicker), not the default fill. [side] is its border
 /// otherwise (null: the theme's).
-ButtonStyle archiveFocusOutline(Color color, {BorderSide? side}) => ButtonStyle(
-  side: WidgetStateProperty.resolveWith(
-    (states) => states.contains(WidgetState.focused)
-        ? BorderSide(color: color, width: 2)
-        : side,
-  ),
-  overlayColor: WidgetStateProperty.resolveWith(
-    (states) =>
-        states.contains(WidgetState.focused) &&
-            !states.contains(WidgetState.hovered) &&
-            !states.contains(WidgetState.pressed)
-        ? color.withValues(alpha: 0)
-        : null,
-  ),
-);
+///
+/// [tint]: the hover and press wash (the button's own colour, as a red one
+/// for a destructive button); null keeps the theme's.
+ButtonStyle archiveFocusOutline(Color color, {BorderSide? side, Color? tint}) =>
+    ButtonStyle(
+      side: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: color, width: 2)
+            : side,
+      ),
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return tint?.withValues(alpha: 0.14);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return tint?.withValues(alpha: 0.08);
+        }
+        // Focus shows as the outline only, never a fill.
+        if (states.contains(WidgetState.focused)) {
+          return color.withValues(alpha: 0);
+        }
+        return null;
+      }),
+    );
 
 /// Restore: outlined, with its label unless [compact].
 class _RestoreButton extends StatelessWidget {
@@ -328,6 +337,7 @@ class _DeleteForeverButton extends StatelessWidget {
               style: archiveFocusOutline(
                 context.glass.accent,
                 side: side,
+                tint: danger,
               ).merge(IconButton.styleFrom(foregroundColor: danger)),
             )
           : OutlinedButton.icon(
@@ -335,8 +345,12 @@ class _DeleteForeverButton extends StatelessWidget {
               onPressed: onPressed,
               icon: icon,
               label: const Text('Delete forever'),
-              style: archiveFocusOutline(context.glass.accent, side: side)
-                  .merge(
+              style:
+                  archiveFocusOutline(
+                    context.glass.accent,
+                    side: side,
+                    tint: danger,
+                  ).merge(
                     OutlinedButton.styleFrom(
                       foregroundColor: danger,
                       textStyle: context.text.labelLarge?.copyWith(
