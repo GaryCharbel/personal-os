@@ -685,21 +685,19 @@ class _ResultRow extends StatelessWidget {
                     // so the pills line up whatever the side.
                     ConstrainedBox(
                       constraints: BoxConstraints(
-                        minWidth: MediaQuery.textScalerOf(context).scale(72),
+                        minWidth: MediaQuery.textScalerOf(
+                          context,
+                        ).scale(Widths.sidePill),
                       ),
                       child: Align(
                         widthFactor: 1,
                         alignment: Alignment.centerRight,
                         child: Pill(
                           label: side.label,
-                          // Darker on a light background, to stay readable.
-                          color: g.isDark
-                              ? AppPalette.environment(side)
-                              : Color.lerp(
-                                  AppPalette.environment(side),
-                                  Colors.black,
-                                  0.4,
-                                ),
+                          color: AppPalette.environmentPill(
+                            side,
+                            isDark: g.isDark,
+                          ),
                         ),
                       ),
                     ),

@@ -75,6 +75,20 @@ abstract final class AppPalette {
     LifeEnvironment.work => blue,
     LifeEnvironment.personal => violet,
   };
+
+  /// [environment] darkened for a pill on a light background, so its label
+  /// stays readable there.
+  static const workOnLight = Color(0xFF2E5599);
+  static const personalOnLight = Color(0xFF533794);
+
+  /// The colour of a Work/Personal pill in the current theme.
+  static Color environmentPill(LifeEnvironment e, {required bool isDark}) =>
+      isDark
+      ? environment(e)
+      : switch (e) {
+          LifeEnvironment.work => workOnLight,
+          LifeEnvironment.personal => personalOnLight,
+        };
 }
 
 /// Theme-dependent tokens for glass surfaces, exposed as a ThemeExtension so
