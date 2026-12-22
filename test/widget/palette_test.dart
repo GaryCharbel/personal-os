@@ -50,6 +50,37 @@ void main() {
 
   Finder row(String id) => find.byKey(ValueKey('palette-item-$id'));
 
+  /// The ids of the result rows built now, top to bottom. The list is lazy:
+  /// rows below the fold exist only once scrolled to.
+  List<String> builtRows(WidgetTester tester) => [
+    for (final c in tester.widgetList<Container>(
+      find.descendant(
+        of: find.byKey(const Key('palette-results')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Container &&
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('palette-item-'),
+        ),
+      ),
+    ))
+      (c.key! as ValueKey<String>).value.substring('palette-item-'.length),
+  ];
+
+  /// Scrolls the results to [offset] (clamped), without the keyboard.
+  Future<void> scrollResults(WidgetTester tester, double offset) async {
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(const Key('palette-results')),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    position.jumpTo(offset.clamp(0, position.maxScrollExtent));
+    await tester.pump();
+  }
+
   bool isSelected(String id) => find
       .descendant(
         of: row(id),
@@ -71,29 +102,21 @@ void main() {
     await ctrl(tester, LogicalKeyboardKey.keyK);
     expect(field, findsOneWidget);
     expect(fieldHasFocus(tester, field), isTrue);
-    for (final id in ['overview', 'tasks', 'notes', 'settings']) {
-      expect(row('section:$id'), findsOneWidget);
+    // Every page, in sidebar order: the top of the list, then the rest once
+    // scrolled to the end (the list is taller than its box).
+    final listed = builtRows(tester);
+    await scrollResults(tester, double.infinity);
+    for (final id in builtRows(tester)) {
+      if (!listed.contains(id)) listed.add(id);
     }
+    expect(listed, [for (final s in appSections) 'section:${s.id}']);
+    expect(row('section:settings').hitTestable(), findsOneWidget);
+    await scrollResults(tester, 0);
     expect(isSelected('section:overview'), isTrue);
 
     await tester.enterText(field, 'r');
     await tester.pump();
-    final first = tester
-        .widgetList<Container>(
-          find.descendant(
-            of: find.byKey(const Key('palette-results')),
-            matching: find.byWidgetPredicate(
-              (w) =>
-                  w is Container &&
-                  w.key is ValueKey<String> &&
-                  (w.key! as ValueKey<String>).value.startsWith(
-                    'palette-item-',
-                  ),
-            ),
-          ),
-        )
-        .first;
-    expect(first.key, const ValueKey('palette-item-section:reminders'));
+    expect(builtRows(tester).first, 'section:reminders');
 
     await tester.enterText(field, 'cal');
     await tester.pump();
@@ -378,9 +401,17 @@ void main() {
     await tester.pump();
     await tester.enterText(field, '');
     await tester.pump();
-    for (final s in appSections.skip(1)) {
-      expect(fill('section:${s.id}'), Colors.transparent, reason: s.id);
+    // Every row but the selected first, including those below the fold.
+    final checked = <String>{};
+    for (final offset in [0.0, double.infinity]) {
+      await scrollResults(tester, offset);
+      for (final id in builtRows(tester).where((id) => !checked.contains(id))) {
+        checked.add(id);
+        if (id == 'section:${appSections.first.id}') continue;
+        expect(fill(id), Colors.transparent, reason: id);
+      }
     }
+    expect(checked, {for (final s in appSections) 'section:${s.id}'});
   });
 
   testWidgets('on macOS it is Cmd+K, and Ctrl+K is left to text editing', (
