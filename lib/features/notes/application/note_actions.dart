@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -67,21 +68,18 @@ class NoteActions {
   /// saved (the editor closes); otherwise it said why.
   Future<bool> save(NoteDraft draft, {Note? editing}) async {
     final saved = await _guard('save the note', () async {
-      if (editing == null) {
-        await _repo.create(
-          environment: draft.environment,
-          title: draft.title,
-          body: draft.body,
-          tags: draft.tags,
-        );
-        return true;
+      try {
+        return await _write(draft, editing);
+      } on NoteLinkException catch (e) {
+        // Trying again wouldn't help: say what to change.
+        if (_messenger.mounted) {
+          Toast.errorOn(
+            _messenger,
+            'Couldn’t save the note: ${e.message}. Nothing was changed.',
+          );
+        }
+        return null;
       }
-      return _repo.edit(
-        editing.id,
-        title: draft.title,
-        body: draft.body,
-        tags: draft.tags,
-      );
     });
     if (saved == null) return false;
     if (!saved) {
@@ -95,6 +93,26 @@ class NoteActions {
       );
     }
     return true;
+  }
+
+  Future<bool> _write(NoteDraft draft, Note? editing) async {
+    if (editing == null) {
+      await _repo.create(
+        environment: draft.environment,
+        title: draft.title,
+        body: draft.body,
+        tags: draft.tags,
+        projectId: draft.projectId,
+      );
+      return true;
+    }
+    return _repo.edit(
+      editing.id,
+      title: draft.title,
+      body: draft.body,
+      tags: draft.tags,
+      projectId: Value(draft.projectId),
+    );
   }
 
   /// Saves a checklist tick on [note] at once, without a message (the box

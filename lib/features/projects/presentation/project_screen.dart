@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/project_repository.dart';
+import '../../notes/presentation/project_linked_notes.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
 import '../application/project_dashboard.dart';
@@ -71,7 +72,9 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
                   key: const Key('project-gone'),
                   icon: Icons.folder_off_rounded,
                   title: 'This project no longer exists',
-                  message: 'It was deleted. Its tasks are still in Tasks.',
+                  message:
+                      'It was deleted. Its tasks are still in Tasks, and '
+                      'its notes in Notes.',
                   action: FilledButton(
                     onPressed: _back,
                     child: const Text('All projects'),
@@ -255,6 +258,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
               ),
               const SizedBox(height: Insets.lg),
               ProjectNotesCard(project: p),
+              const SizedBox(height: Insets.lg),
+              ProjectLinkedNotes(project: p),
               const SizedBox(height: Insets.lg),
               _Activity(projectId: p.id),
             ],
