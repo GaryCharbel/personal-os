@@ -115,9 +115,6 @@ class InboxRepository {
     return n > 0;
   }
 
-  Future<void> purge(String id) =>
-      (_db.delete(_i)..where((i) => i.id.equals(id))).go();
-
   /// Deleted items (the Archive's), the most recently deleted first. A
   /// processed one (organised into a task, note or event) isn't a deleted
   /// item, so it's left out even if it was deleted.
