@@ -10,7 +10,9 @@ import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
 import '../application/inbox.dart';
 import '../application/inbox_actions.dart';
+import '../application/inbox_organise.dart';
 import 'inbox_editor.dart';
+import 'inbox_organise.dart';
 
 /// N: add something to the Inbox.
 class _NewItemIntent extends Intent {
@@ -68,21 +70,46 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     if (mounted) _pageFocus.requestFocus();
   }
 
-  /// Deletes [item] (with Undo) and moves the keyboard to the row that
-  /// takes its place, or the page when it was the last.
-  Future<void> _delete(InboxItem item, List<InboxItem> items) async {
+  /// The row that takes [item]'s place when it leaves the list (the next
+  /// one, else the one before), or null when it's the last.
+  InboxItem? _after(InboxItem item, List<InboxItem> items) {
     final i = items.indexWhere((x) => x.id == item.id);
-    final next = i + 1 < items.length
+    return i + 1 < items.length
         ? items[i + 1]
         : i > 0
         ? items[i - 1]
         : null;
-    final deleted = await InboxActions.of(context).delete(item);
-    if (!deleted || !mounted) return;
+  }
+
+  /// Hands the keyboard to [next]'s row, or the page when there's none.
+  void _focusAfter(InboxItem? next) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       (next == null ? _pageFocus : _focusOf(next.id)).requestFocus();
     });
+  }
+
+  /// Deletes [item] (with Undo) and moves the keyboard to the row that
+  /// takes its place, or the page when it was the last.
+  Future<void> _delete(InboxItem item, List<InboxItem> items) async {
+    final next = _after(item, items);
+    final deleted = await InboxActions.of(context).delete(item);
+    if (!deleted || !mounted) return;
+    _focusAfter(next);
+  }
+
+  /// Opens [kind]'s editor filled in from [item]. Once it's made, the
+  /// keyboard moves to the row that takes its place; when cancelled, it
+  /// goes back to [item]'s row.
+  Future<void> _organise(
+    InboxItem item,
+    OrganiseKind kind,
+    List<InboxItem> items,
+  ) async {
+    final next = _after(item, items);
+    final left = await showOrganise(context, item, kind);
+    if (!mounted) return;
+    _focusAfter(left ? next : item);
   }
 
   @override
@@ -125,8 +152,11 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                     'side show in both. Alt+Enter in quick capture (Ctrl+'
                     'Space) keeps text here as typed, and a capture that '
                     'can’t be added as a task lands here instead of being '
-                    'lost. Add one with N; Tab to a row and press Delete to '
-                    'delete it.',
+                    'lost. Organise makes an item a task, note, reminder or '
+                    'event, read the way quick capture reads it; you confirm '
+                    'it first, and Undo puts it back. Add one with N; Tab to '
+                    'a row and press T, N, R or E to organise it, or Delete '
+                    'to delete it.',
                 actions: [
                   if (count != null && count > 0)
                     Tooltip(
@@ -182,6 +212,8 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                             item: items[i],
                             focusNode: _focusOf(items[i].id),
                             onDelete: () => _delete(items[i], items),
+                            onOrganise: (kind) =>
+                                _organise(items[i], kind, items),
                           ),
                         ),
                 ),
@@ -195,18 +227,21 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
 }
 
 /// One waiting item: its text, what kind of thing it is, its side, and
-/// when it was captured. Focusable: Delete deletes it.
+/// when it was captured. Focusable: Delete deletes it; T, N, R and E make
+/// it a task, note, reminder or event.
 class _InboxRow extends ConsumerStatefulWidget {
   const _InboxRow({
     super.key,
     required this.item,
     required this.focusNode,
     required this.onDelete,
+    required this.onOrganise,
   });
 
   final InboxItem item;
   final FocusNode focusNode;
   final VoidCallback onDelete;
+  final ValueChanged<OrganiseKind> onOrganise;
 
   @override
   ConsumerState<_InboxRow> createState() => _InboxRowState();
@@ -232,6 +267,19 @@ class _InboxRowState extends ConsumerState<_InboxRow> {
           if (event.logicalKey == LogicalKeyboardKey.delete) {
             widget.onDelete();
             return KeyEventResult.handled;
+          }
+          // (a plain letter only: Ctrl+N and the like stay the app's)
+          final keys = HardwareKeyboard.instance;
+          if (!keys.isControlPressed &&
+              !keys.isAltPressed &&
+              !keys.isMetaPressed &&
+              !keys.isShiftPressed) {
+            for (final kind in OrganiseKind.values) {
+              if (event.logicalKey == organiseKey(kind)) {
+                widget.onOrganise(kind);
+                return KeyEventResult.handled;
+              }
+            }
           }
           return KeyEventResult.ignored;
         },
@@ -304,6 +352,8 @@ class _InboxRowState extends ConsumerState<_InboxRow> {
                       ],
                     ),
                   ),
+                  const SizedBox(width: Insets.sm),
+                  OrganiseMenu(item: item, onPick: widget.onOrganise),
                   IconButton(
                     key: ValueKey('inbox-delete-${item.id}'),
                     tooltip: 'Delete (Del)',
