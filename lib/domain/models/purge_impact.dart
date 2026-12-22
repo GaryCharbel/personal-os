@@ -1,3 +1,5 @@
+import 'enums.dart';
+
 /// The kinds of things that go with a deleted item when it's deleted for
 /// good from the Archive, or that stay but lose their link to it.
 enum PurgePart {
@@ -70,8 +72,68 @@ class PurgeImpact {
       'PurgeImpact(goes: $goes, kept: $kept, repeats: $repeats)';
 }
 
-bool _sameMap(Map<PurgePart, int> a, Map<PurgePart, int> b) =>
+bool _sameMap<K>(Map<K, int> a, Map<K, int> b) =>
     a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+/// What emptying the Archive (or one view of it) deletes for good: how many
+/// archived items of each kind ([items]), what goes with them ([goes]) and
+/// what stays without its link to them ([kept]), counted over all of them
+/// at once (a reminder that goes with its task is counted once). Only
+/// counts above zero are in the maps. [keys] names every item
+/// (`task:<id>`), so a swap (one restored, another deleted) shows as a
+/// change even when the totals match. Pure.
+class EmptyImpact {
+  const EmptyImpact({
+    this.items = const {},
+    this.goes = const {},
+    this.kept = const {},
+    this.repeating = 0,
+    this.keys = const {},
+  });
+
+  final Map<EntityType, int> items;
+  final Map<PurgePart, int> goes;
+  final Map<PurgePart, int> kept;
+
+  /// Repeating events among them: each one's whole series goes.
+  final int repeating;
+  final Set<String> keys;
+
+  /// How many archived items go.
+  int get total => items.values.fold(0, (a, b) => a + b);
+
+  bool get isEmpty => total == 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is EmptyImpact &&
+      other.repeating == repeating &&
+      _sameMap(other.items, items) &&
+      _sameMap(other.goes, goes) &&
+      _sameMap(other.kept, kept) &&
+      other.keys.length == keys.length &&
+      other.keys.containsAll(keys);
+
+  @override
+  int get hashCode => Object.hash(
+    repeating,
+    Object.hashAllUnordered(
+      items.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAllUnordered(
+      goes.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAllUnordered(
+      kept.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAllUnordered(keys),
+  );
+
+  @override
+  String toString() =>
+      'EmptyImpact(items: $items, goes: $goes, kept: $kept, '
+      'repeating: $repeating)';
+}
 
 /// Why an attachment file was left on disk by a purge.
 enum LeftFileReason {
