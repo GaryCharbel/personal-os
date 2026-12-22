@@ -175,6 +175,58 @@ void main() {
     });
   }
 
+  testWidgets('a focused filter pill shows the focus outline round its '
+      'rounded shape', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    final g = tester.element(completed).glass;
+    final priority = find.widgetWithText(PopupMenuButton<Object>, 'Priority');
+    final pills = {
+      'Completed': find.descendant(
+        of: completed,
+        matching: find.byType(InkWell),
+      ),
+      'Priority': find.descendant(of: priority, matching: find.byType(InkWell)),
+    };
+    Decoration? ring(Finder inkWell) => tester
+        .widget<Container>(
+          find.descendant(of: inkWell, matching: find.byType(Container)).first,
+        )
+        .foregroundDecoration;
+
+    for (final MapEntry(key: name, value: inkWell) in pills.entries) {
+      // The highlight follows the pill's corners, not a square.
+      expect(
+        tester.widget<InkWell>(inkWell).borderRadius,
+        BorderRadius.circular(Radii.sm),
+        reason: name,
+      );
+      expect(ring(inkWell), isNull, reason: '$name at rest');
+      Focus.of(
+        tester.element(
+          find.descendant(of: inkWell, matching: find.byType(Container)).first,
+        ),
+      ).requestFocus();
+      // Focus moves in a microtask after this frame; the pill redraws in
+      // the next.
+      await tester.pump();
+      await tester.pump();
+      expect(
+        ring(inkWell),
+        BoxDecoration(
+          borderRadius: BorderRadius.circular(Radii.sm),
+          border: Border.all(
+            color: g.focusRing,
+            width: 2,
+            strokeAlign: BorderSide.strokeAlignOutside,
+          ),
+        ),
+        reason: '$name focused',
+      );
+    }
+    // Focus moved on: the first pill is back at rest.
+    expect(ring(pills['Completed']!), isNull);
+  });
+
   testWidgets('Space and Enter toggle the focused Completed filter', (
     tester,
   ) async {

@@ -304,6 +304,8 @@ class _MenuFilter<T> extends StatelessWidget {
       enabled: enabled,
       itemBuilder: (_) => items,
       onSelected: onSelected,
+      // The focus and hover highlight follow the pill's rounded corners.
+      borderRadius: BorderRadius.circular(Radii.sm),
       child: _FilterPill(
         icon: icon,
         label: label,
@@ -346,6 +348,7 @@ class _ToggleFilter extends StatelessWidget {
         // PopupMenuButton is an InkWell round its child).
         child: InkWell(
           onTap: toggle,
+          borderRadius: BorderRadius.circular(Radii.sm),
           child: _FilterPill(
             icon: on ? Icons.check_circle_rounded : Icons.circle_outlined,
             label: label,
@@ -385,9 +388,22 @@ class _FilterPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final color = active ? g.accent : g.textSecondary;
+    // Focused (by keyboard: the pill's InkWell holds the focus): the same
+    // outline as the buttons, just outside the pill's edge.
+    final focused = Focus.maybeOf(context)?.hasPrimaryFocus ?? false;
     return Container(
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+      foregroundDecoration: focused
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(Radii.sm),
+              border: Border.all(
+                color: g.focusRing,
+                width: 2,
+                strokeAlign: BorderSide.strokeAlignOutside,
+              ),
+            )
+          : null,
       decoration: BoxDecoration(
         color: active ? g.accent.withValues(alpha: 0.14) : g.surface,
         borderRadius: BorderRadius.circular(Radii.sm),
