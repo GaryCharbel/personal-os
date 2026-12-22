@@ -5,10 +5,13 @@ import 'package:personal_os/features/palette/application/palette.dart';
 
 PaletteItem _item(
   String label, {
+  String? id,
   PaletteKind kind = PaletteKind.section,
   List<String> keywords = const [],
+  String? shortcut,
 }) => PaletteItem(
-  id: label,
+  id: id ?? label,
+  shortcut: shortcut,
   kind: kind,
   label: label,
   icon: Icons.circle,
@@ -27,7 +30,14 @@ void main() {
       expect(fuzzyScore('TASKS', 'tasks'), isNotNull);
       expect(fuzzyScore('été', 'ÉTÉ PLANS'), isNotNull);
       expect(fuzzyScore('ÇA', 'ça va'), isNotNull);
-      expect(fuzzyScore('straße', 'STRASSE'), isNull, reason: 'no spelling');
+    });
+
+    test('ignores common Latin accents, in the query and the text', () {
+      expect(fuzzyScore('ete', 'Été plans'), isNotNull);
+      expect(fuzzyScore('cafe', 'Café'), isNotNull);
+      expect(fuzzyScore('café', 'CAFE'), isNotNull);
+      expect(fuzzyScore('strasse', 'Straße'), isNotNull);
+      expect(fuzzyScore('cafe', 'Tea'), isNull);
     });
 
     test('letters in order match; out of order or missing do not', () {
@@ -110,14 +120,17 @@ void main() {
       expect(rankItems('rmd', reminders), hasLength(1), reason: 'label');
     });
 
-    test('ties go by kind order, then by label', () {
+    test('equal scores go by label, then by id, whatever the input order', () {
+      // "x" starts a word in both labels: the same score.
+      expect(fuzzyScore('x', 'Abd x'), fuzzyScore('x', 'Abc x'));
       final tied = [
-        _item('Beta'),
-        _item('Alpha'),
-        _item('Alpha', kind: PaletteKind.values.first),
+        _item('Abd x', id: 'b'),
+        _item('Abc x', id: 'z'),
+        _item('Abc x', id: 'a'),
       ];
-      final ranked = rankItems('a', tied);
-      expect(ranked.map((i) => i.label), ['Alpha', 'Alpha', 'Beta']);
+      for (final order in [tied, tied.reversed.toList()]) {
+        expect(rankItems('x', order).map((i) => i.id), ['a', 'z', 'b']);
+      }
     });
 
     test('keeps at most [limit] results', () {
@@ -125,6 +138,44 @@ void main() {
       expect(rankItems('page', many), hasLength(50));
       expect(rankItems('page', many, limit: 8), hasLength(8));
       expect(rankItems('', many, limit: 8), hasLength(8));
+    });
+  });
+
+  group('foldText', () {
+    test('lower-cases and drops common Latin accents', () {
+      expect(foldText('ÉTÉ À Noël'), 'ete a noel');
+      expect(foldText('Ça, ñandú, Øre, Łódź'), 'ca, nandu, ore, lodz');
+      expect(foldText('Straße, Æther, Œuvre'), 'strasse, aether, oeuvre');
+      expect(foldText('İstanbul'), 'istanbul', reason: 'combining dot');
+      expect(foldText('Plain 123'), 'plain 123');
+    });
+  });
+
+  group('palette shortcut', () {
+    test('Cmd+K on macOS, Ctrl+K everywhere else', () {
+      final mac = paletteActivator(TargetPlatform.macOS);
+      expect((mac.meta, mac.control), (true, false));
+      expect(paletteShortcutLabel(TargetPlatform.macOS), '⌘ + K');
+      for (final p in [TargetPlatform.windows, TargetPlatform.linux]) {
+        final a = paletteActivator(p);
+        expect((a.meta, a.control), (false, true));
+        expect(paletteShortcutLabel(p), 'Ctrl + K');
+      }
+    });
+  });
+
+  group('what a screen reader hears', () {
+    test('the number of results, or that nothing matches', () {
+      expect(resultsAnnouncement(8, 'set'), '8 pages');
+      expect(resultsAnnouncement(1, 'cal'), '1 page');
+      expect(resultsAnnouncement(0, ' zebra '), 'No page matches “zebra”');
+    });
+
+    test('the chosen row, with its place in the list', () {
+      final item = _item('Calendar', shortcut: 'Ctrl + 4');
+      expect(selectionAnnouncement(item, 1, 2), 'Calendar, Page, 2 of 2');
+      expect(rowLabel(item), 'Calendar, Page, Ctrl + 4');
+      expect(rowLabel(_item('Somewhere')), 'Somewhere, Page');
     });
   });
 

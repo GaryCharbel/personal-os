@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,15 +53,16 @@ Future<void> _seed(AppDatabase db) async {
   }
 }
 
-/// Made-up entries with long names, for the overflow check.
+/// Made-up entries with long names, for the overflow check: more than the
+/// 50 the palette shows.
 final _longItems = [
-  for (var i = 1; i <= 30; i++)
+  for (var i = 1; i <= 60; i++)
     PaletteItem(
       id: 'long$i',
       kind: PaletteKind.section,
       label:
-          'Website relaunch planning board for the spring campaign, '
-          'phase $i, with a name far longer than the palette',
+          'Phase $i: website relaunch planning board for the spring '
+          'campaign, with a name far longer than the palette',
       detail:
           'A second line that is just as long, to show it shortens with '
           'an ellipsis',
@@ -97,12 +99,18 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size) in [
-    ('dark_1600', const Size(1600, 1000)),
-    ('dark_min_1100', const Size(1100, 700)),
+  for (final (sizeName, size) in [
+    ('1600', const Size(1600, 1000)),
+    ('min_1100', const Size(1100, 700)),
   ]) {
-    for (final long in [false, true]) {
-      testWidgets('palette $name${long ? ' long' : ''}', (tester) async {
+    for (final (variant, theme) in [
+      ('dark', AppThemeMode.dark),
+      ('light', AppThemeMode.light),
+      ('long', AppThemeMode.dark),
+      ('large', AppThemeMode.dark),
+    ]) {
+      final name = '${variant}_$sizeName';
+      testWidgets('palette $name', (tester) async {
         driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
         final db = AppDatabase(NativeDatabase.memory());
         final tmp = Directory.systemTemp.createTempSync('pos_review');
@@ -116,6 +124,10 @@ Future<void> main() async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
+        if (variant == 'large') {
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        }
         final bootstrap = await tester.runAsync(
           () => BootstrapConfig.load(tmp),
         );
@@ -127,11 +139,12 @@ Future<void> main() async {
               overrides: <Override>[
                 databaseProvider.overrideWithValue(db),
                 initialSettingsProvider.overrideWithValue(
-                  const AppSettings(userName: 'Alex Doe'),
+                  AppSettings(userName: 'Alex Doe', themeMode: theme),
                 ),
                 bootstrapConfigProvider.overrideWithValue(bootstrap!),
                 appDataDirProvider.overrideWithValue(() async => tmp),
-                if (long) paletteItemsProvider.overrideWithValue(_longItems),
+                if (variant == 'long')
+                  paletteItemsProvider.overrideWithValue(_longItems),
               ],
               child: const PersonalOsApp(),
             ),
@@ -149,7 +162,7 @@ Future<void> main() async {
 
         Future<void> shot(String suffix) async {
           await settle();
-          expect(tester.takeException(), isNull);
+          expect(tester.takeException(), isNull, reason: suffix);
           await tester.runAsync(() async {
             final ro =
                 boundary.currentContext!.findRenderObject()!
@@ -170,30 +183,91 @@ Future<void> main() async {
           await settle();
         }
 
+        Future<void> closePalette() async {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle();
+        }
+
+        void go(String location) =>
+            GoRouter.of(tester.element(find.byType(AppShell))).go(location);
+
         final field = find.byKey(const Key('palette-field'));
         await settle();
-        GoRouter.of(tester.element(find.byType(AppShell))).go('/tasks');
+        go('/tasks');
         await settle();
-        if (long) {
-          await openPalette();
-          await shot('long_names');
-          // Up wraps to the last one, scrolled into view.
-          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-          await shot('long_last');
-          return;
+
+        switch (variant) {
+          case 'long':
+            await openPalette();
+            await shot('long_names');
+            // Up wraps to the 50th and last result, scrolled into view.
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+            await shot('fifty_end');
+          case 'large':
+            // The Tasks page behind doesn't fit text this large yet (its
+            // header and empty state); only the palette is checked here.
+            await settle();
+            tester.takeException();
+            await openPalette();
+            await shot('large_open');
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+            await shot('large_end');
+            await tester.enterText(field, 'zebra');
+            await shot('large_no_match');
+          case 'light':
+            await openPalette();
+            await shot('open');
+            await tester.enterText(field, 'cal');
+            await shot('typed');
+            await tester.enterText(field, 'zebra');
+            await shot('no_match');
+            await closePalette();
+            go('/settings?tab=shortcuts');
+            await shot('settings_shortcuts');
+          default:
+            await shot('top_bar');
+            final mouse = await tester.createGesture(
+              kind: PointerDeviceKind.mouse,
+            );
+            await mouse.addPointer(
+              location: tester.getCenter(find.byKey(const Key('open-palette'))),
+            );
+            // Past the app's tooltip delay (450 ms) and its fade.
+            await tester.pump(const Duration(milliseconds: 800));
+            await shot('top_bar_tooltip');
+            await mouse.moveTo(Offset.zero);
+            await settle();
+            await openPalette();
+            await shot('open');
+            // The mouse over Calendar while the keyboard's choice is My Day.
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            await mouse.moveTo(
+              tester.getCenter(
+                find.byKey(const ValueKey('palette-item-section:calendar')),
+              ),
+            );
+            await shot('hover');
+            await mouse.removePointer();
+            await tester.enterText(field, 'cal');
+            await shot('typed');
+            await tester.enterText(field, '');
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            await shot('moved');
+            await tester.enterText(field, 'zebra');
+            await shot('no_match');
+            await closePalette();
+            // Opened while a page's search field has the keyboard.
+            await tester.tap(find.byKey(const Key('task-search')));
+            await tester.enterText(find.byKey(const Key('task-search')), 'inv');
+            await settle();
+            await openPalette();
+            await shot('from_field');
+            await closePalette();
+            go('/settings?tab=shortcuts');
+            await shot('settings_shortcuts');
         }
-        await shot('top_bar');
-        await openPalette();
-        await shot('open');
-        await tester.enterText(field, 'cal');
-        await shot('typed');
-        await tester.enterText(field, '');
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await shot('moved');
-        await tester.enterText(field, 'zebra');
-        await shot('no_match');
       });
     }
   }

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,19 +61,18 @@ class PaletteItem {
 
 /// How well [query] matches [text], higher is better; null when it doesn't.
 ///
-/// Case is folded in Dart (SQLite folds ASCII only). Every word of the query
+/// Case and common Latin accents are folded in Dart ([foldText]; SQLite
+/// folds ASCII only), so "cafe" finds "Café". Every word of the query
 /// must appear in [text], as a run of letters or as letters in order with
 /// gaps. A run beats letters in order; at the start of [text] beats at the
 /// start of a word, which beats the middle of one. A blank query matches
 /// anything with 0. With [lettersInOrder] false, only runs count.
 int? fuzzyScore(String query, String text, {bool lettersInOrder = true}) {
-  final words = query
-      .toLowerCase()
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
-      .toList();
+  final words = foldText(
+    query,
+  ).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
   if (words.isEmpty) return 0;
-  final t = text.toLowerCase();
+  final t = foldText(text);
   var total = 0;
   for (final w in words) {
     final s = _wordScore(w, t, lettersInOrder: lettersInOrder);
@@ -123,8 +123,9 @@ final _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
 ///
 /// A blank query keeps [items] in their given order. Otherwise a match on
 /// the label ranks above one found only through the keywords, where each
-/// word must appear as a run (letters scattered across several keywords
-/// find too much); ties go by kind order, then label.
+/// word must appear as a substring (letters scattered across several
+/// keywords find too much). Ties go by kind order, then label, then id, so
+/// equal entries never swap places between keystrokes.
 List<PaletteItem> rankItems(
   String query,
   List<PaletteItem> items, {
@@ -149,10 +150,81 @@ List<PaletteItem> rankItems(
     if (byScore != 0) return byScore;
     final byKind = a.$1.kind.index.compareTo(b.$1.kind.index);
     if (byKind != 0) return byKind;
-    return a.$1.label.toLowerCase().compareTo(b.$1.label.toLowerCase());
+    final byLabel = a.$1.label.toLowerCase().compareTo(
+      b.$1.label.toLowerCase(),
+    );
+    if (byLabel != 0) return byLabel;
+    return a.$1.id.compareTo(b.$1.id);
   });
   return [for (final (item, _) in scored.take(limit)) item];
 }
+
+/// [text] in lower case without common Latin accents ("Été" becomes "ete",
+/// "Straße" becomes "strasse"), for matching what was typed without them.
+String foldText(String text) {
+  final out = StringBuffer();
+  for (final rune in text.toLowerCase().runes) {
+    // Combining marks (a decomposed accent, the dot of a lower-cased İ).
+    if (rune >= 0x300 && rune <= 0x36f) continue;
+    final ch = String.fromCharCode(rune);
+    out.write(_unaccented[ch] ?? ch);
+  }
+  return out.toString();
+}
+
+final Map<String, String> _unaccented = {
+  for (final (from, to) in const [
+    ('àáâãäåāăą', 'a'),
+    ('çćĉċč', 'c'),
+    ('ďđ', 'd'),
+    ('èéêëēĕėęě', 'e'),
+    ('ĝğġģ', 'g'),
+    ('ĥħ', 'h'),
+    ('ìíîïĩīĭįı', 'i'),
+    ('ĵ', 'j'),
+    ('ķ', 'k'),
+    ('ĺļľŀł', 'l'),
+    ('ñńņňŉ', 'n'),
+    ('òóôõöøōŏő', 'o'),
+    ('ŕŗř', 'r'),
+    ('śŝşšș', 's'),
+    ('ţťŧț', 't'),
+    ('ùúûüũūŭůűų', 'u'),
+    ('ŵ', 'w'),
+    ('ýÿŷ', 'y'),
+    ('źżž', 'z'),
+  ])
+    for (final ch in from.split('')) ch: to,
+  'ß': 'ss',
+  'æ': 'ae',
+  'œ': 'oe',
+};
+
+/// The key that opens the palette: Cmd+K on macOS (Ctrl+K edits text
+/// there), Ctrl+K elsewhere (Win+K belongs to Windows).
+SingleActivator paletteActivator(TargetPlatform platform) =>
+    platform == TargetPlatform.macOS
+    ? const SingleActivator(LogicalKeyboardKey.keyK, meta: true)
+    : const SingleActivator(LogicalKeyboardKey.keyK, control: true);
+
+/// [paletteActivator] as key caps, e.g. 'Ctrl + K'.
+String paletteShortcutLabel(TargetPlatform platform) =>
+    platform == TargetPlatform.macOS ? '⌘ + K' : 'Ctrl + K';
+
+/// What a screen reader says after the query changes.
+String resultsAnnouncement(int count, String query) => switch (count) {
+  0 => 'No page matches “${query.trim()}”',
+  1 => '1 page',
+  _ => '$count pages',
+};
+
+/// What a screen reader says when [item], at [index] of [count], is chosen.
+String selectionAnnouncement(PaletteItem item, int index, int count) =>
+    '${item.label}, ${item.kind.label}, ${index + 1} of $count';
+
+/// A row's spoken label: name, kind and shortcut.
+String rowLabel(PaletteItem item) =>
+    [item.label, item.kind.label, ?item.shortcut].join(', ');
 
 /// One entry per page, in sidebar order, with the shortcut that opens it.
 List<PaletteItem> sectionItems(List<AppSection> sections) {

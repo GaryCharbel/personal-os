@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,7 +29,9 @@ Future<void> showCommandPalette(BuildContext context) async {
   try {
     picked = await showDialog<PaletteItem>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
+      // A strong scrim: the page behind stays visible but not readable
+      // enough to distract.
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (_) => const CommandPalette(),
     );
   } finally {
@@ -42,7 +46,7 @@ Future<void> showCommandPalette(BuildContext context) async {
 class CommandPalette extends ConsumerStatefulWidget {
   const CommandPalette({super.key});
 
-  /// Height of one result row.
+  /// Height of one result row at normal text size; it grows with the text.
   static const rowHeight = 56.0;
 
   @override
@@ -58,6 +62,13 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
   final _scroll = ScrollController();
   String _query = '';
   int _selected = 0;
+
+  /// The row under the mouse: shown, but weaker than the keyboard's choice,
+  /// which the mouse never moves.
+  int? _hovered;
+
+  /// [CommandPalette.rowHeight] at the current text size.
+  double _rowHeight = CommandPalette.rowHeight;
 
   /// Set once it has been asked to close: a second Enter or Esc during the
   /// closing animation must not close the page underneath.
@@ -82,14 +93,28 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
     final from = _selected.clamp(0, count - 1);
     setState(() => _selected = (from + by) % count);
     WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    final results = _results();
+    _announce(selectionAnnouncement(results[_selected], _selected, count));
+  }
+
+  /// Tells a screen reader what changed: the keyboard stays in the field,
+  /// so it would otherwise hear nothing.
+  void _announce(String message) {
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        Directionality.of(context),
+      ),
+    );
   }
 
   /// Scrolls just enough to show the selected row.
   void _reveal() {
     if (!mounted || !_scroll.hasClients) return;
     final position = _scroll.position;
-    final top = _selected * CommandPalette.rowHeight;
-    final bottom = top + CommandPalette.rowHeight;
+    final top = _selected * _rowHeight;
+    final bottom = top + _rowHeight;
     if (top < position.pixels) {
       _scroll.jumpTo(top);
     } else if (bottom > position.pixels + position.viewportDimension) {
@@ -118,10 +143,14 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
     final selected = results.isEmpty
         ? -1
         : _selected.clamp(0, results.length - 1);
-    // Room for the list at the smallest window, below the field and above
-    // the key hints.
+    // Grows by what two lines of text grow by (36 px at normal size).
+    _rowHeight =
+        CommandPalette.rowHeight +
+        (MediaQuery.textScalerOf(context).scale(36) - 36).clamp(0, 80);
+    // At most this tall; with large text the list takes what is left below
+    // the field and above the key hints, and scrolls.
     final listHeight = math.max(
-      CommandPalette.rowHeight * 2,
+      _rowHeight * 2,
       math.min(400.0, MediaQuery.sizeOf(context).height - 300),
     );
     return Dialog(
@@ -165,11 +194,14 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
                     fontWeight: FontWeight.w600,
                   ),
                   textInputAction: TextInputAction.go,
-                  onChanged: (v) => setState(() {
-                    _query = v;
-                    _selected = 0;
-                    if (_scroll.hasClients) _scroll.jumpTo(0);
-                  }),
+                  onChanged: (v) {
+                    setState(() {
+                      _query = v;
+                      _selected = 0;
+                      if (_scroll.hasClients) _scroll.jumpTo(0);
+                    });
+                    _announce(resultsAnnouncement(_results().length, v));
+                  },
                   // Not onSubmitted: that drops focus.
                   onEditingComplete: _open,
                   decoration: InputDecoration(
@@ -184,48 +216,56 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
               ),
               const SizedBox(height: Insets.md),
               if (results.isEmpty)
-                EmptyState(
-                  key: const Key('palette-empty'),
-                  compact: true,
-                  icon: Icons.search_off_rounded,
-                  title: items.isEmpty
-                      ? 'Nothing to search yet'
-                      : 'No page matches “${_query.trim()}”',
-                  message:
-                      'Check the spelling or type fewer letters: “cal” finds '
-                      'Calendar. Esc closes.',
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: EmptyState(
+                      key: const Key('palette-empty'),
+                      compact: true,
+                      icon: Icons.search_off_rounded,
+                      title: items.isEmpty
+                          ? 'Nothing to search yet'
+                          : 'No page matches “${_query.trim()}”',
+                      message:
+                          'Check the spelling or type fewer letters: “cal” '
+                          'finds Calendar.',
+                    ),
+                  ),
                 )
               else
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: listHeight),
-                  // Always shown, so a longer list says there is more.
-                  child: Scrollbar(
-                    controller: _scroll,
-                    thumbVisibility: true,
-                    child: ListView.builder(
-                      key: const Key('palette-results'),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: listHeight),
+                    // Always shown, so a longer list says there is more.
+                    child: Scrollbar(
                       controller: _scroll,
-                      shrinkWrap: true,
-                      // Room for the scrollbar beside the rows.
-                      padding: const EdgeInsets.only(right: Insets.md),
-                      itemExtent: CommandPalette.rowHeight,
-                      itemCount: results.length,
-                      itemBuilder: (context, i) => _ResultRow(
-                        item: results[i],
-                        selected: i == selected,
-                        onHover: () {
-                          if (_selected != i) setState(() => _selected = i);
-                        },
-                        onTap: () => _close(results[i]),
+                      thumbVisibility: true,
+                      child: ListView.builder(
+                        key: const Key('palette-results'),
+                        controller: _scroll,
+                        shrinkWrap: true,
+                        // Room for the scrollbar beside the rows.
+                        padding: const EdgeInsets.only(right: Insets.md),
+                        itemExtent: _rowHeight,
+                        itemCount: results.length,
+                        itemBuilder: (context, i) => _ResultRow(
+                          item: results[i],
+                          selected: i == selected,
+                          hovered: i == _hovered && i != selected,
+                          onHover: (inside) {
+                            if (inside) {
+                              setState(() => _hovered = i);
+                            } else if (_hovered == i) {
+                              setState(() => _hovered = null);
+                            }
+                          },
+                          onTap: () => _close(results[i]),
+                        ),
                       ),
                     ),
                   ),
                 ),
               const SizedBox(height: Insets.md),
-              Text(
-                '↑ ↓ to move · Enter to open · Esc to close',
-                style: context.text.bodySmall?.copyWith(color: g.textSecondary),
-              ),
+              _KeyHints(canOpen: results.isNotEmpty),
             ],
           ),
         ),
@@ -234,19 +274,55 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
   }
 }
 
+/// The keys that work, as key caps like the rows' shortcuts. Enter is left
+/// out when there is nothing to open.
+class _KeyHints extends StatelessWidget {
+  const _KeyHints({required this.canOpen});
+  final bool canOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = context.text.bodySmall?.copyWith(
+      color: context.glass.textSecondary,
+    );
+    Widget hint(String keys, String what) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        KeyCaps(keys: keys),
+        const SizedBox(width: 6),
+        Text(what, style: style),
+      ],
+    );
+    return Wrap(
+      key: const Key('palette-hints'),
+      spacing: Insets.md,
+      runSpacing: Insets.xs,
+      children: [
+        if (canOpen) ...[hint('↑ + ↓', 'move'), hint('Enter', 'open')],
+        hint('Esc', 'close'),
+      ],
+    );
+  }
+}
+
 /// One result: icon, name, what it is and its shortcut. The selected row
-/// has an outline and an Enter mark, not just a tint.
+/// has an outline and an Enter mark, not just a tint; a row under the mouse
+/// only gets a faint fill.
 class _ResultRow extends StatelessWidget {
   const _ResultRow({
     required this.item,
     required this.selected,
+    required this.hovered,
     required this.onHover,
     required this.onTap,
   });
 
   final PaletteItem item;
   final bool selected;
-  final VoidCallback onHover;
+  final bool hovered;
+
+  /// The mouse came in (true) or left (false).
+  final ValueChanged<bool> onHover;
   final VoidCallback onTap;
 
   @override
@@ -255,14 +331,13 @@ class _ResultRow extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: '${item.label}, ${item.kind.label}',
+      label: rowLabel(item),
       excludeSemantics: true,
       onTap: onTap,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        // Hover, not enter: a list scrolled by the keyboard under a still
-        // pointer keeps the keyboard's choice.
-        onHover: (_) => onHover(),
+        onEnter: (_) => onHover(true),
+        onExit: (_) => onHover(false),
         child: GestureDetector(
           onTap: onTap,
           child: Padding(
@@ -272,7 +347,9 @@ class _ResultRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: Insets.md),
               decoration: BoxDecoration(
                 color: selected
-                    ? g.accent.withValues(alpha: 0.16)
+                    ? g.accent.withValues(alpha: 0.18)
+                    : hovered
+                    ? g.textPrimary.withValues(alpha: 0.05)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(Radii.md),
                 border: Border.all(

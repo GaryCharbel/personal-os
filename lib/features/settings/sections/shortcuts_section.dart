@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +7,7 @@ import '../../../app/sections.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../services/desktop/hotkey_service.dart';
+import '../../palette/application/palette.dart';
 import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
 
@@ -28,7 +30,7 @@ class ShortcutsSection extends ConsumerWidget {
       ('Toggle side panel', 'Ctrl + .'),
       ('Open settings', 'Ctrl + ,'),
       ('Quick capture', 'Ctrl + Space'),
-      ('Go to a page by name', 'Ctrl + K'),
+      ('Go to a page by name', paletteShortcutLabel(defaultTargetPlatform)),
       if (supported && status == HotkeyStatus.active)
         ('Quick capture from any app', GlobalHotkeys.label),
       for (var i = 0; i < main.length && i < 9; i++)

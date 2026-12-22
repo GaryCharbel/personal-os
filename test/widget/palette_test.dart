@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/features/palette/application/palette.dart';
 import 'package:personal_os/features/palette/presentation/command_palette.dart';
+import 'package:personal_os/features/settings/sections/shortcuts_section.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -216,6 +220,8 @@ void main() {
     tester,
   ) async {
     await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    // Wide enough: the key shows beside the magnifier.
+    expect(find.byKey(const Key('open-palette-keys')), findsOneWidget);
     await tester.tap(find.byKey(const Key('open-palette')));
     await settleApp(tester);
     expect(field, findsOneWidget);
@@ -285,5 +291,181 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('palette-empty')), findsOneWidget);
+  });
+
+  testWidgets('at the smallest window the top bar button is just the '
+      'magnifier', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      location: '/tasks',
+      size: const Size(1100, 700),
+    );
+    expect(find.byKey(const Key('open-palette')), findsOneWidget);
+    expect(find.byKey(const Key('open-palette-keys')), findsNothing);
+  });
+
+  testWidgets('a screen reader hears the number of results and the row the '
+      'arrows reach', (tester) async {
+    final heard = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(
+      SystemChannels.accessibility,
+      (message) async {
+        final m = message! as Map<Object?, Object?>;
+        if (m['type'] == 'announce') {
+          heard.add(
+            (m['data']! as Map<Object?, Object?>)['message']! as String,
+          );
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(
+            SystemChannels.accessibility,
+            null,
+          ),
+    );
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    await tester.enterText(field, 'cal');
+    await tester.pump();
+    expect(heard.last, '1 page');
+    await tester.enterText(field, 'zebra');
+    await tester.pump();
+    expect(heard.last, 'No page matches “zebra”');
+    await tester.enterText(field, '');
+    await tester.pump();
+    expect(heard.last, '${appSections.length} pages');
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(heard.last, 'My Day, Page, 2 of ${appSections.length}');
+    // Each row says its shortcut too.
+    expect(find.bySemanticsLabel('Tasks, Page, Ctrl + 3'), findsOneWidget);
+  });
+
+  testWidgets('on macOS it is Cmd+K, and Ctrl+K is left to text editing', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    expect(field, findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await settleApp(tester);
+    expect(field, findsOneWidget);
+    await press(tester, LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    GoRouter.of(
+      tester.element(find.byType(AppShell)),
+    ).go('/settings?tab=shortcuts');
+    await settleApp(tester);
+    expect(
+      find.descendant(
+        of: find.byType(ShortcutsSection),
+        matching: find.byWidgetPredicate(
+          (w) => w is KeyCaps && w.keys == '⌘ + K',
+        ),
+      ),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('on Windows it is Ctrl+K; Win+K stays with the system', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await settleApp(tester);
+    expect(field, findsNothing);
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    expect(field, findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('the Settings shortcuts list shows Ctrl + K', (tester) async {
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      location: '/settings?tab=shortcuts',
+    );
+    expect(find.text('Go to a page by name'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(ShortcutsSection),
+        matching: find.byWidgetPredicate(
+          (w) => w is KeyCaps && w.keys == 'Ctrl + K',
+        ),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a click outside closes it and gives the keyboard back', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/notes');
+    final search = find.byKey(const Key('notes-search'));
+    await tester.tap(search);
+    await tester.pump();
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    expect(field, findsOneWidget);
+    await tester.tapAt(const Offset(20, 880));
+    await settleApp(tester);
+    expect(field, findsNothing);
+    expect(location(tester), '/notes');
+    expect(fieldHasFocus(tester, search), isTrue);
+  });
+
+  testWidgets('a still mouse pointer never takes the keyboard\'s choice', (
+    tester,
+  ) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(row('section:tasks')));
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    expect(isSelected('section:overview'), isTrue, reason: 'hover only');
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(isSelected('section:my-day'), isTrue);
+    expect(isSelected('section:tasks'), isFalse);
+    // Enter opens the keyboard's choice, not the row under the mouse.
+    await press(tester, LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    expect(location(tester), '/my-day');
+  });
+
+  testWidgets('very large text at the smallest window still fits and '
+      'scrolls', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      location: '/tasks',
+      size: const Size(1100, 700),
+    );
+    // The Tasks page itself doesn't fit text this large yet (its header and
+    // empty state): not the palette's to fix. Only the palette is checked.
+    tester.takeException();
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    expect(field, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(isSelected('section:settings'), isTrue);
+    expect(row('section:settings').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.enterText(field, 'zebra');
+    await tester.pump();
+    expect(find.byKey(const Key('palette-empty')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

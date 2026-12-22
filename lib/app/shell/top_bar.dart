@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../../features/palette/application/palette.dart';
 import '../../features/palette/presentation/command_palette.dart';
 import '../providers.dart';
 import '../sections.dart';
@@ -41,12 +43,7 @@ class TopBar extends ConsumerWidget {
               ),
             ),
           const Spacer(),
-          GlassIconButton(
-            key: const Key('open-palette'),
-            icon: Icons.search_rounded,
-            tooltip: 'Go to a page (Ctrl+K)',
-            onPressed: () => showCommandPalette(context),
-          ),
+          const _PaletteButton(),
           const SizedBox(width: Insets.sm),
           Builder(
             builder: (context) {
@@ -65,6 +62,54 @@ class TopBar extends ConsumerWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Opens the command palette. Where the bar has room it shows its key
+/// (Ctrl K) beside the magnifier, so it doesn't read as "search this page".
+class _PaletteButton extends StatelessWidget {
+  const _PaletteButton();
+
+  /// Below this window width only the magnifier shows.
+  static const _keysMinWidth = 1280.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final keys = paletteShortcutLabel(defaultTargetPlatform);
+    final showKeys = MediaQuery.sizeOf(context).width >= _keysMinWidth;
+    return Tooltip(
+      message: 'Go to a page (${keys.replaceAll(' + ', '+')})',
+      child: Material(
+        color: g.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.md),
+          side: BorderSide(color: g.border),
+        ),
+        child: InkWell(
+          key: const Key('open-palette'),
+          borderRadius: BorderRadius.circular(Radii.md),
+          onTap: () => showCommandPalette(context),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.search_rounded, size: 18, color: g.textSecondary),
+                  if (showKeys) ...[
+                    const SizedBox(width: 2),
+                    KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
