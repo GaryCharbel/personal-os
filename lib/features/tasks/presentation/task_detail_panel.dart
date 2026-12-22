@@ -633,7 +633,9 @@ class _InlineTextState extends State<InlineText> {
     controller: _controller,
     focusNode: _focus,
     style: widget.style,
-    maxLines: widget.multiline ? null : 3,
+    // As many lines as the text needs: no word is hidden (titles wrap more
+    // with very large text).
+    maxLines: null,
     minLines: widget.multiline ? 2 : 1,
     maxLength: widget.maxLength,
     keyboardType: widget.multiline
