@@ -181,11 +181,7 @@ class _ParentLink extends StatelessWidget {
     final name = entry.parentTitle ?? '';
     final isTask = entry.parentKind == ArchiveKind.task;
     final what = isTask ? 'task' : 'project';
-    // Amber reads on the dark glass; on the light theme it's darkened so
-    // the small text keeps its contrast.
-    final color = g.isDark
-        ? AppPalette.warning
-        : Color.lerp(AppPalette.warning, g.textPrimary, 0.5)!;
+    final color = AppPalette.warningText(isDark: g.isDark);
     final quiet = entry.kind == ArchiveKind.reminder && isTask
         ? ' A restored reminder stays quiet until its task is back.'
         : '';

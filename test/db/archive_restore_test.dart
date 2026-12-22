@@ -98,14 +98,14 @@ void main() {
 
     test('a reminder', () async {
       final id = await reminder('Call the bank');
-      expect(await reminders.restore(id), isFalse);
+      expect(await reminders.restore(id), ReminderRestore.gone);
       await reminders.softDelete(id);
-      expect(await reminders.restore(id), isTrue);
+      expect((await reminders.restore(id)).isBack, isTrue);
       expect((await reminders.getReminder(id))!.deletedAt, isNull);
-      expect(await reminders.restore(id), isFalse);
+      expect(await reminders.restore(id), ReminderRestore.gone);
       await reminders.softDelete(id);
       await reminders.purge(id);
-      expect(await reminders.restore(id), isFalse);
+      expect(await reminders.restore(id), ReminderRestore.gone);
     });
 
     test('a note', () async {
@@ -145,9 +145,13 @@ void main() {
       return id;
     }
 
-    Future<Reminder> restoredAt(String id, DateTime at) async {
+    Future<Reminder> restoredAt(
+      String id,
+      DateTime at, {
+      ReminderRestore outcome = ReminderRestore.restored,
+    }) async {
       clock = at;
-      expect(await reminders.restore(id), isTrue);
+      expect(await reminders.restore(id), outcome);
       return (await reminders.getReminder(id))!;
     }
 
@@ -159,7 +163,11 @@ void main() {
         clock = at;
         final r = (await reminders.getReminder(id))!;
         expect(ReminderRepository.passedWhileDeleted(r, at), isTrue);
-        final back = await restoredAt(id, at);
+        final back = await restoredAt(
+          id,
+          at,
+          outcome: ReminderRestore.restoredQuiet,
+        );
         expect(back.status, ReminderStatus.active);
         expect(ReminderRepository.nextFireTime(back), isNull);
         expect(await pending(id), isEmpty);
@@ -224,7 +232,11 @@ void main() {
         );
         clock = DateTime(2030, 3, 4, 7, 30);
         await reminders.softDelete(id);
-        final back = await restoredAt(id, DateTime(2030, 3, 4, 9));
+        final back = await restoredAt(
+          id,
+          DateTime(2030, 3, 4, 9),
+          outcome: ReminderRestore.restoredQuiet,
+        );
         expect(back.snoozedUntil, isNull);
         expect(ReminderRepository.nextFireTime(back), isNull);
         expect(await pending(id), isEmpty);
@@ -278,7 +290,7 @@ void main() {
 
     test('reminder first, then the task: it is active and armed', () async {
       final (taskId, id) = await setUpBoth();
-      expect(await reminders.restore(id), isTrue);
+      expect((await reminders.restore(id)).isBack, isTrue);
       expect((await reminders.getReminder(id))!.status, ReminderStatus.active);
       // Quiet while its task is deleted.
       expect(await reminders.dueAt(DateTime(2030, 3, 5, 10)), isEmpty);
@@ -295,11 +307,88 @@ void main() {
       expect(await tasks.restore([taskId]), isTrue);
       // Still removed (it was removed before the task went).
       expect((await reminders.getReminder(id))!.deletedAt, isNotNull);
-      expect(await reminders.restore(id), isTrue);
+      expect((await reminders.restore(id)).isBack, isTrue);
       final r = (await reminders.getReminder(id))!;
       expect(r.status, ReminderStatus.active);
       expect(await pending(id), hasLength(1));
       expect(await reminders.dueAt(DateTime(2030, 3, 5, 10)), hasLength(1));
+    });
+  });
+
+  test('a removed task reminder follows its task while removed', () async {
+    // "1 day before" a task due 5 March at 12:00.
+    final taskId = await tasks.create(
+      title: 'Send the invoice',
+      environment: work,
+      dueAt: DateTime(2030, 3, 5, 12),
+    );
+    await tasks.setDue(taskId, DateTime(2030, 3, 5, 12), hasTime: true);
+    final id = await reminders.create(
+      title: 'Send the invoice',
+      environment: work,
+      remindAt: DateTime(2030, 3, 4, 12),
+      taskId: taskId,
+    );
+    await reminders.softDelete(id);
+    // The task moves to 10 March and is renamed.
+    await tasks.setDue(taskId, DateTime(2030, 3, 10, 12), hasTime: true);
+    await tasks.update(
+      taskId,
+      const TasksCompanion(title: Value('Send the March invoice')),
+    );
+    expect(await reminders.restore(id), ReminderRestore.restored);
+    final r = (await reminders.getReminder(id))!;
+    expect(r.remindAt, DateTime(2030, 3, 9, 12));
+    expect(r.title, 'Send the March invoice');
+    expect(
+      (await pending(
+        id,
+      )).single.fireAt.isAtSameMomentAs(DateTime(2030, 3, 9, 12)),
+      isTrue,
+    );
+  });
+
+  group('a task reminder restored while its task is deleted', () {
+    // Due 10:00; the task is deleted at 9:00.
+    final due = DateTime(2030, 3, 4, 10);
+
+    Future<(String, String)> setUpBoth() async {
+      final taskId = await tasks.create(
+        title: 'Join the call',
+        environment: work,
+      );
+      final id = await reminders.create(
+        title: 'Join the call',
+        environment: work,
+        remindAt: due,
+        taskId: taskId,
+      );
+      await reminders.softDelete(id);
+      clock = DateTime(2030, 3, 4, 9);
+      await tasks.softDelete([taskId]);
+      // Back from the Archive while the task is still deleted.
+      expect(await reminders.restore(id), ReminderRestore.restored);
+      return (taskId, id);
+    }
+
+    test('its time passes; the task comes back late: no missed fire', () async {
+      final (taskId, id) = await setUpBoth();
+      clock = DateTime(2030, 3, 4, 10, 2, 1);
+      expect(await tasks.restore([taskId]), isTrue);
+      final r = (await reminders.getReminder(id))!;
+      expect(r.status, ReminderStatus.active);
+      expect(ReminderRepository.nextFireTime(r), isNull);
+      expect(await pending(id), isEmpty);
+      expect(await reminders.dueAt(DateTime(2030, 3, 4, 11)), isEmpty);
+    });
+
+    test('the task comes back within two minutes: it goes off', () async {
+      final (taskId, id) = await setUpBoth();
+      clock = DateTime(2030, 3, 4, 10, 2);
+      expect(await tasks.restore([taskId]), isTrue);
+      final r = (await reminders.getReminder(id))!;
+      expect(ReminderRepository.nextFireTime(r), due);
+      expect(await reminders.dueAt(DateTime(2030, 3, 4, 10, 3)), hasLength(1));
     });
   });
 

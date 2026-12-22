@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/repositories/reminder_repository.dart';
 import '../../../services/logger.dart';
 import 'archive.dart';
 
@@ -36,17 +37,29 @@ class ArchiveActions {
     }
   }
 
-  /// Brings [e] back where it was. False when it's already gone (restored
-  /// or deleted for good elsewhere); then nothing changes and it says so.
-  Future<bool> _restore(ArchiveEntry e) => switch (e.kind) {
-    ArchiveKind.task => _container.read(taskRepositoryProvider).restore([e.id]),
-    ArchiveKind.project =>
-      _container.read(projectRepositoryProvider).restore(e.id),
-    ArchiveKind.event => _container.read(eventRepositoryProvider).restore(e.id),
-    ArchiveKind.reminder =>
-      _container.read(reminderRepositoryProvider).restore(e.id),
-    ArchiveKind.note => _container.read(noteRepositoryProvider).restore(e.id),
-  };
+  /// Brings [e] back where it was: [ReminderRestore.gone] when it's
+  /// already gone (restored or deleted for good elsewhere); then nothing
+  /// changes and it says so. Only a reminder can come back quiet.
+  Future<ReminderRestore> _restore(ArchiveEntry e) {
+    Future<ReminderRestore> back(Future<bool> done) async =>
+        await done ? ReminderRestore.restored : ReminderRestore.gone;
+    return switch (e.kind) {
+      ArchiveKind.task => back(
+        _container.read(taskRepositoryProvider).restore([e.id]),
+      ),
+      ArchiveKind.project => back(
+        _container.read(projectRepositoryProvider).restore(e.id),
+      ),
+      ArchiveKind.event => back(
+        _container.read(eventRepositoryProvider).restore(e.id),
+      ),
+      ArchiveKind.reminder =>
+        _container.read(reminderRepositoryProvider).restore(e.id),
+      ArchiveKind.note => back(
+        _container.read(noteRepositoryProvider).restore(e.id),
+      ),
+    };
+  }
 
   /// Deletes [e] again (Undo of a restore).
   Future<void> _delete(ArchiveEntry e) async {
@@ -68,17 +81,11 @@ class ArchiveActions {
   /// back; otherwise it said why.
   Future<bool> restore(ArchiveEntry e) async {
     // A one-time reminder whose time passed while it was deleted comes back
-    // as delivered: the message says so.
-    var quiet = false;
-    final ok = await _guard('restore “${e.title}”', () async {
-      if (e.kind == ArchiveKind.reminder) {
-        quiet = await _container
-            .read(reminderRepositoryProvider)
-            .restoreKeepsQuiet(e.id);
-      }
-      return _restore(e);
-    });
-    if (ok == null) return false;
+    // as delivered: the message says so (the restore itself decides).
+    final outcome = await _guard('restore “${e.title}”', () => _restore(e));
+    if (outcome == null) return false;
+    final ok = outcome.isBack;
+    final quiet = outcome == ReminderRestore.restoredQuiet;
     if (!_messenger.mounted) return ok;
     if (!ok) {
       Toast.errorOn(

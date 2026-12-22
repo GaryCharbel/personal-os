@@ -274,8 +274,15 @@ void main() {
         .toList()
         .indexWhere((s) => s.id == 'archive');
     expect(place, isNonNegative);
-    // Ctrl+1..9 only: past the ninth there is no shortcut to test.
-    if (place > 8) return;
+    // Ctrl+1..9 only: past the ninth the Archive has no shortcut, and the
+    // sidebar order needs a decision.
+    if (place > 8) {
+      markTestSkipped(
+        'The Archive is page ${place + 1} in the sidebar, past Ctrl+9: '
+        'the section order needs a decision (which pages get Ctrl+1..9).',
+      );
+      return;
+    }
     await pumpPersonalOs(tester, db: db, dataDir: tmp);
     expect(find.byType(ArchiveScreen), findsNothing);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

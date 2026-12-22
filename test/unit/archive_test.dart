@@ -250,16 +250,23 @@ void main() {
       expect(timeAgo(DateTime(2026, 12, 16, 9), now), '6 days ago');
     });
 
-    test('weeks, months, almost a year, years', () {
+    test('weeks, months, years', () {
       expect(timeAgo(DateTime(2026, 12, 15, 9), now), '1 week ago');
       expect(timeAgo(DateTime(2026, 11, 24, 9), now), '4 weeks ago');
       expect(timeAgo(DateTime(2026, 11, 22, 9), now), '1 month ago');
       expect(timeAgo(DateTime(2026, 6, 22), now), '6 months ago');
-      expect(timeAgo(DateTime(2026, 1, 27), now), '10 months ago');
-      expect(timeAgo(DateTime(2026, 1, 26), now), 'almost a year ago');
-      expect(timeAgo(DateTime(2025, 12, 23), now), 'almost a year ago');
       expect(timeAgo(DateTime(2025, 12, 22), now), '1 year ago');
       expect(timeAgo(DateTime(2023, 6, 1), now), '3 years ago');
+    });
+
+    test('never 12 months: up to 364 days is at most 11 months', () {
+      String days(int n) =>
+          timeAgo(DateTime(now.year, now.month, now.day - n, 9), now);
+      expect(days(329), '10 months ago');
+      expect(days(330), '11 months ago');
+      expect(days(360), '11 months ago');
+      expect(days(364), '11 months ago');
+      expect(days(365), '1 year ago');
     });
   });
 }

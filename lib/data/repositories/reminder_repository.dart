@@ -34,6 +34,21 @@ enum SnoozeOption {
   }
 }
 
+/// What restoring a reminder did.
+enum ReminderRestore {
+  /// It's back and goes off as it would have.
+  restored,
+
+  /// It's back, but its time passed while it was deleted, so it counts as
+  /// delivered and won't go off.
+  restoredQuiet,
+
+  /// It wasn't deleted (already back, or deleted for good): nothing changed.
+  gone;
+
+  bool get isBack => this != gone;
+}
+
 /// A due delivery joined with its reminder.
 class DueNotification {
   const DueNotification(this.queued, this.reminder);
@@ -429,20 +444,15 @@ class ReminderRepository {
         now.isAfter(due.add(restoreGrace));
   }
 
-  /// Whether restoring reminder [id] now would keep it quiet (see
-  /// [passedWhileDeleted]); false when it isn't deleted.
-  Future<bool> restoreKeepsQuiet(String id) async {
-    final r = await getReminder(id);
-    return r != null && passedWhileDeleted(r, _clock());
-  }
-
   /// Undeletes reminder [id] (Undo, or from the Archive). One whose time
   /// passed while it was deleted counts as delivered (see
-  /// [passedWhileDeleted]); otherwise it goes off as it would have. False
-  /// when it isn't deleted (already back, or deleted for good).
-  Future<bool> restore(String id) => _db.transaction(() async {
+  /// [passedWhileDeleted]); otherwise it goes off as it would have. Says
+  /// which, decided in the same transaction as the write, or
+  /// [ReminderRestore.gone] when it isn't deleted (already back, or deleted
+  /// for good).
+  Future<ReminderRestore> restore(String id) => _db.transaction(() async {
     final r = await getReminder(id);
-    if (r == null || r.deletedAt == null) return false;
+    if (r == null || r.deletedAt == null) return ReminderRestore.gone;
     final now = _clock();
     final quiet = passedWhileDeleted(r, now);
     await (_db.update(_r)..where((r) => r.id.equals(id))).write(
@@ -454,7 +464,7 @@ class ReminderRepository {
       ),
     );
     await syncQueue(id);
-    return true;
+    return quiet ? ReminderRestore.restoredQuiet : ReminderRestore.restored;
   });
 
   Future<void> purge(String id) =>

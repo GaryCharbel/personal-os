@@ -63,6 +63,18 @@ class _OuterShadowPainter extends CustomPainter {
       old.shadows != shadows || old.borderRadius != borderRadius;
 }
 
+/// The card shadow of [GlassSurface] and [GlassDecoration], at [strength]
+/// times the theme's shadow opacity: one definition, so they can't drift.
+BoxShadow glassShadow(BuildContext context, double strength) {
+  final g = context.glass;
+  return BoxShadow(
+    color: g.shadow.withValues(alpha: g.shadow.a * strength),
+    blurRadius: 20,
+    spreadRadius: -7,
+    offset: const Offset(0, 9),
+  );
+}
+
 /// Translucent rounded surface: fill, optional tint sheen, border and an
 /// outside-only shadow. The building block for cards and tiles.
 class GlassSurface extends StatelessWidget {
@@ -105,15 +117,7 @@ class GlassSurface extends StatelessWidget {
     }
     return OuterShadow(
       borderRadius: shape,
-      shadows: [
-        if (shadowStrength > 0)
-          BoxShadow(
-            color: g.shadow.withValues(alpha: g.shadow.a * shadowStrength),
-            blurRadius: 20,
-            spreadRadius: -7,
-            offset: const Offset(0, 9),
-          ),
-      ],
+      shadows: [if (shadowStrength > 0) glassShadow(context, shadowStrength)],
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: g.surface,
@@ -149,12 +153,7 @@ class GlassDecoration extends Decoration {
       fill: g.surface,
       border: g.border,
       radius: radius,
-      shadow: BoxShadow(
-        color: g.shadow.withValues(alpha: g.shadow.a * shadowStrength),
-        blurRadius: 20,
-        spreadRadius: -7,
-        offset: const Offset(0, 9),
-      ),
+      shadow: glassShadow(context, shadowStrength),
     );
   }
 

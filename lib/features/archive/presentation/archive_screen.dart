@@ -137,6 +137,14 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
     }
+    // Never built (the list changed under it, or it's too far to reach).
+    final what = e.parentKind == ArchiveKind.task ? 'task' : 'project';
+    Toast.info(
+      context,
+      'Couldn’t scroll to its $what, “${e.parentTitle}”. It’s in the '
+      '${e.parentKind == ArchiveKind.task ? 'Tasks' : 'Projects'} group '
+      'on this page: scroll to it, or try the link again.',
+    );
   }
 
   @override
