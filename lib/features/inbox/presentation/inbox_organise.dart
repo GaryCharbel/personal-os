@@ -99,7 +99,10 @@ Future<bool> showOrganise(
       final actions = ReminderActions.of(context);
       await showDialog<void>(
         context: navigator.context,
+        // A click outside doesn't throw away what was changed (it asks).
+        barrierDismissible: false,
         builder: (_) => ReminderEditor(
+          askBeforeDiscard: true,
           initial: organiseReminderDraft(c, now, whole: item.content),
           actions: actions,
           heading: 'Make it a reminder',
@@ -110,7 +113,9 @@ Future<bool> showOrganise(
     case OrganiseKind.event:
       await showDialog<void>(
         context: navigator.context,
+        barrierDismissible: false,
         builder: (_) => EventEditor(
+          askBeforeDiscard: true,
           initial: organiseEventDraft(
             c,
             now,

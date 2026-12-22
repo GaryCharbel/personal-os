@@ -138,6 +138,8 @@ void main() {
     await settleApp(tester);
     expect(row(first), findsOneWidget);
     expect(await liveTasks(tester), isEmpty);
+    // Untouched since it was made: gone for good, not left in the Archive.
+    expect(await query(tester, () => db.select(db.tasks).get()), isEmpty);
     expect(await waiting(tester), ['Send the Acme quote #sales !!', 'Second']);
   });
 
@@ -392,6 +394,43 @@ void main() {
     );
     expect(tooLong.data, isNot(contains('Alt+Enter')));
   });
+
+  for (final (kind, editor, title, cancel) in [
+    (
+      LogicalKeyboardKey.keyR,
+      'reminder-editor',
+      'reminder-title',
+      'reminder-cancel',
+    ),
+    (LogicalKeyboardKey.keyE, 'event-editor', 'event-title', 'event-cancel'),
+  ]) {
+    testWidgets('$editor from the Inbox: a click outside keeps it open, and '
+        'leaving with a change asks first', (tester) async {
+      final id = await add('Plan the offsite');
+      await open(tester);
+      await pick(tester, 'Plan the offsite');
+      await press(tester, kind);
+      // Unchanged: Esc leaves without asking.
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.byKey(Key(editor)), findsNothing);
+      expect(find.byKey(const Key('discard-confirm')), findsNothing);
+
+      await pick(tester, 'Plan the offsite');
+      await press(tester, kind);
+      await tester.enterText(find.byKey(Key(title)), 'Plan the offsite now');
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await settleApp(tester);
+      expect(find.byKey(Key(editor)), findsOneWidget);
+      await tester.tap(find.byKey(Key(cancel)));
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-confirm')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await settleApp(tester);
+      expect(find.byKey(Key(editor)), findsNothing);
+      expect(row(id), findsOneWidget);
+    });
+  }
 
   testWidgets('a letter with Ctrl is not an organise key', (tester) async {
     await add('Plan the offsite');
