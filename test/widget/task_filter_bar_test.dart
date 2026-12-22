@@ -128,6 +128,53 @@ void main() {
     });
   }
 
+  for (final mode in [AppThemeMode.dark, AppThemeMode.light]) {
+    testWidgets('an active filter menu keeps its label in the text colour and '
+        'shows a dot (${mode.name} theme)', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: AppSettings(themeMode: mode),
+        location: '/tasks',
+      );
+      final g = tester.element(completed).glass;
+      Finder menu(String label) =>
+          find.widgetWithText(PopupMenuButton<Object>, label);
+      Color? menuLabel(String label) => tester
+          .renderObject<RenderParagraph>(
+            find.descendant(of: menu(label), matching: find.text(label)),
+          )
+          .text
+          .style
+          ?.color;
+      Finder dot(String label) => find.descendant(
+        of: menu(label),
+        matching: find.byKey(const Key('filter-active-dot')),
+      );
+
+      // Off: the field's name, no dot.
+      expect(menuLabel('Priority'), g.textPrimary);
+      expect(dot('Priority'), findsNothing);
+
+      await tester.tap(menu('Priority'));
+      await settleApp(tester);
+      await tester.tap(find.text('High').last);
+      await settleApp(tester);
+
+      // On: the accent tint and border say it's on, and so does a dot (not
+      // only colour); the label stays readable in the text colour.
+      final box = pill(tester, menu('High'));
+      expect(box.color, g.accent.withValues(alpha: 0.14));
+      expect(
+        (box.border! as Border).top.color,
+        g.accent.withValues(alpha: 0.4),
+      );
+      expect(menuLabel('High'), g.textPrimary);
+      expect(dot('High'), findsOneWidget);
+    });
+  }
+
   testWidgets('Space and Enter toggle the focused Completed filter', (
     tester,
   ) async {

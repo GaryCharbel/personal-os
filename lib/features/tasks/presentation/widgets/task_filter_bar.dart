@@ -350,9 +350,6 @@ class _ToggleFilter extends StatelessWidget {
             icon: on ? Icons.check_circle_rounded : Icons.circle_outlined,
             label: label,
             active: on,
-            // The label stays in the text colour: the tick, tint and border
-            // say it's on, and accent text on the tint is hard to read.
-            accentLabel: false,
           ),
         ),
       ),
@@ -362,6 +359,11 @@ class _ToggleFilter extends StatelessWidget {
 
 /// The look shared by the filter controls: a glass pill with an icon and a
 /// label, tinted and outlined in the accent when the filter is active.
+///
+/// The label stays in the text colour either way: accent text on the accent
+/// tint is hard to read (pale blue on pale blue in the light theme). Besides
+/// the tint and border, an active menu shows a dot before its chevron and a
+/// toggle shows its tick, so "on" doesn't rest on colour alone.
 class _FilterPill extends StatelessWidget {
   const _FilterPill({
     required this.icon,
@@ -369,17 +371,15 @@ class _FilterPill extends StatelessWidget {
     required this.active,
     this.enabled = true,
     this.trailing,
-    this.accentLabel = true,
   });
 
   final IconData icon;
   final String label;
   final bool active;
   final bool enabled;
-  final IconData? trailing;
 
-  /// Whether an active pill shows its label in the accent too.
-  final bool accentLabel;
+  /// The menu chevron; null for a toggle.
+  final IconData? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -411,12 +411,21 @@ class _FilterPill extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: context.text.labelLarge?.copyWith(
                 color: enabled
-                    ? (active && accentLabel ? g.accent : g.textPrimary)
+                    ? g.textPrimary
                     : g.textSecondary.withValues(alpha: 0.5),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
+          if (trailing != null && active) ...[
+            const SizedBox(width: 6),
+            Container(
+              key: const Key('filter-active-dot'),
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+          ],
           if (trailing != null) ...[
             const SizedBox(width: 2),
             Icon(trailing, size: 16, color: color),
