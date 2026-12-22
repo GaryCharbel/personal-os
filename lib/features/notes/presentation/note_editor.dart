@@ -95,6 +95,8 @@ class NoteEditor extends StatefulWidget {
     required this.actions,
     this.note,
     this.sideOf,
+    this.heading,
+    this.onSave,
   });
 
   final NoteDraft initial;
@@ -106,6 +108,13 @@ class NoteEditor extends StatefulWidget {
   /// Why a new note's side can't be changed (it's written for a project
   /// or a task, and is on its side); null when it can.
   final String? sideOf;
+
+  /// A new note's title in the box ('New note' when null).
+  final String? heading;
+
+  /// Saves a new note instead of [actions] (e.g. made from an Inbox item):
+  /// true when it was saved and the box can close; otherwise it said why.
+  final Future<bool> Function(NoteDraft draft)? onSave;
 
   @override
   State<NoteEditor> createState() => _NoteEditorState();
@@ -241,7 +250,10 @@ class _NoteEditorState extends State<NoteEditor> {
     setState(() => _saving = true);
     var saved = false;
     try {
-      saved = await widget.actions.save(draft, editing: widget.note);
+      final onSave = widget.onSave;
+      saved = onSave != null && !_editing
+          ? await onSave(draft)
+          : await widget.actions.save(draft, editing: widget.note);
     } finally {
       // Whatever happened, the form is usable again (or closed).
       if (mounted) {
@@ -308,7 +320,7 @@ class _NoteEditorState extends State<NoteEditor> {
             key: const Key('note-editor'),
             title: Text(
               !_editing
-                  ? 'New note'
+                  ? widget.heading ?? 'New note'
                   : _reading
                   ? 'Note'
                   : 'Edit note',

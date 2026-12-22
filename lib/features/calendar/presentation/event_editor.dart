@@ -124,6 +124,8 @@ class EventEditor extends ConsumerStatefulWidget {
     required this.initial,
     this.event,
     this.occurrence,
+    this.heading,
+    this.onSave,
   });
 
   final EventDraft initial;
@@ -133,6 +135,14 @@ class EventEditor extends ConsumerStatefulWidget {
 
   /// The occurrence of a repeating [event] being edited (its start).
   final DateTime? occurrence;
+
+  /// A new event's title in the box ('New event' when null).
+  final String? heading;
+
+  /// Saves a new event instead of [EventActions] (e.g. made from an Inbox
+  /// item): true when it was saved and the box can close; otherwise it
+  /// said why.
+  final Future<bool> Function(EventDraft draft)? onSave;
 
   @override
   ConsumerState<EventEditor> createState() => _EventEditorState();
@@ -219,7 +229,9 @@ class _EventEditorState extends ConsumerState<EventEditor> {
       if (scope == null || !mounted) return;
     }
     setState(() => _saving = true);
+    final onSave = widget.onSave;
     final ok = switch (scope) {
+      null when onSave != null && series == null => await onSave(draft),
       OccurrenceScope.one => await actions.saveOccurrence(
         series!,
         occurrence!,
@@ -282,7 +294,11 @@ class _EventEditorState extends ConsumerState<EventEditor> {
         key: const Key('event-editor'),
         title: Row(
           children: [
-            Expanded(child: Text(_editing ? 'Edit event' : 'New event')),
+            Expanded(
+              child: Text(
+                _editing ? 'Edit event' : widget.heading ?? 'New event',
+              ),
+            ),
             if (repeating)
               Tooltip(
                 message:

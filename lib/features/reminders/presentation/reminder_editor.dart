@@ -39,6 +39,8 @@ class ReminderEditor extends ConsumerStatefulWidget {
     required this.initial,
     required this.actions,
     this.reminder,
+    this.heading,
+    this.onSave,
   });
 
   final ReminderDraft initial;
@@ -46,6 +48,14 @@ class ReminderEditor extends ConsumerStatefulWidget {
 
   /// The reminder being changed; null for a new one.
   final Reminder? reminder;
+
+  /// A new reminder's title in the box ('New reminder' when null).
+  final String? heading;
+
+  /// Saves a new reminder, going off at the time given, instead of
+  /// [actions] (e.g. made from an Inbox item): true when it was saved and
+  /// the box can close; otherwise it said why.
+  final Future<bool> Function(ReminderDraft draft, DateTime at)? onSave;
 
   @override
   ConsumerState<ReminderEditor> createState() => _ReminderEditorState();
@@ -93,7 +103,10 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
     setState(() => _saving = true);
     var saved = false;
     try {
-      saved = await widget.actions.save(draft, at, editing: widget.reminder);
+      final onSave = widget.onSave;
+      saved = onSave != null && !_editing
+          ? await onSave(draft, at)
+          : await widget.actions.save(draft, at, editing: widget.reminder);
     } finally {
       // Whatever happened, the form is usable again (or closed).
       if (mounted) {
@@ -118,7 +131,9 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
       },
       child: AlertDialog(
         key: const Key('reminder-editor'),
-        title: Text(_editing ? 'Edit reminder' : 'New reminder'),
+        title: Text(
+          _editing ? 'Edit reminder' : widget.heading ?? 'New reminder',
+        ),
         content: SizedBox(
           width: 480,
           child: SingleChildScrollView(

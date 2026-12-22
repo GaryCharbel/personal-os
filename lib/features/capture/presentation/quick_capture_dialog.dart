@@ -8,10 +8,13 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
+import '../../../data/db/app_database.dart' show InboxItem;
 import '../../../data/repositories/inbox_repository.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/category_suggester.dart';
+import '../../inbox/application/inbox_actions.dart';
+import '../../inbox/application/inbox_organise.dart';
 import '../../notes/application/notes.dart';
 import '../../tasks/application/task_list.dart';
 import '../application/capture.dart';
@@ -59,10 +62,15 @@ Future<bool> showQuickCapture(
 /// Type a thought; see what it was understood as; Enter adds it. Nothing is
 /// saved before that confirmation.
 class QuickCaptureDialog extends ConsumerStatefulWidget {
-  const QuickCaptureDialog({super.key, this.initialText = ''});
+  const QuickCaptureDialog({super.key, this.initialText = '', this.organising});
 
   /// What's already typed when it opens.
   final String initialText;
+
+  /// The Inbox item being made into a task, when it's that (its text is
+  /// [initialText]): then Enter makes it the task and takes it out of the
+  /// Inbox, and there's no keeping it there (it already is).
+  final InboxItem? organising;
 
   @override
   ConsumerState<QuickCaptureDialog> createState() => _QuickCaptureState();
@@ -87,9 +95,20 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   /// The current reading; follows the parser, so projects that finish
   /// loading after typing still link. Of the text's start only, when it's
   /// long (see [captureParseInput]): keeping it uses the whole text.
-  ParsedCapture? get _parsed => _text.trim().isEmpty
-      ? null
-      : ref.read(captureParserProvider).parse(captureParseInput(_text));
+  ParsedCapture? get _parsed {
+    if (_text.trim().isEmpty) return null;
+    final parser = ref.read(captureParserProvider);
+    final item = widget.organising;
+    return item == null
+        ? parser.parse(captureParseInput(_text))
+        : organiseParse(
+            parser,
+            _text,
+            OrganiseKind.task,
+            side: item.environment,
+          );
+  }
+
   bool _saving = false;
 
   /// Why the last save failed (nothing was saved; the text is still here).
@@ -107,8 +126,11 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
       _text = text;
       _problem = null;
     });
-    // What quitting now would keep (see keepUnsavedCapture).
-    ref.read(unsavedCaptureProvider.notifier).set(_dirty ? text : null);
+    // What quitting now would keep (see keepUnsavedCapture); an Inbox
+    // item being organised is kept already.
+    if (widget.organising == null) {
+      ref.read(unsavedCaptureProvider.notifier).set(_dirty ? text : null);
+    }
   }
 
   void _failed(String message) {
@@ -145,6 +167,19 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final c = _parsed;
     if (c == null || _saving) return;
     if (captureTitle(c).isEmpty || tooLongToAdd(_text, c)) return;
+    final item = widget.organising;
+    if (item != null) {
+      final inbox = InboxActions.of(context);
+      await _save(
+        () => inbox.organiseAsTask(
+          item,
+          c,
+          category: _categoryFor(c, ref.read).category,
+          onFailed: _failed,
+        ),
+      );
+      return;
+    }
     final actions = CaptureActions.of(context);
     await _save(
       () => c.kind == CaptureKind.note
@@ -161,7 +196,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   /// whatever it reads as ("note: …" included).
   Future<void> _keep() async {
     final c = _parsed;
-    if (c == null || _saving) return;
+    if (c == null || _saving || widget.organising != null) return;
     await _save(
       () => CaptureActions.of(
         context,
@@ -177,14 +212,16 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
       _problem = null;
     });
     // Being saved: a quit now mustn't keep a second copy in the Inbox.
-    final unsaved = ref.read(unsavedCaptureProvider.notifier)..set(null);
+    final organising = widget.organising != null;
+    final unsaved = ref.read(unsavedCaptureProvider.notifier);
+    if (!organising) unsaved.set(null);
     final saved = await save();
     if (!mounted) return;
     if (saved) {
       Navigator.of(context).pop(true);
     } else {
       // Not saved, the box stays open: quitting keeps the text again.
-      unsaved.set(_dirty ? _text : null);
+      if (!organising) unsaved.set(_dirty ? _text : null);
       setState(() => _saving = false);
       // The field was disabled while saving: give it the keyboard back.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -222,6 +259,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final canAdd = title.isNotEmpty && !tooLongToAdd(_text, c!) && !_saving;
     final canKeep = c != null && !_saving;
     final isNote = c?.kind == CaptureKind.note;
+    final organising = widget.organising != null;
     // Esc, a click outside and Cancel go through [_leave].
     return PopScope(
       canPop: !_saving && !_dirty,
@@ -230,11 +268,14 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
       },
       child: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.enter, alt: true): _keep,
-          const SingleActivator(LogicalKeyboardKey.numpadEnter, alt: true):
-              _keep,
+          if (!organising) ...{
+            const SingleActivator(LogicalKeyboardKey.enter, alt: true): _keep,
+            const SingleActivator(LogicalKeyboardKey.numpadEnter, alt: true):
+                _keep,
+          },
         },
         child: Dialog(
+          key: organising ? const Key('organise-task') : null,
           backgroundColor: Colors.transparent,
           insetPadding: const EdgeInsets.all(Insets.xl),
           alignment: const Alignment(0, -0.45),
@@ -249,21 +290,31 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.bolt_rounded, color: g.accent),
+                      Icon(
+                        organising
+                            ? Icons.add_task_rounded
+                            : Icons.bolt_rounded,
+                        color: g.accent,
+                      ),
                       const SizedBox(width: Insets.sm),
                       Text(
-                        'Quick capture',
+                        organising ? 'Make it a task' : 'Quick capture',
                         style: context.text.titleMedium?.copyWith(
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                       const SizedBox(width: Insets.sm),
                       Tooltip(
-                        message:
-                            'Write it as you would say it: "Finish Acme landing '
-                            'page tomorrow at 3 PM #design !!", "call mum every '
-                            'sunday", "gym in 2 hours for 1h". Start with "note:" '
-                            'for a note. Enter adds it.',
+                        message: organising
+                            ? 'The Inbox item, read as a task: its date, time, '
+                                  'tags (#design), priority (!!) and project. '
+                                  'Change the text to change what it reads. '
+                                  'Enter adds the task and takes the item out '
+                                  'of your Inbox; Undo puts it back.'
+                            : 'Write it as you would say it: "Finish Acme landing '
+                                  'page tomorrow at 3 PM #design !!", "call mum every '
+                                  'sunday", "gym in 2 hours for 1h". Start with "note:" '
+                                  'for a note. Enter adds it.',
                         child: Icon(
                           Icons.info_outline_rounded,
                           size: 16,
@@ -354,7 +405,9 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Alt+Enter keeps it in Inbox',
+                          organising
+                              ? 'Esc cancels; it stays in your Inbox'
+                              : 'Alt+Enter keeps it in Inbox',
                           key: const Key('capture-hint'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -368,18 +421,20 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                         onPressed: _saving ? null : _leave,
                         child: const Text('Cancel'),
                       ),
-                      const SizedBox(width: Insets.sm),
-                      Tooltip(
-                        message:
-                            'Keep the text as typed in your Inbox, to organise '
-                            'later (Alt+Enter)',
-                        child: OutlinedButton.icon(
-                          key: const Key('capture-keep'),
-                          onPressed: canKeep ? _keep : null,
-                          icon: const Icon(Icons.inbox_rounded, size: 18),
-                          label: const Text('Keep in Inbox'),
+                      if (!organising) ...[
+                        const SizedBox(width: Insets.sm),
+                        Tooltip(
+                          message:
+                              'Keep the text as typed in your Inbox, to organise '
+                              'later (Alt+Enter)',
+                          child: OutlinedButton.icon(
+                            key: const Key('capture-keep'),
+                            onPressed: canKeep ? _keep : null,
+                            icon: const Icon(Icons.inbox_rounded, size: 18),
+                            label: const Text('Keep in Inbox'),
+                          ),
                         ),
-                      ),
+                      ],
                       const SizedBox(width: Insets.sm),
                       Tooltip(
                         message:
