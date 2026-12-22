@@ -18,6 +18,16 @@ enum TaskSort {
   final String label;
 }
 
+/// One finished task as Analytics counts it (see
+/// [TaskRepository.watchCompletedBetween]).
+typedef CompletedTask = ({
+  DateTime completedAt,
+  LifeEnvironment environment,
+  String? projectId,
+  int? estimatedMinutes,
+  int? actualMinutes,
+});
+
 /// Declarative task filter used by every task view.
 class TaskQuery {
   const TaskQuery({
@@ -755,6 +765,46 @@ class TaskRepository {
                       t.completedAt.isSmallerThanValue(end))),
         ))
         .watch();
+  }
+
+  /// Tasks finished in [start]..[end), for Analytics: only the columns it
+  /// counts. Tasks still finished count, archived ones included (archiving
+  /// keeps when a task was finished); reopened tasks (no completion date
+  /// any more) and deleted ones don't. Bucketing into local days is left to
+  /// the caller: instants are UTC, and days in SQL would break on a
+  /// daylight-saving change.
+  Stream<List<CompletedTask>> watchCompletedBetween(
+    DateTime start,
+    DateTime end,
+  ) {
+    final q = _db.selectOnly(_t)
+      ..addColumns([
+        _t.completedAt,
+        _t.environment,
+        _t.projectId,
+        _t.estimatedMinutes,
+        _t.actualMinutes,
+      ])
+      ..where(
+        _t.deletedAt.isNull() &
+            _t.completedAt.isBiggerOrEqualValue(start) &
+            _t.completedAt.isSmallerThanValue(end),
+      )
+      ..orderBy([OrderingTerm.asc(_t.completedAt)]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          (
+            completedAt: r.read(_t.completedAt)!,
+            environment: r.readWithConverter<LifeEnvironment, String>(
+              _t.environment,
+            )!,
+            projectId: r.read(_t.projectId),
+            estimatedMinutes: r.read(_t.estimatedMinutes),
+            actualMinutes: r.read(_t.actualMinutes),
+          ),
+      ],
+    );
   }
 
   /// Undoes adding tasks to [today]'s list in one transaction: each task
