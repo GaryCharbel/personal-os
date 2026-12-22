@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/repositories/reminder_repository.dart';
+import '../../../domain/models/enums.dart';
 import '../../../domain/models/purge_impact.dart';
 import '../../../services/logger.dart';
 import 'archive.dart';
@@ -168,6 +169,62 @@ class ArchiveActions {
       Toast.successOn(_messenger, 'Deleted “${e.title}” forever.');
     } else {
       Toast.errorOn(_messenger, leftFilesMessage(e.title, left));
+    }
+    return true;
+  }
+
+  /// Empties the Archive, or only [env]'s items (the Work/Personal view),
+  /// once [confirm] (shown the totals, what goes with them and what stays)
+  /// says yes. There's no Undo. True when they went; otherwise it was
+  /// cancelled or it said why. Attachment files that couldn't be removed
+  /// don't stop it: the message says where they are.
+  Future<bool> emptyArchive(
+    LifeEnvironment? env, {
+    required Future<bool> Function(EmptyImpact impact) confirm,
+  }) async {
+    final repo = _container.read(archivePurgeRepositoryProvider);
+    final impact = await _guard(
+      'count what’s in the Archive',
+      () => repo.emptyImpactOf(env: env),
+    );
+    if (impact == null) return false;
+    if (impact.isEmpty) {
+      Toast.errorOn(
+        _messenger,
+        'There’s nothing ${env == null ? '' : 'from ${env.label} '}in the '
+        'Archive any more (it was restored or deleted elsewhere), so '
+        'nothing was changed.',
+      );
+      return false;
+    }
+    if (!await confirm(impact)) return false;
+    final outcome = await _guard(
+      'empty the Archive',
+      () => repo.empty(env: env, shown: impact),
+    );
+    if (outcome == null) return false;
+    if (outcome.changed) {
+      Toast.errorOn(
+        _messenger,
+        'The Archive changed while you were deciding (something was '
+        'deleted, restored or added), so nothing was deleted. Use Empty '
+        'again to see the new totals.',
+      );
+      return false;
+    }
+    final left = outcome.leftFiles;
+    for (final f in left) {
+      log.warn('archive empty left an attachment on disk', null, {
+        'path': f.path,
+        'reason': f.reason.name,
+        'error': ?f.error,
+      });
+    }
+    final done = emptyDone(impact.total, env);
+    if (left.isEmpty) {
+      Toast.successOn(_messenger, done);
+    } else {
+      Toast.errorOn(_messenger, leftFilesMessage('', left, done: done));
     }
     return true;
   }
