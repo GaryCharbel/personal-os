@@ -18,28 +18,37 @@ final dailyReviewProvider = StreamProvider<DailyReview?>((ref) {
   return ref.watch(planningRepositoryProvider).watchDay(day);
 });
 
-/// Today's whole My Day list, Work and Personal together: the review is of
-/// the day (one review per day), whichever side is showing.
-final dayReviewTasksProvider = StreamProvider<List<Task>>((ref) {
-  final day = dayKey(ref.watch(todayProvider));
-  return ref.watch(taskRepositoryProvider).watchMyDay(day);
-});
+/// One day's whole My Day list (`yyyy-MM-dd`), Work and Personal together:
+/// the review is of the day (one review per day), whichever side is
+/// showing. Keyed by the day, so a review left open past midnight keeps
+/// its own day's tasks.
+final dayReviewTasksProvider = StreamProvider.autoDispose
+    .family<List<Task>, String>(
+      (ref, day) => ref.watch(taskRepositoryProvider).watchMyDay(day),
+    );
 
-/// What "Plan today" offers, in the current Work/Personal view (like the
-/// page it's opened from): today's open picks and My Day's suggestions.
-final planOfferProvider = Provider<AsyncValue<PlanOffer>>((ref) {
-  final list = ref.watch(myDayTasksProvider);
-  final suggestions = ref.watch(myDaySuggestionsProvider);
-  if (list case AsyncError(:final error, :final stackTrace)) {
-    return AsyncError(error, stackTrace);
-  }
-  if (suggestions case AsyncError(:final error, :final stackTrace)) {
-    return AsyncError(error, stackTrace);
-  }
-  final l = list.value, s = suggestions.value;
-  if (l == null || s == null) return const AsyncLoading();
-  return AsyncData(planOffer(myDay: l, suggestions: s));
-});
+/// What "Plan today" offers for one day in one Work/Personal view: that
+/// day's open picks and My Day's suggestions for it.
+final planOfferProvider = Provider.autoDispose
+    .family<AsyncValue<PlanOffer>, MyDayKey>((ref, key) {
+      final list = ref.watch(myDayTasksForProvider(key));
+      final suggestions = ref.watch(myDaySuggestionsForProvider(key));
+      if (list case AsyncError(:final error, :final stackTrace)) {
+        return AsyncError(error, stackTrace);
+      }
+      if (suggestions case AsyncError(:final error, :final stackTrace)) {
+        return AsyncError(error, stackTrace);
+      }
+      final l = list.value, s = suggestions.value;
+      if (l == null || s == null) return const AsyncLoading();
+      return AsyncData(planOffer(myDay: l, suggestions: s));
+    });
+
+/// One task as it is now (null once purged): lets the plan sheet drop a
+/// taken-off row whose task was completed or deleted meanwhile.
+final plannerTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
+  (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
+);
 
 /// User-facing planning operations: each reports success (with Undo where
 /// tasks move) or an actionable error. Like TaskActions, they hold the
@@ -78,13 +87,18 @@ class PlannerActions {
   }
 
   /// Saves [day]'s intention. True when saved (the sheet closes).
-  Future<bool> savePlan(String day, String intention) async {
+  /// [dayLabel] names the day when it is no longer today.
+  Future<bool> savePlan(
+    String day,
+    String intention, {
+    String? dayLabel,
+  }) async {
     final ok = await _guard('save the plan', () async {
       await _plans.savePlan(day, intention: intention);
       return true;
     });
     if (ok != true) return false;
-    Toast.successOn(_messenger, 'Plan saved for today.');
+    Toast.successOn(_messenger, 'Plan saved for ${dayLabel ?? 'today'}.');
     return true;
   }
 
@@ -92,10 +106,14 @@ class PlannerActions {
   /// given (with Undo). True when the review was saved (the sheet closes).
   Future<bool> saveReview(
     String day, {
+    String? dayLabel,
     required String wins,
     required String blockers,
     int? rating,
     CarryOver? carry,
+
+    /// How the message names [carry]'s day ("tomorrow").
+    String? carryTo,
   }) async {
     final ok = await _guard('save the review', () async {
       await _plans.saveReview(
@@ -108,7 +126,10 @@ class PlannerActions {
     });
     if (ok != true) return false;
     if (carry == null || carry.tasks.isEmpty) {
-      Toast.successOn(_messenger, 'Review saved.');
+      Toast.successOn(
+        _messenger,
+        dayLabel == null ? 'Review saved.' : 'Review saved for $dayLabel.',
+      );
       return true;
     }
     final to = carry.day;
@@ -129,7 +150,7 @@ class PlannerActions {
     Toast.successOn(
       _messenger,
       'Review saved. Moved $n unfinished ${n == 1 ? 'task' : 'tasks'} to '
-      'tomorrow’s My Day.',
+      '${carryTo ?? 'the next day'}’s My Day.',
       undo: true,
       action: SnackBarAction(
         label: 'Undo',
@@ -140,10 +161,32 @@ class PlannerActions {
     return true;
   }
 
-  /// Puts [task] on [day]'s My Day list, or takes it off, from the plan
-  /// sheet. The sheet shows the change at once, so only a failure is said.
-  Future<void> setOnMyDay(Task task, String day, {required bool on}) => _guard(
-    on ? 'add the task to My Day' : 'remove the task from My Day',
-    () => _tasks.setMyDay([task.id], on ? day : null),
+  /// Takes [task] off [day]'s My Day list from the plan sheet. The sheet
+  /// shows the change at once, so only a failure is said.
+  Future<void> takeOff(Task task) => _guard(
+    'remove the task from My Day',
+    () => _tasks.setMyDay([task.id], null),
   );
+
+  /// Puts [task] on [day]'s My Day list from the plan sheet: as a
+  /// suggestion added, or a taken-off task put back. A task that was
+  /// completed or deleted meanwhile is left alone, and that is said. True
+  /// when it is on the list.
+  Future<bool> putOn(Task task, String day) async {
+    final ok = await _guard('add the task to My Day', () async {
+      final now = await _tasks.getTask(task.id);
+      if (!canPutBack(now)) return false;
+      await _tasks.setMyDay([task.id], day);
+      return true;
+    });
+    if (ok == false) {
+      Toast.errorOn(
+        _messenger,
+        '“${task.title}” was completed or deleted after you took it off, so '
+        'it wasn’t put back. Reopen or restore it in Tasks if you still need '
+        'it today.',
+      );
+    }
+    return ok == true;
+  }
 }

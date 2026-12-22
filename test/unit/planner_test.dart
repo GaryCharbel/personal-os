@@ -139,6 +139,23 @@ void main() {
     });
   });
 
+  group('canPutBack', () {
+    test('only a task that still exists and is open goes back', () {
+      expect(canPutBack(task('Open', myDayDate: null)), isTrue);
+      expect(canPutBack(task('Waiting', status: TaskStatus.waiting)), isTrue);
+      expect(canPutBack(null), isFalse);
+      expect(canPutBack(task('Done', status: TaskStatus.completed)), isFalse);
+      expect(
+        canPutBack(task('Archived', status: TaskStatus.archived)),
+        isFalse,
+      );
+      expect(
+        canPutBack(task('Deleted', deletedAt: DateTime(2026, 3, 31, 9))),
+        isFalse,
+      );
+    });
+  });
+
   group('ratingLabel', () {
     test('every rating has words, not only a number', () {
       for (var r = 1; r <= 5; r++) {

@@ -181,32 +181,54 @@ class PlannerProblem extends StatelessWidget {
   );
 }
 
-/// Asks before throwing away typed text. True to discard.
+/// Asks before throwing away typed text. True to discard. [kept] says
+/// what is saved anyway.
 Future<bool> confirmDiscard(
   BuildContext context, {
   required Key key,
   required String title,
+  String? kept,
 }) async {
   final discard = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       key: key,
       title: Text(title),
-      content: const Text('What you typed hasn’t been saved.'),
+      content: Text(
+        kept == null
+            ? 'What you typed hasn’t been saved.'
+            : 'What you typed hasn’t been saved. $kept',
+      ),
       actions: [
-        // Enter keeps what was typed: discarding takes a deliberate choice.
         TextButton(
-          autofocus: true,
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Keep editing'),
-        ),
-        FilledButton(
           key: const Key('planner-discard-confirm'),
           onPressed: () => Navigator.of(context).pop(true),
           child: const Text('Discard'),
+        ),
+        // Keeping what was typed is the main choice, and Enter's.
+        FilledButton(
+          key: const Key('planner-keep-editing'),
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Keep editing'),
         ),
       ],
     ),
   );
   return discard ?? false;
 }
+
+/// A text field's counter that appears only near the limit: visible
+/// characters typed, out of [max] (an emoji counts once).
+InputCounterWidgetBuilder nearLimitCounter(int max) =>
+    (context, {required currentLength, required isFocused, maxLength}) {
+      if (currentLength < max * 0.8) return null;
+      final over = currentLength > max;
+      return Text(
+        '$currentLength / $max',
+        style: context.text.labelSmall?.copyWith(
+          fontWeight: FontWeight.w700,
+          color: over ? AppPalette.danger : null,
+        ),
+      );
+    };

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
@@ -21,14 +22,46 @@ class _BrokenPlanning extends PlanningRepository {
       Stream.error(StateError('disk unavailable'));
 }
 
+/// Counts review saves: a second Ctrl+Enter while saving mustn't save
+/// twice.
+class _CountingPlanning extends PlanningRepository {
+  _CountingPlanning(super.db);
+  int reviews = 0;
+
+  @override
+  Future<void> saveReview(
+    String day, {
+    required String wins,
+    required String blockers,
+    int? rating,
+  }) {
+    reviews++;
+    return super.saveReview(
+      day,
+      wins: wins,
+      blockers: blockers,
+      rating: rating,
+    );
+  }
+}
+
+/// The test's "today", which a test can move past midnight.
+class _Day extends Notifier<DateTime> {
+  @override
+  DateTime build() => DateTime(2026, 3, 31);
+
+  void set(DateTime d) => state = d;
+}
+
+final _day = NotifierProvider<_Day, DateTime>(_Day.new);
+
 void main() {
   late AppDatabase db;
   late Directory tmp;
   late TaskRepository tasks;
   late PlanningRepository plans;
 
-  // A fixed day (the last of a month), never the real date.
-  final today = DateTime(2026, 3, 31);
+  // A fixed day (the last of a month, see [_Day]), never the real date.
   const todayKey = '2026-03-31';
   const tomorrowKey = '2026-04-01';
 
@@ -54,11 +87,19 @@ void main() {
     size: size,
     location: '/my-day',
     overrides: [
-      todayProvider.overrideWithValue(today),
+      todayProvider.overrideWith((ref) => ref.watch(_day)),
       if (planning != null)
         planningRepositoryProvider.overrideWithValue(planning),
     ],
   );
+
+  /// Moves the app's "today" (the clock passing midnight).
+  Future<void> setToday(WidgetTester tester, DateTime d) async {
+    ProviderScope.containerOf(
+      tester.element(find.byType(Scaffold).first),
+    ).read(_day.notifier).set(d);
+    await settleApp(tester);
+  }
 
   Future<Task> byTitle(String title) async =>
       (await db.select(db.tasks).get()).firstWhere((t) => t.title == title);
@@ -431,5 +472,249 @@ void main() {
     );
     await tapKey(tester, 'review-carry');
     expect(tester.takeException(), isNull);
+  });
+
+  group('past midnight', () {
+    testWidgets('a review left open keeps its day: lists, carry and save', (
+      tester,
+    ) async {
+      for (final t in ['Open one', 'Open two']) {
+        await tasks.create(
+          title: t,
+          environment: LifeEnvironment.work,
+          myDayDate: todayKey,
+        );
+      }
+      await pump(tester);
+      await tapKey(tester, 'day-review-button');
+      await tester.enterText(find.byKey(const Key('review-wins')), 'Late');
+      await setToday(tester, DateTime(2026, 4, 1));
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('review-title'))).data,
+        'Review Tuesday, 31 March',
+      );
+      // Still the 31st's tasks, going to the 1st, which is now today.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('review-not-done')),
+          matching: find.text('Open one'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Carry 2 unfinished to today'), findsOneWidget);
+      await tapKey(tester, 'review-carry');
+      await tapKey(tester, 'review-save');
+
+      expect((await plans.getDay(todayKey))!.wins, 'Late');
+      expect(await plans.getDay(tomorrowKey), isNull);
+      expect((await byTitle('Open one')).myDayDate, tomorrowKey);
+      expect(
+        find.textContaining('Moved 2 unfinished tasks to today’s My Day'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a plan left open keeps its day: adding writes that day', (
+      tester,
+    ) async {
+      final overdue = await tasks.create(
+        title: 'Send the invoice',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2026, 3, 29),
+      );
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+      await setToday(tester, DateTime(2026, 4, 1));
+      expect(
+        tester.widget<Text>(find.byKey(const Key('plan-title'))).data,
+        'Plan Tuesday, 31 March',
+      );
+      await tapKey(tester, 'plan-add-$overdue');
+      expect((await byTitle('Send the invoice')).myDayDate, todayKey);
+      await tester.enterText(find.byKey(const Key('plan-intention')), 'Late');
+      await tapKey(tester, 'plan-save');
+      expect((await plans.getDay(todayKey))!.intention, 'Late');
+      expect(find.text('Plan saved for Tuesday, 31 March.'), findsOneWidget);
+    });
+  });
+
+  testWidgets('Put back after the task was completed meanwhile: not put '
+      'back, and it says why', (tester) async {
+    final id = await tasks.create(
+      title: 'Write the brief',
+      environment: LifeEnvironment.work,
+      myDayDate: todayKey,
+    );
+    await pump(tester);
+    await tapKey(tester, 'day-plan-button');
+    await tapKey(tester, 'plan-remove-$id');
+    // Completed elsewhere; pressed before the sheet has caught up.
+    await tasks.toggleComplete(id);
+    await tester.tap(find.byKey(ValueKey('plan-put-back-$id')));
+    await settleApp(tester);
+    final t = await byTitle('Write the brief');
+    expect(t.status, TaskStatus.completed);
+    expect(t.myDayDate, isNull);
+    expect(find.textContaining('wasn’t put back'), findsOneWidget);
+    expect(find.byKey(ValueKey('plan-taken-off-$id')), findsNothing);
+  });
+
+  testWidgets('a taken-off task deleted elsewhere leaves the sheet', (
+    tester,
+  ) async {
+    final id = await tasks.create(
+      title: 'Write the brief',
+      environment: LifeEnvironment.work,
+      myDayDate: todayKey,
+    );
+    await pump(tester);
+    await tapKey(tester, 'day-plan-button');
+    await tapKey(tester, 'plan-remove-$id');
+    expect(find.byKey(ValueKey('plan-put-back-$id')), findsOneWidget);
+    await tasks.softDelete([id]);
+    await settleApp(tester);
+    expect(find.byKey(ValueKey('plan-put-back-$id')), findsNothing);
+  });
+
+  testWidgets('with Work showing, the sheets name the side', (tester) async {
+    await tasks.create(
+      title: 'Work task',
+      environment: LifeEnvironment.work,
+      myDayDate: todayKey,
+    );
+    await tasks.create(
+      title: 'Home task',
+      environment: LifeEnvironment.personal,
+      myDayDate: todayKey,
+    );
+    await pump(tester);
+    ProviderScope.containerOf(
+      tester.element(find.byType(Scaffold).first),
+    ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+    await settleApp(tester);
+
+    await tapKey(tester, 'day-plan-button');
+    final sheet = find.byKey(const Key('plan-sheet'));
+    expect(
+      find.descendant(of: sheet, matching: find.text('On today’s list · Work')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.text('Work task')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.text('Home task')),
+      findsNothing,
+    );
+    await tapKey(tester, 'plan-cancel');
+
+    // The review is of the whole day, and says so.
+    await tapKey(tester, 'day-review-button');
+    expect(
+      find.text('Carry 2 unfinished to tomorrow (Work and Personal)'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Ctrl+Enter saves from inside the multi-line Wins field', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tapKey(tester, 'day-review-button');
+    await tester.enterText(
+      find.byKey(const Key('review-wins')),
+      'Line one\nLine two',
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('review-wins')))
+          .focusNode
+          ?.hasFocus,
+      isTrue,
+    );
+    await ctrlEnter(tester);
+    expect(find.byKey(const Key('review-sheet')), findsNothing);
+    expect((await plans.getDay(todayKey))!.wins, 'Line one\nLine two');
+  });
+
+  testWidgets('a second Ctrl+Enter while saving saves once', (tester) async {
+    final counting = _CountingPlanning(db);
+    await pump(tester, planning: counting);
+    await tapKey(tester, 'day-review-button');
+    await tester.enterText(find.byKey(const Key('review-wins')), 'Once');
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    }
+    await settleApp(tester);
+    expect(counting.reviews, 1);
+    expect(find.byKey(const Key('review-sheet')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Undo of a carry leaves a task changed meanwhile as it is', (
+    tester,
+  ) async {
+    for (final t in ['Open one', 'Open two']) {
+      await tasks.create(
+        title: t,
+        environment: LifeEnvironment.work,
+        myDayDate: todayKey,
+      );
+    }
+    await pump(tester);
+    await tapKey(tester, 'day-review-button');
+    await tapKey(tester, 'review-carry');
+    await tapKey(tester, 'review-save');
+    // Taken off tomorrow's list before Undo.
+    await tasks.setMyDay([(await byTitle('Open two')).id], null);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect((await byTitle('Open one')).myDayDate, todayKey);
+    expect((await byTitle('Open two')).myDayDate, isNull);
+  });
+
+  testWidgets('limits: a counter near the limit, and the review focuses the '
+      'field that is too long', (tester) async {
+    await pump(tester);
+    await tapKey(tester, 'day-plan-button');
+    expect(find.text('10 / 200'), findsNothing);
+    await tester.enterText(find.byKey(const Key('plan-intention')), 'x' * 170);
+    await settleApp(tester);
+    expect(find.text('170 / 200'), findsOneWidget);
+    await tapKey(tester, 'plan-cancel');
+    await tapKey(tester, 'planner-discard-confirm');
+
+    await tapKey(tester, 'day-review-button');
+    await tester.enterText(
+      find.byKey(const Key('review-blockers')),
+      'y' * (PlanningRepository.maxNote + 1),
+    );
+    await tester.tap(find.byKey(const Key('review-wins')));
+    await tapKey(tester, 'review-save');
+    expect(find.byKey(const Key('review-problem')), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('review-blockers')))
+          .focusNode
+          ?.hasFocus,
+      isTrue,
+    );
+    expect(await plans.getDay(todayKey), isNull);
+  });
+
+  testWidgets('opening a sheet closes the toast left behind it', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tapKey(tester, 'day-plan-button');
+    await tester.enterText(find.byKey(const Key('plan-intention')), 'Focus');
+    await tapKey(tester, 'plan-save');
+    expect(find.text('Plan saved for today.'), findsOneWidget);
+    await tapKey(tester, 'day-review-button');
+    expect(find.text('Plan saved for today.'), findsNothing);
   });
 }

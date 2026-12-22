@@ -78,6 +78,15 @@ CarryOver carryOver(List<Task> tasks, DateTime today) {
   );
 }
 
+/// Whether a task taken off the list from the plan sheet can go back on:
+/// it still exists and is still open. A task completed, archived or
+/// deleted since is never given a day again.
+bool canPutBack(Task? t) =>
+    t != null &&
+    t.deletedAt == null &&
+    t.status != TaskStatus.completed &&
+    t.status != TaskStatus.archived;
+
 /// Words for a 1 to 5 day rating, so the rating is never a number or a
 /// colour alone.
 String ratingLabel(int rating) => switch (rating) {

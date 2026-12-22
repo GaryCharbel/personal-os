@@ -130,6 +130,17 @@ void main() {
       },
     );
 
+    test('an emoji counts as one character, as on screen', () async {
+      // A family emoji is several code points and many UTF-16 units.
+      const family = '\u{1F468}‍\u{1F469}‍\u{1F467}';
+      final fits = family * PlanningRepository.maxIntention;
+      expect(PlanningRepository.intentionProblem(fits), isNull);
+      await repo.savePlan(day, intention: fits);
+      expect(PlanningRepository.intentionProblem('$fits!'), contains('201'));
+      final notes = family * PlanningRepository.maxNote;
+      expect(PlanningRepository.noteProblem('Wins', notes), isNull);
+    });
+
     test('a rating outside 1 to 5 is refused', () async {
       for (final bad in [0, 6, -1]) {
         await expectLater(

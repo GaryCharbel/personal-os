@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../core/utils/text.dart';
 import '../db/app_database.dart';
 
 /// Typed planning text that can't be saved as it is (too long, or a rating
@@ -19,7 +20,8 @@ class PlanningRepository {
   PlanningRepository(this._db);
   final AppDatabase _db;
 
-  /// The longest intention, after trimming: one line, not an essay.
+  /// The longest intention in visible characters (an emoji counts once),
+  /// after trimming: one line, not an essay.
   static const maxIntention = 200;
 
   /// The longest wins or blockers text, after trimming.
@@ -29,7 +31,7 @@ class PlanningRepository {
 
   /// Why [intention] can't be saved (too long), or null when it can.
   static String? intentionProblem(String intention) {
-    final n = intention.trim().length;
+    final n = visibleLength(intention.trim());
     if (n <= maxIntention) return null;
     return 'The intention is $n characters; the limit is $maxIntention. '
         'Keep it to one line and put the details in a note.';
@@ -37,7 +39,7 @@ class PlanningRepository {
 
   /// Why the [label] text (Wins, Blockers) can't be saved, or null.
   static String? noteProblem(String label, String text) {
-    final n = text.trim().length;
+    final n = visibleLength(text.trim());
     if (n <= maxNote) return null;
     return '$label is $n characters; the limit is $maxNote. Shorten it, or '
         'keep the longer version in a note.';
