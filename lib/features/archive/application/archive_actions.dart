@@ -139,7 +139,7 @@ class ArchiveActions {
     if (!await confirm(impact)) return false;
     final done = await _guard(
       'delete “${e.title}” forever',
-      () async => (outcome: await repo.purge(e.kind.type, e.id)),
+      () async => (outcome: await repo.purge(e.kind.type, e.id, shown: impact)),
     );
     if (done == null) return false;
     final outcome = done.outcome;
@@ -147,26 +147,27 @@ class ArchiveActions {
       if (_messenger.mounted) _gone(e);
       return false;
     }
+    if (outcome.changed) {
+      Toast.errorOn(
+        _messenger,
+        'What goes with “${e.title}” changed while you were deciding '
+        '(something was added, restored or deleted), so nothing was '
+        'deleted. Use Delete forever again to see the new list.',
+      );
+      return false;
+    }
     final left = outcome.leftFiles;
-    for (final path in left) {
+    for (final f in left) {
       log.warn('archive purge left an attachment on disk', null, {
-        'path': path,
+        'path': f.path,
+        'reason': f.reason.name,
+        'error': ?f.error,
       });
     }
     if (left.isEmpty) {
       Toast.successOn(_messenger, 'Deleted “${e.title}” forever.');
     } else {
-      final files = left.length == 1
-          ? 'An attached file couldn’t be removed from disk (it may be open '
-                'in another app). It’s still at ${left.single}'
-          : '${left.length} attached files couldn’t be removed from disk '
-                '(they may be open in another app). They’re still at '
-                '${left.join('; ')}';
-      Toast.errorOn(
-        _messenger,
-        'Deleted “${e.title}” forever. $files: close the app using it, then '
-        'delete it there by hand.',
-      );
+      Toast.errorOn(_messenger, leftFilesMessage(e.title, left));
     }
     return true;
   }

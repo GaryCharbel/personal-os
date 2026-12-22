@@ -305,30 +305,34 @@ void main() {
       ]);
     });
 
-    test('a project: its deleted tasks go; its live tasks stay', () {
+    test('a project: its tasks stay, deleted ones in the Archive', () {
       const impact = PurgeImpact(
-        goes: {PurgePart.deletedTask: 3, PurgePart.milestone: 1},
-        kept: {PurgePart.liveTask: 1},
+        goes: {PurgePart.milestone: 1},
+        kept: {PurgePart.liveTask: 1, PurgePart.deletedTask: 3},
       );
-      expect(purgeGoes(impact), [
-        '3 deleted tasks from the Archive, with everything that goes with '
-            'them',
-        '1 milestone',
+      expect(purgeGoes(impact), ['1 milestone']);
+      expect(purgeKept(impact), [
+        '1 task stays, without a project',
+        '3 deleted tasks stay in the Archive, without a project',
       ]);
-      expect(purgeKept(impact), ['1 task stays, without a project']);
+      expect(purgeKept(const PurgeImpact(kept: {PurgePart.deletedTask: 1})), [
+        '1 deleted task stays in the Archive, without a project',
+      ]);
     });
 
     test('a repeating event: the whole series first', () {
       const impact = PurgeImpact(
         repeats: true,
-        goes: {PurgePart.changedOccurrence: 2, PurgePart.queuedNotification: 1},
+        goes: {PurgePart.skippedOccurrence: 2, PurgePart.queuedNotification: 1},
       );
       expect(purgeGoes(impact), [
         'every occurrence of the series',
-        '2 changed or skipped occurrences',
+        '2 dates left out of the series',
         '1 queued notification',
       ]);
-      expect(purgeKept(impact), isEmpty);
+      expect(purgeKept(impact), [
+        'Occurrences changed on their own stay, as separate events',
+      ]);
     });
 
     test('a note: its task and project stay', () {
@@ -337,6 +341,42 @@ void main() {
       );
       expect(purgeGoes(impact), isEmpty);
       expect(purgeKept(impact), ['Its task stays', 'Its project stays']);
+    });
+
+    test('files left on disk: where, and what to do for each reason', () {
+      expect(
+        leftFilesMessage('Invoice', const [
+          LeftFile(r'C:\data\attachments\a1', LeftFileReason.inUse),
+        ]),
+        'Deleted “Invoice” forever. 1 attached file couldn’t be removed from '
+        r'disk (open in another app?): C:\data\attachments\a1. Close the '
+        'app using it, then delete that folder by hand.',
+      );
+      final outside = leftFilesMessage('Invoice', const [
+        LeftFile(r'D:\old\scan.pdf', LeftFileReason.outsideFolder),
+      ]);
+      expect(outside, contains('outside Personal OS’s attachments folder'));
+      expect(outside, contains('was left alone'));
+      expect(outside, isNot(contains('Close the app')));
+      final noFolder = leftFilesMessage('Invoice', const [
+        LeftFile(
+          'a1/scan.pdf',
+          LeftFileReason.noFolder,
+          error: 'access denied',
+        ),
+        LeftFile(
+          'a2/memo.txt',
+          LeftFileReason.noFolder,
+          error: 'access denied',
+        ),
+      ]);
+      expect(
+        noFolder,
+        contains(
+          'the “attachments” folder in its data folder: access denied), so 2 '
+          'attached files are still there, under a1/scan.pdf; a2/memo.txt',
+        ),
+      );
     });
 
     test('each kind maps to its own entity type', () {

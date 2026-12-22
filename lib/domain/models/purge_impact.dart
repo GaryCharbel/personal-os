@@ -11,11 +11,13 @@ enum PurgePart {
   dependency,
   milestone,
 
-  /// A project's tasks that are deleted too (in the Archive).
+  /// A project's tasks that are deleted too (in the Archive): they stay
+  /// there, without the project.
   deletedTask,
 
-  /// A repeating event's occurrences that were changed or left out.
-  changedOccurrence,
+  /// A repeating event's dates left out of its series (deleted, or changed
+  /// on their own: a changed one is a separate event, which stays).
+  skippedOccurrence,
 
   /// A project's tasks that aren't deleted.
   liveTask,
@@ -70,11 +72,49 @@ class PurgeImpact {
 bool _sameMap(Map<PurgePart, int> a, Map<PurgePart, int> b) =>
     a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 
-/// What a purge left behind: the attachment folders it couldn't remove from
-/// disk (in use by another app, or outside the attachments folder), by
-/// where they are. The database part is done either way.
-class PurgeOutcome {
-  const PurgeOutcome({this.leftFiles = const []});
+/// Why an attachment file was left on disk by a purge.
+enum LeftFileReason {
+  /// It couldn't be removed (open in another app, say).
+  inUse,
 
-  final List<String> leftFiles;
+  /// Its record points outside Personal OS's attachments folder (an old
+  /// record): such files are never touched.
+  outsideFolder,
+
+  /// The attachments folder couldn't be opened, so nothing was removed;
+  /// [LeftFile.path] is then relative to that folder.
+  noFolder,
+}
+
+/// An attachment file a purge left on disk, and why.
+class LeftFile {
+  const LeftFile(this.path, this.reason, {this.error});
+
+  final String path;
+  final LeftFileReason reason;
+
+  /// What went wrong opening the attachments folder ([LeftFileReason.noFolder]).
+  final String? error;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LeftFile && other.path == path && other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(path, reason);
+
+  @override
+  String toString() => 'LeftFile($path, ${reason.name})';
+}
+
+/// What a purge did. [changed]: what goes with the item was no longer what
+/// the person was shown, so nothing was deleted. Otherwise the database
+/// part is done and [leftFiles] are the attachment files it left on disk.
+class PurgeOutcome {
+  const PurgeOutcome({this.leftFiles = const []}) : changed = false;
+
+  const PurgeOutcome.changed() : leftFiles = const [], changed = true;
+
+  final List<LeftFile> leftFiles;
+  final bool changed;
 }

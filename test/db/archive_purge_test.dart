@@ -104,17 +104,30 @@ void main() {
       );
 
   /// A task with everything that can hang off it.
-  Future<({String id, Attachment file, String note, String event})>
+  Future<
+    ({
+      String id,
+      Attachment file,
+      Attachment reminderFile,
+      String note,
+      String event,
+      String other,
+      String blocked,
+    })
+  >
   fullTask() async {
     final id = await tasks.create(title: 'Send the invoice', environment: work);
     final other = await tasks.create(title: 'Get approval', environment: work);
+    final blocked = await tasks.create(title: 'File taxes', environment: work);
     await tasks.addSubtask(id, 'Draft');
     await tasks.addSubtask(id, 'Check totals');
     await tasks.addSubtask(id, 'Attach receipt', kind: SubtaskKind.checklist);
+    // It waits for one task and another waits for it.
     await tasks.addDependency(id, other);
+    await tasks.addDependency(blocked, id);
     final tag = await tags.getOrCreate('billing', work);
     await tasks.addTag(id, tag.id);
-    await reminders.create(
+    final reminder = await reminders.create(
       title: 'Send the invoice',
       environment: work,
       remindAt: start,
@@ -124,6 +137,11 @@ void main() {
       EntityType.task,
       id,
       await source('invoice.pdf'),
+    );
+    final reminderFile = await attachments.add(
+      EntityType.reminder,
+      reminder,
+      await source('memo.txt'),
     );
     final note = await notes.create(
       environment: work,
@@ -146,7 +164,15 @@ void main() {
             taskId: Value(id),
           ),
         );
-    return (id: id, file: file, note: note, event: event);
+    return (
+      id: id,
+      file: file,
+      reminderFile: reminderFile,
+      note: note,
+      event: event,
+      other: other,
+      blocked: blocked,
+    );
   }
 
   group('a task', () {
@@ -167,10 +193,10 @@ void main() {
         PurgePart.subtask: 2,
         PurgePart.checklistItem: 1,
         PurgePart.reminder: 1,
-        PurgePart.attachment: 1,
+        PurgePart.attachment: 2,
         PurgePart.history: await historyWithReminders(EntityType.task, t.id),
         PurgePart.tag: 1,
-        PurgePart.dependency: 1,
+        PurgePart.dependency: 2,
       });
       expect(impact.kept, {
         PurgePart.note: 1,
@@ -184,6 +210,7 @@ void main() {
       final t = await fullTask();
       await tasks.softDelete([t.id]);
       final folder = (await attachments.fileOf(t.file)).parent;
+      final reminderFolder = (await attachments.fileOf(t.reminderFile)).parent;
       watchTaskId = t.id;
 
       final out = await purge.purge(EntityType.task, t.id);
@@ -201,7 +228,11 @@ void main() {
       expect(await history(EntityType.task, t.id), 0);
       expect(await count('activity_logs', "entity_type = 'reminder'"), 0);
       expect(folder.existsSync(), isFalse);
-      expect(goneWhenFilesRemoved, [true], reason: 'files after the commit');
+      expect(reminderFolder.existsSync(), isFalse);
+      expect(goneWhenFilesRemoved, [true, true], reason: 'after the commit');
+      // The tasks on either side of its dependencies stay.
+      expect(await tasks.getTask(t.other), isNotNull);
+      expect(await tasks.getTask(t.blocked), isNotNull);
       // What stays loses only its link.
       expect((await notes.getNote(t.note))!.taskId, isNull);
       expect((await events.getEvent(t.event))!.taskId, isNull);
@@ -222,7 +253,11 @@ void main() {
         ),
       );
       final out = await purge.purge(EntityType.task, t.id);
-      expect(out!.leftFiles, [folder.path]);
+      expect(
+        out!.leftFiles,
+        contains(LeftFile(folder.path, LeftFileReason.inUse)),
+      );
+      expect(out.leftFiles, hasLength(2));
       expect(await tasks.getTask(t.id), isNull);
       expect(await count('attachments'), 0);
       expect(folder.existsSync(), isTrue);
@@ -239,9 +274,100 @@ void main() {
       await expectLater(purge.purge(EntityType.task, t.id), throwsA(anything));
       expect(await tasks.getTask(t.id), isNotNull);
       expect(await count('subtasks'), 3);
-      expect(await count('attachments'), 1);
+      expect(await count('attachments'), 2);
       expect(await history(EntityType.task, t.id), greaterThan(0));
       expect(folder.existsSync(), isTrue);
+    });
+
+    test('a deleted task with a reminder and a queued notification', () async {
+      final id = await tasks.create(title: 'Pay rent', environment: work);
+      final r = await reminders.create(
+        title: 'Pay rent',
+        environment: work,
+        remindAt: start,
+        taskId: id,
+      );
+      expect(await count('notification_queue', "status = 'pending'"), 1);
+      await tasks.softDelete([id]);
+      // (deleting cancelled it; one left pending by an older version)
+      await db
+          .into(db.notificationQueue)
+          .insert(
+            NotificationQueueCompanion.insert(
+              reminderId: r,
+              fireAt: start,
+              osId: 9,
+            ),
+          );
+      final impact = await purge.impactOf(EntityType.task, id);
+      expect(impact!.goes[PurgePart.reminder], 1);
+      expect(impact.goes[PurgePart.queuedNotification], 1);
+      expect(await purge.purge(EntityType.task, id), isNotNull);
+      expect(await reminders.getReminder(r), isNull);
+      expect(await count('notification_queue'), 0);
+    });
+
+    test('changed since it was shown: nothing deleted', () async {
+      final t = await fullTask();
+      await tasks.softDelete([t.id]);
+      final shown = (await purge.impactOf(EntityType.task, t.id))!;
+      await tasks.addSubtask(t.id, 'One more');
+      final out = await purge.purge(EntityType.task, t.id, shown: shown);
+      expect(out!.changed, isTrue);
+      expect(await tasks.getTask(t.id), isNotNull);
+      expect(await count('subtasks'), 4);
+      expect(await count('attachments'), 2);
+      // As shown now: it goes.
+      final now = (await purge.impactOf(EntityType.task, t.id))!;
+      final done = await purge.purge(EntityType.task, t.id, shown: now);
+      expect(done!.changed, isFalse);
+      expect(await tasks.getTask(t.id), isNull);
+    });
+
+    test(
+      'an old record outside the attachments folder is left alone',
+      () async {
+        final id = await tasks.create(title: 'Old one', environment: work);
+        final outside = await source('outside.pdf');
+        await db
+            .into(db.attachments)
+            .insert(
+              AttachmentsCompanion.insert(
+                ownerType: EntityType.task,
+                ownerId: id,
+                fileName: 'outside.pdf',
+                path: outside.path,
+              ),
+            );
+        await tasks.softDelete([id]);
+        final out = await purge.purge(EntityType.task, id);
+        expect(out!.leftFiles, [
+          LeftFile(outside.path, LeftFileReason.outsideFolder),
+        ]);
+        expect(outside.existsSync(), isTrue);
+        expect(await count('attachments'), 0);
+      },
+    );
+
+    test('no attachments folder: says which files, nothing touched', () async {
+      final t = await fullTask();
+      await tasks.softDelete([t.id]);
+      purge = ArchivePurgeRepository(
+        db,
+        AttachmentRepository(
+          db,
+          () async => throw const FileSystemException('no data folder'),
+        ),
+      );
+      final out = await purge.purge(EntityType.task, t.id);
+      expect(
+        out!.leftFiles,
+        unorderedEquals([
+          LeftFile(t.file.path, LeftFileReason.noFolder),
+          LeftFile(t.reminderFile.path, LeftFileReason.noFolder),
+        ]),
+      );
+      expect(await tasks.getTask(t.id), isNull);
     });
 
     test('already gone: null, nothing else touched', () async {
@@ -254,8 +380,7 @@ void main() {
   });
 
   group('a project', () {
-    test('takes its deleted tasks; its live tasks and the rest stay, '
-        'without it', () async {
+    test('its tasks, deleted or not, and the rest stay, without it', () async {
       final id = await projects.create(
         name: 'Website relaunch',
         environment: work,
@@ -303,27 +428,27 @@ void main() {
       expect(impact!.goes, {
         PurgePart.milestone: 1,
         PurgePart.tag: 1,
-        PurgePart.deletedTask: 1,
-        PurgePart.attachment: 1,
-        PurgePart.history:
-            await history(EntityType.project, id) +
-            await history(EntityType.task, gone),
+        PurgePart.history: await history(EntityType.project, id),
       });
       expect(impact.kept, {
         PurgePart.liveTask: 2,
+        PurgePart.deletedTask: 1,
         PurgePart.note: 1,
         PurgePart.event: 1,
       });
 
-      final folder = (await attachments.fileOf(file)).parent;
       final out = await purge.purge(EntityType.project, id);
       expect(out!.leftFiles, isEmpty);
       expect(await projects.getProject(id), isNull);
       expect(await count('milestones'), 0);
       expect(await count('project_tags'), 0);
-      expect(await tasks.getTask(gone), isNull);
-      expect(await count('subtasks'), 0);
-      expect(folder.existsSync(), isFalse);
+      // Its deleted task stays in the Archive, whole, without the project.
+      final kept = (await tasks.getTask(gone))!;
+      expect(kept.deletedAt, isNotNull);
+      expect(kept.projectId, isNull);
+      expect(await count('subtasks'), 1);
+      expect((await attachments.fileOf(file)).existsSync(), isTrue);
+      expect(await history(EntityType.task, gone), greaterThan(0));
       expect((await tasks.getTask(live))!.projectId, isNull);
       expect((await tasks.getTask(shelved))!.projectId, isNull);
       expect((await tasks.getTask(shelved))!.status, TaskStatus.archived);
@@ -342,38 +467,110 @@ void main() {
     });
   });
 
-  test(
-    'an event: its whole series, changed occurrences and reminder',
-    () async {
-      final id = await events.create(
-        title: 'Stand-up',
-        environment: work,
-        startAt: start,
-        endAt: start.add(const Duration(minutes: 15)),
-        recurrence: RecurrenceRule.daily,
-        reminderMinutesBefore: 10,
-      );
-      await events.skipOccurrence(id, start.add(const Duration(days: 1)));
-      await events.skipOccurrence(id, start.add(const Duration(days: 2)));
-      await events.softDelete(id);
-      expect(await count('reminders', "event_id = '$id'"), 1);
+  test('an event: its whole series, skipped dates and reminder', () async {
+    final id = await events.create(
+      title: 'Stand-up',
+      environment: work,
+      startAt: start,
+      endAt: start.add(const Duration(minutes: 15)),
+      recurrence: RecurrenceRule.daily,
+      reminderMinutesBefore: 10,
+    );
+    await events.skipOccurrence(id, start.add(const Duration(days: 1)));
+    await events.skipOccurrence(id, start.add(const Duration(days: 2)));
+    await events.softDelete(id);
+    expect(await count('reminders', "event_id = '$id'"), 1);
 
-      final impact = await purge.impactOf(EntityType.event, id);
-      expect(impact!.repeats, isTrue);
-      expect(impact.goes, {
-        PurgePart.changedOccurrence: 2,
-        PurgePart.reminder: 1,
-        PurgePart.history: await historyWithReminders(EntityType.event, id),
-      });
-      expect(impact.kept, isEmpty);
+    final impact = await purge.impactOf(EntityType.event, id);
+    expect(impact!.repeats, isTrue);
+    expect(impact.goes, {
+      PurgePart.skippedOccurrence: 2,
+      PurgePart.reminder: 1,
+      PurgePart.history: await historyWithReminders(EntityType.event, id),
+    });
+    expect(impact.kept, isEmpty);
 
-      expect(await purge.purge(EntityType.event, id), isNotNull);
-      expect(await events.getEvent(id), isNull);
-      expect(await count('reminders'), 0);
-      expect(await count('notification_queue'), 0);
-      expect(await history(EntityType.event, id), 0);
-    },
-  );
+    expect(await purge.purge(EntityType.event, id), isNotNull);
+    expect(await events.getEvent(id), isNull);
+    expect(await count('reminders'), 0);
+    expect(await count('notification_queue'), 0);
+    expect(await history(EntityType.event, id), 0);
+  });
+
+  test('an occurrence changed on its own stays, as its own event', () async {
+    final id = await events.create(
+      title: 'Stand-up',
+      environment: work,
+      startAt: start,
+      endAt: start.add(const Duration(minutes: 15)),
+      recurrence: RecurrenceRule.daily,
+    );
+    final moved = start.add(const Duration(days: 1, hours: 2));
+    final separate = await events.detachOccurrence(
+      id,
+      start.add(const Duration(days: 1)),
+      EventsCompanion(
+        title: const Value('Stand-up (moved)'),
+        environment: const Value(work),
+        startAt: Value(moved),
+        endAt: Value(moved.add(const Duration(minutes: 15))),
+      ),
+    );
+    await events.softDelete(id);
+    final impact = await purge.impactOf(EntityType.event, id);
+    expect(impact!.goes[PurgePart.skippedOccurrence], 1);
+    expect(await purge.purge(EntityType.event, id), isNotNull);
+    expect(await events.getEvent(id), isNull);
+    final kept = (await events.getEvent(separate))!;
+    expect(kept.title, 'Stand-up (moved)');
+    expect(kept.deletedAt, isNull);
+  });
+
+  test('without the database’s cascades, nothing is left behind', () async {
+    // The purge deletes and unlinks everything itself: it doesn't rely on
+    // the foreign-key cascade (which a damaged or imported file may lack).
+    await db.customStatement('PRAGMA foreign_keys = OFF');
+    final t = await fullTask();
+    final project = await projects.create(name: 'Website', environment: work);
+    await projects.addMilestone(project, 'Beta');
+    await projects.addTag(project, 'client');
+    final linked = await tasks.create(
+      title: 'Linked',
+      environment: work,
+      projectId: project,
+    );
+    final series = await events.create(
+      title: 'Stand-up',
+      environment: work,
+      startAt: start,
+      endAt: start.add(const Duration(minutes: 15)),
+      reminderMinutesBefore: 10,
+    );
+    final note = await notes.create(environment: work, title: 'Ideas');
+    await notes.setTags(note, [(await tags.getOrCreate('draft', work)).id]);
+    await tasks.softDelete([t.id]);
+    await projects.softDelete(project);
+    await events.softDelete(series);
+    await notes.softDelete(note);
+
+    await purge.purge(EntityType.task, t.id);
+    await purge.purge(EntityType.project, project);
+    await purge.purge(EntityType.event, series);
+    await purge.purge(EntityType.note, note);
+
+    expect(await count('subtasks'), 0);
+    expect(await count('task_dependencies'), 0);
+    expect(await count('task_tags'), 0);
+    expect(await count('reminders'), 0);
+    expect(await count('notification_queue'), 0);
+    expect(await count('milestones'), 0);
+    expect(await count('project_tags'), 0);
+    expect(await count('note_tags'), 0);
+    expect(await count('notes', "task_id = '${t.id}'"), 0);
+    expect(await count('events', "task_id = '${t.id}'"), 0);
+    expect(await count('focus_sessions', "task_id = '${t.id}'"), 0);
+    expect((await tasks.getTask(linked))!.projectId, isNull);
+  });
 
   test('a reminder: its queued notification goes too', () async {
     final id = await reminders.create(

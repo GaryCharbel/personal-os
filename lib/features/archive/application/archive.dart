@@ -218,20 +218,10 @@ List<String> purgeGoes(PurgeImpact impact) {
       (g[part] ?? 0) > 0 ? text(g[part]!) : null;
   return [
     if (impact.repeats) 'every occurrence of the series',
-    ?line(
-      PurgePart.deletedTask,
-      (n) =>
-          '${_n(n, 'deleted task', 'deleted tasks')} from the Archive, with '
-          '${n == 1 ? 'everything that goes with it' : 'everything that goes with them'}',
-    ),
     ?line(PurgePart.milestone, (n) => _n(n, 'milestone', 'milestones')),
     ?line(
-      PurgePart.changedOccurrence,
-      (n) => _n(
-        n,
-        'changed or skipped occurrence',
-        'changed or skipped occurrences',
-      ),
+      PurgePart.skippedOccurrence,
+      (n) => '${_n(n, 'date', 'dates')} left out of the series',
     ),
     ?line(PurgePart.subtask, (n) => _n(n, 'subtask', 'subtasks')),
     ?line(
@@ -273,6 +263,12 @@ List<String> purgeKept(PurgeImpact impact) {
       (n) => '${_n(n, 'task', 'tasks')} ${stays(n)}, without a project',
     ),
     ?line(
+      PurgePart.deletedTask,
+      (n) =>
+          '${_n(n, 'deleted task', 'deleted tasks')} ${stays(n)} in the '
+          'Archive, without a project',
+    ),
+    ?line(
       PurgePart.note,
       (n) =>
           '${_n(n, 'linked note', 'linked notes')} ${stays(n)}, without the '
@@ -290,9 +286,50 @@ List<String> purgeKept(PurgeImpact impact) {
           '${_n(n, 'focus session', 'focus sessions')} ${stays(n)} in your '
           'stats, without the link',
     ),
+    // ("Only this one" changes are separate events, with no link back.)
+    if (impact.repeats)
+      'Occurrences changed on their own stay, as separate events',
     ?line(PurgePart.ownTask, (_) => 'Its task stays'),
     ?line(PurgePart.ownProject, (_) => 'Its project stays'),
   ];
+}
+
+/// The message after "[title]" was deleted forever but some of its
+/// attachment files were left on disk ([left], not empty): what was left
+/// where, and what to do about each kind. Pure.
+String leftFilesMessage(String title, List<LeftFile> left) {
+  List<String> of(LeftFileReason r) => [
+    for (final f in left)
+      if (f.reason == r) f.path,
+  ];
+  String files(int n) => _n(n, 'attached file', 'attached files');
+  final inUse = of(LeftFileReason.inUse);
+  final outside = of(LeftFileReason.outsideFolder);
+  final noFolder = [
+    for (final f in left)
+      if (f.reason == LeftFileReason.noFolder) f,
+  ];
+  return [
+    'Deleted “$title” forever.',
+    if (inUse.isNotEmpty)
+      '${files(inUse.length)} couldn’t be removed from disk (open in another '
+          'app?): ${inUse.join('; ')}. Close the app using '
+          '${inUse.length == 1 ? 'it' : 'them'}, then delete '
+          '${inUse.length == 1 ? 'that folder' : 'those folders'} by hand.',
+    if (outside.isNotEmpty)
+      '${files(outside.length)} outside Personal OS’s attachments folder '
+          '${outside.length == 1 ? 'was' : 'were'} left alone: '
+          '${outside.join('; ')}. Delete '
+          '${outside.length == 1 ? 'it' : 'them'} by hand if you no longer '
+          'need ${outside.length == 1 ? 'it' : 'them'}.',
+    if (noFolder.isNotEmpty)
+      'Personal OS couldn’t open its attachments folder (the “attachments” '
+          'folder in its data folder: ${noFolder.first.error}), so '
+          '${files(noFolder.length)} '
+          '${noFolder.length == 1 ? 'is' : 'are'} still there, under '
+          '${noFolder.map((f) => f.path).join('; ')}. Delete '
+          '${noFolder.length == 1 ? 'it' : 'them'} there by hand.',
+  ].join(' ');
 }
 
 /// Deleted tasks, live.

@@ -13,19 +13,24 @@ import 'reminder_repository.dart';
 /// changes.
 ///
 /// What goes with each kind:
-/// - a task: its subtasks and checklist, dependencies, tag links, reminders
-///   (with their queued notifications), attachments and history. Notes,
-///   events and focus sessions linked to it stay, without the link.
-/// - a project: its milestones, tag links, attachments and history, and its
-///   tasks that are deleted too (each as above). Its live tasks (archived
-///   ones included), notes, events and focus sessions stay, without it.
-/// - an event: its whole series (changed occurrences are part of it), its
-///   reminder and history.
+/// - a task: its subtasks and checklist, dependencies (both ways), tag
+///   links, reminders (with their queued notifications and attachments),
+///   attachments and history. Notes, events and focus sessions linked to
+///   it stay, without the link.
+/// - a project: its milestones, tag links, attachments and history. Its
+///   tasks stay without it, the deleted ones in the Archive (each was
+///   deleted on its own: deleting a project leaves its tasks alone), and
+///   so do its notes, events and focus sessions.
+/// - an event: its whole series with the dates left out of it, its
+///   reminder and history. An occurrence changed on its own ("only this
+///   one") is a separate event with no link back, so it stays.
 /// - a reminder: its queued notification and history. A reminder that
 ///   belongs to an event isn't in the Archive: it goes with its event.
 /// - a note: its tag links and history; its task and project stay.
 ///
-/// Tags themselves always stay. There are no sync markers to update: a
+/// Every row that goes is deleted, and every link cleared, by the purge
+/// itself rather than by the foreign keys' cascades. Tags themselves always
+/// stay. There are no sync markers to update: a
 /// backup is a copy of the whole database, so the next one simply doesn't
 /// have the item.
 class ArchivePurgeRepository {
@@ -46,26 +51,37 @@ class ArchivePurgeRepository {
   Future<PurgeImpact?> impactOf(EntityType type, String id) =>
       _db.transaction(() async {
         if (!await _inArchive(type, id)) return null;
-        return switch (type) {
-          EntityType.task => _taskImpact(id),
-          EntityType.project => _projectImpact(id),
-          EntityType.event => _eventImpact(id),
-          EntityType.reminder => _reminderImpact(id),
-          EntityType.note => _noteImpact(id),
-          EntityType.habit => throw UnsupportedError(
-            'Habits are not in the Archive yet.',
-          ),
-        };
+        return _impact(type, id);
       });
+
+  Future<PurgeImpact> _impact(EntityType type, String id) => switch (type) {
+    EntityType.task => _taskImpact(id),
+    EntityType.project => _projectImpact(id),
+    EntityType.event => _eventImpact(id),
+    EntityType.reminder => _reminderImpact(id),
+    EntityType.note => _noteImpact(id),
+    EntityType.habit => throw UnsupportedError(
+      'Habits are not in the Archive yet.',
+    ),
+  };
 
   /// Deletes [type] [id] for good, with what [impactOf] says goes with it,
   /// in one transaction; then removes its attachment files. Null when it
-  /// isn't in the Archive (nothing changed). A file that can't be removed
+  /// isn't in the Archive (nothing changed). When [shown] (what the person
+  /// was asked about) is no longer what goes with it, nothing changes and
+  /// the outcome is [PurgeOutcome.changed]. A file that can't be removed
   /// doesn't fail it: [PurgeOutcome.leftFiles] says where it is. A failure
   /// in the database part throws and changes nothing, files included.
-  Future<PurgeOutcome?> purge(EntityType type, String id) async {
-    final done = await _db.transaction(() async {
+  Future<PurgeOutcome?> purge(
+    EntityType type,
+    String id, {
+    PurgeImpact? shown,
+  }) async {
+    final done = await _db.transaction<_Purged?>(() async {
       if (!await _inArchive(type, id)) return null;
+      if (shown != null && await _impact(type, id) != shown) {
+        return const _Purged(changed: true);
+      }
       return switch (type) {
         EntityType.task => _purgeTasks([id]),
         EntityType.project => _purgeProject(id),
@@ -78,6 +94,7 @@ class ArchivePurgeRepository {
       };
     });
     if (done == null) return null;
+    if (done.changed) return const PurgeOutcome.changed();
     if (done.queued > 0) _reminders?.queueChanged();
     return PurgeOutcome(leftFiles: await _attachments.removeFiles(done.files));
   }
@@ -179,7 +196,9 @@ class ArchivePurgeRepository {
         ),
         PurgePart.reminder: reminders.length,
         PurgePart.queuedNotification: await _queued(reminders),
-        PurgePart.attachment: await _attachmentsOf(EntityType.task, ids),
+        PurgePart.attachment:
+            await _attachmentsOf(EntityType.task, ids) +
+            await _attachmentsOf(EntityType.reminder, reminders),
         PurgePart.history:
             await _history(EntityType.task, ids) +
             await _history(EntityType.reminder, reminders),
@@ -201,33 +220,22 @@ class ArchivePurgeRepository {
     );
   }
 
-  Future<List<String>> _deletedTasksOf(String projectId) => _ids(
-    'tasks WHERE project_id = ? AND deleted_at IS NOT NULL',
-    [Variable.withString(projectId)],
-  );
-
   Future<PurgeImpact> _projectImpact(String id) async {
     final ids = [id];
-    final gone = await _deletedTasksOf(id);
-    final goneReminders = await _remindersOf('task_id', gone);
+    Future<int> tasks(String deleted) => _count(
+      'tasks WHERE project_id = ? AND deleted_at IS $deleted',
+      [Variable.withString(id)],
+    );
     return PurgeImpact(
       goes: _nonZero({
         PurgePart.milestone: await _countIn('milestones', 'project_id', ids),
         PurgePart.tag: await _countIn('project_tags', 'project_id', ids),
-        PurgePart.deletedTask: gone.length,
-        PurgePart.attachment:
-            await _attachmentsOf(EntityType.project, ids) +
-            await _attachmentsOf(EntityType.task, gone),
-        PurgePart.history:
-            await _history(EntityType.project, ids) +
-            await _history(EntityType.task, gone) +
-            await _history(EntityType.reminder, goneReminders),
+        PurgePart.attachment: await _attachmentsOf(EntityType.project, ids),
+        PurgePart.history: await _history(EntityType.project, ids),
       }),
       kept: _nonZero({
-        PurgePart.liveTask: await _count(
-          'tasks WHERE project_id = ? AND deleted_at IS NULL',
-          [Variable.withString(id)],
-        ),
+        PurgePart.liveTask: await tasks('NULL'),
+        PurgePart.deletedTask: await tasks('NOT NULL'),
         PurgePart.note: await _countIn('notes', 'project_id', ids),
         PurgePart.event: await _countIn('events', 'project_id', ids),
         PurgePart.focusSession: await _countIn(
@@ -247,12 +255,14 @@ class ArchivePurgeRepository {
     return PurgeImpact(
       repeats: e.recurrence != null,
       goes: _nonZero({
-        PurgePart.changedOccurrence: e.recurrence == null
+        PurgePart.skippedOccurrence: e.recurrence == null
             ? 0
             : EventRepository.skippedOf(e).length,
         PurgePart.reminder: reminders.length,
         PurgePart.queuedNotification: await _queued(reminders),
-        PurgePart.attachment: await _attachmentsOf(EntityType.event, [id]),
+        PurgePart.attachment:
+            await _attachmentsOf(EntityType.event, [id]) +
+            await _attachmentsOf(EntityType.reminder, reminders),
         PurgePart.history:
             await _history(EntityType.event, [id]) +
             await _history(EntityType.reminder, reminders),
@@ -348,7 +358,7 @@ class ArchivePurgeRepository {
   }
 
   Future<_Purged> _purgeProject(String id) async {
-    final tasks = await _purgeTasks(await _deletedTasksOf(id));
+    // Its tasks, deleted ones too, stay without it.
     await (_db.update(_db.tasks)..where((t) => t.projectId.equals(id))).write(
       const TasksCompanion(projectId: Value(null)),
     );
@@ -372,7 +382,7 @@ class ArchivePurgeRepository {
     await (_db.update(_db.activityLogs)..where((a) => a.projectId.equals(id)))
         .write(const ActivityLogsCompanion(projectId: Value(null)));
     await (_db.delete(_db.projects)..where((p) => p.id.equals(id))).go();
-    return tasks + _Purged(files: files);
+    return _Purged(files: files);
   }
 
   Future<_Purged> _purgeEvent(String id) async {
@@ -397,10 +407,13 @@ class ArchivePurgeRepository {
 /// What a purge's transaction took: attachment records whose files are
 /// still to be removed, and how many queued notifications went.
 class _Purged {
-  const _Purged({this.files = const [], this.queued = 0});
+  const _Purged({this.files = const [], this.queued = 0, this.changed = false});
 
   final List<Attachment> files;
   final int queued;
+
+  /// Nothing was done: what goes with it isn't what was shown.
+  final bool changed;
 
   _Purged operator +(_Purged o) =>
       _Purged(files: [...files, ...o.files], queued: queued + o.queued);

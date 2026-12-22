@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/models/purge_impact.dart';
 import '../db/app_database.dart';
 
 /// Thrown for an attachment that can't be added, with a message that says
@@ -133,29 +134,34 @@ class AttachmentRepository {
   }
 
   /// Removes the copies of [gone], whose records are already deleted (after
-  /// the transaction that deleted them committed). Never throws: returns
-  /// where the copies are that couldn't be removed (in use by another app,
-  /// or an old record pointing outside the attachments folder, which is
-  /// never touched).
-  Future<List<String>> removeFiles(Iterable<Attachment> gone) async {
-    final left = <String>[];
-    String root;
+  /// the transaction that deleted them committed). Never throws: returns the
+  /// copies left on disk and why: one in use by another app, an old record
+  /// pointing outside the attachments folder (never touched), or all of
+  /// them, relative to that folder, when the folder can't be opened.
+  Future<List<LeftFile>> removeFiles(Iterable<Attachment> gone) async {
+    final String root;
     try {
       root = (await _attachmentsDir()).path;
-    } on Object {
-      return [for (final a in gone) a.path];
+    } on Object catch (e) {
+      return [
+        for (final a in gone)
+          LeftFile(a.path, LeftFileReason.noFolder, error: '$e'),
+      ];
     }
+    final left = <LeftFile>[];
     for (final a in gone) {
       final file = await fileOf(a);
       final folder = file.parent;
       if (!p.isWithin(root, folder.path)) {
-        if (await file.exists()) left.add(file.path);
+        if (await file.exists()) {
+          left.add(LeftFile(file.path, LeftFileReason.outsideFolder));
+        }
         continue;
       }
       try {
         if (await folder.exists()) await _deleteFolder(folder);
       } on Object {
-        left.add(folder.path);
+        left.add(LeftFile(folder.path, LeftFileReason.inUse));
       }
     }
     return left;

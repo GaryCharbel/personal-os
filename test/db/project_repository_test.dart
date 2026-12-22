@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
@@ -333,13 +337,20 @@ void main() {
     );
   });
 
+  /// Archive → Delete forever (no attachments involved).
+  Future<void> purgeForever(String id) => ArchivePurgeRepository(
+    db,
+    AttachmentRepository(db, () async => Directory.systemTemp),
+  ).purge(EntityType.project, id);
+
   test('deleting a project for good removes its milestones', () async {
     final id = await projects.create(
       name: 'Acme',
       environment: LifeEnvironment.work,
     );
     final m = await projects.addMilestone(id, 'Beta');
-    await projects.purge(id);
+    await projects.softDelete(id);
+    await purgeForever(id);
     expect(await projects.getMilestone(m), isNull);
   });
 
@@ -365,7 +376,7 @@ void main() {
       expect(await projects.getMilestone(gone), isNull);
       expect(await activity.watchForProject(id).first, hasLength(before));
       // Its project deleted for good: still a plain "no", not an error.
-      await projects.purge(id);
+      await purgeForever(id);
       expect(await projects.restoreMilestone(removed), isFalse);
     },
   );

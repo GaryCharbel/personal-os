@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
@@ -80,7 +84,10 @@ void main() {
       expect((await projects.getProject(id))!.deletedAt, isNull);
       expect(await projects.restore(id), isFalse);
       await projects.softDelete(id);
-      await projects.purge(id);
+      await ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => Directory.systemTemp),
+      ).purge(EntityType.project, id);
       expect(await projects.restore(id), isFalse);
     });
 
