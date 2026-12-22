@@ -21,11 +21,21 @@ class ArchiveActions {
   final ProviderContainer _container;
   final ScaffoldMessengerState _messenger;
 
-  Future<T?> _guard<T>(String what, Future<T> Function() op) async {
+  /// [what] is for the person and may quote a title; the log gets [logAs]
+  /// (when given) and [entry]'s kind and id instead.
+  Future<T?> _guard<T>(
+    String what,
+    Future<T> Function() op, {
+    String? logAs,
+    ArchiveEntry? entry,
+  }) async {
     try {
       return await op();
     } on Object catch (e, st) {
-      log.error('archive action failed: $what', e, st);
+      log.error('archive action failed: ${logAs ?? what}', e, st, {
+        if (entry != null) 'kind': entry.kind,
+        if (entry != null) 'id': entry.id,
+      });
       if (_messenger.mounted) {
         Toast.errorOn(
           _messenger,
@@ -82,7 +92,12 @@ class ArchiveActions {
   Future<bool> restore(ArchiveEntry e) async {
     // A one-time reminder whose time passed while it was deleted comes back
     // as delivered: the message says so (the restore itself decides).
-    final outcome = await _guard('restore “${e.title}”', () => _restore(e));
+    final outcome = await _guard(
+      'restore “${e.title}”',
+      () => _restore(e),
+      logAs: 'restore',
+      entry: e,
+    );
     if (outcome == null) return false;
     final ok = outcome.isBack;
     final quiet = outcome == ReminderRestore.restoredQuiet;
