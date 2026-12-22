@@ -9,6 +9,7 @@ import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
@@ -1237,6 +1238,67 @@ void main() {
       await settle(tester);
       await reveal(tester, find.byKey(const Key('attach-files')));
       expect(find.textContaining('missing'), findsOneWidget);
+    });
+  });
+
+  group('at double text size in the smallest window', () {
+    void doubleText(WidgetTester tester) {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    }
+
+    testWidgets('the empty page fits', (tester) async {
+      doubleText(tester);
+      await pumpApp(tester, size: const Size(1100, 700));
+      expect(find.text('Tasks'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a busy row, its details and the bulk bar fit', (tester) async {
+      doubleText(tester);
+      final projectId = await tester.runAsync(
+        () => ProjectRepository(db, ActivityRepository(db)).create(
+          name: 'Website relaunch with a long project name',
+          environment: LifeEnvironment.work,
+        ),
+      );
+      final tags = TagRepository(db);
+      final tagIds = <String>[];
+      for (final name in ['design', 'frontend', 'urgent', 'client']) {
+        final t = await tester.runAsync(
+          () => tags.getOrCreate(name, LifeEnvironment.work),
+        );
+        tagIds.add(t!.id);
+      }
+      await tester.runAsync(
+        () => repo.create(
+          title:
+              'A very long task title that keeps going to test wrapping at '
+              'double text size',
+          environment: LifeEnvironment.work,
+          priority: Priority.high,
+          projectId: projectId,
+          dueAt: DateTime.now().add(const Duration(days: 2)),
+          tagIds: tagIds,
+        ),
+      );
+      await seed(tester, 'Second');
+      await pumpApp(tester, size: const Size(1100, 700));
+      expect(tester.takeException(), isNull, reason: 'the list');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(find.textContaining('A very long task title').first);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+      expect(find.byKey(const Key('bulk-bar')), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'the bulk bar');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      await tester.tap(find.textContaining('A very long task title').first);
+      await settle(tester);
+      expect(find.byKey(const Key('detail-title')), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'the details panel');
+      await reveal(tester, find.byKey(const Key('attach-files')));
+      expect(tester.takeException(), isNull, reason: 'the details, scrolled');
     });
   });
 }
