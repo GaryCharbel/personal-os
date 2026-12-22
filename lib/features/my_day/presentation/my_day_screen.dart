@@ -264,6 +264,7 @@ class _SuggestionRow extends ConsumerWidget {
     final t = suggestion.task;
     final reason = suggestion.reason;
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final due = t.dueAt;
     return GlassCard(
       key: ValueKey('suggestion-${t.id}'),
@@ -287,7 +288,7 @@ class _SuggestionRow extends ConsumerWidget {
           if (due != null) ...[
             const SizedBox(width: Insets.sm),
             Text(
-              formats.due(due, hasTime: t.hasDueTime),
+              formats.due(due, hasTime: t.hasDueTime, now: today),
               style: context.text.bodySmall?.copyWith(color: g.textSecondary),
             ),
           ],

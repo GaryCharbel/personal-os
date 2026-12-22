@@ -135,6 +135,7 @@ class _Editor extends ConsumerWidget {
     final actions = TaskActions.of(context);
     final save = _Saver.of(context, ref, task.id);
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final archived = task.status == TaskStatus.archived;
 
     return _AppTheme(
@@ -276,7 +277,7 @@ class _Editor extends ConsumerWidget {
               child: _DateButton(
                 value: task.startDate,
                 emptyLabel: 'Add start date',
-                format: (d) => formats.relativeDay(d),
+                format: (d) => formats.relativeDay(d, now: today),
                 onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
               ),
             ),
@@ -379,9 +380,9 @@ class _Editor extends ConsumerWidget {
             const SizedBox(height: Insets.md),
             Text(
               [
-                'Created ${formats.relativeDay(task.createdAt)}',
+                'Created ${formats.relativeDay(task.createdAt, now: today)}',
                 if (task.completedAt != null)
-                  'completed ${formats.relativeDay(task.completedAt!)} '
+                  'completed ${formats.relativeDay(task.completedAt!, now: today)} '
                       '${formats.time(task.completedAt!)}',
               ].join(' · '),
               style: context.text.bodySmall?.copyWith(color: g.textSecondary),
@@ -728,6 +729,7 @@ class _DueEditor extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final due = task.dueAt?.toLocal();
     return Row(
       children: [
@@ -755,7 +757,9 @@ class _DueEditor extends ConsumerWidget {
               await _set(context, ref, at, task.hasDueTime);
             },
             child: Text(
-              due == null ? 'Add due date' : formats.relativeDay(due),
+              due == null
+                  ? 'Add due date'
+                  : formats.relativeDay(due, now: today),
               overflow: TextOverflow.ellipsis,
               style: due == null
                   ? TextStyle(color: context.glass.textSecondary)
@@ -1809,6 +1813,7 @@ class _RemindersEditor extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final reminders =
         ref.watch(_taskRemindersProvider(task.id)).value ?? const [];
     final due = task.dueAt?.toLocal();
@@ -1850,7 +1855,11 @@ class _RemindersEditor extends ConsumerWidget {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: formats.due(r.remindAt, hasTime: true),
+                          text: formats.due(
+                            r.remindAt,
+                            hasTime: true,
+                            now: today,
+                          ),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         if (_relative(task, r.remindAt) case final rel?)
