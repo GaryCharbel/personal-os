@@ -1,10 +1,12 @@
 // Renders the Focus page from the REAL widget tree to PNGs for visual review
 // (and PR screenshots). Not part of the test suite.
 // Run:  flutter test tool/review/focus_screens_test.dart
-// Output: build/review_frames/focus_*.png
+// Output: build/review_frames/focus_<theme>_<size>_<frame>.png
 //
-// Uses an in-memory database with made-up tasks and sessions on a fixed
-// day: no personal data.
+// Uses an in-memory database with made-up tasks and sessions on one fixed
+// day (4 May 2026, also the side panel's), on an injected clock: no
+// personal data, and the same figures in every frame.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -13,6 +15,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +28,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/focus/application/focus.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -39,39 +43,39 @@ Future<void> _loadFont(String family, List<String> files) async {
 }
 
 final _day = DateTime(2026, 5, 4);
+DateTime _at(int h, [int m = 0, int s = 0]) =>
+    _day.add(Duration(hours: h, minutes: m, seconds: s));
 
-/// A believable focus day, ending with [open] left running (or not).
-Future<void> _seed(
-  AppDatabase db,
-  DateTime Function() clock,
-  void Function(DateTime) setClock, {
-  required bool leaveOpen,
-}) async {
-  final activity = ActivityRepository(db);
-  final tasks = TaskRepository(db, activity);
-  final focus = FocusRepository(db, clock: clock);
-  final launch = await tasks.create(
-    title: 'Website relaunch: write the new pricing page copy and FAQ',
-    environment: LifeEnvironment.work,
-  );
-  final review = await tasks.create(
-    title: 'Review the onboarding survey results',
-    environment: LifeEnvironment.work,
-  );
-  final reading = await tasks.create(
-    title: 'Read two chapters of the novel',
-    environment: LifeEnvironment.personal,
-  );
-  Future<void> session(
-    int h,
-    int m,
+const _longWord =
+    'Antidisestablishmentarianismpneumonoultramicroscopicsilicovolcano'
+    'coniosisreport';
+
+/// What a run shows.
+enum _Scene { main, empty, edge, recovery, sleep, loading, error }
+
+/// The test's world: database, clock, repositories.
+class _World {
+  _World(this.db) {
+    tasks = TaskRepository(db, ActivityRepository(db));
+    focus = FocusRepository(db, clock: () => clock);
+  }
+  final AppDatabase db;
+  late final TaskRepository tasks;
+  late final FocusRepository focus;
+  DateTime clock = _at(8);
+
+  Future<String> task(String title, LifeEnvironment env) =>
+      tasks.create(title: title, environment: env);
+
+  Future<String> session(
+    DateTime start,
     FocusMode mode,
     int minutes, {
     String? taskId,
     LifeEnvironment env = LifeEnvironment.work,
     int interruptions = 0,
   }) async {
-    setClock(_day.add(Duration(hours: h, minutes: m)));
+    clock = start;
     final id = await focus.start(
       mode: mode,
       plannedMinutes: mode == FocusMode.custom ? 50 : 25,
@@ -81,34 +85,53 @@ Future<void> _seed(
     for (var i = 0; i < interruptions; i++) {
       await focus.addInterruption(id);
     }
-    setClock(clock().add(Duration(minutes: minutes)));
+    clock = clock.add(Duration(minutes: minutes));
     await focus.stop(id);
+    return id;
   }
 
-  await session(8, 30, FocusMode.pomodoro, 25, taskId: launch);
-  await session(9, 0, FocusMode.pomodoro, 25, taskId: launch, interruptions: 2);
-  await session(9, 40, FocusMode.custom, 50, taskId: review);
-  await session(11, 0, FocusMode.stopwatch, 18, interruptions: 1);
-  await session(
-    12,
-    30,
-    FocusMode.pomodoro,
-    25,
-    taskId: reading,
-    env: LifeEnvironment.personal,
-  );
-  setClock(_day.add(const Duration(hours: 14)));
-  if (leaveOpen) {
-    final id = await focus.start(
-      mode: FocusMode.pomodoro,
-      plannedMinutes: 25,
-      taskId: launch,
-      env: LifeEnvironment.work,
+  /// A believable morning; [deletedTask] adds a session whose task is
+  /// then deleted.
+  Future<String> seedDay({bool deletedTask = false}) async {
+    final launch = await task(
+      'Website relaunch: write the new pricing page copy and FAQ',
+      LifeEnvironment.work,
     );
-    setClock(clock().add(const Duration(minutes: 9)));
-    await focus.heartbeat(id);
-    await focus.addInterruption(id);
-    setClock(_day.add(const Duration(hours: 16, minutes: 5)));
+    final review = await task(
+      'Review the onboarding survey results',
+      LifeEnvironment.work,
+    );
+    final reading = await task(
+      'Read two chapters of the novel',
+      LifeEnvironment.personal,
+    );
+    await session(_at(8, 30), FocusMode.pomodoro, 25, taskId: launch);
+    await session(
+      _at(9),
+      FocusMode.pomodoro,
+      25,
+      taskId: launch,
+      interruptions: 2,
+    );
+    await session(_at(9, 40), FocusMode.custom, 50, taskId: review);
+    await session(_at(11), FocusMode.stopwatch, 18, interruptions: 1);
+    await session(
+      _at(12, 30),
+      FocusMode.pomodoro,
+      25,
+      taskId: reading,
+      env: LifeEnvironment.personal,
+    );
+    if (deletedTask) {
+      final gone = await task(
+        'Old draft of the newsletter',
+        LifeEnvironment.work,
+      );
+      await session(_at(13), FocusMode.pomodoro, 25, taskId: gone);
+      await tasks.softDelete([gone]);
+    }
+    clock = _at(14);
+    return launch;
   }
 }
 
@@ -139,105 +162,265 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size) in [
-    ('dark_1600', const Size(1600, 1000)),
-    ('dark_min_1100', const Size(1100, 700)),
-  ]) {
-    for (final recovery in [false, true]) {
-      testWidgets('focus $name${recovery ? ' recovery' : ''}', (tester) async {
-        driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
-        final db = AppDatabase(NativeDatabase.memory());
-        final tmp = Directory.systemTemp.createTempSync('pos_review');
-        var clock = _day.add(const Duration(hours: 8));
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox());
-          await tester.pump(Duration.zero);
-          await db.close();
-          tmp.deleteSync(recursive: true);
-        });
-        await tester.runAsync(
-          () => _seed(db, () => clock, (d) => clock = d, leaveOpen: recovery),
-        );
-        tester.view.physicalSize = size;
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final bootstrap = await tester.runAsync(
-          () => BootstrapConfig.load(tmp),
-        );
-        final boundary = GlobalKey();
-        await tester.pumpWidget(
-          RepaintBoundary(
-            key: boundary,
-            child: ProviderScope(
-              overrides: [
-                databaseProvider.overrideWithValue(db),
-                initialSettingsProvider.overrideWithValue(
-                  const AppSettings(userName: 'Alex Doe'),
-                ),
-                bootstrapConfigProvider.overrideWithValue(bootstrap!),
-                appDataDirProvider.overrideWithValue(() async => tmp),
-                focusClockProvider.overrideWithValue(() => clock),
-                todayProvider.overrideWithValue(_day),
-              ],
-              child: const PersonalOsApp(),
-            ),
-          ),
-        );
+  final runs = <(String, Size, bool, _Scene)>[
+    for (final (size, label) in [
+      (const Size(1600, 1000), '1600'),
+      (const Size(1100, 700), 'min_1100'),
+    ]) ...[
+      for (final scene in _Scene.values) ('dark_$label', size, false, scene),
+      ('light_$label', size, true, _Scene.main),
+      ('light_$label', size, true, _Scene.recovery),
+    ],
+  ];
 
-        Future<void> settle() async {
-          for (var i = 0; i < 6; i++) {
-            await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 30)),
-            );
-            await tester.pump(const Duration(milliseconds: 60));
-          }
-        }
-
-        Future<void> shot(String suffix) async {
-          await settle();
-          await tester.runAsync(() async {
-            final ro =
-                boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            final image = await ro.toImage(pixelRatio: 1);
-            final png = await image.toByteData(format: ui.ImageByteFormat.png);
-            File(
-              p.join(outDir, 'focus_${name}_$suffix.png'),
-            ).writeAsBytesSync(png!.buffer.asUint8List());
-            image.dispose();
-          });
-        }
-
-        await settle();
-        GoRouter.of(tester.element(find.byType(AppShell))).go('/focus');
-        if (recovery) {
-          // The session left open at 14:09, found at 16:05.
-          await shot('recovery');
-          await tester.tap(find.byKey(const Key('focus-recovery-keep')));
-          await settle();
-          clock = clock.add(const Duration(seconds: 1));
-          await tester.pump(const Duration(seconds: 1));
-          await shot('kept_running');
-          return;
-        }
-        await shot('setup');
-        // A custom length.
-        await tester.tap(find.text('CUSTOM'));
-        await shot('setup_custom');
-        await tester.tap(find.text('POMODORO 25'));
-        await settle();
-        // Running, 7 minutes in, with an interruption.
-        await tester.tap(find.byKey(const Key('focus-start')));
-        await settle();
-        clock = clock.add(const Duration(minutes: 7, seconds: 12));
-        await tester.pump(const Duration(seconds: 1));
-        await tester.tap(find.byKey(const Key('focus-interruption')));
-        await shot('running');
-        await tester.tap(find.byKey(const Key('focus-pause')));
-        await shot('paused');
-        await tester.tap(find.byKey(const Key('focus-stop')));
-        await shot('stopped');
+  for (final (name, size, light, scene) in runs) {
+    testWidgets('focus $name ${scene.name}', (tester) async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final w = _World(AppDatabase(NativeDatabase.memory()));
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await w.db.close();
+        tmp.deleteSync(recursive: true);
       });
-    }
+      String? launchTask;
+      await tester.runAsync(() async {
+        switch (scene) {
+          case _Scene.main || _Scene.loading || _Scene.error:
+            launchTask = await w.seedDay();
+          case _Scene.empty:
+            w.clock = _at(14);
+          case _Scene.edge:
+            await w.seedDay(deletedTask: true);
+            launchTask = await w.task(_longWord, LifeEnvironment.work);
+          case _Scene.recovery:
+            launchTask = await w.seedDay();
+            // Left running at 14:00, last seen at 14:09; opened at 16:05.
+            final id = await w.focus.start(
+              mode: FocusMode.pomodoro,
+              plannedMinutes: 25,
+              taskId: launchTask,
+              env: LifeEnvironment.work,
+            );
+            await w.focus.addInterruption(id);
+            w.clock = _at(14, 9);
+            await w.focus.heartbeat(id);
+            w.clock = _at(16, 5);
+          case _Scene.sleep:
+            launchTask = await w.seedDay();
+        }
+      });
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      final never = StreamController<Never>.broadcast();
+      // (Not awaited: closing a stream nobody listened to never completes.)
+      addTearDown(() => unawaited(never.close()));
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: <Override>[
+              databaseProvider.overrideWithValue(w.db),
+              initialSettingsProvider.overrideWithValue(
+                AppSettings(
+                  userName: 'Alex Doe',
+                  themeMode: light ? AppThemeMode.light : AppThemeMode.dark,
+                ),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+              focusClockProvider.overrideWithValue(() => w.clock),
+              // One day everywhere, side panel included.
+              nowProvider.overrideWith((ref) => w.clock),
+              todayProvider.overrideWithValue(_day),
+              if (scene == _Scene.loading) ...[
+                focusRunningProvider.overrideWith((ref) => never.stream),
+                focusTodayProvider.overrideWith((ref) => never.stream),
+              ],
+              if (scene == _Scene.error) ...[
+                focusRunningProvider.overrideWith(
+                  (ref) => Stream.error(
+                    StateError('the database is busy (locked by a backup)'),
+                  ),
+                ),
+                focusTodayProvider.overrideWith(
+                  (ref) => Stream.error(
+                    StateError('the database is busy (locked by a backup)'),
+                  ),
+                ),
+              ],
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      /// A write while the app runs: started here, like the app's own,
+      /// and settled until done (inside runAsync it would wait for a query
+      /// the fake clock holds).
+      Future<T> write<T>(Future<T> Function() op) async {
+        var done = false;
+        final f = op().whenComplete(() => done = true);
+        for (var i = 0; i < 50 && !done; i++) {
+          await settle();
+        }
+        return f;
+      }
+
+      Future<void> shot(String frame) async {
+        // The side panel's time follows the scene's clock.
+        ProviderScope.containerOf(
+          tester.element(find.byType(AppShell)),
+        ).invalidate(nowProvider);
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'focus_${name}_$frame.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      Future<void> tapKey(String key) async {
+        await tester.tap(find.byKey(Key(key)));
+        await settle();
+      }
+
+      /// Time passes while the app runs: the heartbeat keeps up.
+      Future<void> advance(Duration d) async {
+        w.clock = w.clock.add(d);
+        await write(() async {
+          final open = await w.focus.running();
+          if (open != null && !open.paused) {
+            await w.focus.heartbeat(open.session.id);
+          }
+        });
+        await tester.pump(const Duration(seconds: 1));
+        await settle();
+      }
+
+      Future<void> dismissToast() async {
+        ScaffoldMessenger.of(
+          tester.element(find.byType(AppShell)),
+        ).hideCurrentSnackBar();
+        await settle();
+      }
+
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/focus');
+      await settle();
+
+      switch (scene) {
+        case _Scene.loading:
+          await shot('loading');
+        case _Scene.error:
+          await shot('error');
+        case _Scene.empty:
+          await shot('empty_today');
+        case _Scene.main:
+          await shot('setup');
+          if (light) {
+            await tapKey('focus-start');
+            await advance(const Duration(minutes: 7, seconds: 12));
+            await tapKey('focus-interruption');
+            await dismissToast();
+            await shot('running');
+            return;
+          }
+          await tester.tap(find.text('CUSTOM'));
+          await shot('setup_custom');
+          await tester.tap(find.text('POMODORO 25'));
+          await settle();
+          await tapKey('focus-start');
+          await advance(const Duration(minutes: 7, seconds: 12));
+          await tapKey('focus-interruption');
+          await dismissToast();
+          await shot('running');
+          await tapKey('focus-pause');
+          await shot('paused');
+          await tapKey('focus-stop');
+          await shot('stopped_toast');
+          await dismissToast();
+          await tapKey('focus-start');
+          await advance(const Duration(seconds: 40));
+          await tapKey('focus-stop');
+          await shot('under_minute_toast');
+          await dismissToast();
+          await tester.tap(find.text('STOPWATCH'));
+          await settle();
+          await tapKey('focus-start');
+          await advance(const Duration(minutes: 2, seconds: 30));
+          await advance(const Duration(minutes: 2, seconds: 30));
+          await dismissToast();
+          await shot('stopwatch_running');
+        case _Scene.edge:
+          // A very long one-word task, 12 interruptions, 15 minutes past
+          // the end of its block.
+          final id = await write(
+            () => w.focus.start(
+              mode: FocusMode.pomodoro,
+              plannedMinutes: 25,
+              taskId: launchTask,
+              env: LifeEnvironment.work,
+            ),
+          );
+          await write(() async {
+            for (var i = 0; i < 12; i++) {
+              await w.focus.addInterruption(id);
+            }
+          });
+          for (var i = 0; i < 20; i++) {
+            await advance(const Duration(minutes: 2));
+          }
+          await shot('block_done_long_title');
+          await tester.drag(
+            find.byKey(const Key('focus-page')),
+            const Offset(0, -2000),
+          );
+          await shot('deleted_task_in_list');
+        case _Scene.recovery:
+          await shot('recovery_launch');
+          if (light) return;
+          await tapKey('focus-recovery-keep');
+          await advance(const Duration(seconds: 1));
+          await shot('kept_running');
+        case _Scene.sleep:
+          await write(
+            () => w.focus.start(
+              mode: FocusMode.custom,
+              plannedMinutes: 50,
+              taskId: launchTask,
+              env: LifeEnvironment.work,
+            ),
+          );
+          await settle();
+          await dismissToast();
+          for (var i = 0; i < 10; i++) {
+            await advance(const Duration(minutes: 2));
+          }
+          // The PC slept from 14:20 to 22:35.
+          w.clock = _at(22, 35);
+          await tester.pump(const Duration(seconds: 1));
+          await shot('recovery_sleep');
+      }
+    });
   }
 }
