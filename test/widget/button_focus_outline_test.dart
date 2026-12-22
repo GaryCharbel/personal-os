@@ -321,5 +321,81 @@ void main() {
         ),
       );
     });
+
+    for (final (name, setting, os) in [
+      ('neither', false, false),
+      ('the OS setting', false, true),
+      ('the in-app setting', true, false),
+    ]) {
+      testWidgets('Reduce motion from $name: theme changes and buttons '
+          '${setting || os ? 'switch at once' : 'animate'}', (tester) async {
+        if (os) {
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(disableAnimations: true);
+          addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+          );
+        }
+        await pumpPersonalOs(
+          tester,
+          db: db,
+          dataDir: tmp,
+          settings: AppSettings(reduceMotion: setting),
+        );
+        final reduce = setting || os;
+        expect(
+          tester
+              .widget<MaterialApp>(find.byType(MaterialApp))
+              .themeAnimationDuration,
+          reduce ? Duration.zero : Motion.medium,
+        );
+        expect(
+          Theme.of(
+            tester.element(find.byKey(const Key('open-palette'))),
+          ).filledButtonTheme.style!.animationDuration,
+          reduce ? Duration.zero : null,
+        );
+      });
+    }
+  });
+
+  testWidgets('a focused glass button paints the outline outside its bounds '
+      '(a parent clipping to the button would hide it)', (tester) async {
+    final theme = themeOf();
+    final g = theme.extension<GlassTokens>()!;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: Center(
+            child: GlassIconButton(
+              key: const Key('glass'),
+              icon: Icons.add,
+              tooltip: 'Add',
+              onPressed: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final glass = find.byKey(const Key('glass'));
+    final ring = find.descendant(of: glass, matching: find.byType(FocusRing));
+    final bounds = Offset.zero & tester.getSize(glass);
+    expect(tester.getSize(ring), bounds.size);
+    Focus.of(
+      tester.element(find.descendant(of: glass, matching: find.byType(Icon))),
+    ).requestFocus();
+    await tester.pumpAndSettle();
+    // The stroke's outer edge lies 2 px outside the button on every side.
+    expect(
+      tester.renderObject(ring),
+      paints..something((method, args) {
+        if (method != #drawDRRect) return false;
+        final outer = args[0] as RRect;
+        final paint = args[2] as Paint;
+        return paint.color.toARGB32() == g.focusRing.toARGB32() &&
+            outer.outerRect == bounds.inflate(2);
+      }),
+    );
   });
 }
