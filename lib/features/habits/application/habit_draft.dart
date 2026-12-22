@@ -74,8 +74,8 @@ class HabitDraft {
     final n = name.trim();
     if (n.isEmpty) return 'Give the habit a name.';
     if (n.length > maxName) {
-      return 'That name is too long (${n.length} characters). Keep it '
-          'under $maxName.';
+      return 'That name is too long (${n.length} characters). Keep it to '
+          'at most $maxName.';
     }
     if (schedule == HabitSchedule.custom && weekdays.isEmpty) {
       return 'Pick at least one day for it.';

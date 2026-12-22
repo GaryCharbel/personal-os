@@ -45,7 +45,7 @@ Future<void> _seed(AppDatabase db) async {
   final habits = HabitRepository(db);
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
-  Future<void> habit(
+  Future<String> habit(
     String name, {
     LifeEnvironment env = LifeEnvironment.personal,
     HabitSchedule schedule = HabitSchedule.daily,
@@ -73,7 +73,16 @@ Future<void> _seed(AppDatabase db) async {
       final day = DateTime(today.year, today.month, today.day - i);
       if (done(i, day)) await habits.setDone(id, day, true);
     }
+    return id;
   }
+
+  /// Archives [id], [daysAgo] days ago.
+  Future<void> archive(String id, int daysAgo) => habits.update(
+    id,
+    HabitsCompanion(
+      archivedAt: Value(DateTime(today.year, today.month, today.day - daysAgo)),
+    ),
+  );
 
   await habit(
     'Daily planning',
@@ -113,6 +122,25 @@ Future<void> _seed(AppDatabase db) async {
     color: 0xFF22D3EE,
     done: (i, d) => false,
   );
+  // Two that were stopped: off the list, their history kept.
+  await archive(
+    await habit(
+      'Language class',
+      schedule: HabitSchedule.custom,
+      weekdays: [2, 4],
+      color: 0xFF10B981,
+      done: (i, d) => (d.weekday == 2 || d.weekday == 4) && i > 40 && i < 150,
+    ),
+    40,
+  );
+  await archive(
+    await habit(
+      'Journaling before bed, a page a night',
+      color: 0xFFEC4899,
+      done: (i, d) => i > 90 && i % 5 != 0,
+    ),
+    90,
+  );
 }
 
 Future<void> main() async {
@@ -145,8 +173,13 @@ Future<void> main() async {
   for (final (name, size) in [
     ('dark_1600', const Size(1600, 1000)),
     ('dark_min_1100', const Size(1100, 700)),
+    // (light: only the archived habits, to check they stay readable)
+    ('light_1600', const Size(1600, 1000)),
+    ('light_min_1100', const Size(1100, 700)),
   ]) {
     testWidgets('habits $name', (tester) async {
+      final light = name.startsWith('light');
+      const lightShots = {'archived', 'details_archived'};
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       final db = AppDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('pos_review');
@@ -169,7 +202,10 @@ Future<void> main() async {
             overrides: [
               databaseProvider.overrideWithValue(db),
               initialSettingsProvider.overrideWithValue(
-                const AppSettings(userName: 'Alex Doe'),
+                AppSettings(
+                  userName: 'Alex Doe',
+                  themeMode: light ? AppThemeMode.light : AppThemeMode.dark,
+                ),
               ),
               bootstrapConfigProvider.overrideWithValue(bootstrap!),
               appDataDirProvider.overrideWithValue(() async => tmp),
@@ -190,6 +226,7 @@ Future<void> main() async {
 
       Future<void> shot(String suffix) async {
         await settle();
+        if (light && !lightShots.contains(suffix)) return;
         await tester.runAsync(() async {
           final ro =
               boundary.currentContext!.findRenderObject()!
@@ -273,9 +310,85 @@ Future<void> main() async {
       await shot('details_days_focused');
       await tester.tap(find.byKey(const Key('habit-back')));
       await settle();
+      // Archiving one, with Undo: Reading, ticked this week.
+      await tester.tap(find.byTooltip('Archive (its history is kept)').at(1));
+      await shot('archived_undo');
+      await tester.pump(const Duration(seconds: 8));
+      await settle();
+      // The archived ones shown, below the active ones.
+      await tester.tap(find.byKey(const Key('habits-show-archived')));
+      await settle();
+      await tester.ensureVisible(find.byKey(const Key('habits-archived')));
+      await settle();
+      await shot('archived');
+      // An archived habit's history, archived weeks ago: its figures stop
+      // there, and the days since aren't missed. Only to look at.
+      await tester.ensureVisible(find.text('Language class'));
+      await settle();
+      await tester.tap(find.text('Language class'));
+      await shot('details_archived');
+      await tester.tap(find.byKey(const Key('habit-back')));
+      await settle();
+      await tester.tap(find.byKey(const Key('habits-show-archived')));
+      await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);
       await shot('deleted_undo');
+      await tester.pump(const Duration(seconds: 8));
+      await settle();
+      // Everything archived, and the archived ones hidden.
+      // (one statement for them all: transactions one after another,
+      // inside runAsync while the page's live queries are open, wait on the
+      // test's fake clock)
+      await tester.runAsync(
+        () => (db.update(db.habits)..where((h) => h.archivedAt.isNull())).write(
+          HabitsCompanion(archivedAt: Value(DateTime.now())),
+        ),
+      );
+      await shot('only_archived');
+      // A new habit a number of times a week, added part-way through this
+      // week: the week's figure waits for its first whole week.
+      final today = DateTime(now.year, now.month, now.day);
+      // (added after the week's first day, whatever day this runs)
+      final added = today.weekday == DateTime.monday
+          ? DateTime(today.year, today.month, today.day + 1)
+          : today;
+      // (plain inserts, one statement each: see above)
+      await tester.runAsync(
+        () => db
+            .into(db.habits)
+            .insert(
+              HabitsCompanion.insert(
+                id: const Value('swimming'),
+                name: 'Swimming',
+                environment: LifeEnvironment.personal,
+                schedule: const Value(HabitSchedule.weekly),
+                timesPerWeek: const Value(2),
+                color: const Value(0xFF0EA5E9),
+                sortOrder: const Value(100),
+                createdAt: Value(added),
+              ),
+            ),
+      );
+      await tester.runAsync(
+        () => db
+            .into(db.habitLogs)
+            .insert(
+              HabitLogsCompanion.insert(
+                habitId: 'swimming',
+                day: dayKey(today),
+              ),
+            ),
+      );
+      await shot('week_waiting');
+      // Its history: no full week yet.
+      await tester.tap(find.text('Swimming'));
+      await settle();
+      await tester.drag(
+        find.byKey(const Key('habit-details')),
+        const Offset(0, -600),
+      );
+      await shot('details_new_weekly');
     });
   }
 }

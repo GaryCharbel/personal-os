@@ -11,6 +11,7 @@ Habit habit({
   int timesPerWeek = 3,
   int weekdayMask = 127,
   DateTime? added,
+  DateTime? archived,
 }) {
   final at = added ?? DateTime(2026);
   return Habit(
@@ -25,6 +26,7 @@ Habit habit({
     timesPerWeek: timesPerWeek,
     weekdayMask: weekdayMask,
     sortOrder: 0,
+    archivedAt: archived,
   );
 }
 
@@ -65,16 +67,158 @@ void main() {
   final afterAutumn = DateTime(2026, 10, 28);
 
   group('the day a habit started', () {
-    test('the day it was added', () {
-      expect(habitStart(habit(), const {}), DateTime(2026));
-      expect(habitStart(habit(), march([9])), DateTime(2026));
+    test('the day it was added, even when a day before it is ticked', () {
+      expect(habitStart(habit()), DateTime(2026));
+      expect(
+        habitStart(habit(added: DateTime(2026, 3, 9, 15))),
+        DateTime(2026, 3, 9),
+      );
     });
 
-    test('or the first day it was done, when that’s earlier', () {
+    // Added on 10 December, with a tick on 24 November and every day
+    // since it was added: the days in between were never asked of it.
+    final added = DateTime(2025, 12, 10);
+    final h = habit(added: added);
+    final decemberToday = DateTime(2025, 12, 22);
+    final done = {
+      dayKey(DateTime(2025, 11, 24)),
+      ...span(added, decemberToday),
+    };
+
+    test('a day before it was added counts only when ticked, never missed', () {
+      final gap = heatCellOf(h, done, DateTime(2025, 11, 30), decemberToday);
       expect(
-        habitStart(habit(), {'2025-12-30', '2026-01-04'}),
-        DateTime(2025, 12, 30),
+        (gap.state, gap.label, gap.canTick),
+        (HeatState.off, 'before it started', true),
       );
+      expect(
+        heatCellOf(h, done, DateTime(2025, 11, 24), decemberToday).state,
+        HeatState.done,
+      );
+      // 13 days since it was added, and the tick before: all done.
+      final recent = recentCompletion(h, done, decemberToday);
+      expect((recent.done, recent.of), (14, 14));
+      expect(percentLabel(recent.done, recent.of), '100%');
+      expect(
+        heatCells(
+          h,
+          done,
+          DateTime(2025, 11, 24),
+          decemberToday,
+          decemberToday,
+        ).where((c) => c.state == HeatState.missed),
+        isEmpty,
+      );
+    });
+
+    test('a tick before it was added feeds the best streak', () {
+      final early = habit(added: DateTime(2026, 3, 9));
+      expect(bestStreakOf(early, march([6, 7, 8, 9, 10]), today).count, 5);
+      expect(streakOf(early, march([6, 7, 8, 9, 10]), today).count, 5);
+    });
+
+    test('a number of times a week: a week before it was added counts only '
+        'when it reached its number', () {
+      // Added Monday 2 March; the week of 23 February reached 2, the one
+      // before it didn't (one tick), and earlier weeks weren't ticked.
+      final weekly = habit(
+        schedule: HabitSchedule.weekly,
+        timesPerWeek: 2,
+        added: DateTime(2026, 3, 2),
+      );
+      final recent = recentCompletion(weekly, {
+        ...february([17, 24, 26]),
+        ...march([3, 4]),
+      }, today);
+      // Last 4 full weeks: 2 Mar (reached), 23 Feb (reached, before it
+      // was added), 16 Feb (not: doesn't count), 9 Feb (nothing).
+      expect((recent.done, recent.of), (2, 2));
+    });
+  });
+
+  group('an archived habit', () {
+    // Archived on Friday 20 February, after being done every day from
+    // the 10th: three weeks before the fixed today.
+    final archivedOn = DateTime(2026, 2, 20, 21, 30);
+    final archived = habit(archived: archivedOn.toUtc());
+    final done = span(DateTime(2026, 2, 10), DateTime(2026, 2, 20));
+
+    test('ends on the day it was archived (in local time)', () {
+      expect(habitEnd(habit(), today), today);
+      expect(habitEnd(archived, today), DateTime(2026, 2, 20));
+      // (archived later the same day as "today": today)
+      expect(
+        habitEnd(habit(archived: DateTime(2026, 3, 11, 9).toUtc()), today),
+        today,
+      );
+    });
+
+    test('its streaks and last 30 days stop on that day', () {
+      expect(streakOf(archived, done, today), (count: 11, inWeeks: false));
+      expect(bestStreakOf(archived, done, today).count, 11);
+      final recent = recentCompletion(archived, done, today);
+      // 22 January to 20 February.
+      expect((recent.done, recent.of), (11, 30));
+    });
+
+    test('its weeks end with the week it was archived', () {
+      final weeks = weekCounts(archived, done, today);
+      expect(weeks.last.start, DateTime(2026, 2, 16));
+      expect(weeks.last.done, 5);
+    });
+
+    test('the days after it was archived are neither missed nor tickable', () {
+      for (final day in [DateTime(2026, 2, 23), DateTime(2026, 3, 9), today]) {
+        final c = heatCellOf(archived, done, day, today);
+        expect(
+          (c.state, c.label, c.canTick),
+          (HeatState.afterArchive, 'after it was archived', false),
+        );
+      }
+      final last = heatCellOf(archived, done, DateTime(2026, 2, 20), today);
+      expect((last.state, last.canTick), (HeatState.done, false));
+      final before = heatCellOf(archived, done, DateTime(2026, 2, 9), today);
+      expect(before.state, HeatState.missed);
+    });
+
+    test('the day it was archived, not ticked: like today, not missed', () {
+      // Done 10 to 19 February, archived on the 20th without a tick.
+      final h = habit(archived: DateTime(2026, 2, 20, 21).toUtc());
+      final done = span(DateTime(2026, 2, 10), DateTime(2026, 2, 19));
+      expect(streakOf(h, done, today), (count: 10, inWeeks: false));
+      final last = heatCellOf(h, done, DateTime(2026, 2, 20), today);
+      expect(
+        (last.state, last.label, last.canTick),
+        (HeatState.off, 'archived that day, not done', false),
+      );
+      expect(
+        heatCellOf(h, done, DateTime(2026, 2, 21), today).state,
+        HeatState.afterArchive,
+      );
+      // (archived today, not ticked: the same, not "not done yet")
+      final todayArchived = habit(archived: DateTime(2026, 3, 11, 9).toUtc());
+      expect(
+        heatCellOf(todayArchived, const {}, today, today).label,
+        'archived that day, not done',
+      );
+    });
+
+    test('its average never says it starts next week', () {
+      // Archived in the first week it had.
+      final h = habit(
+        added: DateTime(2026, 2, 16),
+        archived: DateTime(2026, 2, 18, 12).toUtc(),
+      );
+      expect(
+        averageLabel(weekCounts(h, march([]), today), archived: true),
+        'No full week before it was archived.',
+      );
+    });
+
+    test('unarchived: the gap counts as missed again', () {
+      final back = heatCellOf(habit(), done, DateTime(2026, 3, 9), today);
+      expect(back.state, HeatState.missed);
+      expect(streakOf(habit(), done, today).count, 0);
     });
   });
 
@@ -440,10 +584,15 @@ void main() {
         (before.state, before.label, before.canTick),
         (HeatState.off, 'before it started', true),
       );
-      // Ticked: it started then.
+      // Ticked: that day is done, and the days between it and the day it
+      // was added still aren't missed.
       final done = march([6]);
       expect(cell(h, done, DateTime(2026, 3, 6)).state, HeatState.done);
-      expect(cell(h, done, DateTime(2026, 3, 7)).state, HeatState.missed);
+      final between = cell(h, done, DateTime(2026, 3, 7));
+      expect(
+        (between.state, between.label),
+        (HeatState.off, 'before it started'),
+      );
     });
 
     test('on chosen days: other days can’t be ticked, only unticked', () {
@@ -479,6 +628,26 @@ void main() {
       expect(
         cell(twiceAWeek, march([9]), DateTime(2026, 3, 9)).state,
         HeatState.done,
+      );
+    });
+
+    test('archived: no day can be ticked or unticked; what it was stays', () {
+      final h = habit(archived: DateTime(2026, 3, 10));
+      final done = march([9]);
+      final ticked = cell(h, done, DateTime(2026, 3, 9));
+      expect((ticked.state, ticked.canTick), (HeatState.done, false));
+      final missed = cell(h, done, DateTime(2026, 3, 6));
+      expect((missed.state, missed.canTick), (HeatState.missed, false));
+      expect(cell(h, done, today).canTick, isFalse);
+      expect(
+        heatCells(
+          h,
+          done,
+          DateTime(2026, 3, 1),
+          today,
+          today,
+        ).where((c) => c.canTick),
+        isEmpty,
       );
     });
 
@@ -882,6 +1051,32 @@ void main() {
         entry(gym, march([9])),
       ], today);
       expect((s.weekDone, s.weekTarget, s.weekWaiting), (1, 7, 1));
+    });
+
+    test('archived habits aren’t in it', () {
+      final archived = habit(
+        id: 'old',
+        name: 'Old',
+        archived: DateTime(2026, 3, 2),
+      );
+      // (done today, and the longest streak by far, but archived)
+      final s = habitsSummary([
+        entry(gym, march([10])),
+        entry(archived, {
+          ...february([for (var d = 1; d <= 28; d++) d]),
+          ...march([for (var d = 1; d <= 11; d++) d]),
+        }),
+      ], today);
+      expect((s.doneToday, s.dueToday), (0, 1));
+      expect((s.weekDone, s.weekTarget, s.weekWaiting), (1, 7, 0));
+      expect(s.streakHabit, gym);
+      expect(s.streak, (count: 1, inWeeks: false));
+      // Only archived ones: as if there were none.
+      final none = habitsSummary([
+        entry(archived, march([11])),
+      ], today);
+      expect((none.doneToday, none.dueToday, none.weekTarget), (0, 0, 0));
+      expect(none.streakHabit, isNull);
     });
 
     test('a share as a percentage', () {

@@ -50,6 +50,20 @@ class HabitActions {
     );
   }
 
+  /// After an archive or unarchive that changed nothing: says so when [h]
+  /// is gone ([what] is what didn't happen). When it was already so (a
+  /// second click), there's nothing to say.
+  Future<void> _unchanged(Habit h, String what) async {
+    final found = await _guard(
+      'find the habit',
+      () async => (habit: await _repo.getHabit(h.id)),
+    );
+    final still = found?.habit;
+    if (found != null && (still == null || still.deletedAt != null)) {
+      _gone(h.name, what);
+    }
+  }
+
   /// Saves [draft] as a new habit, or as [editing] changed. True when it
   /// was saved (the editor closes); otherwise it said why.
   Future<bool> save(HabitDraft draft, {Habit? editing}) async {
@@ -99,7 +113,8 @@ class HabitActions {
           _repo.setDone(h.id, day, done, today: _container.read(todayProvider)),
     );
     if (ok != false) return;
-    // Nothing was written: a day still to come, or the habit is gone.
+    // Nothing was written: a day still to come, or the habit is gone or
+    // archived.
     final found = await _guard(
       'find the habit',
       () async => (habit: await _repo.getHabit(h.id)),
@@ -109,6 +124,12 @@ class HabitActions {
     final still = found.habit;
     if (still == null || still.deletedAt != null) {
       _gone(h.name, 'nothing was ticked');
+    } else if (still.archivedAt != null) {
+      Toast.errorOn(
+        _messenger,
+        '“${h.name}” is archived, so its days can’t be ticked. Unarchive it '
+        'first.',
+      );
     } else {
       Toast.errorOn(
         _messenger,
@@ -116,6 +137,48 @@ class HabitActions {
         'day, or later.',
       );
     }
+  }
+
+  /// Archives [h] (it leaves the list; its history is kept), with Undo; or,
+  /// with [archived] false, brings it back. True when it changed; false
+  /// when it didn't (said why, or it was already so: a second click, and
+  /// the first click's message stays).
+  Future<bool> setArchived(Habit h, {required bool archived}) async {
+    final ok = await _guard(
+      archived ? 'archive the habit' : 'unarchive the habit',
+      () => _repo.setArchived(h.id, archived: archived),
+    );
+    if (ok == null) return false;
+    if (!ok) {
+      await _unchanged(
+        h,
+        archived ? 'it wasn’t archived' : 'it wasn’t unarchived',
+      );
+      return false;
+    }
+    if (!_messenger.mounted) return true;
+    if (!archived) {
+      Toast.successOn(_messenger, 'Unarchived “${h.name}”.');
+      return true;
+    }
+    Toast.successOn(
+      _messenger,
+      'Archived “${h.name}”. Its history is kept.',
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          final back = await _guard(
+            'undo that',
+            () => _repo.setArchived(h.id, archived: false),
+          );
+          if (back == false) {
+            await _unchanged(h, 'it couldn’t be brought back');
+          }
+        },
+      ),
+    );
+    return true;
   }
 
   /// Deletes [h]. With Undo (it comes back with everything it has done).

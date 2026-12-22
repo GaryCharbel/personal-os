@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
@@ -133,6 +134,79 @@ void main() {
     expect(await doneDays(id), isEmpty);
     expect(await habits.restore('nope'), isFalse);
     expect(await habits.setDone('nope', today, true, today: today), isFalse);
+  });
+
+  test('archiving takes it off the list and keeps its days; unarchiving '
+      'brings it back', () async {
+    final id = await add('Gym');
+    await add('Reading');
+    await habits.setDone(id, today, true, today: today);
+    expect(await habits.setArchived(id, archived: true), isTrue);
+    final archived = (await habits.getHabit(id))!;
+    expect(archived.archivedAt, isNotNull);
+    expect((await habits.watchAll().first).map((h) => h.name), ['Reading']);
+    expect(
+      (await habits.watchAll(includeArchived: true).first).map((h) => h.name),
+      ['Gym', 'Reading'],
+    );
+    expect(await doneDays(id), ['2026-03-11']);
+    // Archiving it again keeps the day it was archived (nothing changed).
+    expect(await habits.setArchived(id, archived: true), isFalse);
+    expect((await habits.getHabit(id))!.archivedAt, archived.archivedAt);
+    expect(await habits.setArchived(id, archived: false), isTrue);
+    expect((await habits.getHabit(id))!.archivedAt, isNull);
+    expect((await habits.watchAll().first).map((h) => h.name), [
+      'Gym',
+      'Reading',
+    ]);
+    expect(await doneDays(id), ['2026-03-11']);
+  });
+
+  test('an archived habit’s days can’t be ticked or unticked', () async {
+    final id = await add('Gym');
+    await habits.setDone(id, DateTime(2026, 3, 9), true, today: today);
+    await habits.setArchived(id, archived: true);
+    expect(await habits.setDone(id, today, true, today: today), isFalse);
+    expect(
+      await habits.setDone(id, DateTime(2026, 3, 9), false, today: today),
+      isFalse,
+    );
+    expect(await doneDays(id), ['2026-03-09']);
+    await habits.setArchived(id, archived: false);
+    expect(await habits.setDone(id, today, true, today: today), isTrue);
+  });
+
+  test('archiving twice, or unarchiving one that isn’t, changes nothing and '
+      'says so', () async {
+    final id = await add('Gym');
+    expect(await habits.setArchived(id, archived: false), isFalse);
+    expect(await habits.setArchived(id, archived: true), isTrue);
+    final at = (await habits.getHabit(id))!.archivedAt;
+    expect(await habits.setArchived(id, archived: true), isFalse);
+    expect((await habits.getHabit(id))!.archivedAt, at);
+  });
+
+  test('restoring a deleted habit marks it changed', () async {
+    final id = await add('Gym');
+    await habits.softDelete(id);
+    // (as if it was deleted long ago)
+    await (db.update(db.habits)..where((h) => h.id.equals(id))).write(
+      HabitsCompanion(updatedAt: Value(DateTime(2026, 1, 1))),
+    );
+    await habits.restore(id);
+    expect(
+      (await habits.getHabit(id))!.updatedAt.isAfter(DateTime(2026, 1, 2)),
+      isTrue,
+    );
+  });
+
+  test('a deleted or missing habit is not archived, and says so', () async {
+    final id = await add('Gym');
+    await habits.softDelete(id);
+    expect(await habits.setArchived(id, archived: true), isFalse);
+    expect((await habits.getHabit(id))!.archivedAt, isNull);
+    expect(await habits.setArchived('nope', archived: true), isFalse);
+    expect(await habits.setArchived('nope', archived: false), isFalse);
   });
 
   test(

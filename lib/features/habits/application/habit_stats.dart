@@ -11,11 +11,15 @@ import 'habits.dart';
 DateTime _plus(DateTime day, int n) =>
     DateTime(day.year, day.month, day.day + n);
 
-/// The day [h] started: the day it was added, or the first day it was done
-/// when that's earlier (days can be ticked from before it was added). What
-/// came before isn't held against it: not "missed", not in "N of M".
-DateTime habitStart(Habit h, Set<String> done) {
-  final added = h.createdAt.toLocal().startOfDay;
+/// The day [h] started: the day it was added. A day before it counts only
+/// when it was ticked (as done), and is never held against it: not
+/// "missed", not in "N of M" unless ticked.
+DateTime habitStart(Habit h) => h.createdAt.toLocal().startOfDay;
+
+/// The first day [h] is looked at from: the day it was added, or its first
+/// tick when that's earlier.
+DateTime _firstDay(Habit h, Set<String> done) {
+  final added = habitStart(h);
   if (done.isEmpty) return added;
   // (yyyy-MM-dd keys sort like their days)
   final first = parseDayKey(done.reduce((a, b) => a.compareTo(b) < 0 ? a : b));
@@ -24,7 +28,9 @@ DateTime habitStart(Habit h, Set<String> done) {
 
 /// The longest [h] was ever kept up, given the days it was done: in days,
 /// or in weeks for "a number of times a week". Counted like [streakOf], so
-/// it's never shorter than the streak it has now. Pure.
+/// it's never shorter than the streak it has now; ticks from before it
+/// was added count too. An archived habit's is counted up to the day it
+/// was archived. Pure.
 Streak bestStreakOf(
   Habit h,
   Set<String> done,
@@ -33,8 +39,8 @@ Streak bestStreakOf(
 }) {
   final weekly = h.schedule == HabitSchedule.weekly;
   if (done.isEmpty) return (count: 0, inWeeks: weekly);
-  final now = today.startOfDay;
-  final first = habitStart(h, done);
+  final now = habitEnd(h, today);
+  final first = _firstDay(h, done);
   var best = 0;
   var run = 0;
   if (weekly) {
@@ -95,7 +101,7 @@ typedef WeekCount = ({
 });
 
 /// [h]'s last [weeks] weeks, oldest first, ending with the week of
-/// [today]. Pure.
+/// [today] (for an archived habit, the week it was archived). Pure.
 List<WeekCount> weekCounts(
   Habit h,
   Set<String> done,
@@ -103,8 +109,8 @@ List<WeekCount> weekCounts(
   int weeks = 8,
   int weekStart = DateTime.monday,
 }) {
-  final thisWeek = today.startOfWeek(weekStart);
-  final first = habitStart(h, done);
+  final thisWeek = habitEnd(h, today).startOfWeek(weekStart);
+  final first = habitStart(h);
   final target = weekTarget(h);
   return [
     for (var i = weeks - 1; i >= 0; i--)
@@ -136,10 +142,12 @@ double? averagePerWeek(List<WeekCount> counts) {
 /// last 7 full weeks." Before there's a full week it says when the average
 /// starts: next week when this week is the habit's first whole one;
 /// otherwise (it started part-way through this week) only once the whole
-/// week after this one is over."
-String averageLabel(List<WeekCount> counts) {
+/// week after this one is over." An [archived] habit with no full week
+/// says it had none before it was archived.
+String averageLabel(List<WeekCount> counts, {bool archived = false}) {
   final avg = averagePerWeek(counts);
   if (avg == null) {
+    if (archived) return 'No full week before it was archived.';
     return counts.last.whole
         ? 'No full week yet: the average starts next week.'
         : 'No full week yet: the average starts once its first whole week '
@@ -164,12 +172,16 @@ enum HeatState {
   /// Today, one of its days, not done yet.
   open,
 
-  /// Nothing was expected: not one of its days, a day before it started,
-  /// or (a number of times a week) simply a day it wasn't done.
+  /// Nothing was expected: not one of its days, a day before it started
+  /// or after it was archived, or (a number of times a week) simply a day
+  /// it wasn't done.
   off,
 
   /// Still to come.
   upcoming,
+
+  /// After an archived habit was put away: nothing was asked of it.
+  afterArchive,
 }
 
 /// One day on a habit's calendar. [label] says what it is ("done",
@@ -183,7 +195,8 @@ typedef HeatCell = ({
 });
 
 /// What [day] is to [h]. [start] is [habitStart], when the caller has it
-/// already. Pure.
+/// already. An archived habit's days can't be ticked, and the days after
+/// it was archived aren't missed. Pure.
 HeatCell heatCellOf(
   Habit h,
   Set<String> done,
@@ -195,18 +208,27 @@ HeatCell heatCellOf(
   final now = today.startOfDay;
   final isDone = done.contains(dayKey(d));
   final scheduled = isScheduledOn(h, d);
+  final archived = isArchived(h);
+  // (an archived habit's "today" is the day it was archived)
+  final end = habitEnd(h, today);
   final HeatState state;
   final String label;
   if (isDone) {
     (state, label) = (HeatState.done, 'done');
+  } else if (archived && d.isAfter(end)) {
+    (state, label) = (HeatState.afterArchive, 'after it was archived');
   } else if (!scheduled) {
     (state, label) = (HeatState.off, 'not one of its days');
   } else if (d.isAfter(now)) {
     (state, label) = (HeatState.upcoming, 'still to come');
-  } else if (d.isBefore(start ?? habitStart(h, done))) {
+  } else if (d.isBefore(start ?? habitStart(h))) {
     (state, label) = (HeatState.off, 'before it started');
   } else if (h.schedule == HabitSchedule.weekly) {
     (state, label) = (HeatState.off, 'not done');
+  } else if (archived && d == end) {
+    // (its last day, still open when it was put away: not a miss, as its
+    // streak and last 30 days count it)
+    (state, label) = (HeatState.off, 'archived that day, not done');
   } else if (d == now) {
     (state, label) = (HeatState.open, 'not done yet');
   } else {
@@ -216,7 +238,8 @@ HeatCell heatCellOf(
     day: d,
     state: state,
     label: label,
-    canTick: !d.isAfter(now) && (scheduled || isDone),
+    // (an archived habit's days are only looked at)
+    canTick: !archived && !d.isAfter(now) && (scheduled || isDone),
   );
 }
 
@@ -228,7 +251,7 @@ List<HeatCell> heatCells(
   DateTime to,
   DateTime today,
 ) {
-  final start = habitStart(h, done);
+  final start = habitStart(h);
   return [
     for (var d = from.startOfDay; !d.isAfter(to.startOfDay); d = _plus(d, 1))
       heatCellOf(h, done, d, today, start: start),
@@ -284,18 +307,20 @@ List<({int column, DateTime month})> monthMarks(
 typedef RecentCompletion = ({int done, int of, bool inWeeks});
 
 /// [h] over the last 30 days up to [today]: the scheduled days done, of
-/// the scheduled days since it started (today only once it's done: it's
+/// the scheduled days since it was added (today only once it's done: it's
 /// still open). For "a number of times a week": the weeks that reached the
-/// number, of the last 4 full weeks (the week it started part-way through
-/// isn't one). Pure.
+/// number, of the last 4 full weeks (the week it was added part-way
+/// through isn't one). A day (or week) before it was added counts only
+/// when it was done. An archived habit's is counted up to the day it was
+/// archived. Pure.
 RecentCompletion recentCompletion(
   Habit h,
   Set<String> done,
   DateTime today, {
   int weekStart = DateTime.monday,
 }) {
-  final now = today.startOfDay;
-  final first = habitStart(h, done);
+  final now = habitEnd(h, today);
+  final first = habitStart(h);
   var n = 0;
   var of = 0;
   if (h.schedule == HabitSchedule.weekly) {
@@ -303,16 +328,18 @@ RecentCompletion recentCompletion(
     final thisWeek = now.startOfWeek(weekStart);
     for (var i = 1; i <= 4; i++) {
       final w = _plus(thisWeek, -7 * i);
-      if (w.isBefore(first)) continue;
+      final reached = doneThisWeek(h, done, w, weekStart: weekStart) >= target;
+      if (w.isBefore(first) && !reached) continue;
       of++;
-      if (doneThisWeek(h, done, w, weekStart: weekStart) >= target) n++;
+      if (reached) n++;
     }
     return (done: n, of: of, inWeeks: true);
   }
   for (var i = 0; i < 30; i++) {
     final d = _plus(now, -i);
-    if (d.isBefore(first) || !isScheduledOn(h, d)) continue;
+    if (!isScheduledOn(h, d)) continue;
     final isDone = done.contains(dayKey(d));
+    if (d.isBefore(first) && !isDone) continue;
     if (isDone) n++;
     if (isDone || d != now) of++;
   }
@@ -342,7 +369,8 @@ typedef HabitsSummary = ({
 /// number. A habit that started this week is only asked for the scheduled
 /// days it has had (a number of times a week isn't in the week's figure
 /// until its first whole week). Streaks in weeks are compared with streaks in days by their
-/// length in days; the first in the list wins a tie.
+/// length in days; the first in the list wins a tie. Archived habits
+/// aren't in it.
 HabitsSummary habitsSummary(
   List<HabitEntry> entries,
   DateTime today, {
@@ -359,19 +387,24 @@ HabitsSummary habitsSummary(
   var bestDays = 0;
   for (final e in entries) {
     final h = e.habit;
+    if (isArchived(h)) continue;
     final t = weekTarget(h);
     final n = doneThisWeek(h, e.done, today, weekStart: weekStart);
     final week = today.startOfWeek(weekStart);
-    final first = habitStart(h, e.done);
+    final first = habitStart(h);
     if (!first.isAfter(week)) {
       weekDone += n > t ? t : n;
       target += t;
     } else if (h.schedule != HabitSchedule.weekly) {
-      // Started this week: of its days since then.
+      // Added this week: of its days since then, and the days before it
+      // that were ticked.
       var had = 0;
       for (var d = 0; d < 7; d++) {
         final day = _plus(week, d);
-        if (!day.isBefore(first) && isScheduledOn(h, day)) had++;
+        if (isScheduledOn(h, day) &&
+            (!day.isBefore(first) || e.done.contains(dayKey(day)))) {
+          had++;
+        }
       }
       weekDone += n > had ? had : n;
       target += had;

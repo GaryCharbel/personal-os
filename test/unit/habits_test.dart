@@ -8,6 +8,7 @@ Habit habit({
   HabitSchedule schedule = HabitSchedule.daily,
   int timesPerWeek = 3,
   int weekdayMask = 127,
+  DateTime? archived,
 }) {
   final at = DateTime(2026);
   return Habit(
@@ -22,6 +23,7 @@ Habit habit({
     timesPerWeek: timesPerWeek,
     weekdayMask: weekdayMask,
     sortOrder: 0,
+    archivedAt: archived,
   );
 }
 
@@ -36,6 +38,25 @@ void main() {
     expect(weekdaysOf(maskOf([1, 3, 5])), [1, 3, 5]);
     expect(weekdaysOf(127), [1, 2, 3, 4, 5, 6, 7]);
     expect(maskOf(const []), 0);
+  });
+
+  test('the schedule in short, for a row: a number of times a week as '
+      '"3×/week"', () {
+    expect(
+      scheduleShort(habit(schedule: HabitSchedule.weekly, timesPerWeek: 3)),
+      '3×/week',
+    );
+    expect(
+      scheduleShort(habit(schedule: HabitSchedule.weekly, timesPerWeek: 1)),
+      '1×/week',
+    );
+    expect(scheduleShort(habit()), 'Every day');
+    expect(
+      scheduleShort(
+        habit(schedule: HabitSchedule.custom, weekdayMask: maskOf([1, 3, 5])),
+      ),
+      'Mon, Wed, Fri',
+    );
   });
 
   test('the schedule in words', () {
@@ -207,7 +228,7 @@ void main() {
       expect(fresh.copyWith(name: 'Gym').problem, isNull);
       expect(
         fresh.copyWith(name: 'x' * 121).problem,
-        allOf(contains('121'), contains('120')),
+        allOf(contains('121'), contains('at most 120')),
       );
     });
 
@@ -229,6 +250,68 @@ void main() {
       expect(d.weekdays, {2, 4});
       expect(d.schedule, HabitSchedule.custom);
       expect(d.name, 'Gym');
+    });
+  });
+
+  group('archived habits on the page', () {
+    final archivedOn = DateTime(2026, 3, 2);
+    HabitEntry entry(String id, {bool archived = false}) => (
+      habit: habit(
+        archived: archived ? archivedOn : null,
+      ).copyWith(id: id, name: id),
+      done: const <String>{},
+    );
+    List<String> ids(List<HabitEntry> list) => [
+      for (final e in list) e.habit.id,
+    ];
+
+    test('whether a habit is archived', () {
+      expect(isArchived(habit()), isFalse);
+      expect(isArchived(habit(archived: archivedOn)), isTrue);
+    });
+
+    test('hidden: only the active ones, and how many are hidden', () {
+      final page = habitsPageOf([
+        entry('gym'),
+        entry('boxing', archived: true),
+        entry('reading'),
+        entry('yoga', archived: true),
+      ], showArchived: false);
+      expect(ids(page.active), ['gym', 'reading']);
+      expect(page.archived, isEmpty);
+      expect(page.archivedHidden, 2);
+    });
+
+    test('shown: in a group of their own, in their order', () {
+      final page = habitsPageOf([
+        entry('gym'),
+        entry('boxing', archived: true),
+        entry('reading'),
+        entry('yoga', archived: true),
+      ], showArchived: true);
+      expect(ids(page.active), ['gym', 'reading']);
+      expect(ids(page.archived), ['boxing', 'yoga']);
+      expect(page.archivedHidden, 0);
+    });
+
+    test('nothing archived, or nothing at all', () {
+      var page = habitsPageOf([entry('gym')], showArchived: false);
+      expect(ids(page.active), ['gym']);
+      expect(page.archived, isEmpty);
+      expect(page.archivedHidden, 0);
+      page = habitsPageOf(const [], showArchived: true);
+      expect(page.active, isEmpty);
+      expect(page.archived, isEmpty);
+      expect(page.archivedHidden, 0);
+    });
+
+    test('only archived habits, hidden: nothing to list, all hidden', () {
+      final page = habitsPageOf([
+        entry('boxing', archived: true),
+      ], showArchived: false);
+      expect(page.active, isEmpty);
+      expect(page.archived, isEmpty);
+      expect(page.archivedHidden, 1);
     });
   });
 }

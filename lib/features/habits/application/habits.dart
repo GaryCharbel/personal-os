@@ -70,6 +70,23 @@ String scheduleLabel(Habit h) {
   }
 }
 
+/// [h]'s schedule in short, for a row where room is tight: "3×/week" for
+/// a number of times a week; otherwise as [scheduleLabel] says it.
+String scheduleShort(Habit h) => h.schedule == HabitSchedule.weekly
+    ? '${h.timesPerWeek.clamp(1, 7)}×/week'
+    : scheduleLabel(h);
+
+/// The last day [h] is counted up to: [today], or for an archived habit the
+/// day it was archived (in local time) when that's earlier. Its figures
+/// stop there rather than falling day by day while it's put away. Pure.
+DateTime habitEnd(Habit h, DateTime today) {
+  final now = today.startOfDay;
+  final at = h.archivedAt;
+  if (at == null) return now;
+  final day = at.toLocal().startOfDay;
+  return day.isBefore(now) ? day : now;
+}
+
 /// A habit's run of success up to today: in days, or in weeks for "a
 /// number of times a week".
 typedef Streak = ({int count, bool inWeeks});
@@ -80,14 +97,15 @@ typedef Streak = ({int count, bool inWeeks});
 /// By day: the scheduled days done in a row, back from today (days it
 /// isn't scheduled on don't break it). By week: the weeks in a row that
 /// reached the target. Today, or this week, still being open doesn't
-/// break a streak: it just isn't counted yet. Pure.
+/// break a streak: it just isn't counted yet. An archived habit's streak
+/// is counted up to the day it was archived ([habitEnd]). Pure.
 Streak streakOf(
   Habit h,
   Set<String> done,
   DateTime today, {
   int weekStart = DateTime.monday,
 }) {
-  final now = today.startOfDay;
+  final now = habitEnd(h, today);
   if (h.schedule == HabitSchedule.weekly) {
     final target = weekTarget(h);
     final thisWeek = now.startOfWeek(weekStart);
@@ -141,14 +159,61 @@ int doneThisWeek(
   return n;
 }
 
+/// Whether [h] is archived: off the list and out of the figures, with
+/// what it has done kept.
+bool isArchived(Habit h) => h.archivedAt != null;
+
 /// A habit with the days it was done.
 typedef HabitEntry = ({Habit habit, Set<String> done});
 
-/// Every habit in the current Work/Personal view, in its order.
+/// What the Habits page lists: the active habits, the archived ones (only
+/// while they're shown), and how many archived ones are hidden.
+typedef HabitsPage = ({
+  List<HabitEntry> active,
+  List<HabitEntry> archived,
+  int archivedHidden,
+});
+
+/// [entries] split into the active habits and the archived ones, each in
+/// their order; the archived ones are listed only with [showArchived].
+/// Pure.
+HabitsPage habitsPageOf(
+  List<HabitEntry> entries, {
+  required bool showArchived,
+}) {
+  final active = <HabitEntry>[];
+  final archived = <HabitEntry>[];
+  for (final e in entries) {
+    (isArchived(e.habit) ? archived : active).add(e);
+  }
+  return (
+    active: active,
+    archived: showArchived ? archived : const [],
+    archivedHidden: showArchived ? 0 : archived.length,
+  );
+}
+
+/// Whether the Habits page lists archived habits too.
+class ShowArchivedHabits extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
+}
+
+final showArchivedHabitsProvider = NotifierProvider<ShowArchivedHabits, bool>(
+  ShowArchivedHabits.new,
+);
+
+/// Every habit in the current Work/Personal view, archived included, in
+/// its order.
 final habitsListProvider = StreamProvider.autoDispose<List<Habit>>(
   (ref) => ref
       .watch(habitRepositoryProvider)
-      .watchAll(environment: ref.watch(environmentFilterProvider).environment),
+      .watchAll(
+        environment: ref.watch(environmentFilterProvider).environment,
+        includeArchived: true,
+      ),
 );
 
 /// How far back the page reads what was done (streaks are counted within
@@ -175,20 +240,19 @@ final habitDoneDaysProvider =
 /// The Habits page, live: once both the habits and what was done are in
 /// (a habit never shows an empty week while that loads), and an error in
 /// either is the page's error.
-final habitsPageProvider = Provider.autoDispose<AsyncValue<List<HabitEntry>>>((
-  ref,
-) {
+final habitsPageProvider = Provider.autoDispose<AsyncValue<HabitsPage>>((ref) {
   final done = ref.watch(habitDoneDaysProvider);
   final list = ref.watch(habitsListProvider);
+  final showArchived = ref.watch(showArchivedHabitsProvider);
   if (!done.hasValue) {
     return done.hasError
         ? AsyncError(done.error!, done.stackTrace!)
         : const AsyncLoading();
   }
   return list.whenData(
-    (list) => [
+    (list) => habitsPageOf([
       for (final h in list)
         (habit: h, done: done.value![h.id] ?? const <String>{}),
-    ],
+    ], showArchived: showArchived),
   );
 });

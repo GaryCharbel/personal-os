@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../application/habit_actions.dart';
 import '../application/habit_stats.dart';
 import '../application/habits.dart';
 import 'habit_editor.dart';
@@ -114,6 +118,13 @@ class _Details extends ConsumerWidget {
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final formats = ref.watch(dateFormatsProvider);
     final color = Color(h.color | 0xFF000000);
+    final archivedAt = h.archivedAt?.toLocal();
+    final ticking = archivedAt == null
+        ? 'Click a day on the calendar to tick it or take the tick back (or '
+              'Tab to the calendar, move with the arrow keys and press '
+              'Enter).'
+        : 'It’s archived: its days are only to look at until you unarchive '
+              'it.';
     final streak = streakOf(h, done, today, weekStart: weekStart);
     final best = bestStreakOf(h, done, today, weekStart: weekStart);
     final recent = recentCompletion(h, done, today, weekStart: weekStart);
@@ -189,20 +200,20 @@ class _Details extends ConsumerWidget {
           info:
               'How this habit has gone: its streaks, the last 30 days (or 4 '
               'weeks), a calendar of the last 26 weeks and its last 8 weeks. '
-              'Click a day on the calendar to tick it or take the tick back '
-              '(or Tab to the calendar, move with the arrow keys and press '
-              'Enter). '
-              'Esc goes back to all habits.',
+              '$ticking Esc goes back to all habits.',
           actions: [
-            Tooltip(
-              message: 'Change its name, colour or schedule',
-              child: OutlinedButton.icon(
-                key: const Key('habit-details-edit'),
-                onPressed: () => showHabitEditor(context, habit: h),
-                icon: const Icon(Icons.edit_rounded, size: 18),
-                label: const Text('Edit'),
+            _ArchiveButton(habit: h),
+            // (an archived habit is unarchived before it's changed)
+            if (archivedAt == null)
+              Tooltip(
+                message: 'Change its name, colour or schedule',
+                child: OutlinedButton.icon(
+                  key: const Key('habit-details-edit'),
+                  onPressed: () => showHabitEditor(context, habit: h),
+                  icon: const Icon(Icons.edit_rounded, size: 18),
+                  label: const Text('Edit'),
+                ),
               ),
-            ),
           ],
         ),
         Expanded(
@@ -243,6 +254,33 @@ class _Details extends ConsumerWidget {
                   ),
                 ],
               ),
+              if (archivedAt != null) ...[
+                const SizedBox(height: Insets.sm),
+                Row(
+                  key: const Key('habit-details-archived'),
+                  children: [
+                    const Icon(
+                      Icons.inventory_2_rounded,
+                      size: 16,
+                      color: AppPalette.warning,
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    Expanded(
+                      child: Text(
+                        'Archived on ${formats.shortDate(archivedAt)} '
+                        '${archivedAt.year}: off the list and out of the '
+                        'figures. Unarchive it to tick its days again.',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: g.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: Insets.lg),
               HabitTileRow(tiles: tiles),
               const SizedBox(height: Insets.lg),
@@ -293,6 +331,69 @@ class _Details extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Archive, or Unarchive for an archived habit: one button that changes
+/// its words, so the keyboard stays on it. A second click while the first
+/// is saving, or straight after it (a double click), is ignored: two quick
+/// clicks don't archive and then unarchive.
+class _ArchiveButton extends StatefulWidget {
+  const _ArchiveButton({required this.habit});
+
+  final Habit habit;
+
+  @override
+  State<_ArchiveButton> createState() => _ArchiveButtonState();
+}
+
+class _ArchiveButtonState extends State<_ArchiveButton> {
+  bool _busy = false;
+
+  /// Running for a double click's length after a change: a click meanwhile
+  /// is the second half of a double click.
+  Timer? _settling;
+
+  @override
+  void dispose() {
+    _settling?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    if (_busy || _settling != null) return;
+    _busy = true;
+    try {
+      await HabitActions.of(
+        context,
+      ).setArchived(widget.habit, archived: !isArchived(widget.habit));
+    } finally {
+      _busy = false;
+      if (mounted) {
+        _settling = Timer(kDoubleTapTimeout, () => _settling = null);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final archived = isArchived(widget.habit);
+    return Tooltip(
+      message: archived
+          ? 'Back on the list, to tick its days again. The days since it '
+                'was archived count as missed again.'
+          : 'Archive it: off the list and out of the figures, with its '
+                'history kept',
+      child: OutlinedButton.icon(
+        key: const Key('habit-details-archive'),
+        onPressed: _toggle,
+        icon: Icon(
+          archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+          size: 18,
+        ),
+        label: Text(archived ? 'Unarchive' : 'Archive'),
+      ),
     );
   }
 }
