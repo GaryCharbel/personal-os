@@ -515,6 +515,10 @@ class _Field extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    assert(
+      _labels.contains(label),
+      'Add "$label" to _Field._labels so its width is measured.',
+    );
     final style = context.text.labelMedium?.copyWith(
       color: context.glass.textSecondary,
     );
@@ -533,10 +537,10 @@ class _Field extends StatelessWidget {
         ),
       );
     }
-    return _inline(context);
+    return _inline(style);
   }
 
-  Widget _inline(BuildContext context) => Padding(
+  Widget _inline(TextStyle? style) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 1),
     child: ConstrainedBox(
       // Every property row the same height, whatever its control.
@@ -550,12 +554,7 @@ class _Field extends StatelessWidget {
             width: _labelWidth,
             child: Padding(
               padding: EdgeInsets.only(top: alignTop ? 10 : 0),
-              child: Text(
-                label,
-                style: context.text.labelMedium?.copyWith(
-                  color: context.glass.textSecondary,
-                ),
-              ),
+              child: Text(label, style: style),
             ),
           ),
           Expanded(child: child),
