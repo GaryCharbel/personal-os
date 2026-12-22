@@ -83,6 +83,16 @@ class FocusStopResult {
   final DateTime? pausedAt;
 }
 
+/// Starting a block with a length outside [customMinutesRange].
+class FocusLengthInvalid implements Exception {
+  const FocusLengthInvalid();
+
+  @override
+  String toString() =>
+      'A custom session runs ${customMinutesRange.min} to '
+      '${customMinutesRange.max} minutes. Change the length, then start.';
+}
+
 /// Starting a session on a task that was deleted meanwhile.
 class FocusTaskGone implements Exception {
   const FocusTaskGone();
@@ -233,7 +243,8 @@ class FocusRepository {
   /// Starts a session now. With [taskId], the task is read again here: the
   /// session takes its current side and project, whatever the caller
   /// remembered. Throws [FocusAlreadyRunning] when one is open, and
-  /// [FocusTaskGone] when the task was deleted. [plannedMinutes] is ignored
+  /// [FocusTaskGone] when the task was deleted, and [FocusLengthInvalid]
+  /// for a length outside [customMinutesRange]. [plannedMinutes] is ignored
   /// for a stopwatch.
   Future<String> start({
     required FocusMode mode,
@@ -253,6 +264,11 @@ class FocusRepository {
     String? taskId,
     LifeEnvironment env,
   ) async {
+    // Checked here, in the same step as the start: whatever the screen
+    // showed, a 0-minute block can never begin.
+    if (!plannedLengthOk(mode, plannedMinutes)) {
+      throw const FocusLengthInvalid();
+    }
     String? projectId;
     if (taskId != null) {
       final task = await (_db.select(

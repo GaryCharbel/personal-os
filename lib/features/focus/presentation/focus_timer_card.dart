@@ -131,6 +131,25 @@ class _SetupState extends ConsumerState<_Setup> {
         setup.mode == FocusMode.custom &&
         (planned! < customMinutesRange.min || planned > customMinutesRange.max);
     final task = setup.task;
+    if (task != null) {
+      // Moved, renamed or deleted since it was picked: follow it.
+      ref.listen(focusSetupTaskProvider(task.id), (_, next) {
+        if (!next.hasValue) return;
+        final live = next.value;
+        if (live == null || live.deletedAt != null) {
+          _set((s) => s.copyWith(task: () => null));
+          Toast.error(
+            context,
+            'That task was deleted, so it was taken off the focus set-up. '
+            'Pick another or focus without a task.',
+          );
+        } else if (live.title != task.title ||
+            live.environment != task.environment ||
+            live.projectId != task.projectId) {
+          _set((s) => s.copyWith(task: () => live));
+        }
+      });
+    }
 
     final face = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

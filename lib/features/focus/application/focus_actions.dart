@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
-import '../../../data/db/app_database.dart';
 import '../../../data/repositories/focus_repository.dart';
 import '../../../domain/services/focus_clock.dart';
 import '../../../services/logger.dart';
@@ -32,6 +31,9 @@ class FocusActions {
     try {
       return await op();
     } on FocusAlreadyRunning catch (e) {
+      Toast.errorOn(_messenger, e.toString());
+      return null;
+    } on FocusLengthInvalid catch (e) {
       Toast.errorOn(_messenger, e.toString());
       return null;
     } on FocusTaskGone catch (e) {
@@ -81,22 +83,6 @@ class FocusActions {
       ? ' on a deleted task'
       : ' on “${e.taskTitle}”';
 
-  /// The custom length is out of range: says so. True when it's fine.
-  bool _lengthOk(FocusSetup setup) {
-    final planned = setup.plannedMinutes;
-    if (setup.mode != FocusMode.custom ||
-        (planned! >= customMinutesRange.min &&
-            planned <= customMinutesRange.max)) {
-      return true;
-    }
-    Toast.errorOn(
-      _messenger,
-      'A custom session runs ${customMinutesRange.min} to '
-      '${customMinutesRange.max} minutes. Change the length, then start.',
-    );
-    return false;
-  }
-
   void _sayStarted(FocusSetup setup) {
     final planned = setup.plannedMinutes;
     final length = planned == null
@@ -110,7 +96,6 @@ class FocusActions {
   /// started.
   Future<bool> start() async {
     final setup = _container.read(focusSetupProvider);
-    if (!_lengthOk(setup)) return false;
     final env = _container.read(focusEnvironmentProvider);
     final id = await _guard(
       'start the session',
@@ -183,8 +168,8 @@ class FocusActions {
   /// session). True when one was started.
   Future<bool> startOrStop() async {
     final setup = _container.read(focusSetupProvider);
-    final open = _container.read(focusRunningProvider).value;
-    if (open == null && !_lengthOk(setup)) return false;
+    // (The length is checked in the same step as the start, against the
+    // database, not against what the screen last showed.)
     final env = _container.read(focusEnvironmentProvider);
     final r = await _guard(
       'start or stop the session',

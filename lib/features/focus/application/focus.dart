@@ -26,6 +26,12 @@ final focusTodayProvider = StreamProvider.autoDispose<List<FocusEntry>>(
       ),
 );
 
+/// The set-up's task as it is now (null once it's gone), so the set-up
+/// shows its current title and side, and drops it when it's deleted.
+final focusSetupTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
+  (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
+);
+
 /// What the next session will be: its mode, its length when custom, its
 /// task (or none) and, without a task, the side it goes to.
 class FocusSetup {
@@ -62,9 +68,6 @@ class FocusSetup {
     environment: environment == null ? this.environment : environment(),
   );
 }
-
-/// Custom sessions run from 1 minute to 10 hours.
-const customMinutesRange = (min: 1, max: 600);
 
 /// The next session's setup, kept while the app runs (Ctrl+Shift+F starts
 /// what the Focus page has set up).
@@ -166,17 +169,19 @@ class FocusRecoveryController extends AsyncNotifier<FocusRecoveryPrompt?> {
     return open == null ? null : _hold(open, afterGap: false);
   }
 
-  Future<FocusRecoveryPrompt> _hold(
+  /// Holds [e] and returns the question to ask, or null when there's
+  /// nothing to ask any more: it was stopped (and maybe another started)
+  /// at that very moment, so a question (and its Discard) must not be
+  /// about a session already saved.
+  Future<FocusRecoveryPrompt?> _hold(
     FocusEntry e, {
     required bool afterGap,
   }) async {
     final repo = ref.read(focusRepositoryProvider);
     final held = !e.paused && await repo.hold(e.session.id, e.lastActive);
-    return FocusRecoveryPrompt(
-      entry: await repo.running() ?? e,
-      held: held,
-      afterGap: afterGap,
-    );
+    final now = await repo.running();
+    if (now == null || now.session.id != e.session.id) return null;
+    return FocusRecoveryPrompt(entry: now, held: held, afterGap: afterGap);
   }
 
   bool _checking = false;
@@ -186,7 +191,9 @@ class FocusRecoveryController extends AsyncNotifier<FocusRecoveryPrompt?> {
   /// user is asked. True when a prompt is up (new or already there).
   Future<bool> checkGap() async {
     if (state.isLoading || state.value != null) return true;
-    if (_checking) return false;
+    // One check at a time; meanwhile the heartbeat mustn't stamp the
+    // session alive (it would hide the gap being looked at).
+    if (_checking) return true;
     _checking = true;
     try {
       final e = await ref.read(focusRepositoryProvider).running();
@@ -196,6 +203,7 @@ class FocusRecoveryController extends AsyncNotifier<FocusRecoveryPrompt?> {
         return false;
       }
       final prompt = await _hold(e, afterGap: true);
+      if (prompt == null) return false;
       if (ref.mounted) state = AsyncData(prompt);
       return true;
     } finally {

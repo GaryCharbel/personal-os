@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/features/focus/application/focus.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -436,6 +438,106 @@ void main() {
     ))!;
     expect(s.endedAt, DateTime(2026, 5, 4, 9, 10));
     expect(find.textContaining('Focus saved at 9:10 AM: 10m'), findsOneWidget);
+  });
+
+  group('the PC slept, seen from another page', () {
+    /// A session on the Tasks page, last seen at 9:10, then 8 hours of
+    /// silence.
+    Future<String> sleptOn(WidgetTester tester) async {
+      await open(tester, location: '/tasks');
+      final id = (await tester.runAsync(
+        () => focus.start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: LifeEnvironment.work,
+        ),
+      ))!;
+      await settleApp(tester);
+      clock = DateTime(2026, 5, 4, 9, 10);
+      await tester.runAsync(() => focus.heartbeat(id));
+      await settleApp(tester);
+      clock = DateTime(2026, 5, 4, 17, 10);
+      return id;
+    }
+
+    Future<void> expectHeldAndEnd(WidgetTester tester, String id) async {
+      expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
+      expect(find.text('Keep running (+8h)'), findsOneWidget);
+      expect((await running(tester))!.pausedAt, DateTime(2026, 5, 4, 9, 10));
+      await tap(tester, 'focus-recovery-end');
+      final s = (await tester.runAsync(
+        () => db.select(db.focusSessions).getSingle(),
+      ))!;
+      expect(s.id, id);
+      expect(s.endedAt, DateTime(2026, 5, 4, 9, 10));
+      expect(
+        find.textContaining('Focus saved at 9:10 AM: 10m'),
+        findsOneWidget,
+      );
+    }
+
+    testWidgets('the next heartbeat finds the gap and asks', (tester) async {
+      final id = await sleptOn(tester);
+      expect(find.byKey(const Key('focus-timer')), findsNothing);
+      await tester.pump(focusHeartbeatEvery);
+      await settleApp(tester);
+      await expectHeldAndEnd(tester, id);
+    });
+
+    testWidgets('the app coming back to the front finds the gap and asks', (
+      tester,
+    ) async {
+      final id = await sleptOn(tester);
+      // Away and back, one step at a time (as the platform reports it).
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+      }
+      await settleApp(tester);
+      await expectHeldAndEnd(tester, id);
+    });
+  });
+
+  testWidgets('the set-up follows its task: moved to the other side or '
+      'renamed it shows that; deleted, it is taken off with a message', (
+    tester,
+  ) async {
+    final t = await tasks.create(
+      title: 'Draft the launch plan',
+      environment: LifeEnvironment.work,
+    );
+    await open(tester);
+    await tester.tap(find.text('WORK').last);
+    await settleApp(tester);
+    await tap(tester, 'focus-task');
+    await tester.tap(find.text('Draft the launch plan'));
+    await settleApp(tester);
+    expect(find.text('Draft the launch plan'), findsOneWidget);
+
+    await tester.runAsync(
+      () => (db.update(db.tasks)..where((x) => x.id.equals(t))).write(
+        const TasksCompanion(
+          title: Value('Draft the relaunch plan'),
+          environment: Value(LifeEnvironment.personal),
+        ),
+      ),
+    );
+    await settleApp(tester);
+    expect(find.text('Draft the relaunch plan'), findsOneWidget);
+    expect(find.text('Personal'), findsOneWidget, reason: 'its side pill');
+
+    await tester.runAsync(() => tasks.softDelete([t]));
+    await settleApp(tester);
+    expect(find.text('Choose a task'), findsOneWidget);
+    expect(
+      find.textContaining('That task was deleted, so it was taken off'),
+      findsOneWidget,
+    );
   });
 
   group('recovery at launch', () {

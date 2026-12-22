@@ -12,6 +12,20 @@ import '../models/enums.dart';
 /// The length of a Pomodoro block.
 const pomodoroMinutes = 25;
 
+/// Custom sessions run from 1 minute to 10 hours.
+const customMinutesRange = (min: 1, max: 600);
+
+/// Whether [plannedMinutes] is a length a [mode] session can start with:
+/// any for a stopwatch (it has none), 25 for a Pomodoro, and within
+/// [customMinutesRange] for a custom block.
+bool plannedLengthOk(FocusMode mode, int? plannedMinutes) => switch (mode) {
+  FocusMode.stopwatch => true,
+  FocusMode.pomodoro || FocusMode.custom =>
+    plannedMinutes != null &&
+        plannedMinutes >= customMinutesRange.min &&
+        plannedMinutes <= customMinutesRange.max,
+};
+
 /// Sessions shorter than this (focused time) are thrown away on stop.
 const minimumFocus = Duration(minutes: 1);
 

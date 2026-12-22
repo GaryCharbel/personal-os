@@ -414,4 +414,42 @@ void main() {
     expect(await focus.hold(id, now), isFalse);
     expect((await focus.running())!.pausedAt, pausedAt);
   });
+
+  test('a custom length outside 1 to 600 minutes is refused in the '
+      'repository, whatever the screen thought', () async {
+    for (final bad in [0, 601, null]) {
+      await expectLater(
+        focus.start(
+          mode: FocusMode.custom,
+          plannedMinutes: bad,
+          env: LifeEnvironment.work,
+        ),
+        throwsA(isA<FocusLengthInvalid>()),
+        reason: '$bad minutes',
+      );
+      await expectLater(
+        focus.startOrStop(
+          mode: FocusMode.custom,
+          plannedMinutes: bad,
+          env: LifeEnvironment.work,
+        ),
+        throwsA(isA<FocusLengthInvalid>()),
+      );
+    }
+    expect(await focus.running(), isNull);
+    // With one running, the same call stops it: the length doesn't matter.
+    final id = await startPomodoro();
+    wait(const Duration(minutes: 2));
+    final r = await focus.startOrStop(
+      mode: FocusMode.custom,
+      plannedMinutes: 0,
+      env: LifeEnvironment.work,
+    );
+    expect(r.stopped!.before.id, id);
+    // A stopwatch has no length to check.
+    expect(
+      await focus.start(mode: FocusMode.stopwatch, env: LifeEnvironment.work),
+      isNotNull,
+    );
+  });
 }
