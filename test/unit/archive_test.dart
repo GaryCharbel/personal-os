@@ -67,6 +67,7 @@ Reminder _reminder(
   DateTime? deletedAt, {
   LifeEnvironment env = _work,
   String? eventId,
+  String? taskId,
 }) => Reminder(
   id: id,
   createdAt: _made,
@@ -79,6 +80,7 @@ Reminder _reminder(
   status: ReminderStatus.active,
   remindAt: _made,
   eventId: eventId,
+  taskId: taskId,
 );
 
 Note _note(
@@ -88,6 +90,7 @@ Note _note(
   String title = '',
   String body = '',
   String? projectId,
+  String? taskId,
 }) => Note(
   id: id,
   createdAt: _made,
@@ -98,6 +101,7 @@ Note _note(
   environment: env,
   pinned: false,
   projectId: projectId,
+  taskId: taskId,
 );
 
 void main() {
@@ -163,12 +167,40 @@ void main() {
       expect(tasks.map((e) => e.parentDeleted), [true, false, false]);
       expect(tasks.first.parentTitle, 'Project gone');
       expect(tasks.first.parentId, 'gone');
+      expect(tasks.first.parentKind, ArchiveKind.project);
+      expect(tasks.first.parentKey, 'project:gone');
       expect(tasks[1].parentTitle, isNull);
       final note = groups.last.entries.single;
       expect(note.parentDeleted, isTrue);
       expect(note.parentTitle, 'Project gone');
       // The live project isn't in the Archive.
       expect(groups[1].entries.map((e) => e.id), ['gone']);
+    });
+
+    test('a reminder or note whose task is deleted too says so', () {
+      final groups = archiveGroupsOf(
+        tasks: [_task('gone', day(4))],
+        projects: [_project('p', day(4))],
+        reminders: [
+          _reminder('r', day(3), taskId: 'gone'),
+          _reminder('free', day(2), taskId: 'live'),
+        ],
+        notes: [
+          // Both deleted: the task is the nearer one.
+          _note('n', day(3), title: 'Plan', taskId: 'gone', projectId: 'p'),
+        ],
+      );
+      final reminder = groups[2].entries.first;
+      expect(groups[2].kind, ArchiveKind.reminder);
+      expect(reminder.parentDeleted, isTrue);
+      expect(reminder.parentKind, ArchiveKind.task);
+      expect(reminder.parentTitle, 'Task gone');
+      expect(reminder.parentId, 'gone');
+      expect(reminder.parentKey, 'task:gone');
+      expect(groups[2].entries.last.parentDeleted, isFalse);
+      final note = groups[3].entries.single;
+      expect(note.parentKind, ArchiveKind.task);
+      expect(note.parentKey, 'task:gone');
     });
 
     test('an event reminder is left out: it follows its event', () {
@@ -189,35 +221,45 @@ void main() {
     });
   });
 
-  group('relativeAgo', () {
+  group('timeAgo', () {
     final now = DateTime(2026, 12, 22, 14, 30);
+    String ago(Duration d) => timeAgo(now.subtract(d), now);
 
-    test('within today, by the clock', () {
-      expect(relativeAgo(now, now), 'just now');
-      expect(relativeAgo(now.add(const Duration(minutes: 5)), now), 'just now');
-      expect(relativeAgo(DateTime(2026, 12, 22, 14, 29, 30), now), 'just now');
-      expect(relativeAgo(DateTime(2026, 12, 22, 14, 29), now), '1 minute ago');
-      expect(relativeAgo(DateTime(2026, 12, 22, 14, 5), now), '25 minutes ago');
-      expect(relativeAgo(DateTime(2026, 12, 22, 13, 20), now), '1 hour ago');
-      expect(relativeAgo(DateTime(2026, 12, 22, 0, 10), now), '14 hours ago');
+    test('under a minute, or ahead of the clock, is just now', () {
+      expect(timeAgo(now, now), 'just now');
+      expect(ago(const Duration(seconds: 59)), 'just now');
+      expect(timeAgo(now.add(const Duration(minutes: 5)), now), 'just now');
     });
 
-    test('before today, by calendar days', () {
+    test('under a day, by the clock', () {
+      expect(ago(const Duration(minutes: 1)), '1 minute ago');
+      expect(ago(const Duration(minutes: 20)), '20 minutes ago');
+      expect(ago(const Duration(hours: 1)), '1 hour ago');
+      expect(ago(const Duration(hours: 3, minutes: 50)), '3 hours ago');
+      // 23:50 yesterday at 00:10 is still minutes, not "yesterday".
       expect(
-        relativeAgo(
-          DateTime(2026, 12, 21, 23, 50),
-          DateTime(2026, 12, 22, 0, 10),
-        ),
-        'yesterday',
+        timeAgo(DateTime(2026, 12, 21, 23, 50), DateTime(2026, 12, 22, 0, 10)),
+        '20 minutes ago',
       );
-      expect(relativeAgo(DateTime(2026, 12, 21, 8), now), 'yesterday');
-      expect(relativeAgo(DateTime(2026, 12, 19, 20), now), '3 days ago');
-      expect(relativeAgo(DateTime(2026, 12, 9), now), '13 days ago');
-      expect(relativeAgo(DateTime(2026, 12, 8), now), '2 weeks ago');
-      expect(relativeAgo(DateTime(2026, 11, 1), now), '7 weeks ago');
-      expect(relativeAgo(DateTime(2026, 10, 1), now), '2 months ago');
-      expect(relativeAgo(DateTime(2025, 12, 22), now), '1 year ago');
-      expect(relativeAgo(DateTime(2023, 6, 1), now), '3 years ago');
+      expect(ago(const Duration(hours: 23, minutes: 59)), '23 hours ago');
+    });
+
+    test('from a day, by local calendar days', () {
+      expect(timeAgo(DateTime(2026, 12, 21, 14, 30), now), 'yesterday');
+      expect(timeAgo(DateTime(2026, 12, 20, 23), now), '2 days ago');
+      expect(timeAgo(DateTime(2026, 12, 16, 9), now), '6 days ago');
+    });
+
+    test('weeks, months, almost a year, years', () {
+      expect(timeAgo(DateTime(2026, 12, 15, 9), now), '1 week ago');
+      expect(timeAgo(DateTime(2026, 11, 24, 9), now), '4 weeks ago');
+      expect(timeAgo(DateTime(2026, 11, 22, 9), now), '1 month ago');
+      expect(timeAgo(DateTime(2026, 6, 22), now), '6 months ago');
+      expect(timeAgo(DateTime(2026, 1, 27), now), '10 months ago');
+      expect(timeAgo(DateTime(2026, 1, 26), now), 'almost a year ago');
+      expect(timeAgo(DateTime(2025, 12, 23), now), 'almost a year ago');
+      expect(timeAgo(DateTime(2025, 12, 22), now), '1 year ago');
+      expect(timeAgo(DateTime(2023, 6, 1), now), '3 years ago');
     });
   });
 }

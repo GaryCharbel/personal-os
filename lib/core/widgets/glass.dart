@@ -126,6 +126,96 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
+/// The [GlassSurface] look as a [Decoration]: fill, border and the
+/// outside-only shadow. For a card around a lazily built list
+/// (`DecoratedSliver`), where a [GlassSurface] can't go.
+class GlassDecoration extends Decoration {
+  const GlassDecoration({
+    required this.fill,
+    required this.border,
+    required this.shadow,
+    this.radius = Radii.lg,
+  });
+
+  /// The theme's card look, with the shadow at [shadowStrength] (as
+  /// [GlassSurface.shadowStrength]).
+  factory GlassDecoration.of(
+    BuildContext context, {
+    double shadowStrength = 0.6,
+    double radius = Radii.lg,
+  }) {
+    final g = context.glass;
+    return GlassDecoration(
+      fill: g.surface,
+      border: g.border,
+      radius: radius,
+      shadow: BoxShadow(
+        color: g.shadow.withValues(alpha: g.shadow.a * shadowStrength),
+        blurRadius: 20,
+        spreadRadius: -7,
+        offset: const Offset(0, 9),
+      ),
+    );
+  }
+
+  final Color fill;
+  final Color border;
+  final BoxShadow shadow;
+  final double radius;
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _GlassDecorationPainter(this);
+
+  @override
+  bool operator ==(Object other) =>
+      other is GlassDecoration &&
+      other.fill == fill &&
+      other.border == border &&
+      other.shadow == shadow &&
+      other.radius == radius;
+
+  @override
+  int get hashCode => Object.hash(fill, border, shadow, radius);
+}
+
+class _GlassDecorationPainter extends BoxPainter {
+  _GlassDecorationPainter(this._d);
+
+  final GlassDecoration _d;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size;
+    if (size == null || size.isEmpty) return;
+    final rect = offset & size;
+    final shape = BorderRadius.circular(_d.radius).toRRect(rect);
+    final s = _d.shadow;
+    if (s.color.a > 0) {
+      // Outside the shape only (see [OuterShadow]).
+      canvas
+        ..save()
+        ..clipPath(
+          Path()
+            ..fillType = PathFillType.evenOdd
+            ..addRect(rect.inflate(160))
+            ..addRRect(shape),
+        )
+        ..drawRRect(shape.shift(s.offset).inflate(s.spreadRadius), s.toPaint())
+        ..restore();
+    }
+    canvas
+      ..drawRRect(shape, Paint()..color = _d.fill)
+      ..drawRRect(
+        shape.deflate(0.5),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = _d.border,
+      );
+  }
+}
+
 /// A floating frosted-glass panel. With [blur] it applies a real backdrop
 /// blur, so reserve that for surfaces floating over changing content.
 class GlassPanel extends StatelessWidget {

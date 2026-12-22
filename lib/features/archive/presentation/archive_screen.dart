@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../core/widgets/glass.dart';
 import '../application/archive.dart';
 import '../application/archive_actions.dart';
 import 'archive_row.dart';
@@ -19,18 +20,36 @@ class ArchiveScreen extends ConsumerStatefulWidget {
 
 class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   final _pageFocus = FocusNode(skipTraversal: true, debugLabel: 'archive');
+  final _scroll = ScrollController();
 
   /// Each row's focus, by [ArchiveEntry.key]: kept across rebuilds so the
   /// keyboard can be moved to a row (after a restore, or to a project).
   final _rows = <String, FocusNode>{};
 
+  /// Rows being restored: a second click (or R) on one is ignored, so it
+  /// can't report "already gone" over the first one's Undo. A row stays
+  /// here until it has left the page (the restore is quicker than the
+  /// list's update).
+  final _restoring = <String>{};
+
+  /// Every row's key, in page order (as last built).
+  List<String> _order = const [];
+
   @override
   void dispose() {
     _pageFocus.dispose();
+    _scroll.dispose();
     for (final n in _rows.values) {
       n.dispose();
     }
     super.dispose();
+  }
+
+  /// Row [key]'s context while it's built (a focus node keeps the context
+  /// of a row that scrolled away and was dropped), else null.
+  BuildContext? _built(String key) {
+    final c = _rows[key]?.context;
+    return c != null && c.mounted ? c : null;
   }
 
   FocusNode _rowFocus(String key) =>
@@ -46,47 +65,78 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final k in gone) {
         // (it may have come back meanwhile, with Undo)
-        if (_rows[k]?.context == null) _rows.remove(k)?.dispose();
+        if (_built(k) == null) _rows.remove(k)?.dispose();
       }
     });
   }
 
-  /// Restores [e]. When the keyboard was on its row, it moves to the row
-  /// that takes its place (the next one, else the one before), or to the
-  /// page when it was the last.
-  Future<void> _restore(ArchiveEntry e, List<ArchiveEntry> order) async {
+  /// Restores [e], once however often it's asked. When the keyboard was on
+  /// its row, it moves to the row that takes its place (the next one, else
+  /// the one before), or to the page when it was the last.
+  Future<void> _restore(ArchiveEntry e) async {
+    if (!_restoring.add(e.key)) return;
+    final order = _order;
     final hadFocus = _rows[e.key]?.hasFocus ?? false;
     final ok = await ArchiveActions.of(context).restore(e);
+    if (!ok) _restoring.remove(e.key);
     if (!ok || !mounted || !hadFocus) return;
-    final i = order.indexWhere((x) => x.key == e.key);
+    final i = order.indexOf(e.key);
     final next = i + 1 < order.length
         ? order[i + 1]
         : i > 0
         ? order[i - 1]
         : null;
-    (next == null ? _pageFocus : _rowFocus(next.key)).requestFocus();
+    (next == null ? _pageFocus : _rowFocus(next)).requestFocus();
   }
 
-  /// Scrolls to the row of [e]'s project (deleted too) and puts the
-  /// keyboard on it.
-  void _showParent(ArchiveEntry e) {
-    final node = _rows['${ArchiveKind.project.name}:${e.parentId}'];
-    final rowContext = node?.context;
-    if (node == null || rowContext == null) {
+  /// Scrolls to the row of [e]'s project or task (deleted too) and puts the
+  /// keyboard on it. Rows far away aren't built: it jumps near where the
+  /// row must be, then lets it build, a few times at most.
+  Future<void> _showParent(ArchiveEntry e) async {
+    final key = e.parentKey;
+    final target = key == null ? -1 : _order.indexOf(key);
+    if (key == null || target < 0) {
+      final what = e.parentKind == ArchiveKind.task ? 'task' : 'project';
       Toast.info(
         context,
-        '“${e.parentTitle}” isn’t in this view. Switch the view to All to '
-        'see it.',
+        'Its $what, “${e.parentTitle}”, isn’t in this view. Switch the view '
+        'to All to see it.',
       );
       return;
     }
-    Scrollable.ensureVisible(
-      rowContext,
-      alignment: 0.3,
-      duration: context.motion(Motion.medium),
-      curve: Motion.curve,
-    );
-    node.requestFocus();
+    final duration = context.motion(Motion.medium);
+    for (var tries = 0; tries < 8; tries++) {
+      final rowContext = _built(key);
+      if (rowContext != null && rowContext.mounted) {
+        _rows[key]!.requestFocus();
+        await Scrollable.ensureVisible(
+          rowContext,
+          alignment: 0.3,
+          duration: duration,
+          curve: Motion.curve,
+        );
+        return;
+      }
+      if (!_scroll.hasClients) return;
+      final p = _scroll.position;
+      final built = [
+        for (final (i, k) in _order.indexed)
+          if (_built(k) != null) i,
+      ];
+      final double to;
+      if (built.isEmpty) {
+        to = p.maxScrollExtent * target / _order.length;
+      } else {
+        // Rows are alike: one built row's height stands for all.
+        final box = _built(_order[built.first])?.findRenderObject();
+        final extent = box is RenderBox && box.hasSize ? box.size.height : 64;
+        final middle = (built.first + built.last) / 2;
+        to = p.pixels + (target - middle) * extent;
+      }
+      _scroll.jumpTo(to.clamp(p.minScrollExtent, p.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
   }
 
   @override
@@ -105,9 +155,9 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 'reminders and notes, the most recently deleted first. '
                 'Follows the Work/Personal view. Restore one with its '
                 'button, or with R on its row (Tab moves between rows); '
-                'Undo deletes it again. A task or note whose project is '
-                'deleted too comes back without it: restore the project '
-                'as well to put it back in.',
+                'Undo deletes it again. Something whose project or task is '
+                'deleted too comes back without it: restore that as well to '
+                'put it back in.',
           ),
           Expanded(
             child: page.when(
@@ -119,10 +169,15 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 onRetry: () => reloadArchive(ref),
               ),
               data: (groups) {
-                _prune({
+                _order = [
                   for (final g in groups)
                     for (final e in g.entries) e.key,
-                });
+                ];
+                final shown = _order.toSet();
+                _prune(shown);
+                // Restored rows that have left can be restored again
+                // (after Undo).
+                _restoring.retainAll(shown);
                 return groups.isEmpty
                     ? const EmptyState(
                         key: Key('archive-empty'),
@@ -143,49 +198,89 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   Widget _list(List<ArchiveGroup> groups) {
     final now = ref.watch(nowProvider);
     final allShown = ref.watch(environmentFilterProvider).environment == null;
-    final order = [for (final g in groups) ...g.entries];
-    // Every row is built (not lazily), so the keyboard can be moved to any
-    // of them, even far down the page.
-    return SingleChildScrollView(
+    final card = GlassDecoration.of(context, shadowStrength: 0.5);
+    // One scroll view; each group's rows are built only near the screen,
+    // so a long Archive stays quick.
+    return CustomScrollView(
       key: const Key('archive-list'),
-      padding: const EdgeInsets.fromLTRB(Insets.xxl, 0, Insets.xxl, Insets.xxl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final g in groups) ...[
-            SectionCard(
-              key: ValueKey('archive-group-${g.kind.name}'),
-              title: g.kind.label,
-              trailing: Pill(
-                key: ValueKey('archive-count-${g.kind.name}'),
-                label: '${g.entries.length}',
-              ),
-              padding: const EdgeInsets.fromLTRB(
-                Insets.lg,
-                Insets.md,
-                Insets.lg,
-                Insets.sm,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final e in g.entries)
-                    ArchiveRow(
-                      key: ValueKey('archive-row-${e.key}'),
-                      entry: e,
-                      focusNode: _rowFocus(e.key),
-                      now: now,
-                      showEnvironment: allShown,
-                      onRestore: () => _restore(e, order),
-                      onShowParent: () => _showParent(e),
+      controller: _scroll,
+      slivers: [
+        SliverPadding(
+          // Room at the end so the last row can scroll clear of a toast.
+          padding: const EdgeInsets.fromLTRB(
+            Insets.xxl,
+            0,
+            Insets.xxl,
+            Insets.xxl * 3,
+          ),
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              for (final (i, g) in groups.indexed) ...[
+                if (i > 0)
+                  const SliverToBoxAdapter(child: SizedBox(height: Insets.lg)),
+                DecoratedSliver(
+                  key: ValueKey('archive-group-${g.kind.name}'),
+                  decoration: card,
+                  sliver: SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      Insets.lg,
+                      Insets.lg,
+                      Insets.lg,
+                      Insets.sm,
                     ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Insets.lg),
-          ],
-        ],
-      ),
+                    sliver: SliverMainAxisGroup(
+                      slivers: [
+                        SliverToBoxAdapter(child: _GroupHeader(group: g)),
+                        SliverList.builder(
+                          itemCount: g.entries.length,
+                          itemBuilder: (context, i) {
+                            final e = g.entries[i];
+                            return Material(
+                              // Ink (button hover) paints above the card.
+                              type: MaterialType.transparency,
+                              child: ArchiveRow(
+                                key: ValueKey('archive-row-${e.key}'),
+                                entry: e,
+                                focusNode: _rowFocus(e.key),
+                                now: now,
+                                showEnvironment: allShown,
+                                onRestore: () => _restore(e),
+                                onShowParent: () => _showParent(e),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
+}
+
+/// A group's title and how many it holds (as a [SectionCard]'s header).
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({required this.group});
+
+  final ArchiveGroup group;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: Insets.md),
+    child: Row(
+      children: [
+        Text(group.kind.label, style: context.text.titleMedium),
+        const Spacer(),
+        Pill(
+          key: ValueKey('archive-count-${group.kind.name}'),
+          label: '${group.entries.length}',
+        ),
+      ],
+    ),
+  );
 }

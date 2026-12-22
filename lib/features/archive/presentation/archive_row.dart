@@ -37,7 +37,7 @@ class ArchiveRow extends StatelessWidget {
   final bool showEnvironment;
   final VoidCallback onRestore;
 
-  /// Goes to the row of the project that's deleted too.
+  /// Goes to the row of the project or task that's deleted too.
   final VoidCallback onShowParent;
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -59,7 +59,7 @@ class ArchiveRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final e = entry;
-    final ago = 'deleted ${relativeAgo(e.deletedAt, now)}';
+    final ago = 'deleted ${timeAgo(e.deletedAt, now)}';
     final shape = BorderRadius.circular(Radii.md);
     return Focus(
       focusNode: focusNode,
@@ -168,7 +168,7 @@ class ArchiveRow extends StatelessWidget {
   }
 }
 
-/// "Its project is deleted too": goes to that project's row.
+/// "project deleted too" / "task deleted too": goes to that one's row.
 class _ParentLink extends StatelessWidget {
   const _ParentLink({required this.entry, required this.onTap});
 
@@ -177,17 +177,28 @@ class _ParentLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final g = context.glass;
     final name = entry.parentTitle ?? '';
+    final isTask = entry.parentKind == ArchiveKind.task;
+    final what = isTask ? 'task' : 'project';
+    // Amber reads on the dark glass; on the light theme it's darkened so
+    // the small text keeps its contrast.
+    final color = g.isDark
+        ? AppPalette.warning
+        : Color.lerp(AppPalette.warning, g.textPrimary, 0.5)!;
+    final quiet = entry.kind == ArchiveKind.reminder && isTask
+        ? ' A restored reminder stays quiet until its task is back.'
+        : '';
     return Tooltip(
       message:
-          'Its project, “$name”, is deleted too. Restoring this '
-          "doesn't bring the project back: go to the project to restore it "
-          'as well.',
+          'Its $what, “$name”, is deleted too. Restoring this '
+          "doesn't bring the $what back: go to it to restore it as well."
+          '$quiet',
       child: TextButton.icon(
         key: ValueKey('archive-parent-${entry.key}'),
         onPressed: onTap,
         style: TextButton.styleFrom(
-          foregroundColor: AppPalette.warning,
+          foregroundColor: color,
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -196,9 +207,12 @@ class _ParentLink extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
-        icon: const Icon(Icons.folder_off_rounded, size: 15),
+        icon: Icon(
+          isTask ? Icons.link_off_rounded : Icons.folder_off_rounded,
+          size: 15,
+        ),
         label: Text(
-          'its project “$name” is deleted too',
+          '$what deleted too',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),

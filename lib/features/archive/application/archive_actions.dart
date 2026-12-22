@@ -67,7 +67,17 @@ class ArchiveActions {
   /// Restores [e], with Undo (which deletes it again). True when it came
   /// back; otherwise it said why.
   Future<bool> restore(ArchiveEntry e) async {
-    final ok = await _guard('restore “${e.title}”', () => _restore(e));
+    // A one-time reminder whose time passed while it was deleted comes back
+    // as delivered: the message says so.
+    var quiet = false;
+    final ok = await _guard('restore “${e.title}”', () async {
+      if (e.kind == ArchiveKind.reminder) {
+        quiet = await _container
+            .read(reminderRepositoryProvider)
+            .restoreKeepsQuiet(e.id);
+      }
+      return _restore(e);
+    });
     if (ok == null) return false;
     if (!_messenger.mounted) return ok;
     if (!ok) {
@@ -81,7 +91,10 @@ class ArchiveActions {
     }
     Toast.successOn(
       _messenger,
-      'Restored “${e.title}”.',
+      quiet
+          ? 'Restored “${e.title}”. Its time passed while it was deleted, '
+                "so it won't go off."
+          : 'Restored “${e.title}”.',
       undo: true,
       action: SnackBarAction(
         label: 'Undo',

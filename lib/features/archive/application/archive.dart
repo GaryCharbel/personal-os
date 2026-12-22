@@ -34,6 +34,7 @@ class ArchiveEntry {
     this.parentDeleted = false,
     this.parentTitle,
     this.parentId,
+    this.parentKind,
   });
 
   final ArchiveKind kind;
@@ -42,16 +43,23 @@ class ArchiveEntry {
   final LifeEnvironment environment;
   final DateTime deletedAt;
 
-  /// A task or note whose project is deleted too: restoring it doesn't
-  /// bring the project back, so the page points to the project's own row.
+  /// What it belongs to is deleted too (a task's or note's project, a
+  /// reminder's or note's task): restoring it doesn't bring that back, so
+  /// the page points to that one's own row.
   final bool parentDeleted;
 
-  /// That project's name and id (only when [parentDeleted]).
+  /// That one's name, id and kind (only when [parentDeleted]).
   final String? parentTitle;
   final String? parentId;
+  final ArchiveKind? parentKind;
 
   /// Unique across kinds (ids are only unique within one table).
   String get key => '${kind.name}:$id';
+
+  /// The [key] of the row [parentDeleted] points to, or null.
+  String? get parentKey => parentKind == null || parentId == null
+      ? null
+      : '${parentKind!.name}:$parentId';
 
   @override
   bool operator ==(Object other) =>
@@ -63,7 +71,8 @@ class ArchiveEntry {
       other.deletedAt == deletedAt &&
       other.parentDeleted == parentDeleted &&
       other.parentTitle == parentTitle &&
-      other.parentId == parentId;
+      other.parentId == parentId &&
+      other.parentKind == parentKind;
 
   @override
   int get hashCode => Object.hash(
@@ -75,6 +84,7 @@ class ArchiveEntry {
     parentDeleted,
     parentTitle,
     parentId,
+    parentKind,
   );
 
   @override
@@ -87,9 +97,11 @@ typedef ArchiveGroup = ({ArchiveKind kind, List<ArchiveEntry> entries});
 /// The Archive page: the deleted [tasks], [projects], [events], [reminders]
 /// and [notes], grouped by kind in [ArchiveKind] order, each group most
 /// recently deleted first; only [env]'s when given, and empty groups left
-/// out. A task or note whose project is in [projects] (deleted too) is
-/// marked [ArchiveEntry.parentDeleted]. Reminders that belong to an event
-/// are left out: they come and go with their event. Pure.
+/// out. A task or note whose project is in [projects], or a reminder or
+/// note whose task is in [tasks] (deleted too), is marked
+/// [ArchiveEntry.parentDeleted]; a note with both points to its task.
+/// Reminders that belong to an event are left out: they come and go with
+/// their event. Pure.
 List<ArchiveGroup> archiveGroupsOf({
   List<Task> tasks = const [],
   List<Project> projects = const [],
@@ -102,6 +114,10 @@ List<ArchiveGroup> archiveGroupsOf({
     for (final p in projects)
       if (p.deletedAt != null) p.id: p,
   };
+  final deletedTasks = {
+    for (final t in tasks)
+      if (t.deletedAt != null) t.id: t,
+  };
   ArchiveEntry entry(
     ArchiveKind kind,
     String id,
@@ -109,17 +125,25 @@ List<ArchiveGroup> archiveGroupsOf({
     LifeEnvironment environment,
     DateTime deletedAt, {
     String? projectId,
+    String? taskId,
   }) {
-    final parent = projectId == null ? null : deletedProjects[projectId];
+    final task = taskId == null ? null : deletedTasks[taskId];
+    final project = projectId == null ? null : deletedProjects[projectId];
+    final (parentKind, parentId, parentTitle) = task != null
+        ? (ArchiveKind.task, task.id, task.title)
+        : project != null
+        ? (ArchiveKind.project, project.id, project.name)
+        : (null, null, null);
     return ArchiveEntry(
       kind: kind,
       id: id,
       title: title,
       environment: environment,
       deletedAt: deletedAt,
-      parentDeleted: parent != null,
-      parentTitle: parent?.name,
-      parentId: parent?.id,
+      parentDeleted: parentKind != null,
+      parentTitle: parentTitle,
+      parentId: parentId,
+      parentKind: parentKind,
     );
   }
 
@@ -142,7 +166,14 @@ List<ArchiveGroup> archiveGroupsOf({
         entry(ArchiveKind.event, e.id, e.title, e.environment, at),
     for (final r in reminders)
       if (r.deletedAt case final at? when r.eventId == null)
-        entry(ArchiveKind.reminder, r.id, r.title, r.environment, at),
+        entry(
+          ArchiveKind.reminder,
+          r.id,
+          r.title,
+          r.environment,
+          at,
+          taskId: r.taskId,
+        ),
     for (final n in notes)
       if (n.deletedAt case final at?)
         entry(
@@ -152,6 +183,7 @@ List<ArchiveGroup> archiveGroupsOf({
           n.environment,
           at,
           projectId: n.projectId,
+          taskId: n.taskId,
         ),
   ];
   final by = <ArchiveKind, List<ArchiveEntry>>{};

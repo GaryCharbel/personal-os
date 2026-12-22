@@ -4,16 +4,19 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_screen.dart';
@@ -46,13 +49,17 @@ void main() {
   /// A fixed "now", so "deleted … ago" never depends on the real clock.
   final now = DateTime(2030, 3, 10, 12);
 
-  Future<void> open(WidgetTester tester, {Size? size}) => pumpPersonalOs(
+  Future<void> open(
+    WidgetTester tester, {
+    Size? size,
+    List<Override> overrides = const [],
+  }) => pumpPersonalOs(
     tester,
     db: db,
     dataDir: tmp,
     location: '/archive',
     size: size ?? const Size(1440, 900),
-    overrides: [nowProvider.overrideWithValue(now)],
+    overrides: [nowProvider.overrideWithValue(now), ...overrides],
   );
 
   /// Stamps [table]'s row [id] as deleted at [at].
@@ -202,10 +209,7 @@ void main() {
 
     final link = find.byKey(ValueKey('archive-parent-task:$id'));
     expect(link, findsOneWidget);
-    expect(
-      find.text('its project “Website relaunch” is deleted too'),
-      findsOneWidget,
-    );
+    expect(find.text('project deleted too'), findsOneWidget);
     await tester.tap(link);
     await settleApp(tester);
     expect(focused(), 'archive-project:$project');
@@ -263,14 +267,170 @@ void main() {
     expect(find.text('Try again'), findsOneWidget);
   });
 
-  testWidgets('Ctrl+8 opens the Archive', (tester) async {
+  testWidgets('its Ctrl+number opens the Archive', (tester) async {
+    // Its place among the pages with a number (Settings has Ctrl+,).
+    final place = appSections
+        .where((s) => s.group != SectionGroup.system)
+        .toList()
+        .indexWhere((s) => s.id == 'archive');
+    expect(place, isNonNegative);
+    // Ctrl+1..9 only: past the ninth there is no shortcut to test.
+    if (place > 8) return;
     await pumpPersonalOs(tester, db: db, dataDir: tmp);
     expect(find.byType(ArchiveScreen), findsNothing);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit8);
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + place),
+    );
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settleApp(tester);
     expect(find.byType(ArchiveScreen), findsOneWidget);
+  });
+
+  testWidgets('a second click or R while restoring is ignored', (tester) async {
+    final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+    await open(tester);
+    final restore = find.byKey(ValueKey('archive-restore-task:$id'));
+    await tester.tap(restore);
+    await tester.tap(restore);
+    await tester.tap(find.byKey(ValueKey('archive-title-task:$id')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await settleApp(tester);
+    expect((await task(tester, id)).deletedAt, isNull);
+    expect(find.textContaining('is no longer in the Archive'), findsNothing);
+    expect(find.text('Restored “Send the invoice”.'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+  });
+
+  testWidgets('60 rows: built as needed, the keys still follow restores', (
+    tester,
+  ) async {
+    final project = await projects.create(
+      name: 'Website relaunch',
+      environment: work,
+    );
+    final ids = <String>[];
+    for (var i = 0; i < 60; i++) {
+      ids.add(
+        await deletedTask(
+          'Task number $i',
+          DateTime(2030, 3, 9).subtract(Duration(minutes: i)),
+          projectId: i == 0 ? project : null,
+        ),
+      );
+    }
+    await projects.softDelete(project);
+    await open(tester, size: const Size(1100, 700));
+    // Not all 60 are built.
+    expect(row('task:${ids[59]}'), findsNothing);
+    expect(row('project:$project'), findsNothing);
+
+    // The link reaches the project's row, far down.
+    await tester.tap(find.byKey(ValueKey('archive-parent-task:${ids[0]}')));
+    await settleApp(tester);
+    expect(focused(), 'archive-project:$project');
+    expect(row('project:$project'), findsOneWidget);
+
+    // Back up, deep in the list: R moves the keys to the next row.
+    final list = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byKey(const Key('archive-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    list.position.jumpTo(30 * 60.0);
+    await settleApp(tester);
+    final target = ids.firstWhere(
+      (id) => find
+          .byKey(ValueKey('archive-title-task:$id'))
+          .hitTestable()
+          .evaluate()
+          .isNotEmpty,
+    );
+    final i = ids.indexOf(target);
+    await tester.tap(find.byKey(ValueKey('archive-title-task:$target')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await settleApp(tester);
+    expect((await task(tester, target)).deletedAt, isNull);
+    expect(focused(), 'archive-task:${ids[i + 1]}');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a note whose task is deleted too links to the task', (
+    tester,
+  ) async {
+    final taskId = await deletedTask('Plan the launch', DateTime(2030, 3, 9));
+    final note = await notes.create(
+      environment: work,
+      title: 'Launch checklist',
+      taskId: taskId,
+    );
+    await notes.softDelete(note);
+    await open(tester);
+    expect(find.text('task deleted too'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('archive-parent-note:$note')));
+    await settleApp(tester);
+    expect(focused(), 'archive-task:$taskId');
+  });
+
+  testWidgets('a link whose row is out of view says how to see it', (
+    tester,
+  ) async {
+    final project = await projects.create(
+      name: 'Website relaunch',
+      environment: LifeEnvironment.personal,
+    );
+    final id = await deletedTask(
+      'Write the copy',
+      DateTime(2030, 3, 9),
+      projectId: project,
+    );
+    await projects.softDelete(project);
+    await open(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ArchiveScreen)),
+    );
+    container
+        .read(environmentFilterProvider.notifier)
+        .set(EnvironmentFilter.work);
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('archive-parent-task:$id')));
+    await settleApp(tester);
+    expect(find.textContaining('isn’t in this view'), findsOneWidget);
+  });
+
+  testWidgets('a reminder whose time passed while deleted: the toast says so', (
+    tester,
+  ) async {
+    var clock = DateTime(2030, 3, 4, 9);
+    final reminders = ReminderRepository(
+      db,
+      ActivityRepository(db),
+      clock: () => clock,
+    );
+    final id = await reminders.create(
+      title: 'Call the bank',
+      environment: work,
+      remindAt: DateTime(2030, 3, 4, 10),
+    );
+    await reminders.softDelete(id);
+    clock = DateTime(2030, 3, 4, 12);
+    await open(
+      tester,
+      overrides: [reminderRepositoryProvider.overrideWithValue(reminders)],
+    );
+    await tester.tap(find.byKey(ValueKey('archive-restore-reminder:$id')));
+    await settleApp(tester);
+    expect(
+      find.text(
+        'Restored “Call the bank”. Its time passed while it was deleted, '
+        "so it won't go off.",
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('fits the smallest window with long titles and many rows', (
