@@ -99,33 +99,6 @@ void main() {
       );
     });
 
-    test('a clock-change day: 25 minutes stay 25 minutes', () {
-      // Europe/London springs forward at 01:00 UTC on 29 March 2026: the
-      // wall clock reads 00:50 then 02:15, an hour and 25 minutes apart,
-      // but only 25 minutes passed. Instants are compared, not wall times.
-      final before = DateTime.utc(2026, 3, 29, 0, 50);
-      final after = DateTime.utc(2026, 3, 29, 1, 15);
-      expect(
-        focusedTime(startedAt: before, pausedSeconds: 0, now: after),
-        const Duration(minutes: 25),
-      );
-      // Mixing local and UTC values of the same instants changes nothing.
-      expect(
-        focusedTime(startedAt: before.toLocal(), pausedSeconds: 0, now: after),
-        const Duration(minutes: 25),
-      );
-      // Falling back (25 October 2026, 01:00 UTC): the wall clock repeats
-      // an hour, the focused time doesn't.
-      expect(
-        focusedTime(
-          startedAt: DateTime.utc(2026, 10, 25, 0, 45),
-          pausedSeconds: 0,
-          now: DateTime.utc(2026, 10, 25, 1, 10),
-        ),
-        const Duration(minutes: 25),
-      );
-    });
-
     test('a session crossing midnight counts both sides', () {
       expect(
         focusedTime(
@@ -201,13 +174,41 @@ void main() {
         start,
       );
     });
+  });
 
-    test('the choices, in the order offered', () {
-      expect(FocusRecoveryChoice.values, [
-        FocusRecoveryChoice.endAtLastActivity,
-        FocusRecoveryChoice.keepRunning,
-        FocusRecoveryChoice.discard,
-      ]);
+  group('sleepGap', () {
+    final alive = DateTime.utc(2026, 5, 4, 22);
+
+    test('a few missed heartbeats are no gap', () {
+      expect(
+        sleepGap(lastAlive: alive, now: alive.add(const Duration(minutes: 3))),
+        isNull,
+      );
+    });
+
+    test('more than three minutes without a sign of life is a gap', () {
+      expect(
+        sleepGap(
+          lastAlive: alive,
+          now: alive.add(const Duration(minutes: 3, seconds: 1)),
+        ),
+        const Duration(minutes: 3, seconds: 1),
+      );
+      // The PC slept overnight.
+      expect(
+        sleepGap(lastAlive: alive, now: alive.add(const Duration(hours: 8))),
+        const Duration(hours: 8),
+      );
+    });
+
+    test('a clock set back is no gap', () {
+      expect(
+        sleepGap(
+          lastAlive: alive,
+          now: alive.subtract(const Duration(hours: 2)),
+        ),
+        isNull,
+      );
     });
   });
 

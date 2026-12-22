@@ -45,7 +45,9 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
   Widget build(BuildContext context) {
     return Shortcuts(
       shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.space): _PauseIntent(),
+        // A held key mustn't flip it back and forth.
+        SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+            _PauseIntent(),
       },
       child: Actions(
         actions: {
@@ -82,11 +84,13 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
               Expanded(
                 child: ListView(
                   key: const Key('focus-page'),
+                  // Room at the bottom, so a toast never covers the last
+                  // session for good.
                   padding: const EdgeInsets.fromLTRB(
                     Insets.xxl,
                     0,
                     Insets.xxl,
-                    Insets.xxl,
+                    Insets.xxl + 72,
                   ),
                   children: [
                     FocusTimerCard(onSettled: _settle),

@@ -59,8 +59,13 @@ class AppShell extends ConsumerWidget {
         const OpenSettingsIntent(),
     const SingleActivator(LogicalKeyboardKey.space, control: true):
         const QuickCaptureIntent(),
-    const SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true):
-        const StartOrStopFocusIntent(),
+    // A held key mustn't start and stop over and over.
+    const SingleActivator(
+      LogicalKeyboardKey.keyF,
+      control: true,
+      shift: true,
+      includeRepeats: false,
+    ): const StartOrStopFocusIntent(),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),

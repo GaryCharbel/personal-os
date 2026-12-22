@@ -4,39 +4,45 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
-import '../../../data/repositories/focus_repository.dart';
 import '../../../domain/services/focus_clock.dart';
 import '../application/focus.dart';
 import '../application/focus_actions.dart';
 
-/// Asks what to do with [entry], a session found open at launch, and does
-/// it. Never stops it on its own: the dialog can't be dismissed by a click
-/// outside or Escape, only by one of its three choices.
-Future<void> showFocusRecovery(BuildContext context, FocusEntry entry) async {
+/// Asks what to do with [prompt]'s session (found open at launch, or gone
+/// quiet while the PC slept), and does it. Never stops it on its own: the
+/// dialog can't be dismissed by a click outside or Escape, only by one of
+/// its three choices. Meanwhile the session is held at its last activity,
+/// so nothing more counts.
+Future<void> showFocusRecovery(
+  BuildContext context,
+  FocusRecoveryPrompt prompt,
+) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final actions = FocusActions.of(context);
   final choice = await showDialog<FocusRecoveryChoice>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => FocusRecoveryDialog(entry: entry),
+    builder: (_) => FocusRecoveryDialog(prompt: prompt),
   );
+  if (choice != null) await actions.recover(prompt, choice);
+  // Only now: the heartbeat waits until the question is answered.
   container.read(focusRecoveryProvider.notifier).resolved();
-  if (choice != null) await actions.recover(entry, choice);
 }
 
 class FocusRecoveryDialog extends ConsumerWidget {
-  const FocusRecoveryDialog({super.key, required this.entry});
+  const FocusRecoveryDialog({super.key, required this.prompt});
 
-  final FocusEntry entry;
+  final FocusRecoveryPrompt prompt;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
     final now = ref.watch(focusClockProvider)();
+    final entry = prompt.entry;
     final s = entry.session;
     final last = entry.lastActive;
-    // "21:41", or "Yesterday 21:41" when it isn't today.
+    // "2:09 PM", or "Yesterday 2:09 PM" when it isn't today.
     String at(DateTime d) => d.toLocal().isSameDay(now.toLocal())
         ? formats.time(d)
         : '${formats.relativeDay(d, now: now)} ${formats.time(d)}';
@@ -45,12 +51,14 @@ class FocusRecoveryDialog extends ConsumerWidget {
         : entry.taskDeleted
         ? '(deleted task)'
         : entry.taskTitle!;
-    final upToLast = focusedTime(
-      startedAt: s.startedAt,
-      endedAt: last,
-      pausedSeconds: s.pausedSeconds,
-      now: last,
-    );
+    final saves = formatMinutes(entry.focusedAt(last).inMinutes);
+    final gap = formatMinutes(prompt.gapAt(now).inMinutes);
+    final keepLabel = prompt.held ? 'Keep running (+$gap)' : 'Keep it paused';
+    final consequence = prompt.held
+        ? 'Ending at ${formats.time(last)} saves $saves. Keeping it running '
+              'counts the $gap since.'
+        : 'Ending at ${formats.time(last)} saves $saves. Keeping it leaves '
+              'it paused.';
 
     Widget fact(IconData icon, String label, String value, {Key? key}) =>
         Padding(
@@ -91,13 +99,22 @@ class FocusRecoveryDialog extends ConsumerWidget {
         key: const Key('focus-recovery'),
         title: Row(
           children: [
-            const Flexible(child: Text('A focus session was left open')),
+            Flexible(
+              child: Text(
+                prompt.afterGap
+                    ? 'Focus went quiet for $gap'
+                    : 'A focus session was left open',
+              ),
+            ),
             const SizedBox(width: Insets.sm),
             Tooltip(
-              message:
-                  'Personal OS was closed (or stopped) while this session '
-                  'ran. End it when it was last active, keep it running '
-                  '(the time closed counts), or discard it.',
+              message: prompt.afterGap
+                  ? 'Nothing happened in Personal OS for a while (the PC '
+                        'probably slept), so the session is held at its last '
+                        'activity until you choose.'
+                  : 'Personal OS was closed (or stopped) while this session '
+                        'ran. It is held at its last activity until you '
+                        'choose.',
               child: Icon(
                 Icons.info_outline_rounded,
                 size: 18,
@@ -107,11 +124,20 @@ class FocusRecoveryDialog extends ConsumerWidget {
           ],
         ),
         content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
+          constraints: const BoxConstraints(maxWidth: 460),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text(
+                consequence,
+                key: const Key('focus-recovery-consequence'),
+                style: context.text.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: g.textPrimary,
+                ),
+              ),
+              const SizedBox(height: Insets.md),
               fact(Icons.task_alt_rounded, 'Task', task),
               fact(
                 Icons.schedule_rounded,
@@ -119,9 +145,11 @@ class FocusRecoveryDialog extends ConsumerWidget {
                 '${at(s.startedAt)} · ${s.mode.label}',
               ),
               fact(
-                entry.paused ? Icons.pause_rounded : Icons.bolt_rounded,
-                entry.paused ? 'Paused at' : 'Last active',
-                '${at(last)} · ${formatMinutes(upToLast.inMinutes)} focused',
+                entry.paused && !prompt.held
+                    ? Icons.pause_rounded
+                    : Icons.bolt_rounded,
+                entry.paused && !prompt.held ? 'Paused at' : 'Last active',
+                '${at(last)} · $saves focused',
                 key: const Key('focus-recovery-last'),
               ),
             ],
@@ -139,12 +167,14 @@ class FocusRecoveryDialog extends ConsumerWidget {
             ),
           ),
           Tooltip(
-            message: 'Carry on: the time Personal OS was closed counts',
+            message: prompt.held
+                ? 'Carry on: the $gap since count as focused'
+                : 'Leave it paused, as it was',
             child: OutlinedButton(
               key: const Key('focus-recovery-keep'),
               onPressed: () =>
                   Navigator.of(context).pop(FocusRecoveryChoice.keepRunning),
-              child: const Text('Keep running'),
+              child: Text(keepLabel),
             ),
           ),
           Tooltip(

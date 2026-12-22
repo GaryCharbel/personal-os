@@ -74,7 +74,7 @@ void main() {
     expect(find.byKey(const Key('focus-start')), findsOneWidget);
     expect(face(tester), '25:00');
     expect(find.byKey(const Key('focus-today-empty')), findsOneWidget);
-    expect(find.text('No task'), findsOneWidget);
+    expect(find.text('Choose a task'), findsOneWidget);
   });
 
   testWidgets('start, run, pause (Space too), interruption, stop', (
@@ -134,8 +134,7 @@ void main() {
     await tap(tester, 'focus-start');
     await wait(tester, const Duration(seconds: 40));
     await tap(tester, 'focus-stop');
-    expect(find.textContaining('under a minute'), findsOneWidget);
-    expect(find.textContaining('wasn’t saved'), findsOneWidget);
+    expect(find.text('Under a minute: not saved.'), findsOneWidget);
     expect(
       await tester.runAsync(() => db.select(db.focusSessions).get()),
       isEmpty,
@@ -164,8 +163,10 @@ void main() {
     await tester.tap(find.text('STOPWATCH'));
     await settleApp(tester);
     await tap(tester, 'focus-start');
-    await wait(tester, const Duration(minutes: 3, seconds: 2));
-    expect(face(tester), '03:02');
+    // (Under the gap threshold: a longer jump with no heartbeat in
+    // between would be a gap, asked about.)
+    await wait(tester, const Duration(minutes: 2, seconds: 50));
+    expect(face(tester), '02:50');
     expect((await running(tester))!.session.mode, FocusMode.stopwatch);
   });
 
@@ -228,28 +229,213 @@ void main() {
     expect(find.byKey(ValueKey('focus-session-$b')), findsOneWidget);
   });
 
-  testWidgets('Ctrl+Shift+F starts from any page (and shows the timer), and '
-      'stops', (tester) async {
-    await open(tester, location: '/tasks');
-    Future<void> press() async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await settleApp(tester);
+  Future<void> ctrlShiftF(WidgetTester tester, {int repeats = 0}) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyF);
+    for (var i = 0; i < repeats; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyF);
     }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  }
 
-    // Leave the add-task field, so the shortcut reaches the shell.
-    FocusManager.instance.primaryFocus?.unfocus();
+  testWidgets('Ctrl+Shift+F starts from any page, even while typing in a '
+      'field (and shows the timer), and stops, with Undo', (tester) async {
+    await open(tester, location: '/tasks');
+    // The add-task field has the keyboard.
+    await tester.tap(find.byKey(const Key('add-task-field')));
     await settleApp(tester);
-    await press();
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<EditableText>(),
+      isNotNull,
+    );
+    await ctrlShiftF(tester);
+    await settleApp(tester);
     expect(await running(tester), isNotNull);
     expect(find.byKey(const Key('focus-pause')), findsOneWidget);
     clock = clock.add(const Duration(minutes: 5));
-    await press();
+    await ctrlShiftF(tester);
+    await settleApp(tester);
     expect(await running(tester), isNull);
     expect(find.textContaining('Focus saved: 5m'), findsOneWidget);
+    // Undo: running again, from the same start.
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    final back = (await running(tester))!;
+    expect(back.session.endedAt, isNull);
+    expect(back.focusedAt(clock), const Duration(minutes: 5));
+  });
+
+  testWidgets('holding Ctrl+Shift+F or Space acts once', (tester) async {
+    await open(tester);
+    await ctrlShiftF(tester, repeats: 4);
+    await settleApp(tester);
+    expect(await running(tester), isNotNull, reason: 'started once');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await settleApp(tester);
+    expect((await running(tester))!.paused, isTrue, reason: 'paused once');
+  });
+
+  testWidgets('a double press starts and then stops the same session, '
+      'without an error; Undo brings it back', (tester) async {
+    await open(tester);
+    await ctrlShiftF(tester);
+    await ctrlShiftF(tester);
+    await settleApp(tester);
+    expect(await running(tester), isNull);
+    expect(find.text('Under a minute: not saved.'), findsOneWidget);
+    expect(find.textContaining('already'), findsNothing);
+    expect(
+      await tester.runAsync(() => db.select(db.focusSessions).get()),
+      isEmpty,
+    );
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(await running(tester), isNotNull);
+  });
+
+  testWidgets('Undo of a stop is refused once another session has started', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, 'focus-start');
+    clock = clock.add(const Duration(minutes: 3));
+    await tap(tester, 'focus-stop');
+    final first = (await tester.runAsync(
+      () => db.select(db.focusSessions).getSingle(),
+    ))!;
+    await tester.runAsync(
+      () => focus.start(mode: FocusMode.stopwatch, env: LifeEnvironment.work),
+    );
+    await settleApp(tester);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(find.textContaining('It can’t be undone'), findsOneWidget);
+    final still = await tester.runAsync(
+      () => (db.select(
+        db.focusSessions,
+      )..where((f) => f.id.equals(first.id))).getSingle(),
+    );
+    expect(still!.endedAt, isNotNull);
+  });
+
+  testWidgets('a double click on Pause says nothing', (tester) async {
+    await open(tester);
+    await tap(tester, 'focus-start');
+    await tester.tap(find.byKey(const Key('focus-pause')));
+    await tester.tap(find.byKey(const Key('focus-pause')));
+    await settleApp(tester);
+    expect(find.textContaining('already ended'), findsNothing);
+  });
+
+  testWidgets('Space in the custom minutes field types (it starts nothing)', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('CUSTOM'));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('focus-custom-minutes')));
+    await settleApp(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await settleApp(tester);
+    expect(await running(tester), isNull);
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<EditableText>(),
+      isNotNull,
+      reason: 'the field keeps the keyboard',
+    );
+  });
+
+  testWidgets('a task deleted after it was picked: Start refuses and clears '
+      'it', (tester) async {
+    final t = await tasks.create(
+      title: 'Draft the launch plan',
+      environment: LifeEnvironment.personal,
+    );
+    await open(tester);
+    await tester.tap(find.text('PERSONAL').last);
+    await settleApp(tester);
+    await tap(tester, 'focus-task');
+    await tester.tap(find.text('Draft the launch plan'));
+    await settleApp(tester);
+    await tester.runAsync(() => tasks.softDelete([t]));
+    await tap(tester, 'focus-start');
+    expect(await running(tester), isNull);
+    expect(
+      find.text('That task was deleted. Pick another or focus without a task.'),
+      findsOneWidget,
+    );
+    expect(find.text('Choose a task'), findsOneWidget);
+  });
+
+  testWidgets('the heartbeat: once a minute while running, not while paused, '
+      'none once stopped', (tester) async {
+    await open(tester);
+    await tap(tester, 'focus-start');
+    Future<DateTime> lastAlive() async =>
+        (await tester.runAsync(focus.running))!.session.updatedAt;
+    final started = await lastAlive();
+    clock = clock.add(const Duration(seconds: 61));
+    await tester.pump(const Duration(seconds: 61));
+    await settleApp(tester);
+    expect(await lastAlive(), clock, reason: 'stamped after a minute');
+    expect(await lastAlive(), isNot(started));
+
+    await tap(tester, 'focus-pause');
+    final paused = await lastAlive();
+    clock = clock.add(const Duration(minutes: 2));
+    await tester.pump(const Duration(minutes: 2));
+    await settleApp(tester);
+    expect(await lastAlive(), paused, reason: 'no beat while paused');
+
+    await tap(tester, 'focus-stop');
+    await tester.pump(const Duration(minutes: 2));
+    await settleApp(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the PC slept 8 hours while a session ran: held and asked, '
+      'not counted', (tester) async {
+    await open(tester);
+    await tap(tester, 'focus-start');
+    final id = (await running(tester))!.session.id;
+    clock = DateTime(2026, 5, 4, 9, 10);
+    await tester.runAsync(() => focus.heartbeat(id)); // last sign: 9:10
+    await settleApp(tester);
+    clock = DateTime(2026, 5, 4, 17, 10); // woke up
+    await tester.pump(const Duration(seconds: 1));
+    await settleApp(tester);
+    expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
+    expect(find.text('Focus went quiet for 8h'), findsOneWidget);
+    expect(find.text('Keep running (+8h)'), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('focus-recovery-consequence')))
+          .data,
+      'Ending at 9:10 AM saves 10m. Keeping it running counts the 8h since.',
+    );
+    final held = (await running(tester))!;
+    expect(held.pausedAt, DateTime(2026, 5, 4, 9, 10));
+    // The dialog stays up a while: nothing moves its last activity.
+    clock = clock.add(const Duration(minutes: 2));
+    await tester.pump(const Duration(minutes: 2));
+    await settleApp(tester);
+    expect((await running(tester))!.lastActive, DateTime(2026, 5, 4, 9, 10));
+
+    await tap(tester, 'focus-recovery-end');
+    final s = (await tester.runAsync(
+      () => db.select(db.focusSessions).getSingle(),
+    ))!;
+    expect(s.endedAt, DateTime(2026, 5, 4, 9, 10));
+    expect(find.textContaining('Focus saved at 9:10 AM: 10m'), findsOneWidget);
   });
 
   group('recovery at launch', () {
@@ -278,6 +464,12 @@ void main() {
         find.textContaining('End at last activity (9:02 AM)'),
         findsOneWidget,
       );
+      // The safest choice is last (primary); the order on screen.
+      double x(String key) => tester.getCenter(find.byKey(Key(key))).dx;
+      expect(x('focus-recovery-discard'), lessThan(x('focus-recovery-keep')));
+      expect(x('focus-recovery-keep'), lessThan(x('focus-recovery-end')));
+      // Held at its last activity while the question is open.
+      expect((await running(tester))!.pausedAt, DateTime(2026, 5, 4, 9, 2));
       // Escape and a click outside leave it up.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await settleApp(tester);
@@ -302,12 +494,21 @@ void main() {
     ) async {
       await leftOpen();
       await open(tester);
+      expect(find.text('Keep running (+2h 28m)'), findsOneWidget);
       await tap(tester, 'focus-recovery-keep');
       expect(find.byKey(const Key('focus-recovery')), findsNothing);
       expect(await running(tester), isNotNull);
       // 9:00 to 11:30: past the 25 minutes.
       expect(face(tester), '00:00');
-      expect(find.textContaining('Kept running'), findsOneWidget);
+      expect(
+        find.text('Kept running: the 2h 28m since count.'),
+        findsOneWidget,
+      );
+      // 9:00 to 11:30, the gap included.
+      expect(
+        (await running(tester))!.focusedAt(clock),
+        const Duration(hours: 2, minutes: 30),
+      );
     });
 
     testWidgets('Discard, with Undo', (tester) async {

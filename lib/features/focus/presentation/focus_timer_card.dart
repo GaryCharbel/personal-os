@@ -23,14 +23,15 @@ IconData focusModeIcon(FocusMode mode) => switch (mode) {
   FocusMode.stopwatch => Icons.av_timer_rounded,
 };
 
-/// The big clock's style: bold, with figures of equal width so the digits
-/// don't jitter as they tick.
-TextStyle? _faceStyle(BuildContext context, {required bool dim}) =>
+/// The big clock's style: bold, in the primary text colour (the caption
+/// says paused or idle), with figures of equal width so the digits don't
+/// jitter as they tick.
+TextStyle? _faceStyle(BuildContext context) =>
     context.text.displayMedium?.copyWith(
       fontWeight: FontWeight.w800,
       letterSpacing: -1.5,
       fontFeatures: const [FontFeature.tabularFigures()],
-      color: dim ? context.glass.textSecondary : context.glass.textPrimary,
+      color: context.glass.textPrimary,
     );
 
 /// The focus timer: the next session's setup while none runs, else the
@@ -139,7 +140,7 @@ class _SetupState extends ConsumerState<_Setup> {
               ? clockFace(Duration.zero)
               : clockFace(Duration(minutes: planned)),
           key: const Key('focus-clock'),
-          style: _faceStyle(context, dim: true),
+          style: _faceStyle(context),
         ),
         Text(
           switch (setup.mode) {
@@ -220,14 +221,29 @@ class _SetupState extends ConsumerState<_Setup> {
             Flexible(
               child: Tooltip(
                 message: 'Pick the task this session is for (optional)',
-                child: OutlinedButton.icon(
+                // Reads as a picker: what's chosen (or the hint), then a
+                // chevron.
+                child: OutlinedButton(
                   key: const Key('focus-task'),
                   onPressed: () => _pickTask(env),
-                  icon: const Icon(Icons.task_alt_rounded, size: 18),
-                  label: Text(
-                    task?.title ?? 'No task',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.task_alt_rounded, size: 18),
+                      const SizedBox(width: Insets.sm),
+                      Flexible(
+                        child: Text(
+                          task?.title ?? 'Choose a task',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: task == null
+                              ? TextStyle(color: g.textSecondary)
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: Insets.xs),
+                      const Icon(Icons.expand_more_rounded, size: 18),
+                    ],
                   ),
                 ),
               ),
@@ -352,9 +368,7 @@ class _Running extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           style: context.text.titleLarge?.copyWith(
             fontWeight: FontWeight.w800,
-            color: entry.taskTitle == null || entry.taskDeleted
-                ? g.textSecondary
-                : g.textPrimary,
+            color: g.textPrimary,
           ),
         ),
         const SizedBox(height: Insets.sm),
@@ -467,8 +481,21 @@ class _LiveClockState extends ConsumerState<_LiveClock> {
     _ticker = widget.entry.paused
         ? null
         : Timer.periodic(const Duration(seconds: 1), (_) {
-            if (mounted) setState(() {});
+            if (!mounted) return;
+            _noticeGap();
+            setState(() {});
           });
+  }
+
+  /// A tick long after the last sign of life (the PC slept, the clock
+  /// jumped): ask, rather than count the gap. The check holds the session
+  /// and raises the same question as at launch.
+  void _noticeGap() {
+    final now = ref.read(focusClockProvider)();
+    if (sleepGap(lastAlive: widget.entry.session.updatedAt, now: now) == null) {
+      return;
+    }
+    ref.read(focusRecoveryProvider.notifier).checkGap();
   }
 
   @override
@@ -489,10 +516,15 @@ class _LiveClockState extends ConsumerState<_LiveClock> {
       focused: focused,
     );
     final done = left == Duration.zero;
+    // Past the planned length it keeps counting (nothing stops on its
+    // own): the overrun is shown.
+    final over = done
+        ? focused - Duration(minutes: e.session.plannedMinutes!)
+        : Duration.zero;
     final caption = e.paused
         ? 'Paused · ${clockFace(focused)} focused'
         : done
-        ? 'Block done · ${clockFace(focused)} focused'
+        ? 'Block done · +${clockFace(over)} over'
         : left != null
         ? '${clockFace(focused)} focused'
         : 'Focused';
@@ -502,7 +534,7 @@ class _LiveClockState extends ConsumerState<_LiveClock> {
         Text(
           clockFace(left ?? focused),
           key: const Key('focus-clock'),
-          style: _faceStyle(context, dim: e.paused),
+          style: _faceStyle(context),
         ),
         Text(
           caption,

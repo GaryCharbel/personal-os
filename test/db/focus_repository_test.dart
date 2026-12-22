@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -68,15 +69,15 @@ void main() {
   test('pause and resume: the paused span is left out', () async {
     final id = await startPomodoro();
     wait(const Duration(minutes: 10));
-    expect(await focus.pause(id), isTrue);
-    expect(await focus.pause(id), isFalse, reason: 'already paused');
+    expect(await focus.pause(id), FocusChange.done);
+    expect(await focus.pause(id), FocusChange.repeat, reason: 'already paused');
     final paused = (await focus.running())!;
     expect(paused.pausedAt, now);
     wait(const Duration(minutes: 7));
     // The clock stands still while paused.
     expect(paused.focusedAt(now), const Duration(minutes: 10));
-    expect(await focus.resume(id), isTrue);
-    expect(await focus.resume(id), isFalse, reason: 'not paused');
+    expect(await focus.resume(id), FocusChange.done);
+    expect(await focus.resume(id), FocusChange.repeat, reason: 'not paused');
     wait(const Duration(minutes: 5));
     final r = (await focus.running())!;
     expect(r.paused, isFalse);
@@ -189,10 +190,11 @@ void main() {
     expect(back.session.id, id);
     expect(back.pausedAt, gone.pausedAt);
     expect(
-      await focus.restore(gone.session),
-      isFalse,
-      reason: 'it is there already',
+      await focus.restore(gone.session, pausedAt: gone.pausedAt),
+      isTrue,
+      reason: 'putting it back twice is harmless',
     );
+    expect(await db.select(db.focusSessions).get(), hasLength(1));
   });
 
   test('restore refuses an open session when another has started', () async {
@@ -207,8 +209,9 @@ void main() {
     wait(const Duration(minutes: 2));
     await focus.stop(id);
     expect(await focus.heartbeat(id), isFalse);
-    expect(await focus.addInterruption(id), isFalse);
-    expect(await focus.pause(id), isFalse);
+    expect(await focus.addInterruption(id), FocusChange.ended);
+    expect(await focus.pause(id), FocusChange.ended);
+    expect(await focus.resume(id), FocusChange.ended);
   });
 
   test('the day: finished sessions by start, latest first, per side, with '
@@ -270,5 +273,145 @@ void main() {
     await sub.cancel();
     expect(seen.first, isNull);
     expect(seen, containsAllInOrder([null, false, true, null]));
+  });
+
+  test('undo a kept stop: open again, paused as it was', () async {
+    final id = await startPomodoro();
+    wait(const Duration(minutes: 10));
+    await focus.pause(id);
+    final pausedAt = now;
+    wait(const Duration(minutes: 2));
+    final r = (await focus.stop(id))!;
+    expect(r.outcome, FocusStopOutcome.kept);
+    expect(r.before.endedAt, isNull);
+    expect(r.pausedAt, pausedAt);
+    expect(await focus.restore(r.before, pausedAt: r.pausedAt), isTrue);
+    final back = (await focus.running())!;
+    expect(back.session.id, id);
+    expect(back.pausedAt, pausedAt);
+    expect(back.session.pausedSeconds, 0);
+    expect(back.focusedAt(now), const Duration(minutes: 10));
+  });
+
+  test('undo a stop under a minute brings the row back', () async {
+    final id = await startPomodoro();
+    wait(const Duration(seconds: 20));
+    final r = (await focus.stop(id))!;
+    expect(r.outcome, FocusStopOutcome.thrownAway);
+    expect(await focus.restore(r.before, pausedAt: r.pausedAt), isTrue);
+    expect((await focus.running())!.session.id, id);
+  });
+
+  test('undo a stop is refused when another session has started', () async {
+    final id = await startPomodoro();
+    wait(const Duration(minutes: 5));
+    final r = (await focus.stop(id))!;
+    final other = await startPomodoro();
+    expect(await focus.restore(r.before, pausedAt: r.pausedAt), isFalse);
+    expect((await focus.running())!.session.id, other);
+    final s = await (db.select(
+      db.focusSessions,
+    )..where((f) => f.id.equals(id))).getSingle();
+    expect(s.endedAt, isNotNull, reason: 'the stopped one stays stopped');
+  });
+
+  test(
+    'start or stop: two quick calls start, then stop the same session',
+    () async {
+      final results = await Future.wait([
+        focus.startOrStop(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: LifeEnvironment.work,
+        ),
+        focus.startOrStop(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: LifeEnvironment.work,
+        ),
+      ]);
+      final started = results.first.started;
+      expect(started, isNotNull);
+      expect(results.first.stopped, isNull);
+      expect(results.last.started, isNull);
+      expect(results.last.stopped!.before.id, started);
+      expect(results.last.stopped!.outcome, FocusStopOutcome.thrownAway);
+      expect(await focus.running(), isNull);
+    },
+  );
+
+  test('start takes the task as it is now: its side and project', () async {
+    final t = await tasks.create(
+      title: 'Plan the move',
+      environment: LifeEnvironment.work,
+    );
+    // Moved to Personal after it was picked: the session follows the task.
+    await (db.update(db.tasks)..where((x) => x.id.equals(t))).write(
+      const TasksCompanion(environment: Value(LifeEnvironment.personal)),
+    );
+    await focus.start(
+      mode: FocusMode.pomodoro,
+      plannedMinutes: 25,
+      taskId: t,
+      env: LifeEnvironment.work,
+    );
+    final r = (await focus.running())!;
+    expect(r.session.environment, LifeEnvironment.personal);
+    expect(r.session.taskId, t);
+  });
+
+  test('start refuses a deleted task, saying what to do', () async {
+    final t = await tasks.create(
+      title: 'Plan the move',
+      environment: LifeEnvironment.work,
+    );
+    await tasks.softDelete([t]);
+    await expectLater(
+      focus.start(
+        mode: FocusMode.pomodoro,
+        plannedMinutes: 25,
+        taskId: t,
+        env: LifeEnvironment.work,
+      ),
+      throwsA(
+        isA<FocusTaskGone>().having(
+          (e) => e.toString(),
+          'message',
+          'That task was deleted. Pick another or focus without a task.',
+        ),
+      ),
+    );
+    expect(await focus.running(), isNull);
+  });
+
+  test('hold: a pause put at the last sign of life; cancelling it counts '
+      'the gap', () async {
+    final id = await startPomodoro();
+    wait(const Duration(minutes: 5));
+    await focus.heartbeat(id);
+    final alive = now;
+    wait(const Duration(hours: 8)); // the PC slept
+    expect(await focus.hold(id, alive), isTrue);
+    expect(await focus.hold(id, alive), isFalse, reason: 'already held');
+    final held = (await focus.running())!;
+    expect(held.pausedAt, alive);
+    expect(held.focusedAt(now), const Duration(minutes: 5));
+    // Keep running: the 8 hours count.
+    expect(await focus.cancelPause(id), isTrue);
+    final kept = (await focus.running())!;
+    expect(kept.paused, isFalse);
+    expect(kept.session.pausedSeconds, 0);
+    expect(kept.focusedAt(now), const Duration(hours: 8, minutes: 5));
+    expect(kept.session.updatedAt, now, reason: 'alive again');
+  });
+
+  test('hold leaves a session the user paused alone', () async {
+    final id = await startPomodoro();
+    wait(const Duration(minutes: 5));
+    await focus.pause(id);
+    final pausedAt = now;
+    wait(const Duration(hours: 1));
+    expect(await focus.hold(id, now), isFalse);
+    expect((await focus.running())!.pausedAt, pausedAt);
   });
 }

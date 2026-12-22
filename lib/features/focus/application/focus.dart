@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
@@ -91,38 +92,122 @@ final focusEnvironmentProvider = Provider<LifeEnvironment>((ref) {
 const focusHeartbeatEvery = Duration(minutes: 1);
 
 /// Stamps the open session as alive about once a minute while it runs
-/// (not while paused), so a quit or a crash can be recovered to where it
-/// really stopped. Kept alive by the shell, so it runs on every page and
-/// while the window is hidden in the tray.
+/// (not while paused, and not while the user is being asked about it), so
+/// a quit, a crash or a sleep can be recovered to where it really stopped.
+/// Each beat first looks for a gap ([sleepGap]): after the PC slept, the
+/// first beat on waking finds it and asks, instead of counting it. The app
+/// coming back to the front checks too. Kept alive by the shell, so it
+/// runs on every page and while the window is hidden in the tray.
 final focusHeartbeatProvider = Provider<void>((ref) {
+  final asking = ref.watch(
+    focusRecoveryProvider.select((a) => a.isLoading || a.value != null),
+  );
   final open = ref.watch(
     focusRunningProvider.select(
       (a) => a.value == null ? null : (a.value!.session.id, a.value!.paused),
     ),
   );
-  if (open == null || open.$2) return;
+  if (asking || open == null || open.$2) return;
   final repo = ref.read(focusRepositoryProvider);
-  final timer = Timer.periodic(focusHeartbeatEvery, (_) {
-    repo.heartbeat(open.$1).catchError((Object e, StackTrace st) {
+  final recovery = ref.read(focusRecoveryProvider.notifier);
+  Future<void> beat() async {
+    try {
+      if (await recovery.checkGap()) return;
+      await repo.heartbeat(open.$1);
+    } on Object catch (e, st) {
       log.error('focus heartbeat failed', e, st);
-      return false;
-    });
+    }
+  }
+
+  final timer = Timer.periodic(focusHeartbeatEvery, (_) => beat());
+  final lifecycle = AppLifecycleListener(onResume: recovery.checkGap);
+  ref.onDispose(() {
+    timer.cancel();
+    lifecycle.dispose();
   });
-  ref.onDispose(timer.cancel);
 });
 
-/// A session found open at launch, waiting for the user to say what to do
-/// with it; null once dealt with (or when there was none). Read once: a
-/// session started after launch is never offered.
-class FocusRecoveryController extends AsyncNotifier<FocusEntry?> {
+/// A session to ask the user about: found open at launch, or gone quiet
+/// for longer than [sleepGapThreshold] while the app ran (the PC slept).
+class FocusRecoveryPrompt {
+  const FocusRecoveryPrompt({
+    required this.entry,
+    required this.held,
+    required this.afterGap,
+  });
+
+  /// The session as it is while the question is open: held (paused) at
+  /// its last activity, so nothing more counts meanwhile.
+  final FocusEntry entry;
+
+  /// The pause is ours (it was running): "Keep running" drops it and the
+  /// time since counts. False when the user had paused it: it stays paused.
+  final bool held;
+
+  /// Found by the gap check while running (not at launch).
+  final bool afterGap;
+
+  /// What "Keep running" adds at [now]; zero for a session the user paused.
+  Duration gapAt(DateTime now) {
+    final since = entry.pausedAt;
+    if (!held || since == null) return Duration.zero;
+    final gap = now.difference(since);
+    return gap.isNegative ? Duration.zero : gap;
+  }
+}
+
+/// The session to ask about, or null when there's none (or it was dealt
+/// with). Built once at launch; [checkGap] raises one later. Never stops a
+/// session by itself.
+class FocusRecoveryController extends AsyncNotifier<FocusRecoveryPrompt?> {
   @override
-  Future<FocusEntry?> build() => ref.read(focusRepositoryProvider).running();
+  Future<FocusRecoveryPrompt?> build() async {
+    final open = await ref.read(focusRepositoryProvider).running();
+    return open == null ? null : _hold(open, afterGap: false);
+  }
+
+  Future<FocusRecoveryPrompt> _hold(
+    FocusEntry e, {
+    required bool afterGap,
+  }) async {
+    final repo = ref.read(focusRepositoryProvider);
+    final held = !e.paused && await repo.hold(e.session.id, e.lastActive);
+    return FocusRecoveryPrompt(
+      entry: await repo.running() ?? e,
+      held: held,
+      afterGap: afterGap,
+    );
+  }
+
+  bool _checking = false;
+
+  /// Whether the running session has gone quiet for longer than
+  /// [sleepGapThreshold]: then it's held at its last sign of life and the
+  /// user is asked. True when a prompt is up (new or already there).
+  Future<bool> checkGap() async {
+    if (state.isLoading || state.value != null) return true;
+    if (_checking) return false;
+    _checking = true;
+    try {
+      final e = await ref.read(focusRepositoryProvider).running();
+      if (e == null || e.paused) return false;
+      final now = ref.read(focusClockProvider)();
+      if (sleepGap(lastAlive: e.session.updatedAt, now: now) == null) {
+        return false;
+      }
+      final prompt = await _hold(e, afterGap: true);
+      if (ref.mounted) state = AsyncData(prompt);
+      return true;
+    } finally {
+      _checking = false;
+    }
+  }
 
   /// The choice was made (or the session is gone).
   void resolved() => state = const AsyncData(null);
 }
 
 final focusRecoveryProvider =
-    AsyncNotifierProvider<FocusRecoveryController, FocusEntry?>(
+    AsyncNotifierProvider<FocusRecoveryController, FocusRecoveryPrompt?>(
       FocusRecoveryController.new,
     );

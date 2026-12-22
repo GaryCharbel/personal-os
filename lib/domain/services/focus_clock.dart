@@ -75,6 +75,19 @@ DateTime lastActivity({
   return last.isBefore(startedAt) ? startedAt : last;
 }
 
+/// How long a running session may go without a sign of life (the
+/// heartbeat comes about once a minute) before the silence counts as a gap
+/// (the PC slept, or the app was frozen) rather than focus.
+const sleepGapThreshold = Duration(minutes: 3);
+
+/// The silence since [lastAlive] when it's longer than [sleepGapThreshold]
+/// at [now]; null otherwise (a clock set back is no gap either). A gap is
+/// never counted as focus by itself: the user is asked, as at launch.
+Duration? sleepGap({required DateTime lastAlive, required DateTime now}) {
+  final silence = now.difference(lastAlive);
+  return silence > sleepGapThreshold ? silence : null;
+}
+
 /// Whether a session with [focused] time is kept when it stops.
 bool isWorthKeeping(Duration focused) => focused >= minimumFocus;
 
