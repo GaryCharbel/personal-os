@@ -35,6 +35,10 @@ enum PurgePart {
   ownTask,
   ownProject,
 
+  /// Emptying the Archive: archived tasks shown on the page. They aren't
+  /// deleted, so they stay.
+  archivedTask,
+
   /// Emptying one side (Work or Personal): reminders of its tasks that are
   /// on the other side (a moved task's). They stay, without their task.
   otherSideReminder,

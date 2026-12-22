@@ -1169,19 +1169,49 @@ class TaskRepository {
   Future<void> archive(Iterable<String> ids) =>
       setStatusMany(ids, TaskStatus.archived);
 
-  /// Brings tasks back with the status they had when archived (a finished
-  /// task stays finished). Tasks archived before that was recorded come back
-  /// finished if they have a completion date, otherwise To Do.
-  Future<void> unarchive(Iterable<String> ids) => _db.transaction(() async {
+  /// The status archived task [t] comes back with: the one it had when it
+  /// was archived (a finished task stays finished). One archived before
+  /// that was recorded comes back finished if it has a completion date,
+  /// otherwise To Do. Pure.
+  static TaskStatus unarchivedStatusOf(Task t) {
+    final back =
+        t.archivedFrom ??
+        (t.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
+    return back == TaskStatus.archived ? TaskStatus.todo : back;
+  }
+
+  /// Brings archived tasks back with [unarchivedStatusOf]. Tasks that
+  /// aren't archived, or are deleted (those are restored from the Archive's
+  /// Tasks group first), are skipped. True when at least one came back.
+  Future<bool> unarchive(Iterable<String> ids) => _db.transaction(() async {
+    var any = false;
     for (final id in ids) {
       final task = await getTask(id);
-      if (task == null || task.status != TaskStatus.archived) continue;
-      final back =
-          task.archivedFrom ??
-          (task.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
-      await setStatus(id, back == TaskStatus.archived ? TaskStatus.todo : back);
+      if (task == null ||
+          task.deletedAt != null ||
+          task.status != TaskStatus.archived) {
+        continue;
+      }
+      any = true;
+      await setStatus(id, unarchivedStatusOf(task));
     }
+    return any;
   });
+
+  /// Archived tasks that aren't deleted, the most recently archived first,
+  /// live (the Archive page's Archived tasks).
+  Stream<List<Task>> watchArchived() =>
+      (_db.select(_t)
+            ..where(
+              (t) =>
+                  t.deletedAt.isNull() &
+                  t.status.equalsValue(TaskStatus.archived),
+            )
+            ..orderBy([
+              (t) => OrderingTerm.desc(t.archivedAt),
+              (t) => OrderingTerm.asc(t.id),
+            ]))
+          .watch();
 
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
