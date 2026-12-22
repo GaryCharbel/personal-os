@@ -30,6 +30,7 @@ import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
+import 'package:personal_os/features/archive/presentation/archive_row.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -167,6 +168,70 @@ Future<void> _seed(AppDatabase db) async {
   await stamp('projects', site, const Duration(days: 3));
   await projects.softDelete(podcast);
   await stamp('projects', podcast, const Duration(days: 40));
+}
+
+/// One task with everything that can go with it, and a project with a live
+/// task and a deleted one: what Delete forever asks about.
+Future<void> _seedPurge(AppDatabase db) async {
+  final activity = ActivityRepository(db);
+  final reminders = ReminderRepository(db, activity);
+  final tasks = TaskRepository(db, activity);
+  final projects = ProjectRepository(db, activity);
+  final notes = NoteRepository(db, activity);
+  final now = DateTime.now();
+  const work = LifeEnvironment.work;
+
+  final site = await projects.create(
+    name: 'Website relaunch',
+    environment: work,
+  );
+  await projects.addMilestone(site, 'Beta');
+  await tasks.create(
+    title: 'Write the launch announcement',
+    environment: work,
+    projectId: site,
+  );
+  final font = await tasks.create(
+    title: 'Pick a font',
+    environment: work,
+    projectId: site,
+  );
+  await tasks.softDelete([font]);
+
+  final invoice = await tasks.create(
+    title: 'Send the March invoice to the three suppliers',
+    environment: work,
+  );
+  for (final step in ['Draft', 'Check the totals', 'Get it signed']) {
+    await tasks.addSubtask(invoice, step);
+  }
+  await tasks.addSubtask(invoice, 'Receipt', kind: SubtaskKind.checklist);
+  await tasks.addSubtask(invoice, 'PO number', kind: SubtaskKind.checklist);
+  await reminders.create(
+    title: 'Send the March invoice',
+    environment: work,
+    remindAt: DateTime(now.year, now.month, now.day + 3, 9),
+    taskId: invoice,
+  );
+  for (final name in ['invoice-march.pdf', 'receipts.zip']) {
+    await db
+        .into(db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            ownerType: EntityType.task,
+            ownerId: invoice,
+            fileName: name,
+            path: 'sample/$name',
+          ),
+        );
+  }
+  await notes.create(
+    environment: work,
+    title: 'Invoice notes',
+    taskId: invoice,
+  );
+  await tasks.softDelete([invoice]);
+  await projects.softDelete(site);
 }
 
 Future<void> main() async {
@@ -423,6 +488,45 @@ Future<void> main() async {
           StateError('the database file is locked by another program'),
         );
         await shot('error');
+      },
+    );
+  }
+
+  // Delete forever: what it asks for a task and a project, and the toast.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'purge_$name',
+      size,
+      theme: mode,
+      seed: _seedPurge,
+      body: (tester, db, shot, settle) async {
+        // The Delete forever button on the row titled [title].
+        Finder button(String title) => find.descendant(
+          of: find.ancestor(
+            of: find.text(title),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith('archive-purge-'),
+          ),
+        );
+        await shot('page');
+        await tester.tap(
+          button('Send the March invoice to the three suppliers'),
+        );
+        await shot('task_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settle();
+        await tester.tap(button('Website relaunch'));
+        await shot('project_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-confirm')));
+        await shot('deleted');
       },
     );
   }
