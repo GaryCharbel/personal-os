@@ -360,10 +360,11 @@ class _ToggleFilter extends StatelessWidget {
 /// The look shared by the filter controls: a glass pill with an icon and a
 /// label, tinted and outlined in the accent when the filter is active.
 ///
-/// The label stays in the text colour either way: accent text on the accent
-/// tint is hard to read (pale blue on pale blue in the light theme). Besides
-/// the tint and border, an active menu shows a dot before its chevron and a
-/// toggle shows its tick, so "on" doesn't rest on colour alone.
+/// The label, icons and dot stay in the text colour: accent on the accent
+/// tint is hard to read (pale blue on pale blue in the light theme, and
+/// worse for a cyan or amber accent). An active menu says it's on by its
+/// label (the chosen value in place of the filter's name) and a dot before
+/// its chevron; a toggle by its tick. The tint and border only add to that.
 class _FilterPill extends StatelessWidget {
   const _FilterPill({
     required this.icon,
@@ -384,7 +385,8 @@ class _FilterPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    final color = active ? g.accent : g.textSecondary;
+    // Icons, dot and chevron: the label's colour when on, muted when off.
+    final color = active ? g.textPrimary : g.textSecondary;
     return Container(
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: Insets.md),

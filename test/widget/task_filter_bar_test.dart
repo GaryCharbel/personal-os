@@ -162,8 +162,9 @@ void main() {
       await tester.tap(find.text('High').last);
       await settleApp(tester);
 
-      // On: the accent tint and border say it's on, and so does a dot (not
-      // only colour); the label stays readable in the text colour.
+      // On: the label shows the chosen value and a dot sits before the
+      // chevron; label, icons and dot are in the text colour (accent on the
+      // accent tint is hard to read), the tint and border add to that.
       final box = pill(tester, menu('High'));
       expect(box.color, g.accent.withValues(alpha: 0.14));
       expect(
@@ -172,6 +173,45 @@ void main() {
       );
       expect(menuLabel('High'), g.textPrimary);
       expect(dot('High'), findsOneWidget);
+      expect(
+        (tester.widget<Container>(dot('High')).decoration! as BoxDecoration)
+            .color,
+        g.textPrimary,
+      );
+      for (final i in [Icons.flag_rounded, Icons.expand_more_rounded]) {
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(of: menu('High'), matching: find.byIcon(i)),
+              )
+              .color,
+          g.textPrimary,
+          reason: '$i',
+        );
+      }
+
+      // The Sort menu is never a filter, and Completed has its tick: no dot.
+      final sort = find.widgetWithText(
+        PopupMenuButton<TaskSort>,
+        'Sort: Manual',
+      );
+      expect(
+        find.descendant(
+          of: sort,
+          matching: find.byKey(const Key('filter-active-dot')),
+        ),
+        findsNothing,
+      );
+      await tester.tap(completed);
+      await settleApp(tester);
+      expect(icon(Icons.check_circle_rounded), findsOneWidget);
+      expect(
+        find.descendant(
+          of: completed,
+          matching: find.byKey(const Key('filter-active-dot')),
+        ),
+        findsNothing,
+      );
     });
   }
 
