@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -349,14 +351,18 @@ class _ArchiveButton extends StatefulWidget {
 class _ArchiveButtonState extends State<_ArchiveButton> {
   bool _busy = false;
 
-  /// Time since the last change was made (null: none yet).
-  Stopwatch? _since;
+  /// Running for a double click's length after a change: a click meanwhile
+  /// is the second half of a double click.
+  Timer? _settling;
+
+  @override
+  void dispose() {
+    _settling?.cancel();
+    super.dispose();
+  }
 
   Future<void> _toggle() async {
-    final since = _since;
-    if (_busy || (since != null && since.elapsed < kDoubleTapTimeout)) {
-      return;
-    }
+    if (_busy || _settling != null) return;
     _busy = true;
     try {
       await HabitActions.of(
@@ -364,7 +370,9 @@ class _ArchiveButtonState extends State<_ArchiveButton> {
       ).setArchived(widget.habit, archived: !isArchived(widget.habit));
     } finally {
       _busy = false;
-      _since = Stopwatch()..start();
+      if (mounted) {
+        _settling = Timer(kDoubleTapTimeout, () => _settling = null);
+      }
     }
   }
 

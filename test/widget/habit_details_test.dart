@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -413,6 +414,27 @@ void main() {
         findsOneWidget,
       );
       expect(tip('Monday, 9 February 2026: missed'), findsOneWidget);
+      // (today is after it was put away: not ringed, and said so)
+      expect(
+        tip('Today, Wednesday, 11 March 2026: after it was archived'),
+        findsOneWidget,
+      );
+      // The weeks say they end with the week it was archived, not that
+      // this week is still open.
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message ?? '').contains('up to the week it was archived'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && (w.message ?? '').contains('still open'),
+        ),
+        findsNothing,
+      );
       // Its weeks end with the week it was archived.
       expect(find.byKey(ValueKey('habit-week-$id-2026-02-16')), findsOneWidget);
       expect(find.byKey(ValueKey('habit-week-$id-2026-03-09')), findsNothing);
@@ -433,12 +455,12 @@ void main() {
       await open(tester, id: id);
       final button = find.byKey(const Key('habit-details-archive'));
       await tester.tap(button);
-      // (the first click is saved and the button says Unarchive...)
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      await tester.pump();
+      // (the first click is saved and the button says Unarchive, with no
+      // time passing on the test's clock...)
+      for (var i = 0; i < 100 && archiveLabel(tester) != 'Unarchive'; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+      }
       expect(archiveLabel(tester), 'Unarchive');
       // (...and the second click of the pair does nothing)
       await tester.tap(button);
@@ -448,6 +470,11 @@ void main() {
         (await tester.runAsync(() => habits.getHabit(id)))!.archivedAt,
         isNotNull,
       );
+      // A double click's length later, a click counts again.
+      await tester.pump(kDoubleTapTimeout);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(archiveLabel(tester), 'Archive');
     });
 
     testWidgets('ticking an archived habit says to unarchive it first', (

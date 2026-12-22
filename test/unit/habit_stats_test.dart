@@ -172,13 +172,47 @@ void main() {
         final c = heatCellOf(archived, done, day, today);
         expect(
           (c.state, c.label, c.canTick),
-          (HeatState.off, 'after it was archived', false),
+          (HeatState.afterArchive, 'after it was archived', false),
         );
       }
       final last = heatCellOf(archived, done, DateTime(2026, 2, 20), today);
       expect((last.state, last.canTick), (HeatState.done, false));
       final before = heatCellOf(archived, done, DateTime(2026, 2, 9), today);
       expect(before.state, HeatState.missed);
+    });
+
+    test('the day it was archived, not ticked: like today, not missed', () {
+      // Done 10 to 19 February, archived on the 20th without a tick.
+      final h = habit(archived: DateTime(2026, 2, 20, 21).toUtc());
+      final done = span(DateTime(2026, 2, 10), DateTime(2026, 2, 19));
+      expect(streakOf(h, done, today), (count: 10, inWeeks: false));
+      final last = heatCellOf(h, done, DateTime(2026, 2, 20), today);
+      expect(
+        (last.state, last.label, last.canTick),
+        (HeatState.off, 'archived that day, not done', false),
+      );
+      expect(
+        heatCellOf(h, done, DateTime(2026, 2, 21), today).state,
+        HeatState.afterArchive,
+      );
+      // (archived today, not ticked: the same, not "not done yet")
+      final todayArchived = habit(archived: DateTime(2026, 3, 11, 9).toUtc());
+      expect(
+        heatCellOf(todayArchived, const {}, today, today).label,
+        'archived that day, not done',
+      );
+    });
+
+    test('its average never says it starts next week', () {
+      // Archived in the first week it had.
+      final h = habit(
+        added: DateTime(2026, 2, 16),
+        archived: DateTime(2026, 2, 18, 12).toUtc(),
+      );
+      expect(
+        averageLabel(weekCounts(h, march([]), today), archived: true),
+        'No full week before it was archived.',
+      );
     });
 
     test('unarchived: the gap counts as missed again', () {

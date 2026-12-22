@@ -173,8 +173,13 @@ Future<void> main() async {
   for (final (name, size) in [
     ('dark_1600', const Size(1600, 1000)),
     ('dark_min_1100', const Size(1100, 700)),
+    // (light: only the archived habits, to check they stay readable)
+    ('light_1600', const Size(1600, 1000)),
+    ('light_min_1100', const Size(1100, 700)),
   ]) {
     testWidgets('habits $name', (tester) async {
+      final light = name.startsWith('light');
+      const lightShots = {'archived', 'details_archived'};
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       final db = AppDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('pos_review');
@@ -197,7 +202,10 @@ Future<void> main() async {
             overrides: [
               databaseProvider.overrideWithValue(db),
               initialSettingsProvider.overrideWithValue(
-                const AppSettings(userName: 'Alex Doe'),
+                AppSettings(
+                  userName: 'Alex Doe',
+                  themeMode: light ? AppThemeMode.light : AppThemeMode.dark,
+                ),
               ),
               bootstrapConfigProvider.overrideWithValue(bootstrap!),
               appDataDirProvider.overrideWithValue(() async => tmp),
@@ -218,6 +226,7 @@ Future<void> main() async {
 
       Future<void> shot(String suffix) async {
         await settle();
+        if (light && !lightShots.contains(suffix)) return;
         await tester.runAsync(() async {
           final ro =
               boundary.currentContext!.findRenderObject()!

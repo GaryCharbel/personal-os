@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -354,6 +356,11 @@ class _GridState extends State<_Grid> {
                                         '${widget.formats.longDate(c.day)} '
                                         '${c.day.year}',
                                     isToday: c.day.isSameDay(widget.today),
+                                    // (an archived habit's today is after
+                                    // it was put away: no ring)
+                                    ringToday:
+                                        !isArchived(habit) &&
+                                        c.day.isSameDay(widget.today),
                                     cursor: _ring && cursor == (i, r),
                                     // A click puts the cursor there too:
                                     // the keyboard carries on from it.
@@ -389,6 +396,7 @@ class _Cell extends StatelessWidget {
     required this.size,
     required this.date,
     required this.isToday,
+    required this.ringToday,
     required this.cursor,
     required this.onTap,
   });
@@ -398,6 +406,9 @@ class _Cell extends StatelessWidget {
   final double size;
   final String date;
   final bool isToday;
+
+  /// Whether it wears today's ring.
+  final bool ringToday;
 
   /// Whether the calendar's keyboard cursor is on it, and showing.
   final bool cursor;
@@ -421,7 +432,7 @@ class _Cell extends StatelessWidget {
             onTap: onTap,
             child: _Square(
               state: cell.state,
-              isToday: isToday,
+              isToday: ringToday,
               cursor: cursor,
               color: color,
               size: size,
@@ -498,7 +509,15 @@ class _Square extends StatelessWidget {
           borderRadius: radius,
           border: Border.all(color: muted.withValues(alpha: 0.2)),
         ),
+        // (an outline of dashes: drawn inside)
+        HeatState.afterArchive => BoxDecoration(borderRadius: radius),
       };
+      if (state == HeatState.afterArchive) {
+        inside = DashedOutline(
+          radius: size * 0.24,
+          color: muted.withValues(alpha: 0.6),
+        );
+      }
     }
     return Container(
       width: size,
@@ -525,6 +544,8 @@ class _Legend extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final color = Color(habit.color | 0xFF000000);
+    // (an archived habit's calendar has no today ring)
+    final archived = isArchived(habit);
     Widget item(HeatState state, String label) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -550,27 +571,70 @@ class _Legend extends StatelessWidget {
             HabitSchedule.weekly => [
               item(HeatState.done, 'Done'),
               item(HeatState.off, 'Not done'),
-              item(HeatState.open, 'Today'),
+              if (!archived) item(HeatState.open, 'Today'),
               item(HeatState.upcoming, 'To come'),
             ],
             HabitSchedule.daily => [
               item(HeatState.done, 'Done'),
               item(HeatState.missed, 'Missed'),
-              item(HeatState.open, 'Today'),
+              if (!archived) item(HeatState.open, 'Today'),
               item(HeatState.upcoming, 'To come'),
             ],
             HabitSchedule.custom => [
               item(HeatState.done, 'Done'),
               item(HeatState.missed, 'Missed'),
-              item(HeatState.open, 'Today'),
+              if (!archived) item(HeatState.open, 'Today'),
               item(HeatState.off, 'Not its day'),
               item(HeatState.upcoming, 'To come'),
             ],
           },
           // (the quiet squares after the day it was put away)
-          if (isArchived(habit)) item(HeatState.off, 'After it was archived'),
+          if (archived) item(HeatState.afterArchive, 'After it was archived'),
         ],
       ),
     );
   }
+}
+
+/// A rounded outline of short dashes, [radius] at the corners: what a day
+/// that asked nothing of a habit, because it was put away, looks like (on
+/// its calendar and on its row). Fills what it's given.
+class DashedOutline extends StatelessWidget {
+  const DashedOutline({super.key, required this.radius, required this.color});
+
+  final double radius;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _DashedPainter(radius: radius, color: color),
+    child: const SizedBox.expand(),
+  );
+}
+
+class _DashedPainter extends CustomPainter {
+  _DashedPainter({required this.radius, required this.color});
+
+  final double radius;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(0.5);
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = color;
+    for (final m in path.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 4) {
+        canvas.drawPath(m.extractPath(d, math.min(d + 2, m.length)), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedPainter old) =>
+      old.radius != radius || old.color != color;
 }

@@ -533,7 +533,16 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(ValueKey('habit-day-seen-$gym-${key(11)}')));
+    // The days since it was archived are dashed, and say so.
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Tooltip &&
+            w.message == 'Wednesday 11 Mar: after it was archived',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(ValueKey('habit-day-after-$gym-${key(11)}')));
     await settleApp(tester);
     expect(await doneDays(tester, gym), [key(9), key(10)]);
     expect(tile(tester, 'habits-tile-today').value, '0 of 1');

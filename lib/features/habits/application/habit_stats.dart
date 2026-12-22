@@ -142,10 +142,12 @@ double? averagePerWeek(List<WeekCount> counts) {
 /// last 7 full weeks." Before there's a full week it says when the average
 /// starts: next week when this week is the habit's first whole one;
 /// otherwise (it started part-way through this week) only once the whole
-/// week after this one is over."
-String averageLabel(List<WeekCount> counts) {
+/// week after this one is over." An [archived] habit with no full week
+/// says it had none before it was archived.
+String averageLabel(List<WeekCount> counts, {bool archived = false}) {
   final avg = averagePerWeek(counts);
   if (avg == null) {
+    if (archived) return 'No full week before it was archived.';
     return counts.last.whole
         ? 'No full week yet: the average starts next week.'
         : 'No full week yet: the average starts once its first whole week '
@@ -177,6 +179,9 @@ enum HeatState {
 
   /// Still to come.
   upcoming,
+
+  /// After an archived habit was put away: nothing was asked of it.
+  afterArchive,
 }
 
 /// One day on a habit's calendar. [label] says what it is ("done",
@@ -203,12 +208,15 @@ HeatCell heatCellOf(
   final now = today.startOfDay;
   final isDone = done.contains(dayKey(d));
   final scheduled = isScheduledOn(h, d);
+  final archived = isArchived(h);
+  // (an archived habit's "today" is the day it was archived)
+  final end = habitEnd(h, today);
   final HeatState state;
   final String label;
   if (isDone) {
     (state, label) = (HeatState.done, 'done');
-  } else if (isArchived(h) && d.isAfter(habitEnd(h, today))) {
-    (state, label) = (HeatState.off, 'after it was archived');
+  } else if (archived && d.isAfter(end)) {
+    (state, label) = (HeatState.afterArchive, 'after it was archived');
   } else if (!scheduled) {
     (state, label) = (HeatState.off, 'not one of its days');
   } else if (d.isAfter(now)) {
@@ -217,6 +225,10 @@ HeatCell heatCellOf(
     (state, label) = (HeatState.off, 'before it started');
   } else if (h.schedule == HabitSchedule.weekly) {
     (state, label) = (HeatState.off, 'not done');
+  } else if (archived && d == end) {
+    // (its last day, still open when it was put away: not a miss, as its
+    // streak and last 30 days count it)
+    (state, label) = (HeatState.off, 'archived that day, not done');
   } else if (d == now) {
     (state, label) = (HeatState.open, 'not done yet');
   } else {
@@ -227,7 +239,7 @@ HeatCell heatCellOf(
     state: state,
     label: label,
     // (an archived habit's days are only looked at)
-    canTick: !isArchived(h) && !d.isAfter(now) && (scheduled || isDone),
+    canTick: !archived && !d.isAfter(now) && (scheduled || isDone),
   );
 }
 

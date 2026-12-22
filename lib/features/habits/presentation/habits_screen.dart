@@ -14,6 +14,7 @@ import '../application/habit_actions.dart';
 import '../application/habit_stats.dart';
 import '../application/habits.dart';
 import 'habit_editor.dart';
+import 'habit_heatmap.dart' show DashedOutline;
 import 'habit_tiles.dart';
 
 /// Every habit with this week's days to tick and its streak, under a
@@ -613,6 +614,23 @@ class _Day extends StatelessWidget {
           width: 8,
           height: 2,
           color: g.textSecondary.withValues(alpha: 0.5),
+        ),
+      );
+    } else if (readOnly &&
+        !isDone &&
+        day.startOfDay.isAfter(habitEnd(habit, today))) {
+      // After it was archived: nothing was asked of it (dashed, as on its
+      // calendar).
+      mark = Tooltip(
+        message: '$name: after it was archived',
+        child: SizedBox(
+          key: ValueKey('habit-day-after-${habit.id}-${dayKey(day)}'),
+          width: 20,
+          height: 20,
+          child: DashedOutline(
+            radius: 10,
+            color: g.textSecondary.withValues(alpha: 0.6),
+          ),
         ),
       );
     } else if (future) {
