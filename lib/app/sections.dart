@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/analytics/presentation/analytics_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
@@ -102,6 +103,16 @@ final List<AppSection> appSections = [
     path: '/notes',
     usesEnvironment: true,
     builder: (context, state) => const NotesScreen(),
+  ),
+  // Last of the main sections (after Habits, once it lands), so its
+  // Ctrl+digit is the next free one.
+  AppSection(
+    id: 'analytics',
+    label: 'Analytics',
+    icon: Icons.insights_rounded,
+    path: '/analytics',
+    usesEnvironment: true,
+    builder: (context, state) => const AnalyticsScreen(),
   ),
   AppSection(
     id: 'settings',
