@@ -240,7 +240,7 @@ class ArchiveActions {
         'error': ?f.error,
       });
     }
-    final done = emptyDone(impact.total, env);
+    final done = emptyDone(impact.total, env, noSide: impact.noSide);
     if (left.isEmpty) {
       Toast.successOn(_messenger, done);
     } else {

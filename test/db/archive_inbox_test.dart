@@ -125,6 +125,8 @@ void main() {
 
       final impact = await purge.emptyImpactOf(env: work);
       expect(impact.items, {EntityType.inbox: 2});
+      expect(impact.noSide, 1, reason: 'said in the question');
+      expect((await purge.emptyImpactOf()).noSide, 0, reason: 'All view');
       await purge.empty(env: work, shown: impact);
       expect(await inbox.getItem(mine), isNull);
       expect(await inbox.getItem(none), isNull);

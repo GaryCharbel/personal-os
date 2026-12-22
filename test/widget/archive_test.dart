@@ -1502,11 +1502,29 @@ void main() {
       await settleApp(tester);
       await tester.tap(find.byKey(const Key('archive-empty-button')));
       await settleApp(tester);
-      expect(find.text('2 Inbox items'), findsOneWidget);
+      expect(
+        find.text('Delete all 2 items shown in Work forever?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('2 Inbox items, 1 with no side (also shown in Personal)'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Everything else deleted in Personal stays in the Archive'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('archive-empty-understood')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('archive-empty-confirm')));
       await settleApp(tester);
+      expect(
+        find.text(
+          'Deleted 2 items shown in Work forever, 1 of them with no side. '
+          'Nothing shown in Work is left in the Archive.',
+        ),
+        findsOneWidget,
+      );
       expect(await item(tester, mine), isNull);
       expect(await item(tester, none), isNull);
       expect((await item(tester, theirs))!.deletedAt, isNotNull);

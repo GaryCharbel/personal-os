@@ -220,7 +220,7 @@ class _EmptyArchiveDialogState extends State<EmptyArchiveDialog> {
                   key: const Key('archive-empty-items'),
                   style: strong,
                 ),
-                for (final line in emptyItems(impact))
+                for (final line in emptyItems(impact, widget.env))
                   _Line(text: line, color: danger),
                 if (goes.isNotEmpty) ...[
                   const SizedBox(height: Insets.md),

@@ -230,6 +230,12 @@ class ArchivePurgeRepository {
     return EmptyImpact(
       items: _nonZeroBy(items),
       keys: keys,
+      noSide: s.side.isEmpty
+          ? 0
+          : await n(
+              'inbox_items WHERE id IN (${s.inbox}) '
+              'AND environment IS NULL',
+            ),
       repeating: series.length,
       goes: _nonZero({
         PurgePart.milestone: await n(

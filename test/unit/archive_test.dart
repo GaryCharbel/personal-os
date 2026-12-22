@@ -200,6 +200,66 @@ void main() {
       expect(ids(_personal), unorderedEquals(['p', 'n']));
     });
 
+    test('emptying one view with no-side Inbox items: every text true', () {
+      // In the Work view: 1 note, and 3 Inbox items of which 2 have no side
+      // (they show in Personal too, and go).
+      const impact = EmptyImpact(
+        items: {EntityType.note: 1, EntityType.inbox: 3},
+        noSide: 2,
+      );
+      const work = LifeEnvironment.work;
+      expect(
+        emptyTitle(impact, work),
+        'Delete all 4 items shown in Work forever?',
+      );
+      expect(emptyItems(impact, work), [
+        '1 note',
+        '3 Inbox items, 2 with no side (also shown in Personal)',
+      ]);
+      expect(emptyKept(impact, work), [
+        'Everything else deleted in Personal stays in the Archive',
+      ]);
+      expect(
+        emptyDone(4, work, noSide: 2),
+        'Deleted 4 items shown in Work forever, 2 of them with no side. '
+        'Nothing shown in Work is left in the Archive.',
+      );
+      const one = EmptyImpact(items: {EntityType.inbox: 1}, noSide: 1);
+      expect(
+        emptyTitle(one, LifeEnvironment.personal),
+        'Delete the item shown in Personal forever?',
+      );
+      expect(emptyItems(one, LifeEnvironment.personal), [
+        '1 Inbox item, with no side (also shown in Work)',
+      ]);
+      expect(
+        emptyDone(1, LifeEnvironment.personal, noSide: 1),
+        'Deleted 1 item shown in Personal forever, with no side. Nothing '
+        'shown in Personal is left in the Archive.',
+      );
+      // None without a side: the wording as before.
+      const plain = EmptyImpact(items: {EntityType.inbox: 2});
+      expect(
+        emptyTitle(plain, work),
+        'Delete all 2 Work items in the Archive forever?',
+      );
+      expect(emptyItems(plain, work), ['2 Inbox items']);
+      expect(emptyKept(plain, work), [
+        'Everything deleted in Personal stays in the Archive',
+      ]);
+      expect(
+        emptyDone(2, work),
+        'Deleted 2 Work items forever. Nothing in Work is left in the '
+        'Archive.',
+      );
+      // A no-side count is a change too.
+      expect(
+        impact ==
+            const EmptyImpact(items: {EntityType.note: 1, EntityType.inbox: 3}),
+        isFalse,
+      );
+    });
+
     test('in words: quoted short, restored as waiting, counted', () {
       const long =
           'Ask the landlord about the boiler service and the window '

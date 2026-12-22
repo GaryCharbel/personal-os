@@ -469,18 +469,37 @@ List<String> purgeKept(PurgeImpact impact) {
 String _items(int n, LifeEnvironment? env) =>
     '$n ${env == null ? '' : '${env.label} '}${n == 1 ? 'item' : 'items'}';
 
-/// The question before emptying the Archive (or [env]'s view of it). Pure.
-String emptyTitle(EmptyImpact impact, LifeEnvironment? env) => impact.total == 1
-    ? 'Delete the ${env == null ? '' : '${env.label} '}item in the Archive '
-          'forever?'
-    : 'Delete all ${_items(impact.total, env)} in the Archive forever?';
+/// The other side's name in [env]'s view ("Personal" in Work).
+String _otherSide(LifeEnvironment env) =>
+    LifeEnvironment.values.firstWhere((e) => e != env).label;
 
-/// How many of each kind emptying the Archive deletes, one line each, in
-/// the page's order. Pure.
-List<String> emptyItems(EmptyImpact impact) => [
+/// The question before emptying the Archive (or [env]'s view of it). With
+/// Inbox items that have no side among them (they show in both views),
+/// it doesn't call them all [env]'s. Pure.
+String emptyTitle(EmptyImpact impact, LifeEnvironment? env) {
+  final n = impact.total;
+  if (env != null && impact.noSide > 0) {
+    return n == 1
+        ? 'Delete the item shown in ${env.label} forever?'
+        : 'Delete all $n items shown in ${env.label} forever?';
+  }
+  return n == 1
+      ? 'Delete the ${env == null ? '' : '${env.label} '}item in the Archive '
+            'forever?'
+      : 'Delete all ${_items(n, env)} in the Archive forever?';
+}
+
+/// How many of each kind emptying the Archive (or [env]'s view of it)
+/// deletes, one line each, in the page's order; in a view, how many Inbox
+/// items have no side (shown in the other view too). Pure.
+List<String> emptyItems(EmptyImpact impact, [LifeEnvironment? env]) => [
   for (final k in ArchiveKind.values)
     if (k.isDeleted && (impact.items[k.type] ?? 0) > 0)
-      _n(impact.items[k.type]!, k.noun, k.inWords),
+      k == ArchiveKind.inbox && env != null && impact.noSide > 0
+          ? '${_n(impact.items[k.type]!, k.noun, k.inWords)}, '
+                '${impact.noSide == impact.items[k.type] && impact.noSide == 1 ? 'with' : '${impact.noSide} with'} '
+                'no side (also shown in ${_otherSide(env)})'
+          : _n(impact.items[k.type]!, k.noun, k.inWords),
 ];
 
 /// What goes with the items when the Archive is emptied, one line each,
@@ -511,7 +530,8 @@ List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
       : LifeEnvironment.values.firstWhere((e) => e != env);
   return [
     if (other != null)
-      'Everything deleted in ${other.label} stays in the Archive',
+      'Everything ${impact.noSide > 0 ? 'else ' : ''}deleted in '
+          '${other.label} stays in the Archive',
     if ((k[PurgePart.otherSideReminder] ?? 0) > 0 && other != null)
       '${_n(k[PurgePart.otherSideReminder]!, 'reminder', 'reminders')} of '
           'these tasks from ${other.label} '
@@ -528,10 +548,20 @@ List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
 }
 
 /// The message after the Archive (or [env]'s view of it) was emptied of
-/// [total] items. Pure.
-String emptyDone(int total, LifeEnvironment? env) =>
-    'Deleted ${_items(total, env)} forever. '
-    '${env == null ? 'The Archive is empty.' : 'Nothing in ${env.label} is left in the Archive.'}';
+/// [total] items, [noSide] of them Inbox items with no side (shown in both
+/// views). Pure.
+String emptyDone(int total, LifeEnvironment? env, {int noSide = 0}) {
+  if (env != null && noSide > 0) {
+    final them = total == 1
+        ? 'with no side'
+        : '${noSide == 1 ? '1 of them' : '$noSide of them'} with no side';
+    return 'Deleted $total ${total == 1 ? 'item' : 'items'} shown in '
+        '${env.label} forever, $them. Nothing shown in ${env.label} is left '
+        'in the Archive.';
+  }
+  return 'Deleted ${_items(total, env)} forever. '
+      '${env == null ? 'The Archive is empty.' : 'Nothing in ${env.label} is left in the Archive.'}';
+}
 
 /// The message after "[title]" was deleted forever (or, with [done], what
 /// that says was deleted) but some of the attachment files were left on
