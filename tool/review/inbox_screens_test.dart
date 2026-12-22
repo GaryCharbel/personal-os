@@ -1,4 +1,5 @@
-// Renders the Inbox page and quick capture's "Keep in Inbox" from the REAL
+// Renders the Inbox page, quick capture's "Keep in Inbox" and organising an
+// item into a task, note, reminder or event from the REAL
 // widget tree to PNGs for visual review (and PR screenshots). Not part of
 // the test suite.
 // Run:  flutter test tool/review/inbox_screens_test.dart
@@ -365,6 +366,52 @@ Future<void> main() async {
       // The sidebar collapsed: the count on the icon.
       await key(LogicalKeyboardKey.keyB, ctrl: true);
       await shot('sidebar_collapsed');
+    });
+  }
+
+  // Organising: the menu, each kind's editor filled in from the item, and
+  // the toast with Undo.
+  for (final theme in [AppThemeMode.dark, AppThemeMode.light]) {
+    scenario('organise', theme: theme, seed: _seed, (
+      tester,
+      shot,
+      settle,
+      key,
+    ) async {
+      Future<void> pickRow(String start) async {
+        await tester.tap(find.textContaining(start).first);
+        await settle();
+      }
+
+      final first = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('inbox-organise-'),
+      );
+      await tester.tap(first.first);
+      await shot('organise_menu');
+      await key(LogicalKeyboardKey.escape);
+      await pickRow('Ask Sam about');
+      await key(LogicalKeyboardKey.keyT);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'Ask Sam about the press kit deadline tomorrow at 10am #launch !!',
+      );
+      await shot('organise_task');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await shot('organised_toast');
+      if (theme == AppThemeMode.light) return;
+      await pickRow('Idea: a short video');
+      await key(LogicalKeyboardKey.keyN);
+      await shot('organise_note');
+      await key(LogicalKeyboardKey.escape);
+      await pickRow('Remind me to renew');
+      await key(LogicalKeyboardKey.keyR);
+      await shot('organise_reminder');
+      await key(LogicalKeyboardKey.escape);
+      await pickRow('Lunch with Alex Doe');
+      await key(LogicalKeyboardKey.keyE);
+      await shot('organise_event');
     });
   }
 
