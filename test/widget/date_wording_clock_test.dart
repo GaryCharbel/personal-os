@@ -195,6 +195,49 @@ void main() {
     expect(header('March'), findsNothing);
   });
 
+  testWidgets('mini calendar: keeps the month of a day picked by hand', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await setClock(tester, DateTime(_year, 3, 31, 23, 58));
+    final picked = DateTime(_year, 3, 20);
+    await pickDay(tester, picked);
+
+    await setClock(tester, DateTime(_year, 4, 1, 0, 1));
+    expect(container(tester).read(selectedDayProvider), picked);
+    expect(
+      find.descendant(
+        of: find.byType(MiniCalendar),
+        matching: find.text('March $_year'),
+      ),
+      findsOneWidget,
+      reason: 'the picked day stays on the grid',
+    );
+  });
+
+  testWidgets('the PC slept over a weekend into the next month', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await setClock(tester, DateTime(_year, 1, 29, 23, 58));
+    await setClock(tester, DateTime(_year, 2, 1, 9));
+    expect(container(tester).read(selectedDayProvider), DateTime(_year, 2));
+    expect(
+      find.descendant(
+        of: find.byType(MiniCalendar),
+        matching: find.text('February $_year'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('day-tasks')),
+        matching: find.text('Today'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('mini calendar: a month turned to by hand stays at midnight', (
     tester,
   ) async {
