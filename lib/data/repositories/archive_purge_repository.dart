@@ -27,6 +27,8 @@ import 'reminder_repository.dart';
 /// - a reminder: its queued notification and history. A reminder that
 ///   belongs to an event isn't in the Archive: it goes with its event.
 /// - a note: its tag links and history; its task and project stay.
+/// - a habit: its logged days (and any attachments and history, though
+///   habits keep none today). Nothing else points at a habit.
 ///
 /// Every row that goes is deleted, and every link cleared, by the purge
 /// itself rather than by the foreign keys' cascades. Tags themselves always
@@ -60,9 +62,7 @@ class ArchivePurgeRepository {
     EntityType.event => _eventImpact(id),
     EntityType.reminder => _reminderImpact(id),
     EntityType.note => _noteImpact(id),
-    EntityType.habit => throw UnsupportedError(
-      'Habits are not in the Archive yet.',
-    ),
+    EntityType.habit => _habitImpact(id),
   };
 
   /// Deletes [type] [id] for good, with what [impactOf] says goes with it,
@@ -88,9 +88,7 @@ class ArchivePurgeRepository {
         EntityType.event => _purgeEvent(id),
         EntityType.reminder => _purgeReminders([id]),
         EntityType.note => _purgeNote(id),
-        EntityType.habit => throw UnsupportedError(
-          'Habits are not in the Archive yet.',
-        ),
+        EntityType.habit => _purgeHabits([id]),
       };
     });
     if (done == null) return null;
@@ -156,6 +154,9 @@ class ArchivePurgeRepository {
       for (final id in await _select(sets.notes)) {
         done += await _purgeNote(id);
       }
+      for (final ids in _chunks(await _select(sets.habits))) {
+        done += await _purgeHabits(ids);
+      }
       return done;
     });
     if (done.changed) return const PurgeOutcome.changed();
@@ -190,6 +191,7 @@ class ArchivePurgeRepository {
       (EntityType.event, s.events),
       (EntityType.reminder, allReminders),
       (EntityType.note, s.notes),
+      (EntityType.habit, s.habits),
     ];
     final keys = <String>{};
     final items = <EntityType, int>{};
@@ -199,6 +201,7 @@ class ArchivePurgeRepository {
       (EntityType.event, s.events),
       (EntityType.reminder, s.reminders),
       (EntityType.note, s.notes),
+      (EntityType.habit, s.habits),
     ]) {
       final ids = await _select(sql);
       items[type] = ids.length;
@@ -220,6 +223,9 @@ class ArchivePurgeRepository {
       goes: _nonZero({
         PurgePart.milestone: await n(
           'milestones WHERE project_id IN (${s.projects})',
+        ),
+        PurgePart.habitLog: await n(
+          'habit_logs WHERE habit_id IN (${s.habits})',
         ),
         PurgePart.subtask: await n(
           "subtasks WHERE kind = 'subtask' AND task_id IN (${s.tasks})",
@@ -502,6 +508,14 @@ class ArchivePurgeRepository {
     );
   }
 
+  Future<PurgeImpact> _habitImpact(String id) async => PurgeImpact(
+    goes: _nonZero({
+      PurgePart.habitLog: await _countIn('habit_logs', 'habit_id', [id]),
+      PurgePart.attachment: await _attachmentsOf(EntityType.habit, [id]),
+      PurgePart.history: await _history(EntityType.habit, [id]),
+    }),
+  );
+
   // ------------------------------------------------------------- purging
 
   /// Deletes the attachment records of [type] [ids] and returns them, so
@@ -609,6 +623,15 @@ class ArchivePurgeRepository {
     await (_db.delete(_db.notes)..where((n) => n.id.equals(id))).go();
     return _Purged(files: files);
   }
+
+  Future<_Purged> _purgeHabits(List<String> ids) async {
+    if (ids.isEmpty) return const _Purged();
+    await (_db.delete(_db.habitLogs)..where((l) => l.habitId.isIn(ids))).go();
+    final files = await _takeAttachments(EntityType.habit, ids);
+    await _dropHistory(EntityType.habit, ids);
+    await (_db.delete(_db.habits)..where((h) => h.id.isIn(ids))).go();
+    return _Purged(files: files);
+  }
 }
 
 /// The Archive's items as subqueries (`SELECT id FROM …`), all of them or
@@ -638,6 +661,7 @@ class _Sets {
   String get events => _of('events');
   String get reminders => _of('reminders', ' AND event_id IS NULL');
   String get notes => _of('notes');
+  String get habits => _of('habits');
 }
 
 /// What a purge's transaction took: attachment records whose files are

@@ -13,6 +13,9 @@ enum PurgePart {
   dependency,
   milestone,
 
+  /// A habit's logged days (each day it was ticked).
+  habitLog,
+
   /// A project's tasks that are deleted too (in the Archive): they stay
   /// there, without the project.
   deletedTask,
