@@ -948,7 +948,21 @@ class ReminderRepository {
   /// First makes sure every event with a reminder has it (events saved
   /// before event reminders were armed, or restored from a backup);
   /// reminders already in step are left as they are.
+  ///
+  /// A task's reminder is on its task's side: one left on the other side
+  /// (tasks moved before moves took their reminders along) follows its task.
   Future<void> resyncAll() => _db.transaction(() async {
+    for (final env in LifeEnvironment.values) {
+      final tasksThere = _db.selectOnly(_db.tasks)
+        ..addColumns([_db.tasks.id])
+        ..where(_db.tasks.environment.equalsValue(env));
+      await (_db.update(_r)..where(
+            (r) =>
+                r.taskId.isInQuery(tasksThere) &
+                r.environment.equalsValue(env).not(),
+          ))
+          .write(RemindersCompanion(environment: Value(env)));
+    }
     final withReminder =
         await (_db.select(_db.events)..where(
               (e) => e.deletedAt.isNull() & e.reminderMinutesBefore.isNotNull(),
