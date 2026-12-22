@@ -1,0 +1,98 @@
+import '../../../core/utils/dates.dart';
+import '../../../data/db/app_database.dart';
+import '../../my_day/application/suggestions.dart';
+
+/// What "Plan today" offers: the open tasks already on today's list (each
+/// can be taken off), My Day's suggestions that aren't on it (each can be
+/// added), and the estimated minutes of the picked ones (null when none has
+/// an estimate).
+typedef PlanOffer = ({
+  List<Task> picked,
+  List<MyDaySuggestion> suggestions,
+  int? minutesPlanned,
+});
+
+/// Builds the plan sheet's offer from today's [myDay] list and My Day's
+/// [suggestions] (from `suggestForMyDay`: there is one suggestion rule).
+/// Completed tasks are done, not planned; a task that is already picked is
+/// not suggested again (the two lists update a moment apart). Pure.
+PlanOffer planOffer({
+  required List<Task> myDay,
+  required List<MyDaySuggestion> suggestions,
+}) {
+  final picked = [
+    for (final t in myDay)
+      if (t.status != TaskStatus.completed && t.deletedAt == null) t,
+  ];
+  final ids = {for (final t in myDay) t.id};
+  int? minutes;
+  for (final t in picked) {
+    if (t.estimatedMinutes case final m?) minutes = (minutes ?? 0) + m;
+  }
+  return (
+    picked: picked,
+    suggestions: [
+      for (final s in suggestions)
+        if (!ids.contains(s.task.id)) s,
+    ],
+    minutesPlanned: minutes,
+  );
+}
+
+/// The day's My Day tasks split for the review: [done] (completed) and
+/// [notDone] (still open, Waiting included), each in the list's order.
+/// Archived and deleted tasks are in neither.
+typedef ReviewSplit = ({List<Task> done, List<Task> notDone});
+
+ReviewSplit reviewSplit(List<Task> myDay) {
+  final done = <Task>[];
+  final notDone = <Task>[];
+  for (final t in myDay) {
+    if (t.deletedAt != null || t.status == TaskStatus.archived) continue;
+    (t.status == TaskStatus.completed ? done : notDone).add(t);
+  }
+  return (done: done, notDone: notDone);
+}
+
+/// What "carry unfinished to tomorrow" moves: [tasks] are the ones on
+/// [today]'s My Day list that are still open (not completed, archived or
+/// deleted), and [day] is tomorrow's `yyyy-MM-dd` key.
+typedef CarryOver = ({String day, List<Task> tasks});
+
+/// The unfinished tasks on [today]'s My Day list, to put on tomorrow's.
+/// Takes [today] (any time in it), never the clock: the 31st carries into
+/// the 1st, the 31st of December into the next year. Pure.
+CarryOver carryOver(List<Task> tasks, DateTime today) {
+  final key = dayKey(today);
+  final tomorrow = DateTime(today.year, today.month, today.day + 1);
+  return (
+    day: dayKey(tomorrow),
+    tasks: [
+      for (final t in tasks)
+        if (t.myDayDate == key &&
+            t.deletedAt == null &&
+            t.status != TaskStatus.completed &&
+            t.status != TaskStatus.archived)
+          t,
+    ],
+  );
+}
+
+/// Whether a task taken off the list from the plan sheet can go back on:
+/// it still exists and is still open. A task completed, archived or
+/// deleted since is never given a day again.
+bool canPutBack(Task? t) =>
+    t != null &&
+    t.deletedAt == null &&
+    t.status != TaskStatus.completed &&
+    t.status != TaskStatus.archived;
+
+/// Words for a 1 to 5 day rating, so the rating is never a number or a
+/// colour alone.
+String ratingLabel(int rating) => switch (rating) {
+  1 => 'Rough',
+  2 => 'Meh',
+  3 => 'Okay',
+  4 => 'Good',
+  _ => 'Great',
+};

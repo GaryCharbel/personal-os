@@ -41,6 +41,7 @@ class Sidebar extends ConsumerWidget {
         shortcut: index != null && index <= 9
             ? 'Ctrl+$index'
             : (s.id == 'settings' ? 'Ctrl+,' : null),
+        badge: s.badge == null ? null : ref.watch(s.badge!).value,
         onTap: () => context.go(s.path),
       );
     }
@@ -183,6 +184,7 @@ class _NavTile extends StatefulWidget {
     required this.collapsed,
     required this.onTap,
     this.shortcut,
+    this.badge,
   });
 
   final AppSection section;
@@ -190,6 +192,9 @@ class _NavTile extends StatefulWidget {
   final bool collapsed;
   final VoidCallback onTap;
   final String? shortcut;
+
+  /// A count next to the label (none at 0 or while unknown).
+  final int? badge;
 
   @override
   State<_NavTile> createState() => _NavTileState();
@@ -205,9 +210,14 @@ class _NavTileState extends State<_NavTile> {
     final color = active
         ? g.textPrimary
         : (_hover ? g.textPrimary : g.textSecondary);
+    final badge = widget.badge ?? 0;
+    final label = badge > 0
+        ? '${widget.section.label} ($badge)'
+        : widget.section.label;
     final tooltip = widget.shortcut == null
-        ? widget.section.label
-        : '${widget.section.label}  ·  ${widget.shortcut}';
+        ? label
+        : '$label  ·  ${widget.shortcut}';
+    final count = badge > 99 ? '99+' : '$badge';
 
     final content = AnimatedContainer(
       duration: context.motion(Motion.fast),
@@ -233,7 +243,22 @@ class _NavTileState extends State<_NavTile> {
             ? MainAxisAlignment.center
             : MainAxisAlignment.start,
         children: [
-          Icon(widget.section.icon, size: 20, color: active ? g.accent : color),
+          // Collapsed, the count sits on the icon's corner.
+          Badge(
+            key: ValueKey('nav-badge-${widget.section.id}'),
+            isLabelVisible: widget.collapsed && badge > 0,
+            // Out past the icon's corner, so it doesn't cover the icon.
+            alignment: AlignmentDirectional.topEnd,
+            offset: const Offset(7, -9),
+            label: Text(count),
+            backgroundColor: g.accent,
+            textColor: Colors.white,
+            child: Icon(
+              widget.section.icon,
+              size: 20,
+              color: active ? g.accent : color,
+            ),
+          ),
           if (!widget.collapsed) ...[
             const SizedBox(width: Insets.md),
             Expanded(
@@ -246,6 +271,26 @@ class _NavTileState extends State<_NavTile> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (badge > 0) ...[
+              const SizedBox(width: Insets.sm),
+              Container(
+                key: ValueKey('nav-count-${widget.section.id}'),
+                constraints: const BoxConstraints(minWidth: 22),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: g.accent.withValues(alpha: active ? 0.3 : 0.18),
+                  borderRadius: BorderRadius.circular(Radii.md),
+                ),
+                child: Text(
+                  count,
+                  textAlign: TextAlign.center,
+                  style: context.text.labelSmall?.copyWith(
+                    color: g.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -254,7 +299,7 @@ class _NavTileState extends State<_NavTile> {
     return Semantics(
       button: true,
       selected: active,
-      label: widget.section.label,
+      label: label,
       child: Tooltip(
         message: tooltip,
         waitDuration: Duration(milliseconds: widget.collapsed ? 200 : 900),

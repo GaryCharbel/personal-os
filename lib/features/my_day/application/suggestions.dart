@@ -18,7 +18,8 @@ typedef MyDaySuggestion = ({Task task, SuggestionReason reason});
 /// on (already not on today's list): overdue, due today, picked on an
 /// earlier day and unfinished, then high or critical priority that's due
 /// within [highPriorityHorizon] days or has no due date. Never [blocked]
-/// tasks, nor ones that only start later (unless overdue). Most pressing
+/// tasks, nor ones already picked for a later day's list, nor ones that
+/// only start later (unless overdue). Most pressing
 /// first, then by priority and due time; at most [limit]. Pure: no clock,
 /// no database.
 List<MyDaySuggestion> suggestForMyDay(
@@ -38,6 +39,10 @@ List<MyDaySuggestion> suggestForMyDay(
   final todayKey = dayKey(start);
 
   SuggestionReason? reasonFor(Task t) {
+    // Already planned for a later day (carried to tomorrow): adding it here
+    // would quietly take it off that day's list.
+    final pickedFor = t.myDayDate;
+    if (pickedFor != null && pickedFor.compareTo(todayKey) > 0) return null;
     if (blocked.contains(t.id)) return null; // can't be started yet
     final due = t.dueAt?.toLocal();
     if (due != null) {

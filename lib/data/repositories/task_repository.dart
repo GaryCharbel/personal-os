@@ -18,6 +18,16 @@ enum TaskSort {
   final String label;
 }
 
+/// One finished task as Analytics counts it (see
+/// [TaskRepository.watchCompletedBetween]).
+typedef CompletedTask = ({
+  DateTime completedAt,
+  LifeEnvironment environment,
+  String? projectId,
+  int? estimatedMinutes,
+  int? actualMinutes,
+});
+
 /// Declarative task filter used by every task view.
 class TaskQuery {
   const TaskQuery({
@@ -410,29 +420,28 @@ class TaskRepository {
     return row.read(min) ?? 0;
   }
 
-  /// Generic partial update. `updatedAt` is always bumped.
-  Future<void> update(
-    String id,
-    TasksCompanion changes, {
-    String? activity,
-  }) async {
-    await (_db.update(_t)..where((t) => t.id.equals(id))).write(
-      changes.copyWith(updatedAt: Value(DateTime.now())),
-    );
-    if (changes.title.present) {
-      await _reminderSync?.renamed(id, changes.title.value);
-    }
-    if (activity != null) {
-      final task = await getTask(id);
-      await _activity.log(
-        EntityType.task,
-        id,
-        activity,
-        projectId: task?.projectId,
-        details: task?.title ?? '',
-      );
-    }
-  }
+  /// Generic partial update. `updatedAt` is always bumped. The change, its
+  /// reminders' new title and its history entry are saved together (one
+  /// transaction): a failure in any leaves the task as it was.
+  Future<void> update(String id, TasksCompanion changes, {String? activity}) =>
+      _db.transaction(() async {
+        await (_db.update(_t)..where((t) => t.id.equals(id))).write(
+          changes.copyWith(updatedAt: Value(DateTime.now())),
+        );
+        if (changes.title.present) {
+          await _reminderSync?.renamed(id, changes.title.value);
+        }
+        if (activity != null) {
+          final task = await getTask(id);
+          await _activity.log(
+            EntityType.task,
+            id,
+            activity,
+            projectId: task?.projectId,
+            details: task?.title ?? '',
+          );
+        }
+      });
 
   /// Changes status, maintaining completedAt/archivedAt. Completing a
   /// recurring task spawns its next occurrence. Returns the spawned id.
@@ -758,6 +767,46 @@ class TaskRepository {
         .watch();
   }
 
+  /// Tasks finished in [start]..[end), for Analytics: only the columns it
+  /// counts. Tasks still finished count, archived ones included (archiving
+  /// keeps when a task was finished); reopened tasks (no completion date
+  /// any more) and deleted ones don't. Bucketing into local days is left to
+  /// the caller: instants are UTC, and days in SQL would break on a
+  /// daylight-saving change.
+  Stream<List<CompletedTask>> watchCompletedBetween(
+    DateTime start,
+    DateTime end,
+  ) {
+    final q = _db.selectOnly(_t)
+      ..addColumns([
+        _t.completedAt,
+        _t.environment,
+        _t.projectId,
+        _t.estimatedMinutes,
+        _t.actualMinutes,
+      ])
+      ..where(
+        _t.deletedAt.isNull() &
+            _t.completedAt.isBiggerOrEqualValue(start) &
+            _t.completedAt.isSmallerThanValue(end),
+      )
+      ..orderBy([OrderingTerm.asc(_t.completedAt)]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          (
+            completedAt: r.read(_t.completedAt)!,
+            environment: r.readWithConverter<LifeEnvironment, String>(
+              _t.environment,
+            )!,
+            projectId: r.read(_t.projectId),
+            estimatedMinutes: r.read(_t.estimatedMinutes),
+            actualMinutes: r.read(_t.actualMinutes),
+          ),
+      ],
+    );
+  }
+
   /// Undoes adding tasks to [today]'s list in one transaction: each task
   /// still on today's list gets back its previous day; tasks changed since
   /// (removed, moved to another day) are left as they are.
@@ -993,50 +1042,88 @@ class TaskRepository {
     return row?.id;
   }
 
-  /// Moves tasks to the other environment. Project links and tags that belong
-  /// to the old environment are dropped (environments never share them).
-  Future<void> moveToEnvironment(Iterable<String> ids, LifeEnvironment env) =>
-      _db.transaction(() async {
-        for (final id in ids) {
-          final task = await getTask(id);
-          if (task == null || task.environment == env) continue;
-          await update(
-            id,
-            TasksCompanion(
-              environment: Value(env),
-              projectId: const Value(null),
-              category: const Value(null),
-            ),
-          );
-          await (_db.delete(_db.taskTags)..where(
-                (tt) =>
-                    tt.taskId.equals(id) &
-                    tt.tagId.isInQuery(
-                      _db.selectOnly(_db.tags)
-                        ..addColumns([_db.tags.id])
-                        ..where(_db.tags.environment.equalsValue(env).not()),
-                    ),
-              ))
-              .go();
-          // Blocked-by links only ever join tasks of one environment: drop
-          // links (either way) to tasks that stay on the other side.
-          final otherSide = _db.selectOnly(_t)
-            ..addColumns([_t.id])
-            ..where(_t.environment.equalsValue(env).not());
-          await (_db.delete(_db.taskDependencies)..where(
-                (d) =>
-                    (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
-                    (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
-              ))
-              .go();
-          await _activity.log(
-            EntityType.task,
-            id,
-            'moved to ${env.label}',
-            details: task.title,
-          );
-        }
-      });
+  /// Moves tasks to the other environment, with the notes linked to them.
+  /// Project links and tags that belong to the old environment are dropped
+  /// (environments never share them).
+  Future<void> moveToEnvironment(
+    Iterable<String> ids,
+    LifeEnvironment env,
+  ) => _db.transaction(() async {
+    for (final id in ids) {
+      final task = await getTask(id);
+      if (task == null || task.environment == env) continue;
+      await update(
+        id,
+        TasksCompanion(
+          environment: Value(env),
+          projectId: const Value(null),
+          category: const Value(null),
+        ),
+      );
+      await (_db.delete(_db.taskTags)..where(
+            (tt) =>
+                tt.taskId.equals(id) &
+                tt.tagId.isInQuery(
+                  _db.selectOnly(_db.tags)
+                    ..addColumns([_db.tags.id])
+                    ..where(_db.tags.environment.equalsValue(env).not()),
+                ),
+          ))
+          .go();
+      // Blocked-by links only ever join tasks of one environment: drop
+      // links (either way) to tasks that stay on the other side.
+      final otherSide = _db.selectOnly(_t)
+        ..addColumns([_t.id])
+        ..where(_t.environment.equalsValue(env).not());
+      await (_db.delete(_db.taskDependencies)..where(
+            (d) =>
+                (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
+                (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
+          ))
+          .go();
+      // Its notes go with it (a note is on its task's side): without
+      // the project and tags that stay on the other side. Each project a
+      // note leaves says so in its history.
+      final leaving = await (_db.select(
+        _db.notes,
+      )..where((n) => n.taskId.equals(id) & n.projectId.isNotNull())).get();
+      await (_db.update(_db.notes)..where((n) => n.taskId.equals(id))).write(
+        NotesCompanion(environment: Value(env), projectId: const Value(null)),
+      );
+      for (final n in leaving) {
+        await _activity.log(
+          EntityType.note,
+          n.id,
+          'unlinked',
+          details: n.title,
+          projectId: n.projectId,
+        );
+      }
+      await (_db.delete(_db.noteTags)..where(
+            (nt) =>
+                nt.noteId.isInQuery(
+                  _db.selectOnly(_db.notes)
+                    ..addColumns([_db.notes.id])
+                    ..where(_db.notes.taskId.equals(id)),
+                ) &
+                nt.tagId.isInQuery(
+                  _db.selectOnly(_db.tags)
+                    ..addColumns([_db.tags.id])
+                    ..where(_db.tags.environment.equalsValue(env).not()),
+                ),
+          ))
+          .go();
+      await _activity.log(
+        EntityType.task,
+        id,
+        'moved to ${env.label}',
+        details: task.title,
+        // (the project it left, read before the move took it off: its
+        // history shows the task going)
+        projectId: task.projectId,
+      );
+    }
+  });
 
   Future<String> duplicate(String id) async {
     final task = await getTask(id);
@@ -1099,14 +1186,25 @@ class TaskRepository {
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
     final now = DateTime.now();
+    await TaskReminderSync.markDeletesRestorable(_db, now);
     for (final id in ids) {
       final task = await getTask(id);
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(deletedAt: Value(now), updatedAt: Value(now)),
       );
-      // Cancel reminders attached to a deleted task (and their queued
-      // notifications).
-      await _db.dismissRemindersWhere((r) => r.taskId.equals(id));
+      // Cancel the active reminders attached to a deleted task (and their
+      // queued notifications), stamped with the deletion time so [restore]
+      // brings back exactly these. Completed or dismissed ones are left as
+      // they are, and so are removed ones (in the Archive): they stay
+      // active underneath, so restoring one brings it back working (quiet
+      // while its task is deleted).
+      await _db.dismissRemindersWhere(
+        (r) =>
+            r.taskId.equals(id) &
+            r.deletedAt.isNull() &
+            r.status.equalsValue(ReminderStatus.active),
+        at: now,
+      );
       // (with its title and project, so its project's history has it)
       await _activity.log(
         EntityType.task,
@@ -1118,14 +1216,23 @@ class TaskRepository {
     }
   });
 
-  Future<void> restore(Iterable<String> ids) => _db.transaction(() async {
+  /// Undeletes (Undo, or from the Archive). The reminders deleting dismissed
+  /// come back too; ones whose time passed meanwhile count as delivered.
+  /// Tasks that aren't deleted (already back, or deleted for good) are
+  /// skipped. True when at least one came back.
+  Future<bool> restore(Iterable<String> ids) => _db.transaction(() async {
+    var any = false;
     for (final id in ids) {
+      final deletedAt = (await getTask(id))?.deletedAt;
+      if (deletedAt == null) continue;
+      any = true;
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now()),
         ),
       );
+      await _reminderSync?.restored(id, deletedAt);
       final task = await getTask(id);
       await _activity.log(
         EntityType.task,
@@ -1135,6 +1242,7 @@ class TaskRepository {
         projectId: task?.projectId,
       );
     }
+    return any;
   });
 
   /// Permanent removal (Archive → Delete forever).

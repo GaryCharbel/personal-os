@@ -24,6 +24,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
@@ -50,6 +51,12 @@ Future<void> _seed(AppDatabase db) async {
     name: 'Website relaunch',
     environment: LifeEnvironment.work,
   );
+  final launch = await TaskRepository(db, activity).create(
+    title: 'Prepare the launch',
+    environment: LifeEnvironment.work,
+    projectId: site,
+    priority: Priority.high,
+  );
   await projects.create(
     name: 'Mobile app 2.0',
     environment: LifeEnvironment.work,
@@ -64,6 +71,7 @@ Future<void> _seed(AppDatabase db) async {
     int daysAgo = 0,
     List<String> tags = const [],
     String? projectId,
+    String? taskId,
   }) async {
     final id = await notes.create(
       environment: env,
@@ -72,6 +80,7 @@ Future<void> _seed(AppDatabase db) async {
       pinned: pinned,
       tags: tags,
       projectId: projectId,
+      taskId: taskId,
     );
     await (db.update(db.notes)..where((n) => n.id.equals(id))).write(
       NotesCompanion(
@@ -92,6 +101,7 @@ Future<void> _seed(AppDatabase db) async {
     pinned: true,
     tags: ['launch', 'website'],
     projectId: site,
+    taskId: launch,
   );
   await note(
     'Wi-Fi and door codes',
@@ -352,6 +362,29 @@ Future<void> main() async {
         await settle();
       }
       await shot('project_linked');
+      // A task's details list its notes.
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/tasks');
+      await settle();
+      await tester.tap(find.text('Prepare the launch'));
+      await settle();
+      await tester.ensureVisible(find.byKey(const Key('task-add-note')));
+      await shot('task_linked');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      // A note from quick capture.
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/notes');
+      await settle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'note: Call the venue about parking #launch',
+      );
+      await shot('capture_note');
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await shot('capture_added');
     });
   }
 }

@@ -54,5 +54,10 @@ void main() {
       'Task “Copy”: deleted',
     );
     expect(activityLine(_log(EntityType.task, 'deleted')), 'A task: deleted');
+    // (a task moved off the project, to the other side)
+    expect(
+      activityLine(_log(EntityType.task, 'moved to Personal', 'Copy')),
+      'Task “Copy”: moved to Personal',
+    );
   });
 }
