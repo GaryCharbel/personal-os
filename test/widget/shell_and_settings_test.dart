@@ -9,6 +9,13 @@ import 'package:personal_os/app/shell/top_bar.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/settings/sections/about_section.dart';
+import 'package:personal_os/features/settings/sections/appearance_section.dart';
+import 'package:personal_os/features/settings/sections/data_section.dart';
+import 'package:personal_os/features/settings/sections/general_section.dart';
+import 'package:personal_os/features/settings/sections/notifications_section.dart';
+import 'package:personal_os/features/settings/sections/shortcuts_section.dart';
+import 'package:personal_os/features/settings/sections/system_section.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -223,11 +230,84 @@ void main() {
         findsNothing,
         reason: 'screen readers do not hear the reserved space',
       );
-      // Settings is the only page without the toggle, and its own tab list
-      // still overflows at double size (a separate issue, not the top bar).
-      tester.takeException();
+      expect(tester.takeException(), isNull);
     },
   );
+
+  // In a wide window the tabs' column grows to fit the large text; in the
+  // smallest one the tabs go above the settings.
+  for (final (scale, window, layout) in [
+    (1.5, const Size(1600, 1000), 'beside'),
+    (1.5, const Size(1100, 700), 'above'),
+    (2.0, const Size(1100, 700), 'above'),
+  ]) {
+    testWidgets('at text size x$scale in ${window.width.round()}x'
+        '${window.height.round()} every Settings tab is whole and opens', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpApp(tester, size: window);
+      expect(tester.takeException(), isNull);
+      // (the test font is wide: these layouts are what it takes here)
+      expect(
+        tester.widget(find.byKey(const Key('settings-tabs'))) is ListView,
+        layout == 'beside',
+        reason: 'the tabs go $layout the settings',
+      );
+
+      final tabs = find.byKey(const Key('settings-tabs'));
+      for (final (label, section) in [
+        ('General', GeneralSection),
+        ('Appearance', AppearanceSection),
+        ('Notifications', NotificationsSection),
+        ('Startup & system', SystemSection),
+        ('Data & backups', DataSection),
+        ('Keyboard shortcuts', ShortcutsSection),
+        ('About', AboutSection),
+      ]) {
+        // (the tabs may show their labels in capitals)
+        final text = find.descendant(
+          of: tabs,
+          matching: find.byWidgetPredicate(
+            (w) => w is Text && w.data?.toLowerCase() == label.toLowerCase(),
+          ),
+        );
+        expect(text, findsOneWidget, reason: 'the $label tab');
+        await tester.ensureVisible(text);
+        await tester.pump();
+        final p = tester.renderObject<RenderParagraph>(text);
+        expect(p.didExceedMaxLines, isFalse, reason: '$label is cut short');
+        expect(
+          p.size.height,
+          greaterThanOrEqualTo(p.getMaxIntrinsicHeight(p.size.width)),
+          reason: '$label is squeezed',
+        );
+        expect(
+          p.size.width,
+          greaterThanOrEqualTo(p.getMinIntrinsicWidth(double.infinity)),
+          reason: '$label breaks in the middle of a word',
+        );
+        await tester.tap(text);
+        // Some tabs show a spinner while reading files; don't wait to settle.
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(tester.takeException(), isNull, reason: 'the $label tab');
+
+        // Its settings can be reached and start inside the window.
+        final content = find.byType(section);
+        expect(content, findsOneWidget, reason: 'the $label settings');
+        await tester.ensureVisible(content);
+        await tester.pump();
+        final top = tester.getRect(content).topLeft;
+        expect(
+          (Offset.zero & window).contains(top + const Offset(1, 1)),
+          isTrue,
+          reason: 'the $label settings start at $top, outside the window',
+        );
+        expect(tester.takeException(), isNull, reason: 'the $label tab');
+      }
+    });
+  }
 
   testWidgets('at normal text size the top bar is 44 tall on every page', (
     tester,
