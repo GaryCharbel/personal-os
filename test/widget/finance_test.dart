@@ -366,7 +366,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('finance-amount')), '9');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settleApp(tester);
-    expect(find.byKey(const Key('finance-discard')), findsOneWidget);
+    expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
     await tester.tap(find.text('Keep editing'));
     await settleApp(tester);
     expect(find.byKey(const Key('finance-editor')), findsOneWidget);
@@ -379,7 +379,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('finance-cancel')));
     await settleApp(tester);
-    await tester.tap(find.byKey(const Key('finance-discard-confirm')));
+    await tester.tap(find.byKey(const Key('discard-confirm')));
     await settleApp(tester);
     expect(find.byKey(const Key('finance-editor')), findsNothing);
     expect(await live(tester), isEmpty);
@@ -616,9 +616,9 @@ void main() {
       // The write is still running: Escape must neither close nor ask.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      expect(find.byKey(const Key('finance-discard')), findsNothing);
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
       await settleApp(tester);
-      expect(find.byKey(const Key('finance-discard')), findsNothing);
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
       expect(find.byKey(const Key('finance-editor')), findsNothing);
       expect((await live(tester)).single.amountMinor, 700);
     });

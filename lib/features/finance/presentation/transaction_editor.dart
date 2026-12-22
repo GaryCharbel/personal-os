@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/widgets/common.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -136,30 +137,12 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
   Future<void> _leave() async {
     if (_saving) return;
     if (_dirty) {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          key: const Key('finance-discard'),
-          title: Text(
-            _editing ? 'Discard your changes?' : 'Discard this transaction?',
-          ),
-          content: const Text('What you typed hasn’t been saved.'),
-          actions: [
-            // Keeping what was typed is the safe, prominent choice.
-            TextButton(
-              key: const Key('finance-discard-confirm'),
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Discard'),
-            ),
-            FilledButton(
-              autofocus: true,
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Keep editing'),
-            ),
-          ],
-        ),
+      final discard = await confirmDiscard(
+        context,
+        title: _editing ? 'Discard your changes?' : 'Discard this transaction?',
+        message: 'What you typed hasn’t been saved.',
       );
-      if (discard != true || !mounted) return;
+      if (!discard || !mounted) return;
     }
     if (mounted) Navigator.of(context).pop();
   }

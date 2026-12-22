@@ -258,7 +258,7 @@ Future<void> main() async {
         await s.shot('editor_side_missing');
         await key(LogicalKeyboardKey.escape);
         await s.shot('editor_discard');
-        await tester.tap(find.byKey(const Key('finance-discard-confirm')));
+        await tester.tap(find.byKey(const Key('discard-confirm')));
         await s.settle();
         // Changing one.
         await tester.ensureVisible(find.text('Books'));
