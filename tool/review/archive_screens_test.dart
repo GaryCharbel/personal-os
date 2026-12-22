@@ -23,6 +23,8 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
@@ -213,7 +215,10 @@ Future<void> _seedPurge(AppDatabase db) async {
     remindAt: DateTime(now.year, now.month, now.day + 3, 9),
     taskId: invoice,
   );
-  for (final name in ['invoice-march.pdf', 'receipts.zip']) {
+  for (final (folder, name) in [
+    ('a1', 'invoice-march.pdf'),
+    ('a2', 'receipts.zip'),
+  ]) {
     await db
         .into(db.attachments)
         .insert(
@@ -221,7 +226,7 @@ Future<void> _seedPurge(AppDatabase db) async {
             ownerType: EntityType.task,
             ownerId: invoice,
             fileName: name,
-            path: 'sample/$name',
+            path: '$folder/$name',
           ),
         );
   }
@@ -492,6 +497,35 @@ Future<void> main() async {
     );
   }
 
+  // The Delete forever button on the row titled [title].
+  Finder purgeButton(String title) => find.descendant(
+    of: find.ancestor(of: find.text(title), matching: find.byType(ArchiveRow)),
+    matching: find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.startsWith('archive-purge-'),
+    ),
+  );
+  const invoice = 'Send the March invoice to the three suppliers';
+
+  /// Presses Tab until the keyboard is on [target] (a button).
+  Future<void> tabTo(WidgetTester tester, Finder target) async {
+    final want = target.evaluate().single;
+    bool there() {
+      var found = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+        found = e == want;
+        return !found;
+      });
+      return found;
+    }
+
+    for (var i = 0; i < 40 && !there(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+  }
+
   // Delete forever: what it asks for a task and a project, and the toast.
   for (final (name, size, mode) in [
     ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
@@ -504,30 +538,110 @@ Future<void> main() async {
       theme: mode,
       seed: _seedPurge,
       body: (tester, db, shot, settle) async {
-        // The Delete forever button on the row titled [title].
-        Finder button(String title) => find.descendant(
-          of: find.ancestor(
-            of: find.text(title),
-            matching: find.byType(ArchiveRow),
-          ),
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w.key is ValueKey<String> &&
-                (w.key! as ValueKey<String>).value.startsWith('archive-purge-'),
-          ),
-        );
         await shot('page');
-        await tester.tap(
-          button('Send the March invoice to the three suppliers'),
-        );
+        await tester.tap(purgeButton(invoice));
         await shot('task_confirm');
         await tester.tap(find.byKey(const Key('archive-purge-cancel')));
         await settle();
-        await tester.tap(button('Website relaunch'));
+        await tester.tap(purgeButton('Website relaunch'));
         await shot('project_confirm');
         await tester.tap(find.byKey(const Key('archive-purge-confirm')));
         await shot('deleted');
       },
     );
   }
+
+  const min = Size(1100, 700);
+
+  // A title of 80+ characters: the question wraps in a capped dialog.
+  frames(
+    'purge_dark_min_1100_long',
+    min,
+    seed: (db) async {
+      final tasks = TaskRepository(db, ActivityRepository(db));
+      final id = await tasks.create(
+        title:
+            'Collect the signed contracts from the three suppliers and check '
+            'the delivery terms against the quote before the review',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addSubtask(id, 'Call the suppliers');
+      await tasks.softDelete([id]);
+    },
+    body: (tester, db, shot, settle) async {
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('archive-purge-'),
+        ),
+      );
+      await shot('confirm');
+    },
+  );
+
+  // Large text: Delete forever narrows to its icon; the keyboard on it.
+  frames(
+    'purge_dark_min_1100_large_text',
+    min,
+    seed: _seedPurge,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+      await tabTo(tester, purgeButton('Pick a font'));
+      await shot('focus_delete');
+    },
+  );
+
+  // From the keyboard: the focus ring on a row's Delete forever, then the
+  // question opened with Delete, Cancel holding the keyboard.
+  frames(
+    'purge_dark_1600_keys',
+    const Size(1600, 1000),
+    seed: _seedPurge,
+    body: (tester, db, shot, settle) async {
+      await tabTo(tester, purgeButton(invoice));
+      await shot('focus_delete');
+      // Back on the row: Delete asks.
+      await tester.tap(find.text(invoice));
+      await settle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await shot('focus_cancel');
+    },
+  );
+
+  // Attached files that can't be removed (open in another app): the
+  // toast says where they are and what to do.
+  final store = Directory(p.join('build', 'review_attachments'));
+  frames(
+    'purge_dark_1600_files_left',
+    const Size(1600, 1000),
+    seed: _seedPurge,
+    overrides: [
+      archivePurgeRepositoryProvider.overrideWith(
+        (ref) => ArchivePurgeRepository(
+          ref.watch(databaseProvider),
+          AttachmentRepository(
+            ref.watch(databaseProvider),
+            () async => store,
+            deleteFolder: (d) async =>
+                throw FileSystemException('in use', d.path),
+          ),
+        ),
+      ),
+    ],
+    body: (tester, db, shot, settle) async {
+      await tester.runAsync(() async {
+        for (final f in ['a1', 'a2']) {
+          Directory(p.join(store.path, f)).createSync(recursive: true);
+        }
+      });
+      await tester.tap(purgeButton(invoice));
+      await settle();
+      await tester.tap(find.byKey(const Key('archive-purge-confirm')));
+      await shot('toast');
+    },
+  );
 }
