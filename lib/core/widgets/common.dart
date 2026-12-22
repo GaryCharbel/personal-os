@@ -561,11 +561,15 @@ class Pill extends StatelessWidget {
     this.color,
     this.icon,
     this.onTap,
+    this.semanticLabel,
   });
   final String label;
   final Color? color;
   final IconData? icon;
   final VoidCallback? onTap;
+
+  /// For a pill with [onTap]: what a screen reader calls the button.
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -601,9 +605,42 @@ class Pill extends StatelessWidget {
       ),
     );
     if (onTap == null) return pill;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(onTap: onTap, child: pill),
+    // A pill that does something is a button: a tab stop, pressed with
+    // Space or Enter, with a ring while it has the keyboard.
+    return Semantics(
+      button: true,
+      // (what pressing it does, when the label alone doesn't say)
+      label: semanticLabel,
+      excludeSemantics: semanticLabel != null,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              onTap!();
+              return null;
+            },
+          ),
+        },
+        child: Builder(
+          builder: (context) => DecoratedBox(
+            // A ring around it (drawn over, outside its edge: a shadow
+            // would show through the pill's see-through fill).
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Focus.of(context).hasPrimaryFocus
+                  ? Border.all(
+                      color: g.textPrimary,
+                      width: 2,
+                      strokeAlign: BorderSide.strokeAlignOutside,
+                    )
+                  : null,
+            ),
+            child: GestureDetector(onTap: onTap, child: pill),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -653,12 +690,18 @@ class AnimatedCheck extends StatelessWidget {
       },
       child: Builder(
         builder: (context) => DecoratedBox(
+          // A ring around it (drawn over, outside its edge: a shadow
+          // would fill an unticked circle).
+          position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            boxShadow: [
-              if (Focus.of(context).hasPrimaryFocus)
-                BoxShadow(color: g.textPrimary, spreadRadius: 3),
-            ],
+            border: Focus.of(context).hasPrimaryFocus
+                ? Border.all(
+                    color: g.textPrimary,
+                    width: 2,
+                    strokeAlign: BorderSide.strokeAlignOutside,
+                  )
+                : null,
           ),
           child: check,
         ),

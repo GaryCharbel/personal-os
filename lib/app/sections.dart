@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/archive/presentation/archive_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/habits/presentation/habit_details_screen.dart';
 import '../features/habits/presentation/habits_screen.dart';
@@ -116,6 +117,14 @@ final List<AppSection> appSections = [
       final id? => HabitDetailsScreen(key: ValueKey(id), habitId: id),
       null => const HabitsScreen(),
     },
+  ),
+  AppSection(
+    id: 'archive',
+    label: 'Archive',
+    icon: Icons.inventory_2_rounded,
+    path: '/archive',
+    usesEnvironment: true,
+    builder: (context, state) => const ArchiveScreen(),
   ),
   AppSection(
     id: 'settings',
