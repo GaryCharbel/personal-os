@@ -330,9 +330,21 @@ void main() {
     );
     await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
     await ctrl(tester, LogicalKeyboardKey.keyK);
-    await tester.enterText(field, 'cal');
-    await tester.pump();
+    // The count once on opening.
+    expect(heard, ['${appSections.length} pages']);
+    // Typing "calendar" letter by letter: only changes of the count are
+    // said, so "1 page" once, not once per letter.
+    const word = 'calendar';
+    for (var i = 1; i <= word.length; i++) {
+      await tester.enterText(field, word.substring(0, i));
+      await tester.pump();
+    }
+    expect(heard.where((m) => m == '1 page'), hasLength(1));
     expect(heard.last, '1 page');
+    for (var i = 1; i < heard.length; i++) {
+      expect(heard[i], isNot(heard[i - 1]), reason: 'said twice in a row');
+    }
+    expect(heard.length, lessThan(word.length));
     await tester.enterText(field, 'zebra');
     await tester.pump();
     expect(heard.last, 'No page matches “zebra”');
@@ -343,6 +355,32 @@ void main() {
     expect(heard.last, 'My Day, Page, 2 of ${appSections.length}');
     // Each row says its shortcut too.
     expect(find.bySemanticsLabel('Tasks, Page, Ctrl + 3'), findsOneWidget);
+  });
+
+  testWidgets('a row the mouse left by being filtered away keeps no hover '
+      'fill', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await ctrl(tester, LogicalKeyboardKey.keyK);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(
+      location: tester.getCenter(row('section:reminders')),
+    );
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    Color? fill(String id) =>
+        ((tester.widget<Container>(row(id))).decoration! as BoxDecoration)
+            .color;
+    expect(fill('section:reminders'), isNot(Colors.transparent));
+    // Filtering the row away removes it without telling it the mouse left.
+    await tester.enterText(field, 'cal');
+    await tester.pump();
+    await mouse.moveTo(const Offset(5, 5));
+    await tester.pump();
+    await tester.enterText(field, '');
+    await tester.pump();
+    for (final s in appSections.skip(1)) {
+      expect(fill('section:${s.id}'), Colors.transparent, reason: s.id);
+    }
   });
 
   testWidgets('on macOS it is Cmd+K, and Ctrl+K is left to text editing', (

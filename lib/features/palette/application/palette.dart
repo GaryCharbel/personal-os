@@ -31,7 +31,8 @@ class PaletteContext {
 
 /// One thing the palette can find and run.
 class PaletteItem {
-  const PaletteItem({
+  /// Folds [label] and [keywords] once here, so typing never re-folds them.
+  PaletteItem({
     required this.id,
     required this.kind,
     required this.label,
@@ -40,7 +41,8 @@ class PaletteItem {
     this.detail,
     this.keywords = const [],
     this.shortcut,
-  });
+  }) : foldedLabel = foldText(label),
+       foldedWithKeywords = foldText('$label ${keywords.join(' ')}');
 
   /// Unique among all entries; used for the row's key.
   final String id;
@@ -57,6 +59,12 @@ class PaletteItem {
   /// The key combination that does the same, e.g. 'Ctrl + 3'.
   final String? shortcut;
   final void Function(PaletteContext ctx) run;
+
+  /// [label] through [foldText].
+  final String foldedLabel;
+
+  /// [label] and [keywords] through [foldText], for keyword matches.
+  final String foldedWithKeywords;
 }
 
 /// How well [query] matches [text], higher is better; null when it doesn't.
@@ -67,12 +75,24 @@ class PaletteItem {
 /// gaps. A run beats letters in order; at the start of [text] beats at the
 /// start of a word, which beats the middle of one. A blank query matches
 /// anything with 0. With [lettersInOrder] false, only runs count.
-int? fuzzyScore(String query, String text, {bool lettersInOrder = true}) {
-  final words = foldText(
-    query,
-  ).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+int? fuzzyScore(String query, String text, {bool lettersInOrder = true}) =>
+    _scoreFolded(
+      _queryWords(query),
+      foldText(text),
+      lettersInOrder: lettersInOrder,
+    );
+
+/// The folded, non-empty words of [query].
+List<String> _queryWords(String query) =>
+    foldText(query).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+
+/// [fuzzyScore] for words and text that are already folded.
+int? _scoreFolded(
+  List<String> words,
+  String t, {
+  required bool lettersInOrder,
+}) {
   if (words.isEmpty) return 0;
-  final t = foldText(text);
   var total = 0;
   for (final w in words) {
     final s = _wordScore(w, t, lettersInOrder: lettersInOrder);
@@ -132,13 +152,15 @@ List<PaletteItem> rankItems(
   int limit = 50,
 }) {
   if (query.trim().isEmpty) return items.take(limit).toList();
+  // The query is folded once; each item was folded when it was made.
+  final words = _queryWords(query);
   final scored = <(PaletteItem, int)>[];
   for (final item in items) {
-    var s = fuzzyScore(query, item.label);
+    var s = _scoreFolded(words, item.foldedLabel, lettersInOrder: true);
     if (s == null && item.keywords.isNotEmpty) {
-      final viaKeywords = fuzzyScore(
-        query,
-        '${item.label} ${item.keywords.join(' ')}',
+      final viaKeywords = _scoreFolded(
+        words,
+        item.foldedWithKeywords,
         lettersInOrder: false,
       );
       if (viaKeywords != null) s = viaKeywords ~/ 2;

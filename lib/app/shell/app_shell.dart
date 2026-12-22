@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -50,8 +51,20 @@ class AppShell extends ConsumerWidget {
   final String location;
   final Widget child;
 
-  /// Read on each build: the palette's key depends on the platform.
-  static Map<ShortcutActivator, Intent> get shortcuts => {
+  /// The shortcuts for the platform running: the palette's key depends on
+  /// it. Built once per platform, not on every build.
+  static Map<ShortcutActivator, Intent> get shortcuts =>
+      _shortcutsByPlatform.putIfAbsent(
+        defaultTargetPlatform,
+        () => _shortcutsFor(defaultTargetPlatform),
+      );
+
+  static final _shortcutsByPlatform =
+      <TargetPlatform, Map<ShortcutActivator, Intent>>{};
+
+  static Map<ShortcutActivator, Intent> _shortcutsFor(
+    TargetPlatform platform,
+  ) => {
     const SingleActivator(LogicalKeyboardKey.keyB, control: true):
         const ToggleSidebarIntent(),
     const SingleActivator(LogicalKeyboardKey.period, control: true):
@@ -60,7 +73,7 @@ class AppShell extends ConsumerWidget {
         const OpenSettingsIntent(),
     const SingleActivator(LogicalKeyboardKey.space, control: true):
         const QuickCaptureIntent(),
-    paletteActivator(defaultTargetPlatform): const OpenPaletteIntent(),
+    paletteActivator(platform): const OpenPaletteIntent(),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),

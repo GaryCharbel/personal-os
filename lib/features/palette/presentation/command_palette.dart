@@ -74,6 +74,27 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
   /// closing animation must not close the page underneath.
   bool _closing = false;
 
+  /// The result count last said to a screen reader: it hears the count
+  /// when it changes, not on every keystroke.
+  int? _saidCount;
+
+  @override
+  void initState() {
+    super.initState();
+    // The count once on opening, when the view is there to speak through.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _announceCount();
+    });
+  }
+
+  /// Says how many results there are, if that changed since last said.
+  void _announceCount() {
+    final count = _results().length;
+    if (count == _saidCount) return;
+    _saidCount = count;
+    _announce(resultsAnnouncement(count, _query));
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -198,9 +219,12 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
                     setState(() {
                       _query = v;
                       _selected = 0;
+                      // A row filtered away is removed without being told
+                      // the mouse left it: forget the hover.
+                      _hovered = null;
                       if (_scroll.hasClients) _scroll.jumpTo(0);
                     });
-                    _announce(resultsAnnouncement(_results().length, v));
+                    _announceCount();
                   },
                   // Not onSubmitted: that drops focus.
                   onEditingComplete: _open,
