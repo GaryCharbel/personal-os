@@ -304,4 +304,56 @@ void main() {
     final hits = await search.findNotes('plan', limit: 50);
     expect(hits.map((n) => n.body), ['Plan the trip\n- book the train']);
   });
+
+  test('finished tasks come after every open one, even ones that start with '
+      'the word', () async {
+    await db
+        .into(db.tasks)
+        .insert(
+          TasksCompanion.insert(
+            title: 'Weekly review',
+            environment: work,
+            status: const Value(TaskStatus.todo),
+            updatedAt: Value(DateTime.utc(2020)),
+          ),
+        );
+    for (var i = 0; i < 60; i++) {
+      await db
+          .into(db.tasks)
+          .insert(
+            TasksCompanion.insert(
+              title: 'Review inbox',
+              environment: work,
+              status: const Value(TaskStatus.completed),
+              updatedAt: Value(DateTime.utc(2021, 1, 1 + i)),
+            ),
+          );
+    }
+    final hits = await search.findTasks('review', limit: 10);
+    expect(hits.first.task.title, 'Weekly review');
+  });
+
+  test('finished projects come after open ones', () async {
+    await projects.create(
+      name: 'Review the brand',
+      environment: work,
+      status: ProjectStatus.completed,
+    );
+    await projects.create(name: 'Annual review', environment: work);
+    expect((await search.findProjects('review')).map((p) => p.name), [
+      'Annual review',
+      'Review the brand',
+    ]);
+  });
+
+  test('a letter pair is looked for as typed or as its ligature, never as '
+      'one letter and anything', () async {
+    await tasks.create(title: 'Do the documents', environment: work);
+    await tasks.create(title: 'Straße 12 handover', environment: work);
+    await tasks.create(title: 'ÆSOP reading', environment: work);
+    await tasks.create(title: 'Who does what', environment: work);
+    expect(await taskTitles('does'), ['Who does what']);
+    expect(await taskTitles('strasse'), ['Straße 12 handover']);
+    expect(await taskTitles('aesop'), ['ÆSOP reading']);
+  });
 }

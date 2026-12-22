@@ -22,8 +22,13 @@ bool glob(String pattern, String text) {
   return RegExp(re.toString(), dotAll: true).hasMatch(text);
 }
 
-bool allMatch(List<String> patterns, String text) =>
-    patterns.every((p) => glob(p, text));
+/// Every word has a pattern that matches (each word may have several).
+bool allMatch(List<List<String>> words, String text) =>
+    words.every((alternatives) => alternatives.any((p) => glob(p, text)));
+
+/// One of [alternatives] matches.
+bool anyMatch(List<String>? alternatives, String text) =>
+    alternatives!.any((p) => glob(p, text));
 
 void main() {
   group('foldText', () {
@@ -97,9 +102,9 @@ void main() {
 
   group('prefixGlob, and runs with ligatures', () {
     test('a prefix is the first word at the start', () {
-      expect(glob(prefixGlob('WEB re')!, 'Website relaunch'), isTrue);
-      expect(glob(prefixGlob('relaunch')!, 'Website relaunch'), isFalse);
-      expect(glob(prefixGlob('cafe')!, 'Café crème'), isTrue);
+      expect(anyMatch(prefixGlob('WEB re'), 'Website relaunch'), isTrue);
+      expect(anyMatch(prefixGlob('relaunch'), 'Website relaunch'), isFalse);
+      expect(anyMatch(prefixGlob('cafe'), 'Café crème'), isTrue);
       expect(prefixGlob('  '), isNull);
     });
 
@@ -109,6 +114,13 @@ void main() {
       expect(allMatch(runGlobs('strasse'), 'STRASSE 12'), isTrue);
       expect(allMatch(runGlobs('aesop'), 'Æsop'), isTrue);
       expect(allMatch(runGlobs('straße'), 'Strasse'), isTrue);
+      // Never one letter and anything: "does" isn't "do… s".
+      expect(allMatch(runGlobs('does'), 'Do the documents'), isFalse);
+      expect(allMatch(runGlobs('does'), 'Who does'), isTrue);
+      // A prefix too.
+      expect(anyMatch(prefixGlob('strasse'), 'Straße 12'), isTrue);
+      expect(anyMatch(prefixGlob('strasse'), 'Strasse 12'), isTrue);
+      expect(anyMatch(prefixGlob('does'), 'Do the documents'), isFalse);
     });
   });
 }

@@ -91,40 +91,49 @@ String _globChar(String ch, [String extra = '']) {
   };
 }
 
-/// [word] (folded) as GLOB elements, one per letter. With [ligatures], a
-/// letter pair that one character folds to ("ss" for ß) becomes a single
-/// element taking the first letter or that character, followed by any run
-/// (where the second letter may be): looser, never stricter.
-List<String> _globChars(String word, {required bool ligatures}) {
+/// [word] (folded) as GLOB elements, one per letter. With [ligatures],
+/// each letter pair that one character folds to ("ss" for ß) is that
+/// character instead.
+String _globWord(String word, {required bool ligatures}) {
   final chars = [for (final r in word.runes) String.fromCharCode(r)];
-  final out = <String>[];
+  final out = StringBuffer();
   for (var i = 0; i < chars.length; i++) {
     final pair = i + 1 < chars.length ? chars[i] + chars[i + 1] : '';
     final ligature = ligatures ? _ligatures[pair] : null;
     if (ligature != null) {
-      out.add('${_globChar(chars[i], ligature)}*');
+      out.write('[$ligature]');
       i++;
     } else {
-      out.add(_globChar(chars[i]));
+      out.write(_globChar(chars[i]));
     }
   }
-  return out;
+  return out.toString();
 }
 
-/// One GLOB pattern per word of [query]: the word appears unbroken, in any
-/// case and with or without accents. Together they let through every name
-/// that has each word unbroken once folded (a pair typed for a ligature,
-/// "ss" for ß, loosens its pattern a little), so they can narrow a table
-/// in SQL before the exact ranking in Dart. None for a blank query.
-List<String> runGlobs(String query) => [
+/// [word] (folded) as GLOB runs: the letters as typed, and, when it has a
+/// letter pair that a ligature folds to ("ss", "ae", "oe"), also with
+/// those pairs as the ligature ("Straße" for "strasse").
+List<String> _globAlternatives(String word) {
+  final plain = _globWord(word, ligatures: false);
+  final joined = _globWord(word, ligatures: true);
+  return [plain, if (joined != plain) joined];
+}
+
+/// The GLOB patterns for each word of [query]: the word appears unbroken,
+/// in any case and with or without accents. A word may have two patterns
+/// (as typed, or with a ligature for a letter pair), either of which will
+/// do. Together they let through every name that has each word unbroken
+/// once folded, so they can narrow a table in SQL before the exact ranking
+/// in Dart. None for a blank query.
+List<List<String>> runGlobs(String query) => [
   for (final w in foldedWords(query))
-    '*${_globChars(w, ligatures: true).join()}*',
+    [for (final g in _globAlternatives(w)) '*$g*'],
 ];
 
-/// A GLOB pattern for names that start with the first word of [query];
-/// null for a blank query.
-String? prefixGlob(String query) {
+/// GLOB patterns, either of which will do, for names that start with the
+/// first word of [query]; null for a blank query.
+List<String>? prefixGlob(String query) {
   final words = foldedWords(query);
   if (words.isEmpty) return null;
-  return '${_globChars(words.first, ligatures: false).join()}*';
+  return [for (final g in _globAlternatives(words.first)) '$g*'];
 }

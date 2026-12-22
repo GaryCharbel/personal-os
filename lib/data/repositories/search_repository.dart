@@ -10,9 +10,9 @@ typedef TaskHit = ({Task task, String? projectName});
 /// Finds tasks, projects, notes and habits by name for the command palette.
 ///
 /// Each kind is one query. SQL keeps the names that have every typed word
-/// unbroken, in any case and with or without accents ([runGlobs]); names
-/// that start with the first word come first, then the most recently
-/// changed (for tasks, open ones before finished ones), up to [limit]. The
+/// unbroken, in any case and with or without accents ([runGlobs]). Open
+/// tasks and projects come before finished ones; then names that start
+/// with the first word; then the most recently changed, up to [limit]. The
 /// exact ranking is done on that short list, in Dart. Deleted and archived
 /// rows are never found. A blank query runs no query and finds nothing.
 class SearchRepository {
@@ -47,9 +47,10 @@ class SearchRepository {
     if (environment != null) s.where(t.environment.equalsValue(environment));
     s
       ..orderBy([
-        OrderingTerm.asc(_closeness(query, t.title)),
-        // (a repeating task's open copy before its many finished ones)
+        // Finished ones last: a repeating task's many finished copies
+        // never crowd out an open task.
         OrderingTerm.asc(t.status.equalsValue(TaskStatus.completed)),
+        OrderingTerm.asc(_closeness(query, t.title)),
         OrderingTerm.desc(t.updatedAt),
         OrderingTerm.asc(t.id),
       ])
@@ -82,6 +83,7 @@ class SearchRepository {
     }
     s
       ..orderBy([
+        (p) => OrderingTerm.asc(p.status.equalsValue(ProjectStatus.completed)),
         (p) => OrderingTerm.asc(_closeness(query, p.name)),
         (p) => OrderingTerm.desc(p.updatedAt),
         (p) => OrderingTerm.asc(p.id),
@@ -154,9 +156,11 @@ class SearchRepository {
   /// [column] has every word of [query] unbroken; null when the query is
   /// blank.
   static Expression<bool>? _matches(String query, Expression<String> column) {
-    final patterns = runGlobs(query);
-    if (patterns.isEmpty) return null;
-    return Expression.and([for (final g in patterns) _glob(g, column)]);
+    final words = runGlobs(query);
+    if (words.isEmpty) return null;
+    return Expression.and([
+      for (final alternatives in words) _anyGlob(alternatives, column),
+    ]);
   }
 
   /// 0 when [column] starts with the first word of [query], else 1: lower
@@ -166,11 +170,17 @@ class SearchRepository {
     return CaseWhenExpression(
       cases: [
         if (prefix != null)
-          CaseWhen(_glob(prefix, column), then: const Constant(0)),
+          CaseWhen(_anyGlob(prefix, column), then: const Constant(0)),
       ],
       orElse: const Constant(1),
     );
   }
+
+  /// [column] matches one of [patterns].
+  static Expression<bool> _anyGlob(
+    List<String> patterns,
+    Expression<String> column,
+  ) => Expression.or([for (final g in patterns) _glob(g, column)]);
 
   /// SQLite's `glob(pattern, text)`: case- and accent-sensitive, so the
   /// patterns spell out every form of each letter.

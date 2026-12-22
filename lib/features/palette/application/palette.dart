@@ -167,10 +167,10 @@ final _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
 /// word must appear as a substring (letters scattered across several
 /// keywords find too much). A page's label may also match by letters in
 /// order; a task's, project's, note's or habit's only by each word
-/// unbroken (letters scattered over a long title find too much). Ties go
-/// by kind order, then open before finished, then the most recently
-/// changed, then label, then id, so equal entries never swap places
-/// between keystrokes.
+/// unbroken (letters scattered over a long title find too much). Finished
+/// entries come after all open ones, however well they match. Ties go by
+/// kind order, then the most recently changed, then label, then id, so
+/// equal entries never swap places between keystrokes.
 List<PaletteItem> rankItems(
   String query,
   List<PaletteItem> items, {
@@ -197,11 +197,13 @@ List<PaletteItem> rankItems(
     if (s != null) scored.add((item, s));
   }
   scored.sort((a, b) {
+    // Finished ones after every open one (a group is one kind): a task
+    // done many times never buries an open one.
+    if (a.$1.done != b.$1.done) return a.$1.done ? 1 : -1;
     final byScore = b.$2.compareTo(a.$2);
     if (byScore != 0) return byScore;
     final byKind = a.$1.kind.index.compareTo(b.$1.kind.index);
     if (byKind != 0) return byKind;
-    if (a.$1.done != b.$1.done) return a.$1.done ? 1 : -1;
     final (ta, tb) = (a.$1.changedAt, b.$1.changedAt);
     if (ta != null && tb != null && ta != tb) return tb.compareTo(ta);
     final byLabel = a.$1.label.toLowerCase().compareTo(

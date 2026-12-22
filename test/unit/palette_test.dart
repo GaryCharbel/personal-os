@@ -239,6 +239,33 @@ void main() {
       expect(groups.single.items.first.id, 'task:99');
     });
 
+    test('finished ones always come after open ones, even when their names '
+        'match better', () {
+      // A daily task finished many times, its name starting with the word,
+      // and an open one that only contains it.
+      final items = [
+        for (var i = 0; i < 60; i++)
+          _item(
+            'Review inbox',
+            id: 'task:a$i',
+            kind: PaletteKind.task,
+            done: true,
+            changedAt: DateTime(2026, 1, 1).add(Duration(days: i)),
+          ),
+        _item(
+          'Weekly review',
+          id: 'task:open',
+          kind: PaletteKind.task,
+          changedAt: DateTime(2025, 1, 1),
+        ),
+      ];
+      final group = paletteGroups('review', const [], items).single.items;
+      expect(group, hasLength(5));
+      expect(group.first.id, 'task:open');
+      expect(group.where((i) => i.done), hasLength(4));
+      expect(rankItems('review', items).first.id, 'task:open');
+    });
+
     test('each word must appear unbroken; letters in order find pages '
         'only', () {
       final invoice = _item(
