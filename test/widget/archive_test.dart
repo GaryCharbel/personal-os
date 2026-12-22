@@ -1365,6 +1365,159 @@ void main() {
       }
     });
   });
+
+  group('archived tasks', () {
+    /// A Work task archived from [from] at [at].
+    Future<String> archivedTask(
+      String title,
+      DateTime at, {
+      TaskStatus from = TaskStatus.inProgress,
+    }) async {
+      final id = await tasks.create(title: title, environment: work);
+      await tasks.setStatus(id, from);
+      await tasks.archive([id]);
+      await db.customUpdate(
+        'UPDATE tasks SET archived_at = ? WHERE id = ?',
+        variables: [Variable.withDateTime(at), Variable.withString(id)],
+      );
+      return id;
+    }
+
+    testWidgets('a group of their own, apart from deleted tasks; no Delete '
+        'forever', (tester) async {
+      final gone = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      final id = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      expect(find.byKey(const Key('archive-group-task')), findsOneWidget);
+      expect(
+        find.byKey(const Key('archive-group-archivedTask')),
+        findsOneWidget,
+      );
+      expect(find.text('Archived tasks'), findsOneWidget);
+      expect(row('task:$gone'), findsOneWidget);
+      expect(row('archivedTask:$id'), findsOneWidget);
+      expect(find.text('archived yesterday'), findsOneWidget);
+      expect(
+        find.text('Unarchived, it goes back to In Progress'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+        findsOneWidget,
+      );
+      expect(find.text('Unarchive'), findsOneWidget);
+      expect(
+        find.byKey(ValueKey('archive-purge-archivedTask:$id')),
+        findsNothing,
+      );
+      // Delete on its row does nothing: it isn't deleted.
+      await tester.tap(find.byKey(ValueKey('archive-title-archivedTask:$id')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(find.byKey(const Key('archive-purge-dialog')), findsNothing);
+      expect((await task(tester, id)).status, TaskStatus.archived);
+    });
+
+    testWidgets('Unarchive puts it back as it was; Undo archives it again', (
+      tester,
+    ) async {
+      final id = await archivedTask(
+        'Pick a font',
+        DateTime(2030, 3, 9),
+        from: TaskStatus.waiting,
+      );
+      await open(tester);
+      await tester.tap(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+      );
+      await settleApp(tester);
+      expect((await task(tester, id)).status, TaskStatus.waiting);
+      expect(
+        find.text(
+          'Unarchived “Pick a font”: it’s back in your tasks, Waiting.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('archivedTask:$id'), findsNothing);
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await task(tester, id)).status, TaskStatus.archived);
+      expect(row('archivedTask:$id'), findsOneWidget);
+    });
+
+    testWidgets('R on a focused row unarchives; the next row gets the keys', (
+      tester,
+    ) async {
+      final first = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      final second = await archivedTask('Old idea', DateTime(2030, 3, 2));
+      await open(tester);
+      await tester.tap(
+        find.byKey(ValueKey('archive-title-archivedTask:$first')),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await settleApp(tester);
+      expect((await task(tester, first)).status, TaskStatus.inProgress);
+      expect(focused(), 'archive-archivedTask:$second');
+    });
+
+    testWidgets('unarchived elsewhere meanwhile: says so', (tester) async {
+      final id = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.runAsync(() => tasks.unarchive([id]));
+      await tester.tap(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+      );
+      await settleApp(tester);
+      expect(find.textContaining('is no longer archived'), findsOneWidget);
+    });
+
+    testWidgets('only archived tasks: no Empty button', (tester) async {
+      await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      expect(find.byKey(const Key('archive-empty-button')), findsNothing);
+    });
+
+    testWidgets('Empty leaves them and says so', (tester) async {
+      final gone = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      final id = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.tap(find.byKey(const Key('archive-empty-button')));
+      await settleApp(tester);
+      expect(
+        find.text('1 archived task stays: it isn’t deleted'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('archive-empty-understood')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await settleApp(tester);
+      expect(await tester.runAsync(() => tasks.getTask(gone)), isNull);
+      expect((await task(tester, id)).status, TaskStatus.archived);
+      expect(row('archivedTask:$id'), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window with long titles and many rows', (
+      tester,
+    ) async {
+      final long = ('Collect the signed contracts from the suppliers ' * 6)
+          .trim();
+      final id = await archivedTask(long, DateTime(2030, 3, 9));
+      for (var i = 0; i < 15; i++) {
+        await archivedTask('Task number $i', DateTime(2030, 3, 1 + i % 9));
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        final button = find.byKey(ValueKey('archive-restore-archivedTask:$id'));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+      }
+    });
+  });
 }
 
 /// An empty that waits for [counted] before it gives the totals.

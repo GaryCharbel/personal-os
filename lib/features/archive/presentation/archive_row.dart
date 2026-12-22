@@ -14,12 +14,14 @@ IconData archiveKindIcon(ArchiveKind k) => switch (k) {
   ArchiveKind.reminder => Icons.notifications_rounded,
   ArchiveKind.note => Icons.sticky_note_2_rounded,
   ArchiveKind.habit => Icons.repeat_rounded,
+  ArchiveKind.archivedTask => Icons.inventory_2_rounded,
 };
 
 /// One deleted thing: what it is, when it was deleted, Restore and Delete
 /// forever. The row is a tab stop of its own (R restores it, Delete deletes
 /// it forever, asking first); [focusNode] lets the page move the keyboard
-/// to it. When the row is narrow (a small window, large text) the buttons
+/// to it. An archived task (not deleted) has Unarchive (R) only. When the
+/// row is narrow (a small window, large text) the buttons
 /// show only their icons, with tooltips.
 class ArchiveRow extends StatelessWidget {
   const ArchiveRow({
@@ -29,7 +31,7 @@ class ArchiveRow extends StatelessWidget {
     required this.now,
     required this.showEnvironment,
     required this.onRestore,
-    required this.onDeleteForever,
+    this.onDeleteForever,
     required this.onShowParent,
   });
 
@@ -41,8 +43,9 @@ class ArchiveRow extends StatelessWidget {
   final bool showEnvironment;
   final VoidCallback onRestore;
 
-  /// Asks, then deletes it for good.
-  final VoidCallback onDeleteForever;
+  /// Asks, then deletes it for good; null for an archived task (no such
+  /// button, and Delete does nothing).
+  final VoidCallback? onDeleteForever;
 
   /// Goes to the row of the project or task that's deleted too.
   final VoidCallback onShowParent;
@@ -55,7 +58,9 @@ class ArchiveRow extends StatelessWidget {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.keyR && key != LogicalKeyboardKey.delete) {
+    final delete = onDeleteForever;
+    if (key != LogicalKeyboardKey.keyR &&
+        (key != LogicalKeyboardKey.delete || delete == null)) {
       return KeyEventResult.ignored;
     }
     final keys = HardwareKeyboard.instance;
@@ -65,7 +70,7 @@ class ArchiveRow extends StatelessWidget {
         keys.isShiftPressed) {
       return KeyEventResult.ignored;
     }
-    key == LogicalKeyboardKey.delete ? onDeleteForever() : onRestore();
+    key == LogicalKeyboardKey.delete ? delete!() : onRestore();
     return KeyEventResult.handled;
   }
 
@@ -73,7 +78,7 @@ class ArchiveRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final e = entry;
-    final ago = 'deleted ${timeAgo(e.deletedAt, now)}';
+    final ago = '${archiveVerb(e)} ${timeAgo(e.deletedAt, now)}';
     final shape = BorderRadius.circular(Radii.md);
     return Focus(
       focusNode: focusNode,
@@ -128,12 +133,14 @@ class ArchiveRow extends StatelessWidget {
                         compact: narrow(restoreCompactBelow),
                         onPressed: onRestore,
                       ),
-                      const SizedBox(width: Insets.sm),
-                      _DeleteForeverButton(
-                        entry: e,
-                        compact: narrow(purgeCompactBelow),
-                        onPressed: onDeleteForever,
-                      ),
+                      if (onDeleteForever case final purge?) ...[
+                        const SizedBox(width: Insets.sm),
+                        _DeleteForeverButton(
+                          entry: e,
+                          compact: narrow(purgeCompactBelow),
+                          onPressed: purge,
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -316,7 +323,8 @@ ButtonStyle archiveFocusOutline(Color color, {BorderSide? side, Color? tint}) =>
       }),
     );
 
-/// Restore: outlined, with its label unless [compact].
+/// Restore (Unarchive for an archived task): outlined, with its label
+/// unless [compact].
 class _RestoreButton extends StatelessWidget {
   const _RestoreButton({
     required this.entry,
@@ -331,10 +339,15 @@ class _RestoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final key = ValueKey('archive-restore-${entry.key}');
-    const icon = Icon(Icons.restore_rounded, size: 18);
+    final deleted = entry.kind.isDeleted;
+    final verb = deleted ? 'Restore' : 'Unarchive';
+    final icon = Icon(
+      deleted ? Icons.restore_rounded : Icons.unarchive_rounded,
+      size: 18,
+    );
     final focus = archiveFocusOutline(context.glass.accent);
     return Tooltip(
-      message: 'Restore “${entry.title}” (R)',
+      message: '$verb “${entry.title}” (R)',
       child: compact
           ? IconButton.outlined(
               key: key,
@@ -346,7 +359,7 @@ class _RestoreButton extends StatelessWidget {
               key: key,
               onPressed: onPressed,
               icon: icon,
-              label: const Text('Restore'),
+              label: Text(verb),
               style: focus,
             ),
     );

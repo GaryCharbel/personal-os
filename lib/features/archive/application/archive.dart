@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/habit_repository.dart';
+import '../../../data/repositories/task_repository.dart';
 import '../../../domain/models/purge_impact.dart';
 import '../../habits/application/habits.dart';
 import '../../notes/application/notes.dart';
@@ -19,9 +20,18 @@ enum ArchiveKind {
 
   /// Deleted habits (an archived habit isn't here: it stays on the Habits
   /// page, under Show archived habits).
-  habit('Habits', 'habit', EntityType.habit);
+  habit('Habits', 'habit', EntityType.habit),
 
-  const ArchiveKind(this.label, this.noun, this.type);
+  /// Archived tasks: not deleted (they stay out of the Tasks page until
+  /// unarchived), so never deleted forever or emptied from here.
+  archivedTask(
+    'Archived tasks',
+    'archived task',
+    EntityType.task,
+    isDeleted: false,
+  );
+
+  const ArchiveKind(this.label, this.noun, this.type, {this.isDeleted = true});
 
   /// The group's title.
   final String label;
@@ -31,6 +41,10 @@ enum ArchiveKind {
 
   /// Its kind in the database (attachments, history, purging).
   final EntityType type;
+
+  /// Deleted things (Restore, Delete forever, Empty); false for archived
+  /// tasks (Unarchive only).
+  final bool isDeleted;
 }
 
 /// One deleted thing on the Archive page.
@@ -47,12 +61,15 @@ class ArchiveEntry {
     this.parentKind,
     this.detail,
     this.wasArchived = false,
+    this.backTo,
   });
 
   final ArchiveKind kind;
   final String id;
   final String title;
   final LifeEnvironment environment;
+
+  /// When it was deleted (for an archived task, when it was archived).
   final DateTime deletedAt;
 
   /// What it belongs to is deleted too (a task's or note's project, a
@@ -71,6 +88,9 @@ class ArchiveEntry {
   /// A habit that was archived before it was deleted: restored, it goes
   /// back among the archived habits.
   final bool wasArchived;
+
+  /// An archived task: the status unarchiving gives it back.
+  final TaskStatus? backTo;
 
   /// Unique across kinds (ids are only unique within one table).
   String get key => '${kind.name}:$id';
@@ -93,7 +113,8 @@ class ArchiveEntry {
       other.parentId == parentId &&
       other.parentKind == parentKind &&
       other.detail == detail &&
-      other.wasArchived == wasArchived;
+      other.wasArchived == wasArchived &&
+      other.backTo == backTo;
 
   @override
   int get hashCode => Object.hash(
@@ -108,6 +129,7 @@ class ArchiveEntry {
     parentKind,
     detail,
     wasArchived,
+    backTo,
   );
 
   @override
@@ -118,7 +140,8 @@ class ArchiveEntry {
 typedef ArchiveGroup = ({ArchiveKind kind, List<ArchiveEntry> entries});
 
 /// The Archive page: the deleted [tasks], [projects], [events], [reminders],
-/// [notes] and [habits] (each with its logged days), grouped by kind in [ArchiveKind] order, each group most
+/// [notes] and [habits] (each with its logged days), then the
+/// [archivedTasks] (archived, not deleted: their own group, last), grouped by kind in [ArchiveKind] order, each group most
 /// recently deleted first; only [env]'s when given, and empty groups left
 /// out. A task or note whose project is in [projects], or a reminder or
 /// note whose task is in [tasks] (deleted too), is marked
@@ -132,6 +155,7 @@ List<ArchiveGroup> archiveGroupsOf({
   List<Reminder> reminders = const [],
   List<Note> notes = const [],
   List<DeletedHabit> habits = const [],
+  List<Task> archivedTasks = const [],
   LifeEnvironment? env,
 }) {
   final deletedProjects = {
@@ -150,6 +174,8 @@ List<ArchiveGroup> archiveGroupsOf({
     DateTime deletedAt, {
     String? projectId,
     String? taskId,
+    String? detail,
+    TaskStatus? backTo,
   }) {
     final task = taskId == null ? null : deletedTasks[taskId];
     final project = projectId == null ? null : deletedProjects[projectId];
@@ -168,6 +194,8 @@ List<ArchiveGroup> archiveGroupsOf({
       parentTitle: parentTitle,
       parentId: parentId,
       parentKind: parentKind,
+      detail: detail,
+      backTo: backTo,
     );
   }
 
@@ -220,6 +248,20 @@ List<ArchiveGroup> archiveGroupsOf({
           detail: habitDetail(habit, loggedDays),
           wasArchived: habit.archivedAt != null,
         ),
+    for (final t in archivedTasks)
+      if (t.deletedAt == null && t.status == TaskStatus.archived)
+        entry(
+          ArchiveKind.archivedTask,
+          t.id,
+          t.title,
+          t.environment,
+          t.archivedAt ?? t.updatedAt,
+          projectId: t.projectId,
+          detail:
+              'Unarchived, it goes back to '
+              '${TaskRepository.unarchivedStatusOf(t).label}',
+          backTo: TaskRepository.unarchivedStatusOf(t),
+        ),
   ];
   final by = <ArchiveKind, List<ArchiveEntry>>{};
   for (final e in all) {
@@ -241,9 +283,16 @@ List<ArchiveGroup> archiveGroupsOf({
 /// The kinds the Archive holds, in words, in the page's order ("tasks,
 /// projects, … and habits"). Pure.
 String archiveKindsInWords() {
-  final all = [for (final k in ArchiveKind.values) k.label.toLowerCase()];
+  final all = [
+    for (final k in ArchiveKind.values)
+      if (k.isDeleted) k.label.toLowerCase(),
+  ];
   return '${all.sublist(0, all.length - 1).join(', ')} and ${all.last}';
 }
+
+/// What happened to [e]: "deleted", or "archived" for an archived task.
+/// Pure.
+String archiveVerb(ArchiveEntry e) => e.kind.isDeleted ? 'deleted' : 'archived';
 
 /// "1 subtask", "2 subtasks".
 String _n(int n, String one, String many) => '$n ${n == 1 ? one : many}';
@@ -256,14 +305,19 @@ String habitDetail(Habit h, int loggedDays) =>
 
 /// The message after [e] was restored; [quiet]: a reminder whose time
 /// passed while it was deleted (it won't go off). A habit that was
-/// archived before it was deleted says where it went back to. Pure.
-String restoredMessage(ArchiveEntry e, {bool quiet = false}) => [
-  'Restored “${e.title}”.',
-  if (quiet) "Its time passed while it was deleted, so it won't go off.",
-  if (e.wasArchived)
-    'It was archived, so it’s back among the archived habits: Show '
-        'archived habits on the Habits page.',
-].join(' ');
+/// archived before it was deleted says where it went back to; an
+/// unarchived task, with what status. Pure.
+String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
+    e.kind == ArchiveKind.archivedTask
+    ? 'Unarchived “${e.title}”: it’s back in your tasks, '
+          '${(e.backTo ?? TaskStatus.todo).label}.'
+    : [
+        'Restored “${e.title}”.',
+        if (quiet) "Its time passed while it was deleted, so it won't go off.",
+        if (e.wasArchived)
+          'It was archived, so it’s back among the archived habits: Show '
+              'archived habits on the Habits page.',
+      ].join(' ');
 
 /// What deleting an item forever takes with it, one line each, in a fixed
 /// order (the whole series first, history last). Pure.
@@ -364,7 +418,7 @@ String emptyTitle(EmptyImpact impact, LifeEnvironment? env) => impact.total == 1
 /// the page's order. Pure.
 List<String> emptyItems(EmptyImpact impact) => [
   for (final k in ArchiveKind.values)
-    if ((impact.items[k.type] ?? 0) > 0)
+    if (k.isDeleted && (impact.items[k.type] ?? 0) > 0)
       _n(impact.items[k.type]!, k.noun, k.label.toLowerCase()),
 ];
 
@@ -385,7 +439,8 @@ List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
     for (final e in k.entries)
       if (e.key != PurgePart.ownTask &&
           e.key != PurgePart.ownProject &&
-          e.key != PurgePart.otherSideReminder)
+          e.key != PurgePart.otherSideReminder &&
+          e.key != PurgePart.archivedTask)
         e.key: e.value,
   };
   String linked(int n, String one, String many) =>
@@ -405,6 +460,9 @@ List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
       linked(k[PurgePart.ownTask]!, 'task', 'tasks'),
     if ((k[PurgePart.ownProject] ?? 0) > 0)
       linked(k[PurgePart.ownProject]!, 'project', 'projects'),
+    if (k[PurgePart.archivedTask] case final n? when n > 0)
+      '${_n(n, 'archived task', 'archived tasks')} '
+          '${n == 1 ? 'stays: it isn’t deleted' : 'stay: they aren’t deleted'}',
   ];
 }
 
@@ -483,6 +541,11 @@ final deletedHabitsProvider = StreamProvider.autoDispose<List<DeletedHabit>>(
   (ref) => ref.watch(habitRepositoryProvider).watchDeletedWithLogs(),
 );
 
+/// Archived (not deleted) tasks, live.
+final archivedTasksProvider = StreamProvider.autoDispose<List<Task>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchArchived(),
+);
+
 /// The Archive page, live, for the Work/Personal view: loading until every
 /// kind is in, and an error in any one is the page's error.
 final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
@@ -495,6 +558,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
   final reminders = ref.watch(deletedRemindersProvider);
   final notes = ref.watch(deletedNotesProvider);
   final habits = ref.watch(deletedHabitsProvider);
+  final archived = ref.watch(archivedTasksProvider);
   for (final v in <AsyncValue<Object>>[
     tasks,
     projects,
@@ -502,6 +566,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
     reminders,
     notes,
     habits,
+    archived,
   ]) {
     if (v.hasError) return AsyncError(v.error!, v.stackTrace!);
   }
@@ -510,7 +575,8 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       !events.hasValue ||
       !reminders.hasValue ||
       !notes.hasValue ||
-      !habits.hasValue) {
+      !habits.hasValue ||
+      !archived.hasValue) {
     return const AsyncLoading();
   }
   return AsyncData(
@@ -521,6 +587,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       reminders: reminders.value!,
       notes: notes.value!,
       habits: habits.value!,
+      archivedTasks: archived.value!,
       env: env,
     ),
   );
@@ -534,4 +601,5 @@ void reloadArchive(WidgetRef ref) {
   ref.invalidate(deletedRemindersProvider);
   ref.invalidate(deletedNotesProvider);
   ref.invalidate(deletedHabitsProvider);
+  ref.invalidate(archivedTasksProvider);
 }
