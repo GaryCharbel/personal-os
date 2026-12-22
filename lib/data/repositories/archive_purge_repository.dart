@@ -63,6 +63,8 @@ class ArchivePurgeRepository {
     EntityType.reminder => _reminderImpact(id),
     EntityType.note => _noteImpact(id),
     EntityType.habit => _habitImpact(id),
+    // Nothing belongs to an Inbox item.
+    EntityType.inbox => _ownImpact(EntityType.inbox, id),
   };
 
   /// Deletes [type] [id] for good, with what [impactOf] says goes with it,
@@ -89,6 +91,7 @@ class ArchivePurgeRepository {
         EntityType.reminder => _purgeReminders([id]),
         EntityType.note => _purgeNote(id),
         EntityType.habit => _purgeHabits([id]),
+        EntityType.inbox => _purgeInbox([id]),
       };
     });
     if (done == null) return null;
@@ -160,6 +163,9 @@ class ArchivePurgeRepository {
       for (final ids in _chunks(await _select(sets.habits))) {
         done += await _purgeHabits(ids);
       }
+      for (final ids in _chunks(await _select(sets.inbox))) {
+        done += await _purgeInbox(ids);
+      }
       return done;
     });
     if (done.changed) return const PurgeOutcome.changed();
@@ -195,6 +201,7 @@ class ArchivePurgeRepository {
       (EntityType.reminder, allReminders),
       (EntityType.note, s.notes),
       (EntityType.habit, s.habits),
+      (EntityType.inbox, s.inbox),
     ];
     final keys = <String>{};
     final items = <EntityType, int>{};
@@ -205,6 +212,7 @@ class ArchivePurgeRepository {
       (EntityType.reminder, s.reminders),
       (EntityType.note, s.notes),
       (EntityType.habit, s.habits),
+      (EntityType.inbox, s.inbox),
     ]) {
       final ids = await _select(sql);
       items[type] = ids.length;
@@ -322,7 +330,12 @@ class ArchivePurgeRepository {
     final row = await _db
         .customSelect(
           'SELECT deleted_at FROM ${_table(type)} WHERE id = ?'
-          '${type == EntityType.reminder ? ' AND event_id IS NULL' : ''}',
+          '${switch (type) {
+            EntityType.reminder => ' AND event_id IS NULL',
+            // (a processed item isn't a deleted one)
+            EntityType.inbox => ' AND processed_at IS NULL',
+            _ => '',
+          }}',
           variables: [Variable.withString(id)],
         )
         .getSingleOrNull();
@@ -336,6 +349,7 @@ class ArchivePurgeRepository {
     EntityType.reminder => 'reminders',
     EntityType.note => 'notes',
     EntityType.habit => 'habits',
+    EntityType.inbox => 'inbox_items',
   };
 
   /// `(?, ?, …)` for [ids], with their variables.
@@ -516,6 +530,16 @@ class ArchivePurgeRepository {
     );
   }
 
+  /// Only [type] [id]'s own attachments and history (an Inbox item has
+  /// none today, so nothing).
+  Future<PurgeImpact> _ownImpact(EntityType type, String id) async =>
+      PurgeImpact(
+        goes: _nonZero({
+          PurgePart.attachment: await _attachmentsOf(type, [id]),
+          PurgePart.history: await _history(type, [id]),
+        }),
+      );
+
   Future<PurgeImpact> _habitImpact(String id) async => PurgeImpact(
     goes: _nonZero({
       PurgePart.habitLog: await _countIn('habit_logs', 'habit_id', [id]),
@@ -640,6 +664,14 @@ class ArchivePurgeRepository {
     await (_db.delete(_db.habits)..where((h) => h.id.isIn(ids))).go();
     return _Purged(files: files);
   }
+
+  Future<_Purged> _purgeInbox(List<String> ids) async {
+    if (ids.isEmpty) return const _Purged();
+    final files = await _takeAttachments(EntityType.inbox, ids);
+    await _dropHistory(EntityType.inbox, ids);
+    await (_db.delete(_db.inboxItems)..where((i) => i.id.isIn(ids))).go();
+    return _Purged(files: files);
+  }
 }
 
 /// The Archive's items as subqueries (`SELECT id FROM …`), all of them or
@@ -649,9 +681,15 @@ class ArchivePurgeRepository {
 /// typed text.
 class _Sets {
   _Sets(LifeEnvironment? env)
-    : _env = env == null ? '' : " AND environment = '${env.name}'";
+    : _env = env == null ? '' : " AND environment = '${env.name}'",
+      _orNone = env == null
+          ? ''
+          : " AND (environment = '${env.name}' OR environment IS NULL)";
 
   final String _env;
+
+  /// [_env] for Inbox items: one with no side belongs to both views.
+  final String _orNone;
 
   /// In a side view, which of its tasks' reminders stay (unlinked)
   /// rather than go with them: those from the other side that are in the
@@ -673,6 +711,12 @@ class _Sets {
   String get reminders => _of('reminders', ' AND event_id IS NULL');
   String get notes => _of('notes');
   String get habits => _of('habits');
+
+  /// Deleted Inbox items that weren't processed (a processed one isn't a
+  /// deleted item), that side's and those with no side.
+  String get inbox =>
+      'SELECT id FROM inbox_items WHERE deleted_at IS NOT NULL '
+      'AND processed_at IS NULL$_orNone';
 }
 
 /// What a purge's transaction took: attachment records whose files are

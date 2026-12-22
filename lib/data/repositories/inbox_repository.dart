@@ -105,21 +105,25 @@ class InboxRepository {
     return n > 0;
   }
 
-  /// Brings a deleted item back. False when it no longer exists at all.
+  /// Brings a deleted item back to the Inbox, waiting. False when it isn't
+  /// deleted (already back, or deleted for good): then nothing is written.
   Future<bool> restore(String id) async {
-    final n = await (_db.update(_i)..where((i) => i.id.equals(id))).write(
-      const InboxItemsCompanion(deletedAt: Value(null)),
-    );
+    final n =
+        await (_db.update(_i)
+              ..where((i) => i.id.equals(id) & i.deletedAt.isNotNull()))
+            .write(const InboxItemsCompanion(deletedAt: Value(null)));
     return n > 0;
   }
 
   Future<void> purge(String id) =>
       (_db.delete(_i)..where((i) => i.id.equals(id))).go();
 
-  /// Deleted items, the most recently deleted first.
+  /// Deleted items (the Archive's), the most recently deleted first. A
+  /// processed one (organised into a task, note or event) isn't a deleted
+  /// item, so it's left out even if it was deleted.
   Stream<List<InboxItem>> watchDeleted() =>
       (_db.select(_i)
-            ..where((i) => i.deletedAt.isNotNull())
+            ..where((i) => i.deletedAt.isNotNull() & i.processedAt.isNull())
             ..orderBy([(i) => OrderingTerm.desc(i.deletedAt)]))
           .watch();
 }
