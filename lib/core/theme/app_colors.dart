@@ -23,6 +23,12 @@ abstract final class AppPalette {
   static Color warningText({required bool isDark}) =>
       isDark ? warning : warningTextLight;
 
+  /// [danger] as text or an outline (a destructive button): darkened on the
+  /// light theme so it keeps its contrast.
+  static const dangerTextLight = Color(0xFFB42318);
+  static Color dangerText({required bool isDark}) =>
+      isDark ? danger : dangerTextLight;
+
   // Light mode counterparts.
   static const lightBackground = Color(0xFFEEF1F8);
   static const lightBackgroundAlt = Color(0xFFE2E7F2);

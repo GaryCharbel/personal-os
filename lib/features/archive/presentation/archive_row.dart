@@ -15,9 +15,11 @@ IconData archiveKindIcon(ArchiveKind k) => switch (k) {
   ArchiveKind.note => Icons.sticky_note_2_rounded,
 };
 
-/// One deleted thing: what it is, when it was deleted, and Restore. The row
-/// is a tab stop of its own (R restores it); [focusNode] lets the page move
-/// the keyboard to it.
+/// One deleted thing: what it is, when it was deleted, Restore and Delete
+/// forever. The row is a tab stop of its own (R restores it, Delete deletes
+/// it forever, asking first); [focusNode] lets the page move the keyboard
+/// to it. When the row is narrow (a small window, large text) the buttons
+/// show only their icons, with tooltips.
 class ArchiveRow extends StatelessWidget {
   const ArchiveRow({
     super.key,
@@ -26,6 +28,7 @@ class ArchiveRow extends StatelessWidget {
     required this.now,
     required this.showEnvironment,
     required this.onRestore,
+    required this.onDeleteForever,
     required this.onShowParent,
   });
 
@@ -37,11 +40,21 @@ class ArchiveRow extends StatelessWidget {
   final bool showEnvironment;
   final VoidCallback onRestore;
 
+  /// Asks, then deletes it for good.
+  final VoidCallback onDeleteForever;
+
   /// Goes to the row of the project or task that's deleted too.
   final VoidCallback onShowParent;
 
+  /// Below this row width (at normal text size) Delete forever shows only
+  /// its icon; below [restoreCompactBelow] Restore does too.
+  static const purgeCompactBelow = 700.0;
+  static const restoreCompactBelow = 380.0;
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyR) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.keyR && key != LogicalKeyboardKey.delete) {
       return KeyEventResult.ignored;
     }
     final keys = HardwareKeyboard.instance;
@@ -51,7 +64,7 @@ class ArchiveRow extends StatelessWidget {
         keys.isShiftPressed) {
       return KeyEventResult.ignored;
     }
-    onRestore();
+    key == LogicalKeyboardKey.delete ? onDeleteForever() : onRestore();
     return KeyEventResult.handled;
   }
 
@@ -93,22 +106,31 @@ class ArchiveRow extends StatelessWidget {
                 horizontal: Insets.sm,
                 vertical: Insets.sm,
               ),
-              child: Row(
-                children: [
-                  IconChip(icon: archiveKindIcon(e.kind), color: g.accent),
-                  const SizedBox(width: Insets.md),
-                  Expanded(child: _details(context, ago)),
-                  const SizedBox(width: Insets.md),
-                  Tooltip(
-                    message: 'Restore “${e.title}” (R)',
-                    child: OutlinedButton.icon(
-                      key: ValueKey('archive-restore-${e.key}'),
-                      onPressed: onRestore,
-                      icon: const Icon(Icons.restore_rounded, size: 18),
-                      label: const Text('Restore'),
-                    ),
-                  ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final scale = MediaQuery.textScalerOf(context);
+                  bool narrow(double below) =>
+                      box.maxWidth < scale.scale(below);
+                  return Row(
+                    children: [
+                      IconChip(icon: archiveKindIcon(e.kind), color: g.accent),
+                      const SizedBox(width: Insets.md),
+                      Expanded(child: _details(context, ago)),
+                      const SizedBox(width: Insets.md),
+                      _RestoreButton(
+                        entry: e,
+                        compact: narrow(restoreCompactBelow),
+                        onPressed: onRestore,
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      _DeleteForeverButton(
+                        entry: e,
+                        compact: narrow(purgeCompactBelow),
+                        onPressed: onDeleteForever,
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -147,12 +169,16 @@ class ArchiveRow extends StatelessWidget {
               ),
               const SizedBox(width: Insets.sm),
             ],
-            Text(
-              ago,
-              key: ValueKey('archive-ago-${e.key}'),
-              style: context.text.labelMedium?.copyWith(
-                color: g.textSecondary,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                ago,
+                key: ValueKey('archive-ago-${e.key}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.labelMedium?.copyWith(
+                  color: g.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             if (e.parentDeleted) ...[
@@ -213,6 +239,81 @@ class _ParentLink extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
       ),
+    );
+  }
+}
+
+/// Restore: outlined, with its label unless [compact].
+class _RestoreButton extends StatelessWidget {
+  const _RestoreButton({
+    required this.entry,
+    required this.compact,
+    required this.onPressed,
+  });
+
+  final ArchiveEntry entry;
+  final bool compact;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = ValueKey('archive-restore-${entry.key}');
+    const icon = Icon(Icons.restore_rounded, size: 18);
+    return Tooltip(
+      message: 'Restore “${entry.title}” (R)',
+      child: compact
+          ? IconButton.outlined(key: key, onPressed: onPressed, icon: icon)
+          : OutlinedButton.icon(
+              key: key,
+              onPressed: onPressed,
+              icon: icon,
+              label: const Text('Restore'),
+            ),
+    );
+  }
+}
+
+/// Delete forever: red outline, red bold label (only its icon when
+/// [compact]), so it reads as destructive without looking faded.
+class _DeleteForeverButton extends StatelessWidget {
+  const _DeleteForeverButton({
+    required this.entry,
+    required this.compact,
+    required this.onPressed,
+  });
+
+  final ArchiveEntry entry;
+  final bool compact;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final danger = AppPalette.dangerText(isDark: context.glass.isDark);
+    final key = ValueKey('archive-purge-${entry.key}');
+    final side = BorderSide(color: danger.withValues(alpha: 0.7), width: 1.5);
+    const icon = Icon(Icons.delete_forever_rounded, size: 18);
+    return Tooltip(
+      message: 'Delete “${entry.title}” forever, asking first (Delete)',
+      child: compact
+          ? IconButton.outlined(
+              key: key,
+              onPressed: onPressed,
+              icon: icon,
+              style: IconButton.styleFrom(foregroundColor: danger, side: side),
+            )
+          : OutlinedButton.icon(
+              key: key,
+              onPressed: onPressed,
+              icon: icon,
+              label: const Text('Delete forever'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: danger,
+                side: side,
+                textStyle: context.text.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
     );
   }
 }

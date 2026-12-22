@@ -14,10 +14,13 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/purge_impact.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_screen.dart';
 
@@ -474,4 +477,244 @@ void main() {
     expect(focused(), 'archive-project:$project');
     expect(tester.takeException(), isNull);
   });
+
+  group('delete forever', () {
+    Finder purgeButton(String key) =>
+        find.byKey(ValueKey('archive-purge-$key'));
+    final dialog = find.byKey(const Key('archive-purge-dialog'));
+    final confirm = find.byKey(const Key('archive-purge-confirm'));
+    final cancel = find.byKey(const Key('archive-purge-cancel'));
+
+    /// Whether the keyboard is on [target] or inside it.
+    bool focusIn(Finder target) {
+      final c = FocusManager.instance.primaryFocus?.context;
+      if (c == null) return false;
+      final want = target.evaluate().single.widget;
+      var found = c.widget == want;
+      c.visitAncestorElements((e) {
+        found = found || e.widget == want;
+        return !found;
+      });
+      return found;
+    }
+
+    testWidgets('asks first, saying what goes and that there’s no Undo; '
+        'Cancel keeps it', (tester) async {
+      final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      await tasks.addSubtask(id, 'Draft');
+      await tasks.addSubtask(id, 'Totals');
+      await open(tester);
+
+      await tester.tap(purgeButton('task:$id'));
+      await settleApp(tester);
+      expect(dialog, findsOneWidget);
+      expect(find.text('Delete “Send the invoice” forever?'), findsOneWidget);
+      expect(find.text('2 subtasks'), findsOneWidget);
+      expect(find.textContaining('history entr'), findsOneWidget);
+      expect(
+        find.text('This can’t be undone: there’s no Undo.'),
+        findsOneWidget,
+      );
+      // Cancel has the keyboard, so Enter can't delete by accident.
+      expect(focusIn(cancel), isTrue);
+
+      await tester.tap(cancel);
+      await settleApp(tester);
+      expect(dialog, findsNothing);
+      expect(await task(tester, id), isA<Task>());
+      expect(row('task:$id'), findsOneWidget);
+    });
+
+    testWidgets('Delete on a row asks; confirmed, it’s gone for good and the '
+        'next row gets the keys', (tester) async {
+      final first = await deletedTask('Book the venue', DateTime(2030, 3, 9));
+      final second = await deletedTask(
+        'Send the invoice',
+        DateTime(2030, 3, 7),
+      );
+      await open(tester);
+
+      await tester.tap(find.byKey(ValueKey('archive-title-task:$first')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(dialog, findsOneWidget);
+      await tester.tap(confirm);
+      await settleApp(tester);
+
+      expect(await tester.runAsync(() => tasks.getTask(first)), isNull);
+      expect(row('task:$first'), findsNothing);
+      expect(find.text('Deleted “Book the venue” forever.'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing);
+      expect(focused(), 'archive-task:$second');
+
+      // Esc cancels; the keyboard is back on the row.
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(dialog, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(dialog, findsNothing);
+      expect(focused(), 'archive-task:$second');
+      expect((await task(tester, second)).deletedAt, isNotNull);
+
+      // The last one: the keyboard goes back to the page.
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(focused(), 'archive');
+      expect(find.byKey(const Key('archive-empty')), findsOneWidget);
+    });
+
+    testWidgets('a project says its live tasks stay and takes its deleted '
+        'ones', (tester) async {
+      final project = await projects.create(
+        name: 'Website relaunch',
+        environment: work,
+      );
+      final live = await tasks.create(
+        title: 'Write the copy',
+        environment: work,
+        projectId: project,
+      );
+      final gone = await deletedTask(
+        'Pick a font',
+        DateTime(2030, 3, 8),
+        projectId: project,
+      );
+      await projects.softDelete(project);
+      await open(tester);
+
+      await tester.tap(purgeButton('project:$project'));
+      await settleApp(tester);
+      expect(
+        find.text(
+          '1 deleted task from the Archive, with everything that goes '
+          'with it',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('1 task stays, without a project'), findsOneWidget);
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(row('project:$project'), findsNothing);
+      expect(row('task:$gone'), findsNothing);
+      expect((await task(tester, live)).projectId, isNull);
+      expect(find.text('Deleted “Website relaunch” forever.'), findsOneWidget);
+    });
+
+    testWidgets('already gone elsewhere: says so, nothing asked', (
+      tester,
+    ) async {
+      final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      await open(tester);
+      await tester.runAsync(() => tasks.restore([id]));
+      await tester.tap(purgeButton('task:$id'));
+      await settleApp(tester);
+      expect(dialog, findsNothing);
+      expect(
+        find.textContaining('is no longer in the Archive'),
+        findsOneWidget,
+      );
+      expect((await task(tester, id)).deletedAt, isNull);
+    });
+
+    testWidgets('a failure says nothing changed and what to do', (
+      tester,
+    ) async {
+      final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      await open(
+        tester,
+        overrides: [
+          archivePurgeRepositoryProvider.overrideWithValue(
+            _FailingPurge(db, AttachmentRepository(db, () async => tmp)),
+          ),
+        ],
+      );
+      await tester.tap(purgeButton('task:$id'));
+      await settleApp(tester);
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(
+        find.textContaining(
+          'Couldn\'t delete “Send the invoice” forever: Bad state: disk full. '
+          'Nothing was changed.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('task:$id'), findsOneWidget);
+    });
+
+    testWidgets('a file that can’t be removed: gone anyway, says where it is', (
+      tester,
+    ) async {
+      final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      final store = Directory('${tmp.path}/attachments');
+      final locked = AttachmentRepository(
+        db,
+        () async => store,
+        deleteFolder: (d) async => throw FileSystemException('in use', d.path),
+      );
+      final source = File('${tmp.path}/invoice.pdf')..writeAsStringSync('x');
+      // (file work needs real time; the app isn't running yet)
+      final folder = (await tester.runAsync(() async {
+        final a = await locked.add(EntityType.task, id, source);
+        return (await locked.fileOf(a)).parent.path;
+      }))!;
+      await open(
+        tester,
+        overrides: [
+          archivePurgeRepositoryProvider.overrideWithValue(
+            ArchivePurgeRepository(db, locked),
+          ),
+        ],
+      );
+      await tester.tap(purgeButton('task:$id'));
+      await settleApp(tester);
+      expect(find.text('1 attached file, removed from disk'), findsOneWidget);
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(row('task:$id'), findsNothing);
+      expect(find.textContaining('It’s still at $folder'), findsOneWidget);
+      expect(find.textContaining('delete it there by hand'), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window, with large text too', (
+      tester,
+    ) async {
+      final long = ('Prepare the quarterly report for the board ' * 8).trim();
+      final id = await deletedTask(long, DateTime(2030, 3, 9));
+      for (var i = 0; i < 6; i++) {
+        await tasks.addSubtask(id, 'Step $i');
+      }
+      await tasks.addSubtask(id, 'Check', kind: SubtaskKind.checklist);
+      for (var i = 0; i < 20; i++) {
+        await deletedTask('Task number $i', DateTime(2030, 3, 1 + i % 9));
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        final button = purgeButton('task:$id');
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+        await tester.tap(button);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'dialog at $scale');
+        expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(700));
+        await tester.tap(cancel);
+        await settleApp(tester);
+      }
+    });
+  });
+}
+
+/// A purge whose database part fails.
+class _FailingPurge extends ArchivePurgeRepository {
+  _FailingPurge(super.db, super.attachments);
+
+  @override
+  Future<PurgeOutcome?> purge(EntityType type, String id) async =>
+      throw StateError('disk full');
 }

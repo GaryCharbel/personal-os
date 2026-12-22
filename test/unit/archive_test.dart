@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/domain/models/purge_impact.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 
 final _made = DateTime(2026, 11, 1);
@@ -267,6 +268,85 @@ void main() {
       expect(days(360), '11 months ago');
       expect(days(364), '11 months ago');
       expect(days(365), '1 year ago');
+    });
+  });
+
+  group('what a purge takes, in words', () {
+    test('a task: what goes, in a fixed order, one or many', () {
+      const impact = PurgeImpact(
+        goes: {
+          PurgePart.history: 4,
+          PurgePart.attachment: 1,
+          PurgePart.subtask: 2,
+          PurgePart.checklistItem: 1,
+          PurgePart.reminder: 1,
+          PurgePart.tag: 2,
+          PurgePart.dependency: 1,
+        },
+        kept: {
+          PurgePart.note: 1,
+          PurgePart.event: 2,
+          PurgePart.focusSession: 3,
+        },
+      );
+      expect(purgeGoes(impact), [
+        '2 subtasks',
+        '1 checklist item',
+        '1 reminder',
+        '1 attached file, removed from disk',
+        '1 dependency link',
+        '2 tags taken off (the tags themselves stay)',
+        '4 history entries',
+      ]);
+      expect(purgeKept(impact), [
+        '1 linked note stays, without the link',
+        '2 linked events stay, without the link',
+        '3 focus sessions stay in your stats, without the link',
+      ]);
+    });
+
+    test('a project: its deleted tasks go; its live tasks stay', () {
+      const impact = PurgeImpact(
+        goes: {PurgePart.deletedTask: 3, PurgePart.milestone: 1},
+        kept: {PurgePart.liveTask: 1},
+      );
+      expect(purgeGoes(impact), [
+        '3 deleted tasks from the Archive, with everything that goes with '
+            'them',
+        '1 milestone',
+      ]);
+      expect(purgeKept(impact), ['1 task stays, without a project']);
+    });
+
+    test('a repeating event: the whole series first', () {
+      const impact = PurgeImpact(
+        repeats: true,
+        goes: {PurgePart.changedOccurrence: 2, PurgePart.queuedNotification: 1},
+      );
+      expect(purgeGoes(impact), [
+        'every occurrence of the series',
+        '2 changed or skipped occurrences',
+        '1 queued notification',
+      ]);
+      expect(purgeKept(impact), isEmpty);
+    });
+
+    test('a note: its task and project stay', () {
+      const impact = PurgeImpact(
+        kept: {PurgePart.ownTask: 1, PurgePart.ownProject: 1},
+      );
+      expect(purgeGoes(impact), isEmpty);
+      expect(purgeKept(impact), ['Its task stays', 'Its project stays']);
+    });
+
+    test('each kind maps to its own entity type', () {
+      expect(ArchiveKind.values.map((k) => k.type), [
+        EntityType.task,
+        EntityType.project,
+        EntityType.event,
+        EntityType.reminder,
+        EntityType.note,
+      ]);
     });
   });
 }

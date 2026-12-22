@@ -2,25 +2,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../data/db/app_database.dart';
+import '../../../domain/models/purge_impact.dart';
 import '../../notes/application/notes.dart';
 
 /// The kinds of things the Archive holds, in the order the page shows them.
 /// A new kind (habits) is added here and to [archiveGroupsOf], with its
 /// provider in [archiveProvider] and its restore in ArchiveActions.
 enum ArchiveKind {
-  task('Tasks', 'task'),
-  project('Projects', 'project'),
-  event('Events', 'event'),
-  reminder('Reminders', 'reminder'),
-  note('Notes', 'note');
+  task('Tasks', 'task', EntityType.task),
+  project('Projects', 'project', EntityType.project),
+  event('Events', 'event', EntityType.event),
+  reminder('Reminders', 'reminder', EntityType.reminder),
+  note('Notes', 'note', EntityType.note);
 
-  const ArchiveKind(this.label, this.noun);
+  const ArchiveKind(this.label, this.noun, this.type);
 
   /// The group's title.
   final String label;
 
   /// One of them, in a sentence ("this task").
   final String noun;
+
+  /// Its kind in the database (attachments, history, purging).
+  final EntityType type;
 }
 
 /// One deleted thing on the Archive page.
@@ -200,6 +204,94 @@ List<ArchiveGroup> archiveGroupsOf({
   return [
     for (final k in ArchiveKind.values)
       if (by[k] case final list? when list.isNotEmpty) (kind: k, entries: list),
+  ];
+}
+
+/// "1 subtask", "2 subtasks".
+String _n(int n, String one, String many) => '$n ${n == 1 ? one : many}';
+
+/// What deleting an item forever takes with it, one line each, in a fixed
+/// order (the whole series first, history last). Pure.
+List<String> purgeGoes(PurgeImpact impact) {
+  final g = impact.goes;
+  String? line(PurgePart part, String Function(int n) text) =>
+      (g[part] ?? 0) > 0 ? text(g[part]!) : null;
+  return [
+    if (impact.repeats) 'every occurrence of the series',
+    ?line(
+      PurgePart.deletedTask,
+      (n) =>
+          '${_n(n, 'deleted task', 'deleted tasks')} from the Archive, with '
+          '${n == 1 ? 'everything that goes with it' : 'everything that goes with them'}',
+    ),
+    ?line(PurgePart.milestone, (n) => _n(n, 'milestone', 'milestones')),
+    ?line(
+      PurgePart.changedOccurrence,
+      (n) => _n(
+        n,
+        'changed or skipped occurrence',
+        'changed or skipped occurrences',
+      ),
+    ),
+    ?line(PurgePart.subtask, (n) => _n(n, 'subtask', 'subtasks')),
+    ?line(
+      PurgePart.checklistItem,
+      (n) => _n(n, 'checklist item', 'checklist items'),
+    ),
+    ?line(PurgePart.reminder, (n) => _n(n, 'reminder', 'reminders')),
+    ?line(
+      PurgePart.queuedNotification,
+      (n) => _n(n, 'queued notification', 'queued notifications'),
+    ),
+    ?line(
+      PurgePart.attachment,
+      (n) => '${_n(n, 'attached file', 'attached files')}, removed from disk',
+    ),
+    ?line(
+      PurgePart.dependency,
+      (n) => _n(n, 'dependency link', 'dependency links'),
+    ),
+    ?line(
+      PurgePart.tag,
+      (n) =>
+          '${_n(n, 'tag', 'tags')} taken off (the '
+          '${n == 1 ? 'tag itself stays' : 'tags themselves stay'})',
+    ),
+    ?line(PurgePart.history, (n) => _n(n, 'history entry', 'history entries')),
+  ];
+}
+
+/// What stays when an item is deleted forever, without its link to it. Pure.
+List<String> purgeKept(PurgeImpact impact) {
+  final k = impact.kept;
+  String? line(PurgePart part, String Function(int n) text) =>
+      (k[part] ?? 0) > 0 ? text(k[part]!) : null;
+  String stays(int n) => n == 1 ? 'stays' : 'stay';
+  return [
+    ?line(
+      PurgePart.liveTask,
+      (n) => '${_n(n, 'task', 'tasks')} ${stays(n)}, without a project',
+    ),
+    ?line(
+      PurgePart.note,
+      (n) =>
+          '${_n(n, 'linked note', 'linked notes')} ${stays(n)}, without the '
+          'link',
+    ),
+    ?line(
+      PurgePart.event,
+      (n) =>
+          '${_n(n, 'linked event', 'linked events')} ${stays(n)}, without '
+          'the link',
+    ),
+    ?line(
+      PurgePart.focusSession,
+      (n) =>
+          '${_n(n, 'focus session', 'focus sessions')} ${stays(n)} in your '
+          'stats, without the link',
+    ),
+    ?line(PurgePart.ownTask, (_) => 'Its task stays'),
+    ?line(PurgePart.ownProject, (_) => 'Its project stays'),
   ];
 }
 
