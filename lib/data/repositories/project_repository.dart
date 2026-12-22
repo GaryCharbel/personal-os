@@ -249,6 +249,19 @@ class ProjectRepository {
       // (not an edit of the note: it keeps its place and "edited" time)
       NotesCompanion(environment: Value(env)),
     );
+    // The notes of its tasks go too (a note is on its task's side); one
+    // that was in another project leaves that project behind.
+    final tasksOfProject = _db.selectOnly(_db.tasks)
+      ..addColumns([_db.tasks.id])
+      ..where(_db.tasks.projectId.equals(id));
+    await (_db.update(_db.notes)..where(
+          (n) =>
+              n.taskId.isInQuery(tasksOfProject) &
+              (n.projectId.isNull() | n.projectId.equals(id).not()),
+        ))
+        .write(
+          NotesCompanion(environment: Value(env), projectId: const Value(null)),
+        );
     await (_db.delete(
       _db.projectTags,
     )..where((pt) => pt.projectId.equals(id))).go();
@@ -262,7 +275,10 @@ class ProjectRepository {
       ..where(_db.tasks.projectId.equals(id));
     final projectNotes = _db.selectOnly(_db.notes)
       ..addColumns([_db.notes.id])
-      ..where(_db.notes.projectId.equals(id));
+      ..where(
+        _db.notes.projectId.equals(id) |
+            _db.notes.taskId.isInQuery(projectTasks),
+      );
     await (_db.delete(_db.taskTags)..where(
           (tt) =>
               tt.taskId.isInQuery(projectTasks) &
