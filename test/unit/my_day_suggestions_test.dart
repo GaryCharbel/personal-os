@@ -145,4 +145,21 @@ void main() {
       expect(titles(s), ['Due in 5 days:highPriority', 'No date:highPriority']);
     });
   });
+
+  test('a task picked for a later day is not suggested for today', () {
+    final s = suggestForMyDay([
+      task(
+        'Carried to tomorrow',
+        priority: Priority.high,
+        myDayDate: '2026-12-13',
+      ),
+      task(
+        'Overdue, picked for next week',
+        dueAt: DateTime(2026, 12, 1),
+        myDayDate: '2026-12-19',
+      ),
+      task('Picked yesterday', myDayDate: '2026-12-11'),
+    ], today);
+    expect(titles(s), ['Picked yesterday:carriedOver']);
+  });
 }
