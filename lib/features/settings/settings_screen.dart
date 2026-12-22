@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -77,10 +79,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ? widget.initialTab!
       : settingsTabs.first.id;
 
+  /// The tab column's width at normal text size.
+  static const _tabsWidth = 220.0;
+
+  /// What a tab puts around its label, at most: the list tile's padding,
+  /// icon slot and gap.
+  static const _tabChrome = 80.0;
+
+  /// The narrowest the settings may get beside the tabs (their card titles
+  /// don't wrap); narrower, the tabs go above them.
+  static const _minPane = 480.0;
+
+  /// Wide enough for the longest word of any tab label (in the bold of the
+  /// selected tab), so large text never breaks one mid-word.
+  double _tabsWidthFor(BuildContext context) {
+    var widest = 0.0;
+    for (final t in settingsTabs) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: t.label,
+          // (a dense list tile's title)
+          style: context.text.bodyLarge?.copyWith(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      widest = math.max(widest, painter.minIntrinsicWidth);
+      painter.dispose();
+    }
+    return math.max(_tabsWidth, widest.ceilToDouble() + _tabChrome);
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
     final tab = settingsTabs.firstWhere((t) => t.id == _tab);
+    final tabsWidth = _tabsWidthFor(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -96,65 +133,107 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Insets.xxl,
               Insets.xl,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 220,
-                  child: Column(
-                    children: [
-                      for (final t in settingsTabs)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: ListTile(
-                            dense: true,
-                            selected: t.id == _tab,
-                            selectedTileColor: g.accent.withValues(alpha: 0.14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(Radii.md),
-                            ),
-                            leading: Icon(
-                              t.icon,
-                              size: 20,
-                              color: t.id == _tab ? g.accent : g.textSecondary,
-                            ),
-                            title: Text(
-                              t.label,
-                              style: TextStyle(
-                                fontWeight: t.id == _tab
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: t.id == _tab
-                                    ? g.textPrimary
-                                    : g.textSecondary,
-                              ),
-                            ),
-                            onTap: () => setState(() => _tab = t.id),
-                          ),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // With very large text the tabs go above the settings, and
+                // the page scrolls as one.
+                if (box.maxWidth - tabsWidth - Insets.xl < _minPane) {
+                  return SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SegmentToggle<String>(
+                          key: const Key('settings-tabs'),
+                          value: _tab,
+                          options: [
+                            for (final t in settingsTabs)
+                              SegmentOption(t.id, t.label, icon: t.icon),
+                          ],
+                          onChanged: (id) => setState(() => _tab = id),
                         ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: Insets.xl),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: context.motion(Motion.fast),
-                    child: SingleChildScrollView(
-                      key: ValueKey(_tab),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 820),
-                        child: tab.builder(context),
-                      ),
+                        const SizedBox(height: Insets.lg),
+                        KeyedSubtree(
+                          key: ValueKey(_tab),
+                          child: tab.builder(context),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-              ],
+                  );
+                }
+                return _sideBySide(context, g, tab, tabsWidth);
+              },
             ),
           ),
         ),
       ],
     );
   }
+
+  /// The tabs in a column (it scrolls when they don't all fit), the
+  /// settings beside them.
+  Widget _sideBySide(
+    BuildContext context,
+    GlassTokens g,
+    SettingsTab tab,
+    double tabsWidth,
+  ) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(
+        width: tabsWidth,
+        // (so the selected tab's colour scrolls and clips with the list)
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListView(
+            key: const Key('settings-tabs'),
+            padding: EdgeInsets.zero,
+            children: [
+              for (final t in settingsTabs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: ListTile(
+                    dense: true,
+                    selected: t.id == _tab,
+                    selectedTileColor: g.accent.withValues(alpha: 0.14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(Radii.md),
+                    ),
+                    leading: Icon(
+                      t.icon,
+                      size: 20,
+                      color: t.id == _tab ? g.accent : g.textSecondary,
+                    ),
+                    title: Text(
+                      t.label,
+                      style: TextStyle(
+                        fontWeight: t.id == _tab
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: t.id == _tab ? g.textPrimary : g.textSecondary,
+                      ),
+                    ),
+                    onTap: () => setState(() => _tab = t.id),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(width: Insets.xl),
+      Expanded(
+        child: AnimatedSwitcher(
+          duration: context.motion(Motion.fast),
+          child: SingleChildScrollView(
+            key: ValueKey(_tab),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: tab.builder(context),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 /// Card that groups settings.
