@@ -390,65 +390,58 @@ class _FilterPill extends StatelessWidget {
     final g = context.glass;
     // Icons, dot and chevron: the label's colour when on, muted when off.
     final color = active ? g.textPrimary : g.textSecondary;
-    // Focused (by keyboard: the pill's InkWell holds the focus): the same
-    // outline as the buttons, just outside the pill's edge.
-    final focused = Focus.maybeOf(context)?.hasPrimaryFocus ?? false;
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: Insets.md),
-      foregroundDecoration: focused
-          ? BoxDecoration(
-              borderRadius: BorderRadius.circular(Radii.sm),
-              border: Border.all(
-                color: g.focusRing,
-                width: 2,
-                strokeAlign: BorderSide.strokeAlignOutside,
-              ),
-            )
-          : null,
-      decoration: BoxDecoration(
-        color: active ? g.accent.withValues(alpha: 0.14) : g.surface,
+    // Focused (the pill's InkWell holds the focus): the buttons' outline.
+    return FocusRing(
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Radii.sm),
-        border: Border.all(
-          color: active ? g.accent.withValues(alpha: 0.4) : g.border,
-        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 16,
-            color: enabled ? color : g.textSecondary.withValues(alpha: 0.5),
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+        decoration: BoxDecoration(
+          color: active ? g.accent.withValues(alpha: 0.14) : g.surface,
+          borderRadius: BorderRadius.circular(Radii.sm),
+          border: Border.all(
+            color: active ? g.accent.withValues(alpha: 0.4) : g.border,
           ),
-          const SizedBox(width: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: context.text.labelLarge?.copyWith(
-                color: enabled
-                    ? g.textPrimary
-                    : g.textSecondary.withValues(alpha: 0.5),
-                fontWeight: FontWeight.w600,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: enabled ? color : g.textSecondary.withValues(alpha: 0.5),
+            ),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.labelLarge?.copyWith(
+                  color: enabled
+                      ? g.textPrimary
+                      : g.textSecondary.withValues(alpha: 0.5),
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          if (trailing != null && active) ...[
-            const SizedBox(width: 6),
-            Container(
-              key: const Key('filter-active-dot'),
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
+            if (trailing != null && active) ...[
+              const SizedBox(width: 6),
+              Container(
+                key: const Key('filter-active-dot'),
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+            ],
+            if (trailing != null) ...[
+              const SizedBox(width: 2),
+              Icon(trailing, size: 16, color: color),
+            ],
           ],
-          if (trailing != null) ...[
-            const SizedBox(width: 2),
-            Icon(trailing, size: 16, color: color),
-          ],
-        ],
+        ),
       ),
     );
   }

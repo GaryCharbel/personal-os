@@ -24,6 +24,9 @@ class PersonalOsApp extends ConsumerWidget {
       accent: Color(s.accentColor),
       glassIntensity: s.glassIntensity,
       blurIntensity: s.blurIntensity,
+      reduceMotion:
+          s.reduceMotion ||
+          (MediaQuery.maybeDisableAnimationsOf(context) ?? false),
     );
     return MaterialApp.router(
       title: 'Personal OS',

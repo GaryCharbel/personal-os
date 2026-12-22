@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/theme/app_theme.dart';
+import 'package:personal_os/core/widgets/focus_ring.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -227,11 +228,21 @@ void main() {
       ),
       'Priority': find.descendant(of: priority, matching: find.byType(InkWell)),
     };
-    Decoration? ring(Finder inkWell) => tester
-        .widget<Container>(
-          find.descendant(of: inkWell, matching: find.byType(Container)).first,
+    // What the pill's shared FocusRing draws over it.
+    Decoration ring(Finder inkWell) => tester
+        .widget<DecoratedBox>(
+          find
+              .descendant(
+                of: find.descendant(
+                  of: inkWell,
+                  matching: find.byType(FocusRing),
+                ),
+                matching: find.byType(DecoratedBox),
+              )
+              .first,
         )
-        .foregroundDecoration;
+        .decoration;
+    const atRest = BoxDecoration();
 
     for (final MapEntry(key: name, value: inkWell) in pills.entries) {
       // The highlight follows the pill's corners, not a square.
@@ -240,7 +251,7 @@ void main() {
         BorderRadius.circular(Radii.sm),
         reason: name,
       );
-      expect(ring(inkWell), isNull, reason: '$name at rest');
+      expect(ring(inkWell), atRest, reason: '$name at rest');
       Focus.of(
         tester.element(
           find.descendant(of: inkWell, matching: find.byType(Container)).first,
@@ -252,19 +263,17 @@ void main() {
       await tester.pump();
       expect(
         ring(inkWell),
-        BoxDecoration(
-          borderRadius: BorderRadius.circular(Radii.sm),
-          border: Border.all(
-            color: g.focusRing,
-            width: 2,
-            strokeAlign: BorderSide.strokeAlignOutside,
+        ShapeDecoration(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Radii.sm),
+            side: AppTheme.focusRingSide(g),
           ),
         ),
         reason: '$name focused',
       );
     }
     // Focus moved on: the first pill is back at rest.
-    expect(ring(pills['Completed']!), isNull);
+    expect(ring(pills['Completed']!), atRest);
   });
 
   testWidgets('Space and Enter toggle the focused Completed filter', (

@@ -59,13 +59,16 @@ class HabitsScreen extends ConsumerWidget {
                       : 'Show archived habits',
                   icon: const Icon(Icons.inventory_2_outlined, size: 20),
                   selectedIcon: const Icon(Icons.inventory_2_rounded, size: 20),
-                  // (on: a filled chip in the accent, plain to see)
+                  // (on: a filled chip in the accent, plain to see; its
+                  // border gives way to the focus outline when focused)
                   style: showArchived
                       ? IconButton.styleFrom(
                           backgroundColor: g.accent.withValues(alpha: 0.22),
                           foregroundColor: g.accent,
-                          side: BorderSide(
-                            color: g.accent.withValues(alpha: 0.7),
+                        ).copyWith(
+                          side: AppTheme.focusSide(
+                            g,
+                            BorderSide(color: g.accent.withValues(alpha: 0.7)),
                           ),
                         )
                       : null,

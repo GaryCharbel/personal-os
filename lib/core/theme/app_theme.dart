@@ -39,11 +39,36 @@ extension MotionContext on BuildContext {
 }
 
 abstract final class AppTheme {
+  /// The keyboard focus outline: 2 px in the [GlassTokens.focusRing] colour,
+  /// just outside the edge of whatever it outlines, so it never covers a
+  /// fill or shifts the layout. Buttons get it from [focusSide]; hand-made
+  /// controls (an InkWell in a Material) from `FocusRing`.
+  static BorderSide focusRingSide(GlassTokens tokens) => BorderSide(
+    color: tokens.focusRing,
+    width: 2,
+    strokeAlign: BorderSide.strokeAlignOutside,
+  );
+
+  /// A button's border: the focus outline while it has keyboard focus,
+  /// otherwise [rest] (null: the button's default). A button that sets its
+  /// own `side` uses this so its border doesn't replace the outline.
+  static WidgetStateProperty<BorderSide?> focusSide(
+    GlassTokens tokens, [
+    BorderSide? rest,
+  ]) => WidgetStateProperty.resolveWith(
+    (states) =>
+        states.contains(WidgetState.focused) ? focusRingSide(tokens) : rest,
+  );
+
   static ThemeData build({
     required bool dark,
     required Color accent,
     required double glassIntensity,
     required double blurIntensity,
+
+    /// Reduce motion: buttons change state (the focus outline included)
+    /// at once instead of over Material's 200 ms.
+    bool reduceMotion = false,
   }) {
     final tokens = GlassTokens.build(
       dark: dark,
@@ -112,19 +137,13 @@ abstract final class AppTheme {
       ),
     );
 
-    // Keyboard focus: a 2 px outline just outside the button's own shape, so
-    // it shows on filled and red buttons too (the default is a faint fill).
-    // Only while focused: at rest a button keeps [rest] (null: its default).
-    WidgetStateProperty<BorderSide?> focusSide([BorderSide? rest]) =>
-        WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.focused)
-              ? BorderSide(
-                  color: tokens.focusRing,
-                  width: 2,
-                  strokeAlign: BorderSide.strokeAlignOutside,
-                )
-              : rest,
-        );
+    // Every button outlines its own shape while it has keyboard focus (the
+    // default is a faint fill, hardest to see on filled and red buttons).
+    final buttonMotion = reduceMotion ? Duration.zero : null;
+    ButtonStyle focusStyle([BorderSide? rest]) => ButtonStyle(
+      side: focusSide(tokens, rest),
+      animationDuration: buttonMotion,
+    );
 
     final inputBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(Radii.md),
@@ -164,9 +183,7 @@ abstract final class AppTheme {
           borderSide: const BorderSide(color: AppPalette.danger),
         ),
       ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ButtonStyle(side: focusSide()),
-      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: focusStyle()),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: accent,
@@ -179,7 +196,7 @@ abstract final class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Radii.md),
           ),
-        ).copyWith(side: focusSide()),
+        ).merge(focusStyle()),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -188,7 +205,7 @@ abstract final class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Radii.md),
           ),
-        ).copyWith(side: focusSide(BorderSide(color: tokens.border))),
+        ).merge(focusStyle(BorderSide(color: tokens.border))),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
@@ -196,11 +213,9 @@ abstract final class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Radii.sm),
           ),
-        ).copyWith(side: focusSide()),
+        ).merge(focusStyle()),
       ),
-      iconButtonTheme: IconButtonThemeData(
-        style: ButtonStyle(side: focusSide()),
-      ),
+      iconButtonTheme: IconButtonThemeData(style: focusStyle()),
       checkboxTheme: CheckboxThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
         side: BorderSide(color: tokens.textSecondary, width: 1.4),

@@ -4,7 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/enums.dart';
 import '../theme/app_theme.dart';
+import 'focus_ring.dart';
 import 'glass.dart';
+
+export 'focus_ring.dart';
 
 /// Page title row. Explanatory copy goes in a hover tooltip, never in a
 /// subtitle paragraph under the title.
@@ -1032,13 +1035,18 @@ class GlassIconButton extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onPressed,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Icon(
-              icon,
-              size: size * 0.5,
-              color: selected ? g.textPrimary : g.textSecondary,
+          child: FocusRing(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Icon(
+                icon,
+                size: size * 0.5,
+                color: selected ? g.textPrimary : g.textSecondary,
+              ),
             ),
           ),
         ),
