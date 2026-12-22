@@ -153,9 +153,20 @@ void main() {
         matching: find.byKey(const Key('filter-active-dot')),
       );
 
-      // Off: the field's name, no dot.
+      // Off: the field's name, no dot; its icons muted.
       expect(menuLabel('Priority'), g.textPrimary);
       expect(dot('Priority'), findsNothing);
+      for (final i in [Icons.flag_rounded, Icons.expand_more_rounded]) {
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(of: menu('Priority'), matching: find.byIcon(i)),
+              )
+              .color,
+          g.textSecondary,
+          reason: 'off: $i',
+        );
+      }
 
       await tester.tap(menu('Priority'));
       await settleApp(tester);
@@ -205,6 +216,11 @@ void main() {
       await tester.tap(completed);
       await settleApp(tester);
       expect(icon(Icons.check_circle_rounded), findsOneWidget);
+      expect(
+        tester.widget<Icon>(icon(Icons.check_circle_rounded)).color,
+        g.textPrimary,
+        reason: 'the tick is in the label colour',
+      );
       expect(
         find.descendant(
           of: completed,
