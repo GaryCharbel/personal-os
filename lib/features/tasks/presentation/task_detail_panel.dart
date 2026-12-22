@@ -18,6 +18,8 @@ import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
 import '../../calendar/application/calendar.dart';
 import '../../calendar/presentation/event_editor.dart';
+import '../../notes/application/notes.dart';
+import '../../notes/presentation/note_editor.dart';
 import '../application/task_actions.dart';
 import '../application/task_list.dart';
 import 'widgets/repeat_dialog.dart';
@@ -189,6 +191,8 @@ class _Editor extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: AnimatedCheck(
+                    // (the panel has no other key for this)
+                    focusable: true,
                     checked: !task.status.isOpen,
                     onChanged: (_) => actions.toggleComplete(context, task),
                     semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
@@ -312,6 +316,8 @@ class _Editor extends ConsumerWidget {
             _RemindersEditor(task: task),
             const SizedBox(height: Insets.md),
             _LinkedEvents(task: task),
+            const SizedBox(height: Insets.md),
+            _LinkedNotes(task: task),
             const SizedBox(height: Insets.md),
             _ItemsEditor(task: task, kind: SubtaskKind.subtask),
             const SizedBox(height: Insets.md),
@@ -1161,6 +1167,7 @@ class _TagsEditorState extends ConsumerState<_TagsEditor> {
                     message: 'Remove #${t.name}',
                     child: Pill(
                       label: '#${t.name}  ×',
+                      semanticLabel: 'Remove tag ${t.name}',
                       color: Color(t.color),
                       onTap: () => _remove(t),
                     ),
@@ -1258,6 +1265,7 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
               children: [
                 AnimatedCheck(
                   size: 18,
+                  focusable: true,
                   checked: s.isDone,
                   semanticLabel: s.title,
                   onChanged: (v) => _run(
@@ -1488,6 +1496,112 @@ class _RepeatButton extends ConsumerWidget {
           style: rule == null ? TextStyle(color: g.textSecondary) : null,
         ),
       ),
+    );
+  }
+}
+
+// ------------------------------------------------------------------- notes
+
+/// The notes linked to this task (from the Notes page), pinned first, then
+/// the most recently edited: open one, or write one already linked.
+class _LinkedNotes extends ConsumerWidget {
+  const _LinkedNotes({required this.task});
+  final Task task;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
+    final linked = ref.watch(taskNotesProvider(task.id));
+    final page = notesPageOf(linked.value ?? const []);
+    final notes = [...page.pinned, ...page.others];
+    // The first ones; the rest are on the Notes page.
+    const maxRows = 8;
+    return _Section(
+      title: 'Linked notes',
+      trailing: Tooltip(
+        message: 'Write a note for this task',
+        child: TextButton.icon(
+          key: const Key('task-add-note'),
+          onPressed: () => showNoteEditor(context, task: task),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: const Text('Add'),
+        ),
+      ),
+      child: notes.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                // (not "none" while they load, or when they couldn't)
+                linked.hasError
+                    ? 'Couldn’t load this task’s notes. Close these '
+                          'details and open them again.'
+                    : linked.hasValue
+                    ? 'None linked'
+                    : 'Loading…',
+                key: const Key('task-notes-state'),
+                style: context.text.bodySmall?.copyWith(color: g.textSecondary),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (notes.length > maxRows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      'The first $maxRows of ${notes.length}; the rest are '
+                      'in Notes',
+                      style: context.text.bodySmall?.copyWith(
+                        color: g.textSecondary,
+                      ),
+                    ),
+                  ),
+                for (final n in notes.take(maxRows))
+                  Semantics(
+                    button: true,
+                    label: 'Open note: ${noteHeading(n)}',
+                    child: InkWell(
+                      key: ValueKey('task-note-${n.id}'),
+                      borderRadius: BorderRadius.circular(Radii.sm),
+                      onTap: () => showNoteEditor(context, note: n),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          children: [
+                            Icon(
+                              n.pinned
+                                  ? Icons.push_pin_rounded
+                                  : Icons.sticky_note_2_outlined,
+                              size: 16,
+                              color: n.pinned ? g.accent : g.textSecondary,
+                            ),
+                            const SizedBox(width: Insets.sm),
+                            Expanded(
+                              child: Text(
+                                noteHeading(n),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.text.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: Insets.sm),
+                            Text(
+                              editedLabel(n, formats, today),
+                              style: context.text.labelSmall?.copyWith(
+                                color: g.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }
