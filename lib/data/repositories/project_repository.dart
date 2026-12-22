@@ -340,7 +340,11 @@ class ProjectRepository {
     await _activity.log(EntityType.project, id, 'deleted', projectId: id);
   });
 
-  Future<void> restore(String id) => _db.transaction(() async {
+  /// Undeletes project [id] (Undo, or from the Archive). False when it
+  /// isn't deleted (already back, or deleted for good).
+  Future<bool> restore(String id) => _db.transaction(() async {
+    final p = await getProject(id);
+    if (p == null || p.deletedAt == null) return false;
     await (_db.update(_p)..where((p) => p.id.equals(id))).write(
       ProjectsCompanion(
         deletedAt: const Value(null),
@@ -348,13 +352,18 @@ class ProjectRepository {
       ),
     );
     await _activity.log(EntityType.project, id, 'restored', projectId: id);
+    return true;
   });
 
   Future<void> purge(String id) =>
       (_db.delete(_p)..where((p) => p.id.equals(id))).go();
 
+  /// Deleted projects, the most recently deleted first.
   Stream<List<Project>> watchDeleted() =>
-      (_db.select(_p)..where((p) => p.deletedAt.isNotNull())).watch();
+      (_db.select(_p)
+            ..where((p) => p.deletedAt.isNotNull())
+            ..orderBy([(p) => OrderingTerm.desc(p.deletedAt)]))
+          .watch();
 
   // ----------------------------------------------------------- milestones
 
