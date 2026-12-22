@@ -124,7 +124,9 @@ final List<AppSection> appSections = [
     path: '/notes',
     keywords: ['notebook', 'memo', 'write'],
     usesEnvironment: true,
-    builder: (context, state) => const NotesScreen(),
+    // One note opens to read with `?id=` (the palette's links).
+    builder: (context, state) =>
+        NotesScreen(openNoteId: state.uri.queryParameters['id']),
   ),
   AppSection(
     id: 'habits',
