@@ -83,6 +83,72 @@ void main() {
     });
   });
 
+  group('fullWeeksSpan', () {
+    // (week starting Monday unless said otherwise)
+    final sunday = DateTime(2026, 3, 15);
+    final monday = DateTime(2026, 3, 16);
+
+    test('7 days on a Sunday: the week before this one, wholly before the '
+        'period', () {
+      expect(fullWeeksSpan(AnalyticsPeriod.days7, sunday, DateTime.monday), (
+        first: DateTime(2026, 3, 2),
+        last: DateTime(2026, 3, 8),
+      ));
+    });
+
+    test('7 days on a Monday: the week that just ended', () {
+      expect(fullWeeksSpan(AnalyticsPeriod.days7, monday, DateTime.monday), (
+        first: DateTime(2026, 3, 9),
+        last: DateTime(2026, 3, 15),
+      ));
+    });
+
+    test('30 days: the last 4; 12 weeks: the 11 before this one', () {
+      expect(fullWeeksSpan(AnalyticsPeriod.days30, monday, DateTime.monday), (
+        first: DateTime(2026, 2, 16),
+        last: DateTime(2026, 3, 15),
+      ));
+      expect(fullWeeksSpan(AnalyticsPeriod.weeks12, monday, DateTime.monday), (
+        first: DateTime(2025, 12, 29),
+        last: DateTime(2026, 3, 15),
+      ));
+    });
+
+    test('follows the day the week starts on', () {
+      // Weeks from Sunday: on Sunday 15 March the last full one is 8-14.
+      expect(fullWeeksSpan(AnalyticsPeriod.days7, sunday, DateTime.sunday), (
+        first: DateTime(2026, 3, 8),
+        last: DateTime(2026, 3, 14),
+      ));
+    });
+
+    test('through the clock change: whole days', () {
+      // (Only a machine in such a zone can fail this; on UTC it passes.)
+      expect(
+        fullWeeksSpan(
+          AnalyticsPeriod.days7,
+          DateTime(2026, 4, 6),
+          DateTime.monday,
+        ),
+        (first: DateTime(2026, 3, 30), last: DateTime(2026, 4, 5)),
+      );
+    });
+
+    test('dayRangeLabel: short, following the date order', () {
+      const dayFirst = DateFormats();
+      const monthFirst = DateFormats(dayFirst: false);
+      final march = (first: DateTime(2026, 3, 9), last: DateTime(2026, 3, 15));
+      final across = (
+        first: DateTime(2026, 2, 16),
+        last: DateTime(2026, 3, 15),
+      );
+      expect(dayRangeLabel(march, dayFirst), '9–15 Mar');
+      expect(dayRangeLabel(march, monthFirst), 'Mar 9–15');
+      expect(dayRangeLabel(across, dayFirst), '16 Feb–15 Mar');
+      expect(dayRangeLabel(across, monthFirst), 'Feb 16–Mar 15');
+    });
+  });
+
   group('habitsCompletion', () {
     test('each habit over the period, best first, and the mean of them', () {
       final c = habitsCompletion(
@@ -175,8 +241,8 @@ void main() {
       );
       expect([for (final r in c.shown) r.habit.id], ['kept']);
       expect((c.shown.single.done, c.shown.single.of), (3, 3));
-      // (archived habits are never "not counted yet")
-      expect(c.notYet, 0);
+      // (archived habits are never "not counted yet": they're out of it)
+      expect((c.notYet, c.outOfPeriod), (0, 1));
     });
 
     test('a habit with nothing to count yet is left out and counted', () {
@@ -199,7 +265,7 @@ void main() {
       );
       expect(c.shown, isEmpty);
       expect(c.overall, isNull);
-      expect(c.notYet, 2);
+      expect((c.notYet, c.outOfPeriod), (2, 0));
     });
 
     test('a number of times a week: the full weeks the period stands for', () {
@@ -228,6 +294,11 @@ void main() {
         ),
         (0, 1, true),
       );
+      // The week it's measured on is named with the figures.
+      expect(week.fullWeeks, (
+        first: DateTime(2026, 3, 9),
+        last: DateTime(2026, 3, 15),
+      ));
       final month = habitsCompletion(
         [(habit: h, done: done)],
         AnalyticsPeriod.days30,
@@ -306,6 +377,25 @@ void main() {
   });
 
   group('projectsProgress', () {
+    test('a project without tasks comes after one with all done', () {
+      final p = projectsProgress(
+        [_project('e', name: 'Aaa empty'), _project('d', name: 'Zed done')],
+        {'d': _progress(4, 4)},
+        const {},
+      );
+      expect([for (final r in p.shown) r.project.id], ['d', 'e']);
+    });
+
+    test('carries the period its counts are for', () {
+      final p = projectsProgress(
+        const [],
+        const {},
+        const {},
+        period: AnalyticsPeriod.days30,
+      );
+      expect(p.period, AnalyticsPeriod.days30);
+    });
+
     test('active projects only, most open tasks first', () {
       final p = projectsProgress(
         [

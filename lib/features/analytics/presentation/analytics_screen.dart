@@ -80,17 +80,10 @@ class _Body extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final days = ref.watch(completedPerDayProvider);
-    return days.when(
-      skipLoadingOnReload: true,
-      loading: () => const LoadingState(),
-      error: (e, _) => ErrorState(
-        key: const Key('analytics-error'),
-        error: e,
-        what: 'Couldn’t count your finished tasks.',
-        onRetry: () => ref.invalidate(completedInPeriodProvider),
-      ),
-      data: (days) => LayoutBuilder(
-        builder: (context, constraints) => ListView(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final chartHeight = chartHeightFor(constraints.maxHeight);
+        return ListView(
           key: const Key('analytics-body'),
           padding: const EdgeInsets.fromLTRB(
             Insets.xxl,
@@ -99,34 +92,56 @@ class _Body extends ConsumerWidget {
             Insets.xxl,
           ),
           children: [
-            _Tiles(summary: completionSummary(days)),
-            const SizedBox(height: Insets.lg),
-            _PerDayCard(
-              days: days,
-              chartHeight: chartHeightFor(constraints.maxHeight),
-            ),
-            const SizedBox(height: Insets.lg),
-            const Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _HabitsCard()),
-                SizedBox(width: Insets.lg),
-                Expanded(child: _ProjectsCard()),
+            // (the habit and project cards below have their own loading and
+            // error states: a failing task query doesn't hide them)
+            ...days.when(
+              skipLoadingOnReload: true,
+              loading: () => [
+                SizedBox(
+                  height: chartHeight + 160,
+                  child: const LoadingState(),
+                ),
+              ],
+              error: (e, _) => [
+                ErrorState(
+                  key: const Key('analytics-error'),
+                  error: e,
+                  what: 'Couldn’t count your finished tasks.',
+                  onRetry: () => ref.invalidate(completedInPeriodProvider),
+                ),
+              ],
+              data: (days) => [
+                _Tiles(summary: completionSummary(days)),
+                const SizedBox(height: Insets.lg),
+                _PerDayCard(days: days, chartHeight: chartHeight),
               ],
             ),
+            const SizedBox(height: Insets.lg),
+            // Side by side, as tall as each other.
+            const IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _HabitsCard()),
+                  SizedBox(width: Insets.lg),
+                  Expanded(child: _ProjectsCard()),
+                ],
+              ),
+            ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
 
 /// The chart's height in a page body [available] pixels tall: what is left
-/// below the tiles and the card's header (about 260 px with normal text),
-/// from 200 up to 440, so it fills a tall window and still fits 1100x700
-/// without scrolling.
+/// below the tiles and the card's header (about 260 px with normal text)
+/// and a glimpse of the cards below it (about 120 px: a card's title and
+/// its figure, so it shows the page goes on), from 170 up to 440. A tall
+/// window gets the full 440.
 double chartHeightFor(double available) =>
-    (available - 260).clamp(200.0, 440.0);
+    (available - 260 - 120).clamp(170.0, 440.0);
 
 /// "Tue 17 Mar" (or "Tue Mar 17"), following the date settings.
 String _dayName(DateTime day, DateFormats formats) =>
@@ -284,10 +299,9 @@ class _Headline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    // (the caption goes under the figure when there's no room beside it)
-    return Wrap(
-      spacing: Insets.sm,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    // (the caption under the figure, in both cards and at any text size)
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           value,
@@ -328,7 +342,7 @@ class _Footnote extends StatelessWidget {
 
 /// What a breakdown card shows while its numbers load.
 class _CardLoading extends StatelessWidget {
-  const _CardLoading();
+  const _CardLoading({super.key});
 
   @override
   Widget build(BuildContext context) =>
@@ -338,6 +352,10 @@ class _CardLoading extends StatelessWidget {
 String _plural(int n, String one, [String? many]) =>
     '$n ${n == 1 ? one : (many ?? '${one}s')}';
 
+/// "last full week" or "last 4 full weeks".
+String _lastFullWeeks(int weeks) =>
+    weeks == 1 ? 'last full week' : 'last $weeks full weeks';
+
 /// Each habit kept up over the period, best first, and their average.
 class _HabitsCard extends ConsumerWidget {
   const _HabitsCard();
@@ -346,22 +364,25 @@ class _HabitsCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final period = ref.watch(analyticsPeriodProvider);
     final env = ref.watch(environmentFilterProvider).environment;
+    final formats = ref.watch(dateFormatsProvider);
     final data = ref.watch(analyticsHabitsProvider);
-    final weeks = fullWeeksIn(period);
+    final weeks = _lastFullWeeks(fullWeeksIn(period));
     return SectionCard(
       key: const Key('analytics-habits'),
       title: 'Habits',
+      fill: true,
       info:
           'Each habit’s scheduled days done in ${period.phrase}, of its '
           'scheduled days since it was added (today counts once it’s '
-          'done), as on the Habits page. A habit done a number of times a '
-          'week counts its full weeks that reached its number: the last '
-          '${_plural(weeks, 'full week')}. Archived habits count up to the '
-          'day they were archived. The figure at the top is the average of '
-          'the habits’ shares. Tab to the list and use Up and Down.',
+          'done); for 30 days that is the Habits page’s “last 30 days”. A '
+          'habit done a number of times a week counts the weeks that '
+          'reached its number, in the $weeks. An archived habit counts up to '
+          'the day it was archived, inside the period (its own page counts '
+          'back from that day). The figure at the top is the average of the '
+          'habits’ shares. Tab to the list and use Up and Down.',
       child: data.when(
         skipLoadingOnReload: true,
-        loading: () => const _CardLoading(),
+        loading: () => const _CardLoading(key: Key('analytics-habits-loading')),
         error: (e, _) => ErrorState(
           key: const Key('analytics-habits-error'),
           error: e,
@@ -372,20 +393,32 @@ class _HabitsCard extends ConsumerWidget {
         ),
         data: (c) {
           if (c.shown.isEmpty) {
+            final (title, message) = c.notYet > 0
+                ? (
+                    'Nothing to count yet',
+                    'A new habit shows here after its first scheduled day, '
+                        'or after its first full week when it’s done a '
+                        'number of times a week.',
+                  )
+                : c.outOfPeriod > 0
+                ? (
+                    'No habits to count in ${period.phrase}',
+                    'Habits archived before ${period.phrase} aren’t counted '
+                        'here. Choose a longer period, or start a habit.',
+                  )
+                : (
+                    env == null
+                        ? 'No habits yet'
+                        : 'No ${env.label} habits yet',
+                    'Habits you keep are counted here, each against its own '
+                        'days.',
+                  );
             return EmptyState(
               key: const Key('analytics-habits-empty'),
               compact: true,
               icon: Icons.repeat_rounded,
-              title: c.notYet > 0
-                  ? 'Nothing to count yet'
-                  : env == null
-                  ? 'No habits yet'
-                  : 'No ${env.label} habits yet',
-              message: c.notYet > 0
-                  ? 'Your ${_plural(c.notYet, 'habit')} started too '
-                        'recently: tick a day to see it here.'
-                  : 'Habits you keep are counted here, each against its '
-                        'own days.',
+              title: title,
+              message: message,
               action: FilledButton.icon(
                 key: const Key('analytics-open-habits'),
                 onPressed: () => context.go('/habits'),
@@ -395,6 +428,7 @@ class _HabitsCard extends ConsumerWidget {
             );
           }
           final counted = c.shown.length + c.moreCount;
+          final span = dayRangeLabel(c.fullWeeks, formats);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -410,14 +444,17 @@ class _HabitsCard extends ConsumerWidget {
                 rows: [
                   for (final r in c.shown)
                     MeterRow(
+                      id: r.habit.id,
                       label: r.habit.name,
                       value: rateLabel(r.rate),
                       fraction: r.rate,
                       detail:
-                          '${r.done} of ${_plural(r.of, r.inWeeks ? 'week' : 'day')}',
+                          '${r.done} of '
+                          '${_plural(r.of, r.inWeeks ? 'week' : 'day')}',
+                      note: r.inWeeks ? '${_capitalised(weeks)}, $span' : null,
                       color: Color(r.habit.color | 0xFF000000),
                       tag: isArchived(r.habit) ? 'Archived' : null,
-                      tooltip: _habitTip(r, period, weeks),
+                      tooltip: _habitTip(r, period, weeks, span),
                     ),
                 ],
               ),
@@ -439,15 +476,24 @@ class _HabitsCard extends ConsumerWidget {
     );
   }
 
-  static String _habitTip(HabitRate r, AnalyticsPeriod period, int weeks) {
+  static String _habitTip(
+    HabitRate r,
+    AnalyticsPeriod period,
+    String weeks,
+    String span,
+  ) {
     final name = r.habit.name;
     final share = rateLabel(r.rate);
+    final archived = isArchived(r.habit)
+        ? ', up to the day it was archived'
+        : '';
     if (r.inWeeks) {
-      return '$name: ${r.done} of ${_plural(r.of, 'full week')} on target, '
-          'of the last ${_plural(weeks, 'week')} ($share)';
+      return '$name: reached its number in ${r.done} of '
+          '${_plural(r.of, 'full week')}, in the $weeks ($span$archived): '
+          '$share';
     }
     return '$name: ${r.done} of ${_plural(r.of, 'scheduled day')} done in '
-        '${period.phrase} ($share)';
+        '${period.phrase}$archived ($share)';
   }
 }
 
@@ -463,14 +509,17 @@ class _ProjectsCard extends ConsumerWidget {
     return SectionCard(
       key: const Key('analytics-projects'),
       title: 'Projects',
+      fill: true,
       info:
           'Active projects, most open tasks first: their tasks done of all '
-          'their tasks (archived and deleted tasks left out), as on the '
-          'Projects page. “+N” beside a name is how many of their tasks were finished in '
-          '${period.phrase}. Tab to the list and use Up and Down.',
+          'their tasks, as on the Projects page (archived and deleted tasks '
+          'left out). “+N done” counts their tasks finished in '
+          '${period.phrase}, including ones archived since, as the chart '
+          'above does. Tab to the list and use Up and Down.',
       child: data.when(
         skipLoadingOnReload: true,
-        loading: () => const _CardLoading(),
+        loading: () =>
+            const _CardLoading(key: Key('analytics-projects-loading')),
         error: (e, _) => ErrorState(
           key: const Key('analytics-projects-error'),
           error: e,
@@ -515,6 +564,7 @@ class _ProjectsCard extends ConsumerWidget {
                 rows: [
                   for (final r in p.shown)
                     MeterRow(
+                      id: r.project.id,
                       label: r.project.name,
                       value: r.total == 0
                           ? 'No tasks'
@@ -523,11 +573,13 @@ class _ProjectsCard extends ConsumerWidget {
                       detail: r.total == 0
                           ? null
                           : percentLabel(r.done, r.total),
-                      tag: r.doneInPeriod > 0
-                          ? '+${r.doneInPeriod} in ${period.label}'
+                      // (the period the count is for, which while a new
+                      // period loads is still the old one)
+                      note: r.doneInPeriod > 0
+                          ? '+${r.doneInPeriod} done in ${p.period.label}'
                           : null,
                       color: Color(r.project.color | 0xFF000000),
-                      tooltip: _projectTip(r, period),
+                      tooltip: _projectTip(r, p.period),
                     ),
                 ],
               ),
@@ -546,9 +598,11 @@ class _ProjectsCard extends ConsumerWidget {
 
   static String _projectTip(ProjectRow r, AnalyticsPeriod period) {
     final name = r.project.name;
-    if (r.total == 0) return '$name: no tasks yet';
+    final recent =
+        '${r.doneInPeriod} done in ${period.phrase} (archived ones '
+        'included)';
+    if (r.total == 0) return '$name: no tasks yet; $recent';
     return '$name: ${r.done} of ${_plural(r.total, 'task')} done '
-        '(${percentLabel(r.done, r.total)}), ${r.open} open; '
-        '${r.doneInPeriod} finished in ${period.phrase}';
+        '(${percentLabel(r.done, r.total)}), ${r.open} open; $recent';
   }
 }

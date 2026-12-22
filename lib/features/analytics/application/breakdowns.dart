@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/project_repository.dart';
 import '../../../data/repositories/task_repository.dart';
@@ -22,6 +23,34 @@ int fullWeeksIn(AnalyticsPeriod period) => switch (period) {
   AnalyticsPeriod.weeks12 => 11,
 };
 
+/// A run of whole days, [first] to [last], both included.
+typedef DayRange = ({DateTime first, DateTime last});
+
+/// The days of the [fullWeeksIn] [period] full weeks before the week of
+/// [today] (weeks starting on [weekStart]): what a habit done a number of
+/// times a week is measured on. On the last day of a week that week isn't
+/// over yet, so in the 7-day view the full week can lie wholly before the
+/// 7 days. Stepped by date, so a clock change never shifts a day. Pure.
+DayRange fullWeeksSpan(AnalyticsPeriod period, DateTime today, int weekStart) {
+  final week = today.startOfDay.startOfWeek(weekStart);
+  return (
+    first: DateTime(week.year, week.month, week.day - 7 * fullWeeksIn(period)),
+    last: DateTime(week.year, week.month, week.day - 1),
+  );
+}
+
+/// [range] in short, in the order the date settings use: "9–15 Mar" or
+/// "Mar 9–15"; across months "16 Feb–15 Mar" or "Feb 16–Mar 15".
+String dayRangeLabel(DayRange range, DateFormats formats) {
+  final (a, b) = (range.first, range.last);
+  if (a.year == b.year && a.month == b.month) {
+    return formats.dayFirst
+        ? '${a.day}–${formats.shortDate(b)}'
+        : '${formats.shortDate(a)}–${b.day}';
+  }
+  return '${formats.shortDate(a)}–${formats.shortDate(b)}';
+}
+
 // =================================================================== habits
 
 /// One habit over the period: [done] of [of], in scheduled days or (a
@@ -36,14 +65,18 @@ extension HabitRateX on HabitRate {
 /// The Habits card: the habits with something to count, best first, up to
 /// the cap ([shown]); how many more there are and their mean rate; the
 /// mean rate of all of them ([overall], null when none has anything to
-/// count); and how many active habits have nothing to count yet
-/// ([notYet]).
+/// count); how many active habits have nothing to count yet ([notYet]);
+/// how many archived ones have nothing in the period ([outOfPeriod]); and
+/// the full weeks a habit done a number of times a week is measured on
+/// ([fullWeeks]).
 typedef HabitsCompletion = ({
   List<HabitRate> shown,
   int moreCount,
   double? moreRate,
   double? overall,
   int notYet,
+  int outOfPeriod,
+  DayRange fullWeeks,
 });
 
 /// Each habit of [entries] over [period] up to [today]. Pure.
@@ -57,7 +90,7 @@ typedef HabitsCompletion = ({
 /// A habit with nothing to count (added today and not done yet; a number
 /// of times a week with no full week yet) is left out of the list: when
 /// it's active it is counted in [HabitsCompletion.notYet]; an archived one
-/// (put away before the period) is simply not there.
+/// (put away before the period) in [HabitsCompletion.outOfPeriod].
 ///
 /// Ranked by rate, highest first; on a tie, the one with more days (or
 /// weeks) counted, then by name ignoring case. [HabitsCompletion.overall]
@@ -74,6 +107,7 @@ HabitsCompletion habitsCompletion(
   final from = periodRange(period, today, weekStart).start;
   final rates = <HabitRate>[];
   var notYet = 0;
+  var outOfPeriod = 0;
   for (final e in entries) {
     final c = completionOver(
       e.habit,
@@ -84,7 +118,11 @@ HabitsCompletion habitsCompletion(
       weekStart: weekStart,
     );
     if (c.of == 0) {
-      if (!isArchived(e.habit)) notYet++;
+      if (isArchived(e.habit)) {
+        outOfPeriod++;
+      } else {
+        notYet++;
+      }
       continue;
     }
     rates.add((habit: e.habit, done: c.done, of: c.of, inWeeks: c.inWeeks));
@@ -108,6 +146,8 @@ HabitsCompletion habitsCompletion(
     moreRate: mean(rest),
     overall: mean(rates),
     notYet: notYet,
+    outOfPeriod: outOfPeriod,
+    fullWeeks: fullWeeksSpan(period, today, weekStart),
   );
 }
 
@@ -118,16 +158,19 @@ String rateLabel(double? rate) =>
 // ================================================================= projects
 
 /// One active project: its tasks [done] of [total] (live ones, as on the
-/// Projects page), and how many of its tasks were finished in the period.
+/// Projects page), and how many of its tasks were finished in the period
+/// ([doneInPeriod]; a task archived since still counts there, as in the
+/// chart of tasks completed per day: the work was done).
 typedef ProjectRow = ({Project project, int done, int total, int doneInPeriod});
 
 extension ProjectRowX on ProjectRow {
   int get open => total - done;
 }
 
-/// The Projects card: the active projects up to the cap ([shown]), and the
-/// rest summed up.
+/// The Projects card: the active projects up to the cap ([shown]), the
+/// rest summed up, and the [period] the "done in" counts are for.
 typedef ProjectsProgress = ({
+  AnalyticsPeriod period,
   List<ProjectRow> shown,
   int moreCount,
   int moreDone,
@@ -139,14 +182,17 @@ typedef ProjectsProgress = ({
 ///
 /// [progress] is the Projects page's count of a project's live tasks (not
 /// deleted, not archived): done is those completed, of all of them.
-/// [doneInPeriod] is [completedPerProject] for the period. Only projects
-/// whose status is Active are in it (not planning, on hold, completed or
-/// archived). Ranked by open tasks (total minus done), most first, then
-/// by name ignoring case; a project without tasks comes last.
+/// [doneInPeriod] is [completedPerProject] for [period] (it counts tasks
+/// archived since they were finished; done-of-total doesn't). Only
+/// projects whose status is Active are in it (not planning, on hold,
+/// completed or archived). Ranked by open tasks (total minus done), most
+/// first, then by name ignoring case; a project without tasks comes last,
+/// after one with all its tasks done.
 ProjectsProgress projectsProgress(
   List<Project> projects,
   Map<String, ProjectProgress> progress,
   Map<String, int> doneInPeriod, {
+  AnalyticsPeriod period = AnalyticsPeriod.days7,
   int cap = breakdownCap,
 }) {
   final rows = <ProjectRow>[
@@ -160,6 +206,9 @@ ProjectsProgress projectsProgress(
         ),
   ];
   rows.sort((a, b) {
+    // (no tasks at all: last)
+    final e = (a.total == 0 ? 1 : 0).compareTo(b.total == 0 ? 1 : 0);
+    if (e != 0) return e;
     final o = b.open.compareTo(a.open);
     if (o != 0) return o;
     final n = a.project.name.toLowerCase().compareTo(
@@ -169,6 +218,7 @@ ProjectsProgress projectsProgress(
   });
   final rest = rows.skip(cap);
   return (
+    period: period,
     shown: rows.take(cap).toList(),
     moreCount: rest.length,
     moreDone: rest.fold(0, (s, r) => s + r.done),
@@ -226,14 +276,24 @@ final analyticsHabitsProvider =
       );
     });
 
-/// projectId → tasks finished in the period (either side of life).
+/// projectId → tasks finished in the period (either side of life, archived
+/// since or not), with the period they're for: while a new period's counts
+/// load, the old ones keep their own period's name.
 final projectDoneInPeriodProvider =
-    StreamProvider.autoDispose<Map<String, int>>((ref) {
+    StreamProvider.autoDispose<
+      ({AnalyticsPeriod period, Map<String, int> counts})
+    >((ref) {
+      final period = ref.watch(analyticsPeriodProvider);
       final range = ref.watch(analyticsRangeProvider);
       return ref
           .watch(taskRepositoryProvider)
           .watchCompletedBetween(range.start, range.end)
-          .map((rows) => completedPerProject(rows, range.start, range.end));
+          .map(
+            (rows) => (
+              period: period,
+              counts: completedPerProject(rows, range.start, range.end),
+            ),
+          );
     });
 
 /// The Projects card, in the current Work/Personal view, once the projects,
@@ -251,7 +311,12 @@ final analyticsProjectsProvider =
         }
       }
       return list.whenData(
-        (list) => projectsProgress(list, progress.value!, inPeriod.value!),
+        (list) => projectsProgress(
+          list,
+          progress.value!,
+          inPeriod.value!.counts,
+          period: inPeriod.value!.period,
+        ),
       );
     });
 

@@ -117,11 +117,13 @@ void main() {
       'Mon 16 Mar: 3 completed (2 Work, 1 Personal)',
     );
     expect(find.byKey(const Key('analytics-empty')), findsNothing);
-    // The tiles and the chart fit the smallest window without scrolling
-    // (the habit and project cards follow below).
+    // The tiles and the chart fit the page body at the smallest window
+    // without scrolling (the habit and project cards follow below).
     expect(
       tester.getRect(find.byKey(const Key('analytics-per-day'))).bottom,
-      lessThanOrEqualTo(_small.height),
+      lessThanOrEqualTo(
+        tester.getRect(find.byKey(const Key('analytics-body'))).bottom,
+      ),
     );
     expect(tester.takeException(), isNull);
   });
