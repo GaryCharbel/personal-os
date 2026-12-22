@@ -32,5 +32,101 @@ void main() {
       ...current.readAsLinesSync(),
     ].where((l) => l.contains('"msg":"line"')).length;
     expect(written, lines, reason: 'no line dropped across the rotation');
+    for (final f in [current, rotated]) {
+      expect(
+        f.readAsLinesSync().first,
+        AppLogger.formatMarker,
+        reason:
+            'a file begun after rotation is marked too, so the next '
+            'start keeps it',
+      );
+    }
+  });
+
+  group('logs from before the current format', () {
+    late Directory dir;
+    late File current;
+    late File rotated;
+    const typed = 'Call Alex Doe about the Website relaunch';
+    const oldLine =
+        '{"level":"error","msg":"saving capture failed","error":"... '
+        'parameters: $typed"}';
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('pos_logger_format');
+      current = File(p.join(dir.path, 'personal_os.log'));
+      rotated = File(p.join(dir.path, 'personal_os.1.log'));
+    });
+
+    tearDown(() async {
+      log.close();
+      await dir.delete(recursive: true);
+    });
+
+    String all() => [
+      for (final f in [current, rotated])
+        if (f.existsSync()) f.readAsStringSync(),
+    ].join();
+
+    test('are cleared once, on the first start that writes the new '
+        'format; nothing else in the folder is touched', () async {
+      current.writeAsStringSync('$oldLine\n');
+      rotated.writeAsStringSync('$oldLine\n');
+      final other = File(p.join(dir.path, 'bootstrap.json'))
+        ..writeAsStringSync('{}');
+
+      await log.init(dir);
+      log.info('after');
+      await log.flush();
+
+      expect(all(), isNot(contains('Alex Doe')));
+      expect(rotated.existsSync(), isFalse);
+      expect(current.readAsLinesSync().first, AppLogger.formatMarker);
+      expect(current.readAsStringSync(), contains('"msg":"after"'));
+      expect(other.existsSync(), isTrue);
+    });
+
+    test(
+      'a log already in the current format is kept and appended to',
+      () async {
+        current.writeAsStringSync(
+          '${AppLogger.formatMarker}\n{"msg":"from last start"}\n',
+        );
+        rotated.writeAsStringSync(
+          '${AppLogger.formatMarker}\n{"msg":"older"}\n',
+        );
+
+        await log.init(dir);
+        log.info('this start');
+        await log.flush();
+
+        final lines = current.readAsLinesSync();
+        expect(lines.where((l) => l == AppLogger.formatMarker), hasLength(1));
+        expect(lines[1], '{"msg":"from last start"}');
+        expect(lines.last, contains('"msg":"this start"'));
+        expect(rotated.readAsStringSync(), contains('older'));
+      },
+    );
+
+    test("a file that can't be deleted doesn't stop the start, and the "
+        'clear is tried again next start', () async {
+      current.writeAsStringSync('$oldLine\n');
+      // A folder where the old file was: deleting it as a file fails.
+      Directory(rotated.path).createSync();
+      File(p.join(rotated.path, 'kept.txt')).writeAsStringSync('x');
+
+      await log.init(dir);
+      log.info('still logging');
+      await log.flush();
+      expect(current.readAsStringSync(), contains('"msg":"still logging"'));
+      expect(Directory(rotated.path).existsSync(), isTrue);
+
+      log.close();
+      Directory(rotated.path).deleteSync(recursive: true);
+      await log.init(dir);
+      await log.flush();
+      expect(all(), isNot(contains('Alex Doe')), reason: 'cleared on retry');
+      expect(current.readAsLinesSync().first, AppLogger.formatMarker);
+    });
   });
 }
