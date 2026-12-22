@@ -920,17 +920,22 @@ void main() {
       expect(row('task:${s.home}'), findsOneWidget);
     });
 
-    testWidgets('in the Personal view, a moved task’s Work reminder stays, '
-        'and the question says so', (tester) async {
+    testWidgets('in the Personal view, a reminder left on the other side '
+        '(older data) stays, and the question says so', (tester) async {
       final reminders = ReminderRepository(db, ActivityRepository(db));
-      final id = await tasks.create(title: 'Fix the tap', environment: work);
+      const home = LifeEnvironment.personal;
+      final id = await tasks.create(title: 'Fix the tap', environment: home);
       final r = await reminders.create(
         title: 'Fix the tap',
-        environment: work,
+        environment: home,
         remindAt: DateTime(2030, 3, 12, 9),
         taskId: id,
       );
-      await tasks.moveToEnvironment([id], LifeEnvironment.personal);
+      // The app moves a task's reminders with it now: only older data has
+      // one left on the other side.
+      await db.customStatement(
+        "UPDATE reminders SET environment = 'work' WHERE id = '$r'",
+      );
       await reminders.softDelete(r);
       await tasks.softDelete([id]);
       await open(tester);
