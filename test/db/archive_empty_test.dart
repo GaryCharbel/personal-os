@@ -76,6 +76,11 @@ void main() {
   const home = LifeEnvironment.personal;
   final start = DateTime(2030, 3, 4, 10);
 
+  /// Puts reminder [id] on the Work side, away from its Personal task.
+  Future<void> leftOnOtherSide(String id) => db.customStatement(
+    "UPDATE reminders SET environment = 'work' WHERE id = '$id'",
+  );
+
   Future<File> source(String name) async =>
       File(p.join(tmp.path, name))..writeAsStringSync('x');
 
@@ -526,17 +531,18 @@ void main() {
     );
   });
 
-  test('in a side view, a reminder from the other side stays, without its '
-      'task', () async {
-    // A Work task's reminder keeps its side when the task moves.
-    final id = await tasks.create(title: 'Fix the tap', environment: work);
+  test('in a side view, a reminder left on the other side (older data) '
+      'stays, without its task', () async {
+    final id = await tasks.create(title: 'Fix the tap', environment: home);
     final r = await reminders.create(
       title: 'Fix the tap',
-      environment: work,
+      environment: home,
       remindAt: start,
       taskId: id,
     );
-    await tasks.moveToEnvironment([id], home);
+    // The app moves a task's reminders with it now: only older data
+    // has one left on the other side.
+    await leftOnOtherSide(r);
     await reminders.softDelete(r);
     await tasks.softDelete([id]);
 
@@ -555,74 +561,87 @@ void main() {
     });
 
     // In All, it goes with its task as usual.
-    final again = await tasks.create(title: 'Paint', environment: work);
+    final again = await tasks.create(title: 'Paint', environment: home);
     final r2 = await reminders.create(
       title: 'Paint',
-      environment: work,
+      environment: home,
       remindAt: start,
       taskId: again,
     );
-    await tasks.moveToEnvironment([again], home);
+    // The app moves a task's reminders with it now: only older data
+    // has one left on the other side.
+    await leftOnOtherSide(r2);
     await tasks.softDelete([again]);
     await purge.empty(shown: await purge.emptyImpactOf());
     expect(await reminders.getReminder(r2), isNull);
   });
 
   for (final dismissed in [false, true]) {
-    test('in a side view, a LIVE other-side reminder of a deleted task goes '
-        'with it${dismissed ? ' (dismissed)' : ' (active)'}', () async {
-      final id = await tasks.create(title: 'Fix the tap', environment: work);
-      final r = await reminders.create(
-        title: 'Fix the tap',
-        environment: work,
-        remindAt: start,
-        taskId: id,
-      );
-      await tasks.moveToEnvironment([id], home);
-      await reminders.softDelete(r);
-      await tasks.softDelete([id]);
-      // Restored from the Work Archive: live again, quiet while its task
-      // is deleted.
-      await reminders.restore(r);
-      if (dismissed) await reminders.dismiss(r);
-      expect((await reminders.getReminder(r))!.deletedAt, isNull);
+    test(
+      'in a side view, a LIVE reminder left on the other side (older '
+      'data) goes with its task${dismissed ? ' (dismissed)' : ' (active)'}',
+      () async {
+        final id = await tasks.create(title: 'Fix the tap', environment: home);
+        final r = await reminders.create(
+          title: 'Fix the tap',
+          environment: home,
+          remindAt: start,
+          taskId: id,
+        );
+        // The app moves a task's reminders with it now: only older data
+        // has one left on the other side.
+        await leftOnOtherSide(r);
+        await reminders.softDelete(r);
+        await tasks.softDelete([id]);
+        // Restored from the Work Archive (still active or dismissed: live): live again, quiet while its task
+        // is deleted.
+        await reminders.restore(r);
+        if (dismissed) await reminders.dismiss(r);
+        final live = (await reminders.getReminder(r))!;
+        expect(live.deletedAt, isNull);
+        expect(live.environment, work);
+        expect(
+          live.status,
+          dismissed ? ReminderStatus.dismissed : ReminderStatus.active,
+        );
 
-      final impact = await purge.emptyImpactOf(env: home);
-      expect(impact.goes[PurgePart.reminder], 1);
-      expect(impact.kept.containsKey(PurgePart.otherSideReminder), isFalse);
-      final out = await purge.empty(env: home, shown: impact);
-      expect(out.changed, isFalse);
-      expect(await tasks.getTask(id), isNull);
-      expect(await reminders.getReminder(r), isNull);
-      expect(await count('notification_queue', "status = 'pending'"), 0);
-    });
+        final impact = await purge.emptyImpactOf(env: home);
+        expect(impact.goes[PurgePart.reminder], 1);
+        expect(impact.kept.containsKey(PurgePart.otherSideReminder), isFalse);
+        final out = await purge.empty(env: home, shown: impact);
+        expect(out.changed, isFalse);
+        expect(await tasks.getTask(id), isNull);
+        expect(await reminders.getReminder(r), isNull);
+        expect(await count('notification_queue', "status = 'pending'"), 0);
+      },
+    );
   }
 
-  test(
-    'the archived other-side reminder that stays is marked changed',
-    () async {
-      final id = await tasks.create(title: 'Fix the tap', environment: work);
-      final r = await reminders.create(
-        title: 'Fix the tap',
-        environment: work,
-        remindAt: start,
-        taskId: id,
-      );
-      await tasks.moveToEnvironment([id], home);
-      await reminders.softDelete(r);
-      await tasks.softDelete([id]);
-      await db.customStatement(
-        "UPDATE reminders SET updated_at = 1000 WHERE id = '$r'",
-      );
-      await purge.empty(
-        env: home,
-        shown: await purge.emptyImpactOf(env: home),
-      );
-      final kept = (await reminders.getReminder(r))!;
-      expect(kept.taskId, isNull);
-      expect(kept.updatedAt.isAfter(DateTime(2000)), isTrue);
-    },
-  );
+  test('a reminder left on the other side (older data) that stays is marked '
+      'changed', () async {
+    final id = await tasks.create(title: 'Fix the tap', environment: home);
+    final r = await reminders.create(
+      title: 'Fix the tap',
+      environment: home,
+      remindAt: start,
+      taskId: id,
+    );
+    // The app moves a task's reminders with it now: only older data
+    // has one left on the other side.
+    await leftOnOtherSide(r);
+    await reminders.softDelete(r);
+    await tasks.softDelete([id]);
+    await db.customStatement(
+      "UPDATE reminders SET updated_at = 1000 WHERE id = '$r'",
+    );
+    await purge.empty(
+      env: home,
+      shown: await purge.emptyImpactOf(env: home),
+    );
+    final kept = (await reminders.getReminder(r))!;
+    expect(kept.taskId, isNull);
+    expect(kept.updatedAt.isAfter(DateTime(2000)), isTrue);
+  });
 
   test('across the batch size: 801 tasks with a reminder each', () async {
     for (var i = 0; i < 801; i++) {

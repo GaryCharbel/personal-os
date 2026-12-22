@@ -106,6 +106,9 @@ class ArchivePurgeRepository {
   /// (a moved task's) that is in the Archive itself isn't that side's to
   /// delete, so it stays there, without its task
   /// ([PurgePart.otherSideReminder]); a live one goes with its task.
+  /// Moving a task now takes its reminders along and start-up repairs
+  /// stranded ones, so this is a guard: it applies only if such a reminder
+  /// exists anyway (older data not yet repaired).
   Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) =>
       _db.transaction(() => _emptyImpact(_Sets(env)));
 
@@ -131,8 +134,8 @@ class ArchivePurgeRepository {
       for (final ids in _chunks(await _select(sets.reminders))) {
         done += await _purgeReminders(ids);
       }
-      // In a side view, a task's reminder from the other side (a moved
-      // task's) that is in the Archive itself stays there, without its
+      // In a side view, a task's reminder left on the other side (older
+      // data only) that is in the Archive itself stays there, without its
       // task. A live one goes with its task, as with one item's delete.
       if (sets.keptReminder case final kept?) {
         await _db.customUpdate(

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_reminder_sync.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
@@ -584,4 +585,141 @@ void main() {
       expect(list.map((r) => r.id), [mine]);
     },
   );
+
+  group('moving a task to the other side takes its reminders', () {
+    /// A Work task with an active reminder, a dismissed one and one removed
+    /// into the Archive.
+    Future<({String task, String active, String dismissed, String removed})>
+    workTaskWithThree({String? projectId}) async {
+      final task = await tasks.create(
+        title: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        dueAt: due,
+        hasDueTime: true,
+        projectId: projectId,
+      );
+      Future<String> add(int hours) => reminders.create(
+        title: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        remindAt: due.subtract(Duration(hours: hours)),
+        taskId: task,
+      );
+      final active = await add(1);
+      final dismissed = await add(2);
+      final removed = await add(3);
+      await reminders.dismiss(dismissed);
+      await reminders.softDelete(removed);
+      return (
+        task: task,
+        active: active,
+        dismissed: dismissed,
+        removed: removed,
+      );
+    }
+
+    Future<List<QueuedNotification>> queue() =>
+        db.select(db.notificationQueue).get();
+
+    Future<void> expectAllMoved(
+      ({String task, String active, String dismissed, String removed}) t,
+      List<Reminder> before,
+    ) async {
+      for (final b in before) {
+        final r = (await reminders.getReminder(b.id))!;
+        expect(r.environment, LifeEnvironment.personal, reason: b.id);
+        expect(r.taskId, t.task, reason: 'still linked');
+        expect(r.remindAt, b.remindAt, reason: 'same time');
+        expect(r.status, b.status);
+        expect(r.deletedAt, b.deletedAt);
+        // (not an edit of the reminder, as for a moved task's notes)
+        expect(r.updatedAt, b.updatedAt);
+      }
+      expect(
+        (await reminders.watchAll(environment: LifeEnvironment.work).first)
+            .where((r) => r.taskId == t.task),
+        isEmpty,
+        reason: 'nothing left under Work',
+      );
+    }
+
+    test('a task move: active, dismissed and archived ones', () async {
+      final t = await workTaskWithThree();
+      final before = [
+        for (final id in [t.active, t.dismissed, t.removed])
+          (await reminders.getReminder(id))!,
+      ];
+      final queued = await queue();
+      expect(
+        queued.where((q) => q.status == QueueStatus.pending),
+        hasLength(1),
+      );
+      var replans = 0;
+      final sub = reminders.queueChanges.listen((_) => replans++);
+
+      await tasks.moveToEnvironment([t.task], LifeEnvironment.personal);
+      await sub.cancel();
+
+      await expectAllMoved(t, before);
+      // Delivery depends only on the time: its one pending notification is
+      // untouched (no duplicate, none lost) and the scheduler has nothing
+      // to re-plan.
+      expect(await queue(), queued);
+      expect(replans, 0);
+    });
+
+    test('a project move takes its tasks\' reminders', () async {
+      final projects = ProjectRepository(db, ActivityRepository(db));
+      final project = await projects.create(
+        name: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      final t = await workTaskWithThree(projectId: project);
+      final before = [
+        for (final id in [t.active, t.dismissed, t.removed])
+          (await reminders.getReminder(id))!,
+      ];
+      final queued = await queue();
+
+      await projects.moveToEnvironment(project, LifeEnvironment.personal);
+
+      await expectAllMoved(t, before);
+      expect(await queue(), queued);
+    });
+
+    test('a reminder left on the wrong side before the fix is repaired at '
+        'start-up, once', () async {
+      final t = await workTaskWithThree();
+      // The task moved by a version that left its reminders behind.
+      await (db.update(db.tasks)..where((x) => x.id.equals(t.task))).write(
+        const TasksCompanion(environment: Value(LifeEnvironment.personal)),
+      );
+      final plain = await reminders.create(
+        title: 'Call Alex Doe',
+        environment: LifeEnvironment.work,
+        remindAt: due,
+      );
+      final before = [
+        for (final id in [t.active, t.dismissed, t.removed])
+          (await reminders.getReminder(id))!,
+      ];
+
+      await reminders.resyncAll();
+      await expectAllMoved(t, before);
+      expect(
+        (await reminders.getReminder(plain))!.environment,
+        LifeEnvironment.work,
+        reason: 'a reminder without a task keeps its side',
+      );
+
+      final after = [
+        for (final id in [t.active, t.dismissed, t.removed])
+          (await reminders.getReminder(id))!,
+      ];
+      await reminders.resyncAll();
+      expect([
+        for (final id in [t.active, t.dismissed, t.removed])
+          (await reminders.getReminder(id))!,
+      ], after);
+    });
+  });
 }
