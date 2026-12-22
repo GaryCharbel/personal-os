@@ -190,5 +190,12 @@ void main() {
       );
       expect(items.every((i) => i.kind == PaletteKind.section), isTrue);
     });
+
+    test('every page has other words that find it', () {
+      expect(
+        appSections.where((s) => s.keywords.isEmpty).map((s) => s.id),
+        isEmpty,
+      );
+    });
   });
 }

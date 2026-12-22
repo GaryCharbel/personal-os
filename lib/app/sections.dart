@@ -123,6 +123,7 @@ final List<AppSection> appSections = [
     label: 'Habits',
     icon: Icons.repeat_rounded,
     path: '/habits',
+    keywords: ['routine', 'streak', 'daily'],
     usesEnvironment: true,
     // One habit's history is the same page with `?id=`, like a project.
     builder: (context, state) => switch (state.uri.queryParameters['id']) {
@@ -135,6 +136,7 @@ final List<AppSection> appSections = [
     label: 'Analytics',
     icon: Icons.insights_rounded,
     path: '/analytics',
+    keywords: ['stats', 'charts', 'reports'],
     usesEnvironment: true,
     builder: (context, state) => const AnalyticsScreen(),
   ),
@@ -143,6 +145,7 @@ final List<AppSection> appSections = [
     label: 'Archive',
     icon: Icons.inventory_2_rounded,
     path: '/archive',
+    keywords: ['deleted', 'trash', 'restore'],
     usesEnvironment: true,
     builder: (context, state) => const ArchiveScreen(),
   ),
