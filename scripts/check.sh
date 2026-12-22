@@ -51,7 +51,9 @@ step "Formatting"
 files=$(git ls-files 'lib/*.dart' 'test/*.dart' 'integration_test/*.dart' \
   | grep -v -E '\.g\.dart$|\.freezed\.dart$|\.steps\.dart$|^test/generated_migrations/' || true)
 if [[ -n "$files" ]]; then
-  "$DART" format --output=none --set-exit-if-changed $files \
+  # In batches: on Windows one command with every file is too long once the
+  # list passes about 8000 characters.
+  printf '%s\n' $files | xargs -n 100 "$DART" format --output=none --set-exit-if-changed \
     || fail "Run: dart format lib test"
 fi
 
