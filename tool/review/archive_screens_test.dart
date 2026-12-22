@@ -27,6 +27,7 @@ import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
@@ -371,6 +372,60 @@ Future<void> _seedArchivedTasks(AppDatabase db) async {
   await projects.softDelete(site);
   final gone = await tasks.create(title: 'Book the dentist', environment: home);
   await tasks.softDelete([gone]);
+}
+
+/// Deleted Inbox items of each kind, on a side or none, one with several
+/// lines and a long one; and a deleted note.
+Future<void> _seedInbox(AppDatabase db) async {
+  final inbox = InboxRepository(db);
+  final notes = NoteRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+
+  Future<void> item(
+    String text,
+    Duration ago, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async {
+    final id = await inbox.add(text, kind: kind, env: env);
+    await inbox.softDelete(id);
+    await db.customUpdate(
+      'UPDATE inbox_items SET deleted_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  await item(
+    'Call the plumber about the kitchen tap',
+    const Duration(minutes: 20),
+    env: LifeEnvironment.personal,
+  );
+  await item(
+    'Buy stamps\nand envelopes for the cards',
+    const Duration(hours: 4),
+    kind: InboxKind.idea,
+  );
+  await item(
+    'Ask the printer whether the new paper stock arrives before the '
+    'brochure deadline, and if not which of the two backup papers they '
+    'would recommend for the cover',
+    const Duration(days: 2),
+    kind: InboxKind.reminder,
+    env: LifeEnvironment.work,
+  );
+  await item(
+    'Dentist on Thursday',
+    const Duration(days: 6),
+    kind: InboxKind.event,
+  );
+  final n = await notes.create(
+    environment: LifeEnvironment.work,
+    title: 'Homepage ideas',
+  );
+  await notes.softDelete(n);
 }
 
 Future<void> main() async {
@@ -1071,6 +1126,67 @@ Future<void> main() async {
       );
       list.position.jumpTo(list.position.maxScrollExtent);
       await shot('end');
+    },
+  );
+
+  // Deleted Inbox items: the group, Delete forever, Empty, Restore.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    frames(
+      'inbox_$name',
+      size,
+      theme: mode,
+      seed: _seedInbox,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        await tester.tap(purgeButton('Call the plumber about the kitchen tap'));
+        await shot('purge_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+        await settle();
+        await shot('work_view');
+        await tester.tap(emptyButton);
+        await shot('empty_work_confirm');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+        await settle();
+        final restore = find.descendant(
+          of: find.ancestor(
+            of: find.text('Buy stamps'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tester.tap(restore);
+        await shot('restored');
+      },
+    );
+  }
+
+  frames(
+    'inbox_dark_min_1100_large_text',
+    min,
+    seed: _seedInbox,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
     },
   );
 
