@@ -30,6 +30,7 @@ const only = String.fromEnvironment('POS_ONLY');
 void main() {
   test('seed demo data', () async {
     expect(dbPath, isNotEmpty, reason: 'pass --dart-define=POS_DB=<path>');
+    expect(only, anyOf('', 'notes'), reason: 'POS_ONLY takes only "notes"');
     expect(File(dbPath).existsSync(), isTrue, reason: 'no database at $dbPath');
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
     final db = AppDatabase(NativeDatabase(File(dbPath)));
@@ -386,7 +387,8 @@ Future<int> seedNotes(AppDatabase db, ActivityRepository activity) async {
     added++;
   }
 
-  // Oldest first: the page shows pinned notes, then the latest edit.
+  // Made within the same second, so the page lists them in this order:
+  // pinned ones first ("Weekly team sync", then "Ideas"), then the rest.
   await note(
     'Books to read',
     personal,
