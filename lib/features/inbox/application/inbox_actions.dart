@@ -94,13 +94,15 @@ class InboxActions {
     },
   );
 
-  /// Says that a capture couldn't be added as a task and went to the Inbox
-  /// instead (on [env]'s side), with a way to see it there.
-  void keptInstead({LifeEnvironment? env}) => Toast.errorOn(
-    _messenger,
-    'Couldn’t add it as a task; it is kept in your Inbox.',
-    action: _openAction(env),
-  );
+  /// Says that a capture couldn't be added as [what] it read as ('a task',
+  /// 'a note') and went to the Inbox instead (on [env]'s side), with a way
+  /// to see it there.
+  void keptInstead({LifeEnvironment? env, String what = 'a task'}) =>
+      Toast.errorOn(
+        _messenger,
+        'Couldn’t add it as $what; it is kept in your Inbox.',
+        action: _openAction(env),
+      );
 
   /// Undoes keeping item [id].
   Future<void> _remove(String id) async {

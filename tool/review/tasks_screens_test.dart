@@ -90,14 +90,14 @@ Future<void> _seed(AppDatabase db) async {
     tagIds: [client.id],
   );
   await tasks.create(
-    title: 'Rosea proposal v2',
+    title: 'Harbour proposal v2',
     environment: LifeEnvironment.work,
     priority: Priority.medium,
     startDate: today.subtract(const Duration(days: 1)),
     dueAt: today.add(const Duration(days: 4)),
   );
   await tasks.create(
-    title: 'Client follow-up: Rosea demo',
+    title: 'Client follow-up: Harbour demo',
     environment: LifeEnvironment.work,
     status: TaskStatus.waiting,
     dueAt: today.add(const Duration(days: 3)),
@@ -124,9 +124,8 @@ Future<void> _seed(AppDatabase db) async {
 
 Future<void> main() async {
   var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
-  while (!Directory(
-        p.join(root.path, 'bin', 'cache', 'artifacts'),
-      ).existsSync() &&
+  while (!Directory(p.join(root.path, 'bin', 'cache', 'artifacts'))
+          .existsSync() &&
       root.parent.path != root.path) {
     root = root.parent;
   }
@@ -204,9 +203,8 @@ Future<void> main() async {
                   as RenderRepaintBoundary;
           final image = await ro.toImage(pixelRatio: 1);
           final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          File(
-            p.join(outDir, 'tasks_${name}_$suffix.png'),
-          ).writeAsBytesSync(png!.buffer.asUint8List());
+          File(p.join(outDir, 'tasks_${name}_$suffix.png'))
+              .writeAsBytesSync(png!.buffer.asUint8List());
           image.dispose();
         });
       }

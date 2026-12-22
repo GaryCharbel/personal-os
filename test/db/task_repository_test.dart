@@ -830,4 +830,41 @@ void main() {
       );
     });
   });
+
+  test(
+    'a change whose history entry can’t be saved is not saved either',
+    () async {
+      final failing = TaskRepository(db, _FailingActivity(db));
+      final id = await TaskRepository(
+        db,
+        ActivityRepository(db),
+      ).create(title: 'Report', environment: LifeEnvironment.work);
+      await expectLater(
+        failing.update(
+          id,
+          const TasksCompanion(title: Value('Changed')),
+          activity: 'renamed',
+        ),
+        throwsStateError,
+      );
+      final task = await (db.select(
+        db.tasks,
+      )..where((t) => t.id.equals(id))).getSingle();
+      expect(task.title, 'Report');
+    },
+  );
+}
+
+/// History that can't be written (a full disk, say).
+class _FailingActivity extends ActivityRepository {
+  _FailingActivity(super.db);
+
+  @override
+  Future<void> log(
+    EntityType type,
+    String entityId,
+    String action, {
+    String details = '',
+    String? projectId,
+  }) => throw StateError('history is unavailable');
 }

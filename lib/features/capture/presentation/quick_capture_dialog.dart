@@ -12,6 +12,7 @@ import '../../../data/repositories/inbox_repository.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/category_suggester.dart';
+import '../../notes/application/notes.dart';
 import '../../tasks/application/task_list.dart';
 import '../application/capture.dart';
 
@@ -143,17 +144,21 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   Future<void> _confirm() async {
     final c = _parsed;
     if (c == null || _saving) return;
-    if (captureTitle(c).isEmpty || tooLongForTask(_text, c)) return;
+    if (captureTitle(c).isEmpty || tooLongToAdd(_text, c)) return;
+    final actions = CaptureActions.of(context);
     await _save(
-      () => CaptureActions.of(context).saveAsTask(
-        c,
-        category: _categoryFor(c, ref.read).category,
-        onFailed: _failed,
-      ),
+      () => c.kind == CaptureKind.note
+          ? actions.saveAsNote(c, onFailed: _failed)
+          : actions.saveAsTask(
+              c,
+              category: _categoryFor(c, ref.read).category,
+              onFailed: _failed,
+            ),
     );
   }
 
-  /// Alt+Enter: keeps the text as typed in the Inbox, to organise later.
+  /// Alt+Enter: keeps the text as typed in the Inbox, to organise later,
+  /// whatever it reads as ("note: …" included).
   Future<void> _keep() async {
     final c = _parsed;
     if (c == null || _saving) return;
@@ -214,8 +219,9 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final c = _parsed;
     final category = c == null ? null : _categoryFor(c, ref.watch);
     final title = c == null ? '' : captureTitle(c);
-    final canAdd = title.isNotEmpty && !tooLongForTask(_text, c!) && !_saving;
+    final canAdd = title.isNotEmpty && !tooLongToAdd(_text, c!) && !_saving;
     final canKeep = c != null && !_saving;
+    final isNote = c?.kind == CaptureKind.note;
     // Esc, a click outside and Cancel go through [_leave].
     return PopScope(
       canPop: !_saving && !_dirty,
@@ -256,7 +262,8 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                         message:
                             'Write it as you would say it: "Finish Acme landing '
                             'page tomorrow at 3 PM #design !!", "call mum every '
-                            'sunday", "gym in 2 hours for 1h". Enter adds it.',
+                            'sunday", "gym in 2 hours for 1h". Start with "note:" '
+                            'for a note. Enter adds it.',
                         child: Icon(
                           Icons.info_outline_rounded,
                           size: 16,
@@ -375,12 +382,19 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                       ),
                       const SizedBox(width: Insets.sm),
                       Tooltip(
-                        message: 'Add it as a task (Enter). Esc cancels.',
+                        message:
+                            'Add it as a ${isNote ? 'note' : 'task'} (Enter). '
+                            'Esc cancels.',
                         child: FilledButton.icon(
                           key: const Key('capture-add'),
                           onPressed: canAdd ? _confirm : null,
-                          icon: const Icon(Icons.add_task_rounded, size: 18),
-                          label: const Text('Add task'),
+                          icon: Icon(
+                            isNote
+                                ? Icons.sticky_note_2_outlined
+                                : Icons.add_task_rounded,
+                            size: 18,
+                          ),
+                          label: Text(isNote ? 'Add note' : 'Add task'),
                         ),
                       ),
                     ],
@@ -429,12 +443,19 @@ class _Interpretation extends ConsumerWidget {
     final now = DateTime.now();
     final reminder = reminderTimeFor(capture, now);
     final when = reminder.at ?? capture.dateTime(now);
-    final title = captureTitle(capture);
+    final isNote = capture.kind == CaptureKind.note;
+    final note = isNote ? captureNote(capture) : null;
+    // (a note with no title is known by its first line)
+    final title = note == null
+        ? captureTitle(capture)
+        : note.title.isNotEmpty
+        ? note.title
+        : plainLine(note.body.split('\n').first);
     final length = InboxRepository.lengthOf(text);
 
     final rows = <(String, Widget)>[
       (
-        'Task',
+        isNote ? 'Note' : 'Task',
         Text(
           title.isEmpty ? 'Add a few words to say what it is' : title,
           key: const Key('capture-title'),
@@ -460,7 +481,21 @@ class _Interpretation extends ConsumerWidget {
             ),
           ),
         )
-      else if (tooLongForTask(text, capture))
+      else if (isNote && tooLongToAdd(text, capture))
+        (
+          'Too long',
+          Text(
+            '$length characters: a note added here holds up to '
+            '$capturePreviewMax. Alt+Enter keeps it all in your Inbox, or '
+            'write it on the Notes page.',
+            key: const Key('capture-too-long'),
+            style: context.text.bodySmall?.copyWith(
+              color: AppPalette.warning,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        )
+      else if (tooLongToAdd(text, capture))
         (
           'Too long',
           Text(
@@ -550,7 +585,18 @@ class _Interpretation extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
-      if (category != null || categories.isNotEmpty)
+      if (note != null && note.title.isNotEmpty && note.body.isNotEmpty)
+        (
+          'Text',
+          Text(
+            note.body,
+            key: const Key('capture-note-text'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      if (!isNote && (category != null || categories.isNotEmpty))
         (
           'Category',
           _CategoryPicker(
@@ -610,8 +656,7 @@ class _Interpretation extends ConsumerWidget {
                 ],
               ),
             ),
-          if (capture.kind == CaptureKind.event ||
-              capture.kind == CaptureKind.note)
+          if (capture.kind == CaptureKind.event)
             Padding(
               padding: const EdgeInsets.only(top: Insets.sm),
               child: Text(
