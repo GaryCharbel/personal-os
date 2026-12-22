@@ -40,6 +40,27 @@ class TopBar extends ConsumerWidget {
                 value: env,
                 onChanged: ref.read(environmentFilterProvider.notifier).set,
               ),
+            )
+          else
+            // Pages without the toggle keep its height (it grows with large
+            // text), so the page doesn't jump when switching sections. Not
+            // shown, clickable, focusable or read out.
+            SizedBox(
+              width: 0,
+              child: UnconstrainedBox(
+                constrainedAxis: Axis.vertical,
+                alignment: Alignment.centerLeft,
+                clipBehavior: Clip.hardEdge,
+                child: ExcludeFocus(
+                  child: Visibility(
+                    visible: false,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: EnvironmentToggle(value: env, onChanged: (_) {}),
+                  ),
+                ),
+              ),
             ),
           const Spacer(),
           Builder(
