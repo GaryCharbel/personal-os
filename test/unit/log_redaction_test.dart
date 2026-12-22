@@ -1,0 +1,179 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/services/log_redaction.dart';
+import 'package:personal_os/services/logger.dart';
+
+import '../helpers/test_db.dart';
+
+void main() {
+  late Directory dir;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('pos_log_redaction');
+    await log.init(dir);
+  });
+
+  tearDown(() async {
+    log.close();
+    await dir.delete(recursive: true);
+  });
+
+  Future<String> written() async {
+    await log.flush();
+    return File(p.join(dir.path, 'personal_os.log')).readAsStringSync();
+  }
+
+  /// Saves typed text into [db] with every Inbox write refused, the way a
+  /// full disk or a damaged file would refuse it, logs the failure as the
+  /// app does, and checks the line: SQLite's error carries the statement's
+  /// values, the log must not.
+  Future<void> failedSaveIsLoggedWithoutText(AppDatabase db) async {
+    await db.customStatement(
+      'CREATE TRIGGER refuse_inbox BEFORE INSERT ON inbox_items '
+      "BEGIN SELECT RAISE(ABORT, 'refused by test'); END",
+    );
+    const typed = 'Call Alex Doe about the Website relaunch';
+
+    Object? caught;
+    try {
+      await InboxRepository(db).add(typed);
+    } on Object catch (e, st) {
+      caught = e;
+      log.error('saving capture failed', e, st);
+    }
+    expect(caught, isNotNull, reason: 'the save must fail');
+    expect(caught.toString(), contains(typed), reason: 'the leak exists');
+
+    final line = await written();
+    expect(line, isNot(contains('Alex Doe')));
+    expect(line, isNot(contains('Website relaunch')));
+    expect(line, contains('saving capture failed'));
+    expect(line, contains('SqliteException(1811)'), reason: 'type and code');
+    expect(line, contains('refused by test'), reason: "SQLite's own message");
+    expect(line, contains('"stack"'));
+  }
+
+  test('a failed save logs the error type and code, never what was '
+      'typed', () async {
+    final db = newTestDatabase();
+    addTearDown(db.close);
+    await failedSaveIsLoggedWithoutText(db);
+  });
+
+  test('so does one from a database on a background isolate, as the app '
+      'runs it (the error arrives wrapped)', () async {
+    final file = File(p.join(dir.path, 'isolate.sqlite'));
+    final db = AppDatabase(NativeDatabase.createInBackground(file));
+    addTearDown(db.close);
+    await failedSaveIsLoggedWithoutText(db);
+    expect(await written(), contains('DriftRemoteException: SqliteException'));
+  });
+
+  group('describeError', () {
+    const typed = 'Buy "flowers" for Alex Doe\nthen call {"x": 1}';
+    SqliteException sqlite() => SqliteException(
+      extendedResultCode: 2067,
+      message: 'UNIQUE constraint failed: tags.name',
+      explanation: 'constraint failed (code 2067)',
+      operation: 'executing statement',
+      causingStatement: 'INSERT INTO tags (id, name) VALUES (?, ?)',
+      parametersToStatement: ['t1', typed],
+    );
+
+    test('a SQLite error keeps its code, operation and message, not the '
+        'statement or its values', () {
+      expect(sqlite().toString(), contains('Alex Doe'), reason: 'the leak');
+      expect(
+        describeError(sqlite()),
+        'SqliteException(2067): while executing statement, UNIQUE constraint '
+        'failed: tags.name, constraint failed (code 2067)',
+      );
+    });
+
+    test('drift wrappers are described by what they wrap', () {
+      final rollback = CouldNotRollBackException(
+        DriftWrappedException(message: 'hint: $typed', cause: sqlite()),
+        StackTrace.current,
+        StateError('rollback failed: $typed'),
+      );
+      final d = describeError(rollback);
+      expect(d, startsWith('CouldNotRollBackException: StateError; '));
+      expect(d, contains('DriftWrappedException: SqliteException(2067)'));
+      expect(d, isNot(contains('Alex')));
+      expect(d, isNot(contains('hint')));
+    });
+
+    test('a drift validation error keeps the field and rule, not the row', () {
+      const meta = VerificationMeta('title');
+      final e = InvalidDataException('Sorry, TasksCompanion(title: $typed)', {
+        meta: const VerificationResult.failure('Must be at most 500 chars'),
+      });
+      expect(
+        describeError(e),
+        'InvalidDataException: title: Must be at most 500 chars',
+      );
+    });
+
+    test('any other error is its type alone', () {
+      expect(describeError(StateError('saving $typed')), 'StateError');
+      expect(describeError(Exception(typed)), '_Exception');
+      expect(describeError(typed), 'String');
+      expect(
+        describeError(
+          const FileSystemException(
+            'Cannot open file',
+            'C:/Users/Alex Doe/notes.txt',
+            OSError('Access is denied.', 5),
+          ),
+        ),
+        'FileSystemException: Cannot open file (OS error 5: Access is '
+        'denied.)',
+      );
+    });
+
+    test('a very long description is capped on one line', () {
+      final long = SqliteException(
+        extendedResultCode: 1,
+        message: 'near "x":\n${'y' * 1000}',
+      );
+      final d = describeError(long);
+      expect(d.length, maxLoggedErrorLength);
+      expect(d, isNot(contains('\n')));
+    });
+  });
+
+  test('a log line holds no free text, quotes or newlines from the call '
+      'site, and stays one parseable line', () async {
+    const typed = 'Line one "quoted" {"k": "v"}\nLine two for Alex Doe';
+    log.error(
+      'save failed\nsecond line ${'z' * 400}',
+      StateError(typed),
+      StackTrace.current,
+      {
+        'id': '01a29dd3-2217-7d0b-bc75-e1ab4b41fa7a',
+        'kind': InboxKind.note,
+        'count': 3,
+        'details': typed,
+      },
+    );
+    final lines = (await written()).trim().split('\n');
+    expect(lines, hasLength(1));
+    final entry = jsonDecode(lines.single) as Map<String, Object?>;
+    expect((entry['msg']! as String).length, maxLoggedMessageLength);
+    expect(entry['msg'], startsWith('save failed second line'));
+    expect(entry['error'], 'StateError');
+    expect(entry['id'], '01a29dd3-2217-7d0b-bc75-e1ab4b41fa7a');
+    expect(entry['kind'], 'note');
+    expect(entry['count'], 3);
+    expect(entry['details'], '<text omitted, ${typed.length} chars>');
+    expect(lines.single, isNot(contains('Alex')));
+    expect(lines.single, isNot(contains('quoted')));
+  });
+}

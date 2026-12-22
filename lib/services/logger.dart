@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'log_redaction.dart';
+
 enum LogLevel { debug, info, warn, error }
 
 /// Structured JSON-lines logger writing to a rotating local file. Nothing
@@ -95,14 +97,17 @@ class AppLogger {
     StackTrace? stack,
     Map<String, Object?>? data,
   ]) {
+    // Everything passes through log_redaction: the file must never hold
+    // what was typed, whatever a call site hands over.
     final entry = <String, Object?>{
       'ts': DateTime.now().toUtc().toIso8601String(),
       'level': level.name,
-      'msg': message,
-      if (error != null) 'error': error.toString(),
+      'msg': logMessage(message),
+      if (error != null) 'error': describeError(error),
       if (stack != null)
         'stack': stack.toString().split('\n').take(12).join('\n'),
-      ...?data,
+      for (final MapEntry(:key, :value) in (data ?? const {}).entries)
+        key: logValue(value),
     };
     final line = jsonEncode(entry);
     if (kDebugMode) debugPrint(line);

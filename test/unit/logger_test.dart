@@ -13,11 +13,12 @@ void main() {
     });
     await log.init(dir);
 
-    // ~3 MB of log lines: crosses the 2 MB limit once.
+    // ~3 MB of log lines: crosses the 2 MB limit once. (Values are
+    // identifier-sized: longer text is replaced by its length.)
     const lines = 13000;
-    final payload = 'x' * 160;
+    final payload = 'x' * 60;
     for (var i = 0; i < lines; i++) {
-      log.info('line', {'n': i, 'p': payload});
+      log.info('line', {'n': i, 'a': payload, 'b': payload, 'c': payload});
     }
     await log.flush();
 
