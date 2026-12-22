@@ -309,6 +309,100 @@ void main() {
     });
   }
 
+  // At normal text size the tabs are always the 220 px list beside the
+  // settings, also when the docked side panel leaves them little room (a
+  // maximised 1366 px laptop).
+  for (final window in const [
+    Size(1100, 700),
+    Size(1366, 768),
+    Size(1600, 1000),
+  ]) {
+    testWidgets('at normal text size in ${window.width.round()}x'
+        '${window.height.round()} the tabs are the list beside the settings', (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        size: window,
+        settings: const AppSettings(rightPanelOpen: true),
+      );
+      final tabs = find.byKey(const Key('settings-tabs'));
+      expect(tester.widget(tabs), isA<ListView>());
+      expect(tester.getSize(tabs).width, 220);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('at double text size the tabs work from the keyboard', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpApp(tester, size: const Size(1100, 700));
+    final tabs = find.byKey(const Key('settings-tabs'));
+    expect(tester.widget(tabs), isNot(isA<ListView>()), reason: 'above');
+
+    /// Whether the keyboard focus is on the Appearance tab.
+    bool onAppearance() {
+      final focused = FocusManager.instance.primaryFocus?.context;
+      if (focused == null) return false;
+      // The focus holds exactly one tab's label (not the whole row), and
+      // it is Appearance's.
+      final labels = find
+          .descendant(
+            of: find.byElementPredicate((e) => identical(e, focused)),
+            matching: find.descendant(of: tabs, matching: find.byType(Text)),
+          )
+          .evaluate()
+          .toList();
+      return labels.length == 1 &&
+          (labels.single.widget as Text).data == 'Appearance';
+    }
+
+    var presses = 0;
+    while (!onAppearance() && presses < 60) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      presses++;
+    }
+    expect(onAppearance(), isTrue, reason: 'Tab reaches the Appearance tab');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(AppearanceSection), findsOneWidget);
+    expect(find.byType(GeneralSection), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('opened on a tab below the fold, that tab is scrolled to', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1600, 500),
+      location: '/settings?tab=about',
+    );
+    final tabs = find.byKey(const Key('settings-tabs'));
+    expect(tester.widget(tabs), isA<ListView>(), reason: 'beside');
+    final list = tester.state<ScrollableState>(
+      find.descendant(of: tabs, matching: find.byType(Scrollable)),
+    );
+    expect(list.position.maxScrollExtent, greaterThan(100), reason: 'scrolls');
+    final about = tester.getRect(
+      find.descendant(of: tabs, matching: find.text('About')),
+    );
+    final view = tester.getRect(tabs);
+    expect(
+      view.top <= about.top && about.bottom <= view.bottom,
+      isTrue,
+      reason: 'the About tab $about is inside the list $view',
+    );
+    expect(find.byType(AboutSection), findsOneWidget);
+  });
+
   testWidgets('at normal text size the top bar is 44 tall on every page', (
     tester,
   ) async {

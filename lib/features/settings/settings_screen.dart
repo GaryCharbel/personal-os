@@ -82,17 +82,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// The tab column's width at normal text size.
   static const _tabsWidth = 220.0;
 
-  /// What a tab puts around its label, at most: the list tile's padding,
-  /// icon slot and gap.
+  /// What a tab puts around its label, at most: a list tile's start and end
+  /// padding (16 + 24), its leading slot (24, wider than the 20 px icon) and
+  /// the gap to the title (16). (Compact desktop density makes it 76.)
   static const _tabChrome = 80.0;
 
-  /// The narrowest the settings may get beside the tabs (their card titles
-  /// don't wrap); narrower, the tabs go above them.
+  /// The narrowest the settings may get beside the tabs. Card titles don't
+  /// wrap (SectionCard), and at x1.5 the longest ("Desktop notifications",
+  /// "Startup & system") needs about this much in the widest font tested.
   static const _minPane = 480.0;
 
-  /// Wide enough for the longest word of any tab label (in the bold of the
-  /// selected tab), so large text never breaks one mid-word.
+  /// Carried by the selected tab, to scroll it into view on opening.
+  final _selectedTab = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // Opened on a tab further down (a link to ?tab=about), with large text
+    // that tab may start below the fold of the list.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tab = _selectedTab.currentContext;
+      if (mounted && tab != null) Scrollable.ensureVisible(tab);
+    });
+  }
+
+  static bool _enlarged(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(1) > 1;
+
+  /// 220, or with enlarged text wide enough for the longest word of any tab
+  /// label (in the bold of the selected tab), so it never breaks mid-word.
   double _tabsWidthFor(BuildContext context) {
+    if (!_enlarged(context)) return _tabsWidth;
     var widest = 0.0;
     for (final t in settingsTabs) {
       final painter = TextPainter(
@@ -135,21 +155,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             child: LayoutBuilder(
               builder: (context, box) {
-                // With very large text the tabs go above the settings, and
-                // the page scrolls as one.
-                if (box.maxWidth - tabsWidth - Insets.xl < _minPane) {
+                // Only with enlarged text, when the settings would get too
+                // narrow beside the tabs, do the tabs go above them (as
+                // chips, which wrap); the page then scrolls as one.
+                if (_enlarged(context) &&
+                    box.maxWidth - tabsWidth - Insets.xl < _minPane) {
                   return SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SegmentToggle<String>(
+                        Wrap(
                           key: const Key('settings-tabs'),
-                          value: _tab,
-                          options: [
+                          spacing: Insets.sm,
+                          runSpacing: Insets.sm,
+                          children: [
                             for (final t in settingsTabs)
-                              SegmentOption(t.id, t.label, icon: t.icon),
+                              ChoiceChip(
+                                key: t.id == _tab ? _selectedTab : null,
+                                selected: t.id == _tab,
+                                showCheckmark: false,
+                                selectedColor: g.accent.withValues(alpha: 0.14),
+                                avatar: Icon(
+                                  t.icon,
+                                  size: 20,
+                                  color: t.id == _tab
+                                      ? g.accent
+                                      : g.textSecondary,
+                                ),
+                                label: Text(t.label),
+                                onSelected: (_) => setState(() => _tab = t.id),
+                              ),
                           ],
-                          onChanged: (id) => setState(() => _tab = id),
                         ),
                         const SizedBox(height: Insets.lg),
                         KeyedSubtree(
@@ -190,6 +226,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               for (final t in settingsTabs)
                 Padding(
+                  key: t.id == _tab ? _selectedTab : null,
                   padding: const EdgeInsets.only(bottom: 4),
                   child: ListTile(
                     dense: true,
