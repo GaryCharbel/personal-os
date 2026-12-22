@@ -5,19 +5,20 @@
 //   flutter test tool/dev/seed_demo_data_test.dart \
 //     --dart-define=POS_DB=<path to personal_os.sqlite>
 //
-// Add `--dart-define=POS_ONLY=notes` to add only the sample notes to a
-// database that already has the sample tasks and projects (notes whose
-// title is already there are left alone).
+// Add `--dart-define=POS_ONLY=notes` (or `=habits`) to add only the sample
+// notes (or habits) to a database that already has the sample tasks and
+// projects. Ones whose title or name is already there are left alone.
 //
 // Uses the app's own repositories, so every rule (sort order, recurrence,
 // activity log) applies exactly as if the tasks were entered in the UI.
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
@@ -30,7 +31,11 @@ const only = String.fromEnvironment('POS_ONLY');
 void main() {
   test('seed demo data', () async {
     expect(dbPath, isNotEmpty, reason: 'pass --dart-define=POS_DB=<path>');
-    expect(only, anyOf('', 'notes'), reason: 'POS_ONLY takes only "notes"');
+    expect(
+      only,
+      anyOf('', 'notes', 'habits'),
+      reason: 'POS_ONLY takes only "notes" or "habits"',
+    );
     expect(File(dbPath).existsSync(), isTrue, reason: 'no database at $dbPath');
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
     final db = AppDatabase(NativeDatabase(File(dbPath)));
@@ -41,6 +46,12 @@ void main() {
     final projects = ProjectRepository(db, activity);
     final tags = TagRepository(db);
 
+    if (only == 'habits') {
+      final added = await seedHabits(db);
+      // ignore: avoid_print
+      print('Seeded: $added habits.');
+      return;
+    }
     if (only == 'notes') {
       final added = await seedNotes(db, activity);
       // ignore: avoid_print
@@ -329,8 +340,12 @@ void main() {
       const TaskQuery(includeArchived: true),
     )).length;
     final notes = await seedNotes(db, activity);
+    final habits = await seedHabits(db);
     // ignore: avoid_print
-    print('Seeded: $count tasks, 5 projects, 6 tags, $notes notes.');
+    print(
+      'Seeded: $count tasks, 5 projects, 6 tags, $notes notes, '
+      '$habits habits.',
+    );
   });
 }
 
@@ -500,6 +515,99 @@ Future<int> seedNotes(AppDatabase db, ActivityRepository activity) async {
         '- Learn to make proper bread\n'
         '- Photo book of last summer',
     pinned: true,
+  );
+  return added;
+}
+
+/// Adds the sample habits with about ten weeks of ticks each, ending in a
+/// run of done days. A habit whose name is already there is skipped, so
+/// this can run again. Returns how many it added.
+Future<int> seedHabits(AppDatabase db) async {
+  final habits = HabitRepository(db);
+  const work = LifeEnvironment.work;
+  const personal = LifeEnvironment.personal;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final have = {
+    for (final h in await (db.select(
+      db.habits,
+    )..where((h) => h.deletedAt.isNull())).get())
+      h.name,
+  };
+
+  var added = 0;
+  // [streak]: the last days, all done. Before that, [done] decides each day
+  // from how many days ago it is, so every run gives the same picture.
+  Future<void> habit(
+    String name,
+    LifeEnvironment env, {
+    HabitSchedule schedule = HabitSchedule.daily,
+    int timesPerWeek = 3,
+    required int streak,
+    required bool Function(int daysAgo) done,
+  }) async {
+    if (have.contains(name)) return;
+    final id = await habits.create(
+      name: name,
+      environment: env,
+      schedule: schedule,
+      timesPerWeek: timesPerWeek,
+    );
+    const days = 70;
+    // A habit counts missed days only from the day it was added, so the
+    // sample is dated back to its first day. The app has no way to add a
+    // habit in the past, hence the direct write.
+    await (db.update(db.habits)..where((h) => h.id.equals(id))).write(
+      HabitsCompanion(
+        createdAt: Value(
+          DateTime(today.year, today.month, today.day - days, 9),
+        ),
+      ),
+    );
+    for (var ago = days; ago >= 0; ago--) {
+      if (ago < streak || done(ago)) {
+        await habits.setDone(
+          id,
+          DateTime(today.year, today.month, today.day - ago),
+          true,
+        );
+      }
+    }
+    added++;
+  }
+
+  await habit(
+    'Read 20 pages',
+    personal,
+    streak: 9,
+    done: (d) => d % 7 != 3 && d % 11 != 5,
+  );
+  await habit(
+    'Workout',
+    personal,
+    schedule: HabitSchedule.weekly,
+    streak: 1,
+    done: (d) => d % 7 == 1 || d % 7 == 3 || d % 14 == 5,
+  );
+  await habit(
+    'No phone after 10 pm',
+    personal,
+    streak: 3,
+    done: (d) => d % 3 != 0 || d % 5 == 0,
+  );
+  await habit(
+    'Clear the inbox',
+    work,
+    streak: 5,
+    done: (d) => d % 7 < 5 && d % 13 != 4,
+  );
+  await habit(
+    'Plan tomorrow before leaving',
+    work,
+    schedule: HabitSchedule.weekly,
+    timesPerWeek: 5,
+    streak: 2,
+    done: (d) => d % 7 < 4,
   );
   return added;
 }
