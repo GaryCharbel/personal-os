@@ -112,6 +112,20 @@ abstract final class AppTheme {
       ),
     );
 
+    // Keyboard focus: a 2 px outline just outside the button's own shape, so
+    // it shows on filled and red buttons too (the default is a faint fill).
+    // Only while focused: at rest a button keeps [rest] (null: its default).
+    WidgetStateProperty<BorderSide?> focusSide([BorderSide? rest]) =>
+        WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.focused)
+              ? BorderSide(
+                  color: tokens.focusRing,
+                  width: 2,
+                  strokeAlign: BorderSide.strokeAlignOutside,
+                )
+              : rest,
+        );
+
     final inputBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(Radii.md),
       borderSide: BorderSide(color: tokens.border),
@@ -150,6 +164,9 @@ abstract final class AppTheme {
           borderSide: const BorderSide(color: AppPalette.danger),
         ),
       ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ButtonStyle(side: focusSide()),
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: accent,
@@ -162,17 +179,16 @@ abstract final class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Radii.md),
           ),
-        ),
+        ).copyWith(side: focusSide()),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: tokens.textPrimary,
-          side: BorderSide(color: tokens.border),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Radii.md),
           ),
-        ),
+        ).copyWith(side: focusSide(BorderSide(color: tokens.border))),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
@@ -180,7 +196,10 @@ abstract final class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Radii.sm),
           ),
-        ),
+        ).copyWith(side: focusSide()),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(side: focusSide()),
       ),
       checkboxTheme: CheckboxThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
