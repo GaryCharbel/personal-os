@@ -14,6 +14,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +26,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/analytics/application/analytics.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -79,6 +81,41 @@ Future<void> _seed(AppDatabase db) async {
   );
 }
 
+/// One task finished today, nothing else.
+Future<void> _seedOne(AppDatabase db) async {
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  final id = await tasks.create(
+    title: _titles.first,
+    environment: LifeEnvironment.work,
+  );
+  await tasks.update(
+    id,
+    TasksCompanion(
+      status: const Value(TaskStatus.completed),
+      completedAt: Value(_now.subtract(const Duration(hours: 1))),
+    ),
+  );
+}
+
+/// One very busy day (24 tasks) among empty ones.
+Future<void> _seedSpike(AppDatabase db) async {
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  final day = DateTime(_now.year, _now.month, _now.day - 9);
+  for (var n = 0; n < 24; n++) {
+    final id = await tasks.create(
+      title: _titles[n % _titles.length],
+      environment: n.isEven ? LifeEnvironment.work : LifeEnvironment.personal,
+    );
+    await tasks.update(
+      id,
+      TasksCompanion(
+        status: const Value(TaskStatus.completed),
+        completedAt: Value(day.add(Duration(hours: 8, minutes: n * 10))),
+      ),
+    );
+  }
+}
+
 Future<void> main() async {
   var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
   while (!Directory(
@@ -106,98 +143,206 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size, theme, seeded) in [
-    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark, true),
-    ('light_1600', const Size(1600, 1000), AppThemeMode.light, true),
-    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark, true),
-    ('empty_min_1100', const Size(1100, 700), AppThemeMode.dark, false),
-  ]) {
-    testWidgets('analytics $name', (tester) async {
-      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
-      final db = AppDatabase(NativeDatabase.memory());
-      final tmp = Directory.systemTemp.createTempSync('pos_review');
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump(Duration.zero);
-        await db.close();
-        tmp.deleteSync(recursive: true);
-      });
-      if (seeded) await tester.runAsync(() => _seed(db));
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
-      final boundary = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundary,
-          child: ProviderScope(
-            overrides: [
-              databaseProvider.overrideWithValue(db),
-              initialSettingsProvider.overrideWithValue(
-                AppSettings(themeMode: theme),
-              ),
-              bootstrapConfigProvider.overrideWithValue(bootstrap!),
-              appDataDirProvider.overrideWithValue(() async => tmp),
-              nowProvider.overrideWithValue(_now),
-            ],
-            child: const PersonalOsApp(),
-          ),
+  /// Pumps the app on the Analytics page, runs [steps], fails on any
+  /// exception. [shot] saves the frame as analytics_<combo>_<suffix>.png.
+  Future<void> scene(
+    WidgetTester tester, {
+    required String combo,
+    required Size size,
+    required AppThemeMode theme,
+    Future<void> Function(AppDatabase db)? seed,
+    List<Override> overrides = const [],
+    double textScale = 1,
+    required Future<void> Function(Future<void> Function(String) shot) steps,
+  }) async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final db = AppDatabase(NativeDatabase.memory());
+    final tmp = Directory.systemTemp.createTempSync('pos_review');
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(Duration.zero);
+      await db.close();
+      tmp.deleteSync(recursive: true);
+    });
+    if (seed != null) await tester.runAsync(() => seed(db));
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+    final boundary = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundary,
+        child: ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            initialSettingsProvider.overrideWithValue(
+              AppSettings(themeMode: theme),
+            ),
+            bootstrapConfigProvider.overrideWithValue(bootstrap!),
+            appDataDirProvider.overrideWithValue(() async => tmp),
+            nowProvider.overrideWithValue(_now),
+            ...overrides,
+          ],
+          child: const PersonalOsApp(),
         ),
-      );
+      ),
+    );
 
-      Future<void> settle() async {
-        for (var i = 0; i < 6; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 30)),
-          );
-          await tester.pump(const Duration(milliseconds: 60));
-        }
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 60));
       }
+    }
 
-      Future<void> shot(String suffix) async {
-        await settle();
-        await tester.runAsync(() async {
-          final ro =
-              boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary;
-          final image = await ro.toImage(pixelRatio: 1);
-          final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          File(
-            p.join(outDir, 'analytics_${name}_$suffix.png'),
-          ).writeAsBytesSync(png!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
-
+    Future<void> shot(String suffix) async {
       await settle();
-      GoRouter.of(tester.element(find.byType(AppShell))).go('/analytics');
-      await shot('7days');
-      if (!seeded) {
-        expect(tester.takeException(), isNull);
-        return;
-      }
-      // Hovering a bar shows its day and the Work/Personal split.
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      final chart = tester.getRect(
-        find.byKey(const Key('analytics-per-day-chart')),
-      );
-      await mouse.moveTo(chart.bottomRight - const Offset(40, 60));
-      await tester.pump(const Duration(seconds: 1));
-      await shot('7days_hover');
-      await mouse.moveTo(Offset.zero);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.runAsync(() async {
+        final ro =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final image = await ro.toImage(pixelRatio: 1);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        File(
+          p.join(outDir, 'analytics_${combo}_$suffix.png'),
+        ).writeAsBytesSync(png!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
-      await shot('30days');
-      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
-      await shot('12weeks');
-      // The Work view: work tasks only, in the Work colour.
-      await tester.tap(find.text('WORK').first);
-      await shot('12weeks_work');
-      expect(tester.takeException(), isNull);
+    await settle();
+    GoRouter.of(tester.element(find.byType(AppShell))).go('/analytics');
+    await settle();
+    await steps(shot);
+    expect(tester.takeException(), isNull);
+  }
+
+  for (final (combo, size, theme) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('dark_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    testWidgets('analytics $combo: data, hover, keyboard, views', (
+      tester,
+    ) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        steps: (shot) async {
+          // Hovering a bar shows its day and the Work/Personal split.
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: Offset.zero);
+          final chart = tester.getRect(
+            find.byKey(const Key('analytics-per-day-chart')),
+          );
+          // The busiest day in the 7 (Friday, the third bar from the left).
+          await mouse.moveTo(
+            Offset(
+              chart.left + 32 + (chart.width - 32) * 1.5 / 7,
+              chart.bottom - 40,
+            ),
+          );
+          await tester.pump();
+          await shot('01_7days_hover');
+          await mouse.moveTo(Offset.zero);
+          await tester.pump();
+          await mouse.removePointer();
+          // The keyboard cursor: Tab to the chart, two days back.
+          for (
+            var n = 0;
+            n < 40 &&
+                FocusManager.instance.primaryFocus?.debugLabel != 'BarChart';
+            n++
+          ) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await shot('02_7days_keyboard');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+          await shot('03_12weeks_keyboard');
+          // (Still on the chart: the period keys work from there.)
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+          await tester.tap(find.text('PERSONAL').first);
+          await shot('04_30days_personal');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: one task', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedOne,
+        steps: (shot) => shot('05_one_task'),
+      );
+    });
+
+    testWidgets('analytics $combo: one tall bar', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedSpike,
+        steps: (shot) async {
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+          await shot('06_spike_30days');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: empty', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        steps: (shot) => shot('07_empty'),
+      );
+    });
+
+    testWidgets('analytics $combo: error', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        overrides: [
+          completedInPeriodProvider.overrideWith(
+            (ref) => Stream<List<CompletedTask>>.error(
+              StateError('database is locked'),
+            ),
+          ),
+        ],
+        steps: (shot) => shot('08_error'),
+      );
+    });
+
+    testWidgets('analytics $combo: large text', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        textScale: 1.5,
+        steps: (shot) => shot('09_large_text'),
+      );
     });
   }
 }

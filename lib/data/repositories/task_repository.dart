@@ -18,7 +18,6 @@ enum TaskSort {
   final String label;
 }
 
-/// Declarative task filter used by every task view.
 /// One finished task as Analytics counts it (see
 /// [TaskRepository.watchCompletedBetween]).
 typedef CompletedTask = ({
@@ -29,6 +28,7 @@ typedef CompletedTask = ({
   int? actualMinutes,
 });
 
+/// Declarative task filter used by every task view.
 class TaskQuery {
   const TaskQuery({
     this.environment,

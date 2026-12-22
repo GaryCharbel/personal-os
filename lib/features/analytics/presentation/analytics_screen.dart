@@ -38,9 +38,11 @@ class AnalyticsScreen extends ConsumerWidget {
               title: 'Analytics',
               info:
                   'Counted from the tasks you have finished: archived ones '
-                  'count, reopened or deleted ones don’t. Follows the '
+                  'count, reopened or deleted ones don’t. A task counts '
+                  'under its current Work/Personal side. Follows the '
                   'Work/Personal view. 1, 2 and 3 switch between 7 days, '
-                  '30 days and 12 weeks; hover a bar for its day.',
+                  '30 days and 12 weeks. Hover a bar for its day, or Tab to '
+                  'the chart and use Left and Right.',
               actions: [
                 SegmentToggle<AnalyticsPeriod>(
                   key: const Key('analytics-period'),
@@ -82,22 +84,35 @@ class _Body extends ConsumerWidget {
         what: 'Couldn’t count your finished tasks.',
         onRetry: () => ref.invalidate(completedInPeriodProvider),
       ),
-      data: (days) => ListView(
-        padding: const EdgeInsets.fromLTRB(
-          Insets.xxl,
-          0,
-          Insets.xxl,
-          Insets.xxl,
+      data: (days) => LayoutBuilder(
+        builder: (context, constraints) => ListView(
+          key: const Key('analytics-body'),
+          padding: const EdgeInsets.fromLTRB(
+            Insets.xxl,
+            0,
+            Insets.xxl,
+            Insets.xxl,
+          ),
+          children: [
+            _Tiles(summary: completionSummary(days)),
+            const SizedBox(height: Insets.lg),
+            _PerDayCard(
+              days: days,
+              chartHeight: chartHeightFor(constraints.maxHeight),
+            ),
+          ],
         ),
-        children: [
-          _Tiles(summary: completionSummary(days)),
-          const SizedBox(height: Insets.lg),
-          _PerDayCard(days: days),
-        ],
       ),
     );
   }
 }
+
+/// The chart's height in a page body [available] pixels tall: what is left
+/// below the tiles and the card's header (about 260 px with normal text),
+/// from 200 up to 440, so it fills a tall window and still fits 1100x700
+/// without scrolling.
+double chartHeightFor(double available) =>
+    (available - 260).clamp(200.0, 440.0);
 
 /// "Tue 17 Mar" (or "Tue Mar 17"), following the date settings.
 String _dayName(DateTime day, DateFormats formats) =>
@@ -136,7 +151,7 @@ class _Tiles extends ConsumerWidget {
       StatTile(
         key: const Key('analytics-best'),
         label: 'Best day',
-        value: best == null ? '0' : '${best.count}',
+        value: best == null ? '–' : '${best.count}',
         footnote: best == null
             ? 'Nothing finished yet'
             : _dayName(best.day, formats),
@@ -160,9 +175,10 @@ class _Tiles extends ConsumerWidget {
 
 /// One bar per day of the period.
 class _PerDayCard extends ConsumerWidget {
-  const _PerDayCard({required this.days});
+  const _PerDayCard({required this.days, required this.chartHeight});
 
   final List<DayCompletions> days;
+  final double chartHeight;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -175,11 +191,16 @@ class _PerDayCard extends ConsumerWidget {
       key: const Key('analytics-per-day'),
       title: 'Completed per day',
       info:
-          'One bar per day, today on the right. Hover a bar for its date '
-          'and how it splits between Work and Personal.',
+          'One bar per day, today on the right. Hover a bar (or Tab to '
+          'the chart and use Left and Right) for its date and how it '
+          'splits between Work and Personal.',
       trailing: env == null
           ? null
-          : Pill(label: '${env.label} only', color: _colorFor(env, context)),
+          : Pill(
+              key: const Key('analytics-env-pill'),
+              label: '${env.label} only',
+              color: chartInk(context, _colorFor(env, context)),
+            ),
       child: total == 0
           ? EmptyState(
               key: const Key('analytics-empty'),
@@ -190,7 +211,7 @@ class _PerDayCard extends ConsumerWidget {
                   ? 'Tasks you finish are counted here, day by day.'
                   : 'Showing ${env.label} tasks only. Switch the view to All '
                         'to count everything, or finish a task to see it here.',
-              action: OutlinedButton.icon(
+              action: FilledButton.icon(
                 key: const Key('analytics-open-tasks'),
                 onPressed: () => context.go('/tasks'),
                 icon: const Icon(Icons.task_alt_rounded, size: 18),
@@ -199,6 +220,7 @@ class _PerDayCard extends ConsumerWidget {
             )
           : BarChart(
               key: const Key('analytics-per-day-chart'),
+              height: chartHeight,
               color: _colorFor(env, context),
               semanticLabel:
                   'Tasks completed per day in ${period.phrase}: $total in all',

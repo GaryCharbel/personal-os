@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
@@ -15,7 +16,8 @@ class ChartBar {
 
   final int value;
 
-  /// Shown on hover and read by screen readers ("Tue 17 Mar: 3 completed").
+  /// Shown above the bar on hover or keyboard focus, and read by screen
+  /// readers ("Tue 17 Mar: 3 completed").
   final String tooltip;
 
   /// Text under the bar; null leaves it unlabelled (long ranges label only
@@ -27,10 +29,36 @@ class ChartBar {
   final bool emphasis;
 }
 
-/// A column chart drawn from plain widgets: one bar per entry, the highest
-/// figure marked on a guide line, figures above the bars when there's room
-/// for them, and a tooltip on each bar.
-class BarChart extends StatelessWidget {
+/// The top of a chart's scale for a tallest value of [top]: a round number
+/// with room above the tallest bar (for its figure), so the guide line never
+/// runs along a bar's top. 0 when there is nothing to show.
+int niceAxisMax(int top) {
+  if (top <= 0) return 0;
+  final target = top + math.max(1, (top * 0.15).ceil());
+  const steps = [10, 15, 20, 25, 30, 40, 50, 60, 80];
+  for (var magnitude = 1; ; magnitude *= 10) {
+    for (final s in steps) {
+      // Steps are tenths of the magnitude; below 10 only whole ones count.
+      if ((s * magnitude) % 10 != 0) continue;
+      final v = s * magnitude ~/ 10;
+      if (v >= target) return v;
+    }
+  }
+}
+
+/// [color] as chart ink: as is on the dark theme, deeper on the light one so
+/// bars and labels keep their contrast on pale glass.
+Color chartInk(BuildContext context, Color color) =>
+    context.glass.isDark ? color : Color.lerp(color, Colors.black, 0.3)!;
+
+/// A column chart drawn from plain widgets: one bar per entry on a rounded
+/// scale with guide lines, figures above the bars when there's room for them,
+/// and the bar's description shown above it on hover.
+///
+/// The chart is one tab stop: Left and Right move between bars, Home and End
+/// jump to the first and last, and the bar under the cursor is outlined and
+/// described as on hover.
+class BarChart extends StatefulWidget {
   const BarChart({
     super.key,
     required this.bars,
@@ -46,148 +74,286 @@ class BarChart extends StatelessWidget {
   /// What the whole chart shows, for screen readers.
   final String? semanticLabel;
 
-  static const _gutter = 32.0;
-  static const _labelsHeight = 20.0;
-  static const _valueHeight = 22.0;
+  @override
+  State<BarChart> createState() => _BarChartState();
+}
+
+class _BarChartState extends State<BarChart> {
+  final _focus = FocusNode(debugLabel: 'BarChart');
+  bool _focused = false;
+  int? _hovered;
+
+  /// The bar the keyboard is on (the last, today, until moved).
+  int _cursor = -1;
+
+  int get _last => widget.bars.length - 1;
+
+  @override
+  void didUpdateWidget(BarChart old) {
+    super.didUpdateWidget(old);
+    // Another period: back to the last bar.
+    if (old.bars.length != widget.bars.length) {
+      _cursor = _last;
+      _hovered = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (widget.bars.isEmpty) return KeyEventResult.ignored;
+    final at = _cursor.clamp(0, _last);
+    final next = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowLeft => math.max(0, at - 1),
+      LogicalKeyboardKey.arrowRight => math.min(_last, at + 1),
+      LogicalKeyboardKey.home => 0,
+      LogicalKeyboardKey.end => _last,
+      _ => null,
+    };
+    if (next == null) return KeyEventResult.ignored;
+    setState(() {
+      _cursor = next;
+      _hovered = null;
+    });
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    final c = color ?? g.accent;
-    final top = bars.fold<int>(0, (m, b) => math.max(m, b.value));
-    final figure = context.text.labelSmall?.copyWith(
+    final bars = widget.bars;
+    final ink = chartInk(context, widget.color ?? g.accent);
+    final scaler = MediaQuery.textScalerOf(context);
+    final valueStyle = context.text.labelMedium?.copyWith(
+      fontWeight: FontWeight.w800,
+      color: g.textPrimary,
+      height: 1.2,
+    );
+    final axisStyle = context.text.labelSmall?.copyWith(
       color: g.textSecondary,
       fontWeight: FontWeight.w600,
+      height: 1.2,
     );
-    return Semantics(
-      container: true,
-      label: semanticLabel,
-      child: SizedBox(
-        height: height,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final slot = bars.isEmpty
-                ? 0.0
-                : (constraints.maxWidth - _gutter) / bars.length;
-            final showValues = slot >= 22;
-            final plot = height - _labelsHeight - _valueHeight;
-            final gap = (slot * 0.28).clamp(1.0, 14.0);
-            final barWidth = math.min(slot - gap, 56.0);
-            return Column(
-              children: [
-                SizedBox(
-                  height: plot + _valueHeight,
-                  child: Stack(
-                    children: [
-                      // The base line, and a guide at the highest figure.
-                      Positioned(
-                        left: _gutter,
-                        right: 0,
-                        bottom: 0,
-                        height: 1,
-                        child: ColoredBox(color: g.border),
-                      ),
-                      if (top > 0)
+    // Room for the figures and the date labels grows with the text size.
+    final valueHeight = scaler.scale(valueStyle?.fontSize ?? 12) * 1.2 + 6;
+    final labelsHeight = scaler.scale(axisStyle?.fontSize ?? 11) * 1.2 + 6;
+    final top = bars.fold<int>(0, (m, b) => math.max(m, b.value));
+    final axisMax = niceAxisMax(top);
+    final gutter = math.max(
+      28.0,
+      scaler.scale(axisStyle?.fontSize ?? 11) * 0.62 * '$axisMax'.length + 10,
+    );
+    final active =
+        _hovered ??
+        (_focused && bars.isNotEmpty ? _cursor.clamp(0, _last) : null);
+
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: _onKey,
+      onFocusChange: (f) => setState(() {
+        _focused = f;
+        if (f && (_cursor < 0 || _cursor > _last)) _cursor = _last;
+      }),
+      child: Semantics(
+        container: true,
+        label: widget.semanticLabel,
+        child: SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth - gutter;
+              final slot = bars.isEmpty ? 0.0 : width / bars.length;
+              final showValues = slot >= scaler.scale(20);
+              final plot = math.max(
+                24.0,
+                widget.height - labelsHeight - valueHeight,
+              );
+              final gap = (slot * 0.28).clamp(1.0, 14.0);
+              final barWidth = math.max(1.0, math.min(slot - gap, 56.0));
+              double barHeight(int v) => axisMax == 0 ? 0 : plot * v / axisMax;
+              // Where a value sits, from the top of the plot area.
+              double y(int v) => valueHeight + plot - barHeight(v);
+              return Column(
+                children: [
+                  SizedBox(
+                    height: plot + valueHeight,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // Guides at the top of the scale and half-way.
+                        for (final v in [
+                          if (axisMax > 0) axisMax,
+                          if (axisMax >= 2 && axisMax.isEven) axisMax ~/ 2,
+                        ])
+                          _Guide(
+                            top: y(v),
+                            gutter: gutter,
+                            label: '$v',
+                            style: axisStyle,
+                            color: g.border,
+                          ),
+                        // The base line.
                         Positioned(
-                          left: 0,
+                          left: gutter,
                           right: 0,
-                          top: _valueHeight - 8,
-                          height: 16,
+                          bottom: 0,
+                          height: 1,
+                          child: ColoredBox(color: g.textSecondary),
+                        ),
+                        Positioned.fill(
+                          left: gutter,
                           child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SizedBox(
-                                width: _gutter - 6,
-                                child: Text(
-                                  '$top',
-                                  style: figure,
-                                  maxLines: 1,
-                                  textAlign: TextAlign.right,
-                                  overflow: TextOverflow.clip,
+                              for (final (i, b) in bars.indexed)
+                                Expanded(
+                                  child: _Bar(
+                                    bar: b,
+                                    color: ink,
+                                    width: barWidth,
+                                    height: barHeight(b.value),
+                                    showValue: showValues,
+                                    valueStyle: valueStyle,
+                                    focused: _focused && active == i,
+                                    onHover: (inside) => setState(() {
+                                      if (inside) {
+                                        _hovered = i;
+                                      } else if (_hovered == i) {
+                                        _hovered = null;
+                                      }
+                                    }),
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Container(
-                                  height: 1,
-                                  color: g.border.withValues(alpha: 0.9),
-                                ),
-                              ),
                             ],
                           ),
                         ),
-                      Positioned.fill(
-                        left: _gutter,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            for (final b in bars)
-                              Expanded(
-                                child: _Bar(
-                                  bar: b,
-                                  color: c,
-                                  width: barWidth,
-                                  height: top == 0 ? 0 : plot * b.value / top,
-                                  showValue: showValues,
+                        if (active != null)
+                          Positioned.fill(
+                            left: gutter,
+                            child: IgnorePointer(
+                              child: CustomSingleChildLayout(
+                                delegate: _TipLayout(
+                                  anchorX: slot * (active + 0.5),
+                                  // Above the bar's figure, if it has one.
+                                  above:
+                                      y(bars[active].value) -
+                                      (showValues && bars[active].value > 0
+                                          ? valueHeight
+                                          : 0),
                                 ),
+                                child: _Tip(text: bars[active].tooltip),
                               ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  height: _labelsHeight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: _gutter, top: 4),
-                    child: Row(
-                      children: [
-                        for (final (i, b) in bars.indexed)
-                          Expanded(
-                            child: b.label == null
-                                ? const SizedBox.shrink()
-                                // A label may be wider than a thin bar's
-                                // slot: it spills over its neighbours'
-                                // (unlabelled) slots, centred, except at
-                                // the ends of a dense chart, where it
-                                // stays inside the chart.
-                                : OverflowBox(
-                                    minWidth: 0,
-                                    maxWidth: 120,
-                                    alignment: slot >= 64
-                                        ? Alignment.center
-                                        : i == 0
-                                        ? Alignment.centerLeft
-                                        : i == bars.length - 1
-                                        ? Alignment.centerRight
-                                        : Alignment.center,
-                                    child: Text(
-                                      b.label!,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      textAlign: TextAlign.center,
-                                      style: figure?.copyWith(
-                                        color: b.emphasis
-                                            ? g.textPrimary
-                                            : g.textSecondary,
-                                        fontWeight: b.emphasis
-                                            ? FontWeight.w800
-                                            : FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
+                            ),
                           ),
                       ],
                     ),
                   ),
-                ),
-              ],
-            );
-          },
+                  SizedBox(
+                    height: labelsHeight,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: gutter, top: 4),
+                      child: Row(
+                        children: [
+                          for (final (i, b) in bars.indexed)
+                            Expanded(
+                              child: b.label == null
+                                  ? const SizedBox.shrink()
+                                  // A label may be wider than a thin bar's
+                                  // slot: it spills over its neighbours'
+                                  // (unlabelled) slots, centred, except at
+                                  // the ends of a dense chart, where it
+                                  // stays inside the chart.
+                                  : OverflowBox(
+                                      minWidth: 0,
+                                      maxWidth: 160,
+                                      maxHeight: labelsHeight,
+                                      alignment: slot >= 64
+                                          ? Alignment.topCenter
+                                          : i == 0
+                                          ? Alignment.topLeft
+                                          : i == _last
+                                          ? Alignment.topRight
+                                          : Alignment.topCenter,
+                                      child: Text(
+                                        b.label!,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        textAlign: TextAlign.center,
+                                        style: axisStyle?.copyWith(
+                                          color: b.emphasis
+                                              ? g.textPrimary
+                                              : g.textSecondary,
+                                          fontWeight: b.emphasis
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
+}
+
+/// A horizontal guide line with its figure in the gutter.
+class _Guide extends StatelessWidget {
+  const _Guide({
+    required this.top,
+    required this.gutter,
+    required this.label,
+    required this.style,
+    required this.color,
+  });
+
+  final double top;
+  final double gutter;
+  final String label;
+  final TextStyle? style;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: 0,
+    right: 0,
+    top: top,
+    height: 1,
+    child: OverflowBox(
+      maxHeight: 40,
+      alignment: Alignment.center,
+      child: Row(
+        children: [
+          SizedBox(
+            width: gutter - 6,
+            child: Text(
+              label,
+              style: style,
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.right,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(child: Container(height: 1, color: color)),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Bar extends StatelessWidget {
@@ -197,6 +363,9 @@ class _Bar extends StatelessWidget {
     required this.width,
     required this.height,
     required this.showValue,
+    required this.valueStyle,
+    required this.focused,
+    required this.onHover,
   });
 
   final ChartBar bar;
@@ -204,59 +373,143 @@ class _Bar extends StatelessWidget {
   final double width;
   final double height;
   final bool showValue;
+  final TextStyle? valueStyle;
+  final bool focused;
+  final ValueChanged<bool> onHover;
 
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
     final strength = bar.emphasis ? 1.0 : 0.9;
+    final barHeight = bar.value == 0 ? 3.0 : math.max(height, 4.0);
     // The whole column answers the hover, not only the (maybe tiny) bar.
-    return Tooltip(
-      message: bar.tooltip,
+    return MouseRegion(
+      onEnter: (_) => onHover(true),
+      onExit: (_) => onHover(false),
       child: Semantics(
         label: bar.tooltip,
         excludeSemantics: true,
-        child: SizedBox.expand(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (showValue && bar.value > 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '${bar.value}',
-                    maxLines: 1,
-                    style: context.text.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: g.textPrimary,
-                      height: 1.1,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.bottomCenter,
+          children: [
+            // Fills the column so all of it takes the hover.
+            const Positioned.fill(child: ColoredBox(color: Colors.transparent)),
+            AnimatedContainer(
+              duration: context.motion(Motion.medium),
+              curve: Motion.curve,
+              width: width,
+              // Zero still shows a stub on the base line.
+              height: barHeight,
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(Radii.sm / 2),
+                ),
+                color: bar.value == 0
+                    ? g.textSecondary.withValues(alpha: 0.45)
+                    : null,
+                gradient: bar.value == 0
+                    ? null
+                    : LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          color.withValues(alpha: strength),
+                          color.withValues(alpha: strength * 0.82),
+                        ],
+                      ),
+              ),
+            ),
+            if (showValue && bar.value > 0)
+              Positioned(
+                left: -20,
+                right: -20,
+                bottom: barHeight + 4,
+                child: Text(
+                  '${bar.value}',
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.center,
+                  style: valueStyle,
+                ),
+              ),
+            // The keyboard cursor: an outline around the whole column.
+            if (focused)
+              Positioned.fill(
+                key: const Key('bar-chart-cursor'),
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(Radii.sm / 2),
+                      border: Border.all(color: g.textPrimary, width: 2),
                     ),
                   ),
                 ),
-              AnimatedContainer(
-                duration: context.motion(Motion.medium),
-                curve: Motion.curve,
-                width: width,
-                // Zero still shows a stub on the base line.
-                height: bar.value == 0 ? 3 : math.max(height, 4),
-                decoration: BoxDecoration(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(Radii.sm / 2),
-                  ),
-                  color: bar.value == 0 ? g.border : null,
-                  gradient: bar.value == 0
-                      ? null
-                      : LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            color.withValues(alpha: strength),
-                            color.withValues(alpha: strength * 0.8),
-                          ],
-                        ),
-                ),
               ),
-            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Places the description above its bar, kept inside the chart's width.
+class _TipLayout extends SingleChildLayoutDelegate {
+  const _TipLayout({required this.anchorX, required this.above});
+
+  final double anchorX;
+
+  /// The top of what the tip must not cover (the bar, or its figure).
+  final double above;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: math.min(380, constraints.maxWidth));
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    final x = (anchorX - child.width / 2)
+        .clamp(0.0, math.max(0.0, size.width - child.width))
+        .toDouble();
+    // Above the bar; on a full-height bar it may rise into the card's
+    // header, never past it.
+    final y = math.max(above - child.height - 6, -child.height);
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(_TipLayout old) =>
+      old.anchorX != anchorX || old.above != above;
+}
+
+class _Tip extends StatelessWidget {
+  const _Tip({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Container(
+      key: const Key('bar-chart-tip'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: g.solid,
+        borderRadius: BorderRadius.circular(Radii.sm),
+        border: Border.all(color: g.textSecondary.withValues(alpha: 0.5)),
+        boxShadow: [
+          BoxShadow(
+            color: g.shadow,
+            blurRadius: 14,
+            offset: const Offset(0, 4),
           ),
+        ],
+      ),
+      child: Text(
+        text,
+        style: context.text.bodySmall?.copyWith(
+          color: g.textPrimary,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );

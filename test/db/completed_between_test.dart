@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/test_db.dart';
 
@@ -105,4 +106,39 @@ void main() {
     expect(seen.first, 0);
     expect(seen.last, 1);
   });
+
+  test('a repeating task finished twice counts twice', () async {
+    final first = await tasks.create(
+      title: 'Weekly review',
+      environment: LifeEnvironment.work,
+      dueAt: DateTime(2026, 3, 13, 9),
+      recurrence: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+    );
+    final second = await tasks.setStatus(first, TaskStatus.completed);
+    expect(second, isNotNull, reason: 'completing spawns the next one');
+    await tasks.setStatus(second!, TaskStatus.completed);
+    // setStatus stamps the real time: move both into the fixed range.
+    await tasks.update(
+      first,
+      TasksCompanion(completedAt: Value(DateTime(2026, 3, 13, 10))),
+    );
+    await tasks.update(
+      second,
+      TasksCompanion(completedAt: Value(DateTime(2026, 3, 18, 10))),
+    );
+    final rows = await tasks.watchCompletedBetween(start, end).first;
+    expect(rows, hasLength(2));
+  });
+
+  test(
+    'a task moved to Personal after it was finished counts as Personal',
+    () async {
+      // Analytics reads the task's side as it is now, not as it was when it
+      // was finished.
+      final id = await finished('Expense report', DateTime(2026, 3, 16, 9));
+      await tasks.moveToEnvironment([id], LifeEnvironment.personal);
+      final rows = await tasks.watchCompletedBetween(start, end).first;
+      expect(rows.single.environment, LifeEnvironment.personal);
+    },
+  );
 }

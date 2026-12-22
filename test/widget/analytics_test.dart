@@ -1,11 +1,13 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/core/widgets/charts.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -72,6 +74,19 @@ void main() {
       .map((t) => t.data)
       .join(' | ');
 
+  testWidgets('large system text at the smallest window: nothing clips', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await finished(tester, DateTime(2026, 3, 16, 9));
+    await finished(tester, DateTime(2026, 3, 16, 10));
+    await finished(tester, DateTime(2026, 3, 17, 9));
+    await open(tester);
+    expect(find.byKey(const Key('analytics-per-day-chart')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('counts the last 7 days, with a bar per day', (tester) async {
     await finished(tester, DateTime(2026, 3, 12, 9)); // first day of 7
     await finished(tester, DateTime(2026, 3, 16, 9));
@@ -102,6 +117,19 @@ void main() {
       'Mon 16 Mar: 3 completed (2 Work, 1 Personal)',
     );
     expect(find.byKey(const Key('analytics-empty')), findsNothing);
+    // The whole page fits the smallest window.
+    expect(
+      tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byKey(const Key('analytics-body')),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position
+          .maxScrollExtent,
+      0,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -163,6 +191,7 @@ void main() {
   testWidgets('empty: says so and leads to Tasks', (tester) async {
     await open(tester);
     expect(find.text('Nothing completed in the last 7 days'), findsOneWidget);
+    expect(tile(tester, 'analytics-best'), contains('–'));
     expect(tile(tester, 'analytics-best'), contains('Nothing finished yet'));
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const Key('analytics-open-tasks')));
@@ -241,7 +270,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Ctrl+8 opens Analytics', (tester) async {
+  testWidgets('Ctrl+<its place among the sections> opens Analytics', (
+    tester,
+  ) async {
+    // The digit follows the sidebar order, as the shell assigns it (Ctrl+8
+    // on develop today, Ctrl+9 once Habits lands before it).
+    final i = appSections
+        .where((s) => s.group != SectionGroup.system)
+        .toList()
+        .indexWhere((s) => s.id == 'analytics');
+    expect(i, isNonNegative);
+    expect(i, lessThan(9));
     await pumpPersonalOs(
       tester,
       db: db,
@@ -250,9 +289,91 @@ void main() {
       overrides: [nowProvider.overrideWithValue(_now)],
     );
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit8);
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+    );
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settleApp(tester);
     expect(find.byKey(const Key('analytics-per-day')), findsOneWidget);
+  });
+
+  String? tip(WidgetTester tester) {
+    final f = find.descendant(
+      of: find.byKey(const Key('bar-chart-tip')),
+      matching: find.byType(Text),
+    );
+    return f.evaluate().isEmpty ? null : tester.widget<Text>(f).data;
+  }
+
+  bool chartFocused() =>
+      FocusManager.instance.primaryFocus?.debugLabel == 'BarChart';
+
+  testWidgets('the chart is one tab stop; arrows, Home and End move by day', (
+    tester,
+  ) async {
+    await finished(tester, DateTime(2026, 3, 12, 9));
+    await finished(tester, DateTime(2026, 3, 16, 9));
+    await open(tester);
+    expect(tip(tester), isNull);
+    for (var n = 0; n < 40 && !chartFocused(); n++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(chartFocused(), isTrue);
+    // Starts on today, outlined and described.
+    expect(tip(tester), 'Wed 18 Mar: 0 completed');
+    expect(find.byKey(const Key('bar-chart-cursor')), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(tip(tester), 'Mon 16 Mar: 1 completed (1 Work, 0 Personal)');
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pump();
+    expect(tip(tester), 'Thu 12 Mar: 1 completed (1 Work, 0 Personal)');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft); // stays put
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(tip(tester), 'Fri 13 Mar: 0 completed');
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pump();
+    expect(tip(tester), 'Wed 18 Mar: 0 completed');
+
+    // The period keys still work from the chart.
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await settleApp(tester);
+    expect(tile(tester, 'analytics-completed'), contains('The last 30 days'));
+    expect(chartFocused(), isTrue);
+    expect(tip(tester), 'Wed 18 Mar: 0 completed');
+
+    // One stop only: the next Tab leaves the chart, and the tip goes.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(chartFocused(), isFalse);
+    expect(tip(tester), isNull);
+    expect(find.byKey(const Key('bar-chart-cursor')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hovering a bar describes it above the bar, inside the chart', (
+    tester,
+  ) async {
+    await finished(tester, DateTime(2026, 3, 18, 8));
+    await finished(tester, DateTime(2026, 3, 18, 9));
+    await open(tester);
+    final chart = tester.getRect(
+      find.byKey(const Key('analytics-per-day-chart')),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(Offset(chart.right - 4, chart.bottom - 40));
+    await tester.pump();
+    expect(tip(tester), 'Wed 18 Mar: 2 completed (2 Work, 0 Personal)');
+    final tipRect = tester.getRect(find.byKey(const Key('bar-chart-tip')));
+    expect(tipRect.right, lessThanOrEqualTo(chart.right + 0.5));
+    await mouse.moveTo(Offset.zero);
+    await tester.pump();
+    expect(tip(tester), isNull);
   });
 }

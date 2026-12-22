@@ -118,8 +118,10 @@ void main() {
     });
 
     test('a range across a daylight-saving change has one bucket per day', () {
-      // Whatever the machine's zone, calendar days are stepped by date, so
-      // a 23- or 25-hour day never skips or repeats a day.
+      // Late March holds a clock change in Europe and the Middle East: there,
+      // stepping by 24 hours would skip or repeat a day; stepping by date
+      // doesn't. This can only fail on a machine in such a zone: on a UTC
+      // machine (CI) there is no clock change and it always passes.
       final days = completedPerDay(
         const [],
         DateTime(2026, 3, 25),
