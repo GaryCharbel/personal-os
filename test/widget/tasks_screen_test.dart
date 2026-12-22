@@ -1250,7 +1250,7 @@ void main() {
     testWidgets('the empty page fits', (tester) async {
       doubleText(tester);
       await pumpApp(tester, size: const Size(1100, 700));
-      expect(find.text('Tasks'), findsWidgets);
+      expect(find.text('Nothing to do yet'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1278,7 +1278,10 @@ void main() {
           environment: LifeEnvironment.work,
           priority: Priority.high,
           projectId: projectId,
-          dueAt: DateTime.now().add(const Duration(days: 2)),
+          // A fixed date in another year: the longest due label ("24 Sept
+          // 2031"-style), whatever today is. (The details panel words the
+          // date from the system clock, not the clock provider.)
+          dueAt: DateTime(2031, 9, 24),
           tagIds: tagIds,
         ),
       );
