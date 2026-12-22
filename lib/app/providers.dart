@@ -12,6 +12,7 @@ import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
+import '../data/repositories/focus_repository.dart';
 import '../data/repositories/habit_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/project_repository.dart';
@@ -89,6 +90,16 @@ final habitRepositoryProvider = Provider(
 );
 final tagRepositoryProvider = Provider(
   (ref) => TagRepository(ref.watch(databaseProvider)),
+);
+
+/// The clock focus sessions run on: "now" for starting, pausing and
+/// stopping, and for the timer on screen. Overridden in tests.
+final focusClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+final focusRepositoryProvider = Provider(
+  (ref) => FocusRepository(
+    ref.watch(databaseProvider),
+    clock: ref.watch(focusClockProvider),
+  ),
 );
 final settingsRepositoryProvider = Provider(
   (ref) => SettingsRepository(ref.watch(databaseProvider)),

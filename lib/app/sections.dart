@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/focus/presentation/focus_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
@@ -102,6 +103,15 @@ final List<AppSection> appSections = [
     path: '/notes',
     usesEnvironment: true,
     builder: (context, state) => const NotesScreen(),
+  ),
+  // Last in the main group, so the earlier pages keep their Ctrl+number.
+  AppSection(
+    id: 'focus',
+    label: 'Focus',
+    icon: Icons.center_focus_strong_rounded,
+    path: '/focus',
+    usesEnvironment: true,
+    builder: (context, state) => const FocusScreen(),
   ),
   AppSection(
     id: 'settings',

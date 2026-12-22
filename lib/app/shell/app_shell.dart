@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass.dart';
 import '../../features/capture/presentation/quick_capture_dialog.dart';
+import '../../features/focus/application/focus.dart';
+import '../../features/focus/application/focus_actions.dart';
+import '../../features/focus/presentation/focus_recovery_dialog.dart';
 import '../providers.dart';
 import '../sections.dart';
 import 'right_panel.dart';
@@ -34,6 +37,12 @@ class QuickCaptureIntent extends Intent {
   const QuickCaptureIntent();
 }
 
+/// Ctrl+Shift+F: start a focus session as set up, or stop the open one,
+/// from any page.
+class StartOrStopFocusIntent extends Intent {
+  const StartOrStopFocusIntent();
+}
+
 /// Three-area desktop layout: floating sidebar · workspace · right panel.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.location, required this.child});
@@ -50,6 +59,8 @@ class AppShell extends ConsumerWidget {
         const OpenSettingsIntent(),
     const SingleActivator(LogicalKeyboardKey.space, control: true):
         const QuickCaptureIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true):
+        const StartOrStopFocusIntent(),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -79,6 +90,14 @@ class AppShell extends ConsumerWidget {
     ref.listen(reminderOpenRequestsProvider, (_, _) {
       GoRouter.of(context).go('/reminders');
     });
+    // Stamps a running focus session as alive, on every page and while the
+    // window is in the tray.
+    ref.listen(focusHeartbeatProvider, (_, _) {});
+    // A focus session left open by a quit or a crash: ask what to do with
+    // it (read once, at launch).
+    ref.listen(focusRecoveryProvider, (_, next) {
+      if (next.value case final open?) showFocusRecovery(context, open);
+    });
     final settings = ref.watch(settingsProvider);
     final ctrl = ref.read(settingsProvider.notifier);
     final width = MediaQuery.sizeOf(context).width;
@@ -107,6 +126,15 @@ class AppShell extends ConsumerWidget {
           ),
           QuickCaptureIntent: CallbackAction<QuickCaptureIntent>(
             onInvoke: (_) => showQuickCapture(context),
+          ),
+          StartOrStopFocusIntent: CallbackAction<StartOrStopFocusIntent>(
+            onInvoke: (_) {
+              FocusActions.of(context).startOrStop().then((started) {
+                // Show the timer that just started.
+                if (started && context.mounted) context.go('/focus');
+              });
+              return null;
+            },
           ),
           GoToSectionIntent: CallbackAction<GoToSectionIntent>(
             onInvoke: (i) {
