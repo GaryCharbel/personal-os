@@ -1,4 +1,4 @@
-// Renders the Habits page from the REAL widget tree to PNGs for visual review
+// Renders the Habits page and a habit's details from the REAL widget tree to PNGs for visual review
 // (and PR screenshots). Not part of the test suite.
 // Run:  flutter test tool/review/habits_screens_test.dart
 // Output: build/review_frames/habits_*.png
@@ -8,8 +8,9 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,7 @@ import 'package:path/path.dart' as p;
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -37,7 +39,8 @@ Future<void> _loadFont(String family, List<String> files) async {
   await loader.load();
 }
 
-/// A believable set of habits, with the last weeks filled in.
+/// A believable set of habits, added half a year ago, with the days since
+/// filled in.
 Future<void> _seed(AppDatabase db) async {
   final habits = HabitRepository(db);
   final now = DateTime.now();
@@ -60,8 +63,14 @@ Future<void> _seed(AppDatabase db) async {
       weekdayMask: maskOf(weekdays),
       color: color,
     );
-    for (var i = 0; i < 60; i++) {
-      final day = today.subtract(Duration(days: i));
+    await habits.update(
+      id,
+      HabitsCompanion(
+        createdAt: Value(DateTime(today.year, today.month, today.day - 200)),
+      ),
+    );
+    for (var i = 0; i < 190; i++) {
+      final day = DateTime(today.year, today.month, today.day - i);
       if (done(i, day)) await habits.setDone(id, day, true);
     }
   }
@@ -71,7 +80,12 @@ Future<void> _seed(AppDatabase db) async {
     env: LifeEnvironment.work,
     done: (i, d) => i >= 1 && i <= 23,
   );
-  await habit('Reading', color: 0xFF14B8A6, done: (i, d) => i <= 8);
+  // (a run going now, and a patchy half year behind it)
+  await habit(
+    'Reading',
+    color: 0xFF14B8A6,
+    done: (i, d) => i <= 8 || (i > 12 && i % 9 != 4 && (i * 7) % 23 > 3),
+  );
   await habit(
     'Gym',
     schedule: HabitSchedule.weekly,
@@ -204,6 +218,60 @@ Future<void> main() async {
       await tester.tap(find.text('TIMES A WEEK'));
       await shot('editor_times');
       await tester.tap(find.text('Cancel'));
+      await settle();
+      // One habit's history: its figures, calendar and weeks.
+      await tester.tap(find.text('Reading'));
+      await shot('details');
+      // A missed day, ticked from the calendar, with its tooltip.
+      final now = DateTime.now();
+      final missed = dayKey(DateTime(now.year, now.month, now.day - 10));
+      final cell = find.byWidgetPredicate((w) {
+        final k = w.key;
+        return k is ValueKey<String> &&
+            k.value.startsWith('habit-heat-') &&
+            k.value.endsWith(missed);
+      });
+      await tester.tap(cell);
+      await settle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(cell));
+      await tester.pump(const Duration(seconds: 2));
+      await shot('details_ticked');
+      await mouse.moveTo(Offset.zero);
+      await settle();
+      // A number of times a week: its figures are in weeks.
+      await tester.tap(find.byKey(const Key('habit-back')));
+      await settle();
+      await tester.tap(find.text('Gym'));
+      await shot('details_weekly');
+      await tester.drag(
+        find.byKey(const Key('habit-details')),
+        const Offset(0, -600),
+      );
+      await shot('details_weekly_end');
+      await tester.tap(find.byKey(const Key('habit-back')));
+      await settle();
+      // Chosen days: missed days and days that aren't its days, together.
+      await tester.tap(find.text('Boxing'));
+      await shot('details_days');
+      // The calendar from the keyboard: the cursor's ring, two weeks back.
+      Focus.of(
+        tester.element(
+          find
+              .descendant(
+                of: find.byKey(const Key('habit-heat-grid')),
+                matching: find.byType(Row),
+              )
+              .first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await shot('details_days_focused');
+      await tester.tap(find.byKey(const Key('habit-back')));
       await settle();
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);

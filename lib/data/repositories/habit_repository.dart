@@ -34,6 +34,12 @@ class HabitRepository {
             ..orderBy([(l) => OrderingTerm.asc(l.day)]))
           .watch();
 
+  /// Habit [id], live: null when it doesn't exist (a deleted one is still
+  /// there, with its `deletedAt`).
+  Stream<Habit?> watchHabit(String id) => (_db.select(
+    _db.habits,
+  )..where((h) => h.id.equals(id))).watchSingleOrNull();
+
   Future<Habit?> getHabit(String id) =>
       (_db.select(_db.habits)..where((h) => h.id.equals(id))).getSingleOrNull();
 

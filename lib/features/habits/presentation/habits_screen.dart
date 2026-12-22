@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,11 +11,13 @@ import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
 import '../application/habit_actions.dart';
+import '../application/habit_stats.dart';
 import '../application/habits.dart';
 import 'habit_editor.dart';
+import 'habit_tiles.dart';
 
-/// Every habit with this week's days to tick and its streak. Follows the
-/// Work/Personal view.
+/// Every habit with this week's days to tick and its streak, under a
+/// summary of them all. Follows the Work/Personal view.
 class HabitsScreen extends ConsumerWidget {
   const HabitsScreen({super.key});
 
@@ -39,8 +42,9 @@ class HabitsScreen extends ConsumerWidget {
                   'Tick a day when you’ve done it (today, or an earlier day '
                   'of this week). A streak counts the scheduled days done in '
                   'a row, or the weeks that reached their number; today and '
-                  'this week still being open don’t break it. Follows the '
-                  'Work/Personal view. Add one with N.',
+                  'this week still being open don’t break it. Click a '
+                  'habit’s name for its history. Follows the Work/Personal '
+                  'view. Add one with N.',
               actions: [
                 Tooltip(
                   message: 'New habit (N)',
@@ -81,6 +85,8 @@ class HabitsScreen extends ConsumerWidget {
                           Insets.xxl,
                         ),
                         children: [
+                          _Summary(habits: habits),
+                          const SizedBox(height: Insets.lg),
                           GlassCard(
                             padding: const EdgeInsets.fromLTRB(
                               Insets.lg,
@@ -103,6 +109,73 @@ class HabitsScreen extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The habits in view in three figures: today, this week, and the longest
+/// streak going.
+class _Summary extends ConsumerWidget {
+  const _Summary({required this.habits});
+
+  final List<HabitEntry> habits;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final today = ref.watch(todayProvider);
+    final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
+    final s = habitsSummary(habits, today, weekStart: weekStart);
+    final left = s.dueToday - s.doneToday;
+    final best = s.streakHabit;
+    return HabitTileRow(
+      key: const Key('habits-summary'),
+      tiles: [
+        Tooltip(
+          message:
+              'Of the habits due today, those done. A number of times a '
+              'week is due until the week reaches it.',
+          child: StatTile(
+            key: const Key('habits-tile-today'),
+            label: 'Done today',
+            value: s.dueToday == 0 ? '–' : '${s.doneToday} of ${s.dueToday}',
+            footnote: s.dueToday == 0
+                ? 'Nothing due today'
+                : left == 0
+                ? 'All done'
+                : '$left to go',
+            icon: Icons.check_circle_rounded,
+            color: AppPalette.success,
+          ),
+        ),
+        Tooltip(
+          message:
+              'Times done this week, of the times meant across these '
+              'habits (each counts up to its own number)',
+          child: StatTile(
+            key: const Key('habits-tile-week'),
+            label: 'This week',
+            value: percentLabel(s.weekDone, s.weekTarget),
+            // (only habits a number of times a week, started this week:
+            // nothing to be a share of yet)
+            footnote: s.weekTarget == 0 && s.weekWaiting > 0
+                ? 'Counts from ${s.weekWaiting == 1 ? 'its' : 'their'} '
+                      'first whole week'
+                : '${s.weekDone} of ${s.weekTarget} times',
+            icon: Icons.date_range_rounded,
+          ),
+        ),
+        Tooltip(
+          message: 'The longest streak going among these habits',
+          child: StatTile(
+            key: const Key('habits-tile-streak'),
+            label: 'Longest streak',
+            value: best == null ? '–' : streakFigure(s.streak),
+            footnote: best == null ? 'No streak yet' : '“${best.name}”',
+            icon: Icons.local_fire_department_rounded,
+            color: AppPalette.warning,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -182,13 +255,29 @@ class _HabitRow extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  h.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: g.textPrimary,
+                Tooltip(
+                  message: 'Open its history',
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: ValueKey('habit-open-${h.id}'),
+                      borderRadius: BorderRadius.circular(Radii.sm),
+                      onTap: () => context.go(
+                        Uri(
+                          path: '/habits',
+                          queryParameters: {'id': h.id},
+                        ).toString(),
+                      ),
+                      child: Text(
+                        h.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: g.textPrimary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 Tooltip(
@@ -213,7 +302,8 @@ class _HabitRow extends ConsumerWidget {
             _Day(habit: h, day: start.addDays(i), today: today, done: done),
           const SizedBox(width: Insets.md),
           SizedBox(
-            width: 104,
+            // (room for "26-week streak")
+            width: 112,
             child: Tooltip(
               message: streak.inWeeks
                   ? 'Weeks in a row that reached its number'
@@ -235,12 +325,15 @@ class _HabitRow extends ConsumerWidget {
           IconButton(
             key: ValueKey('habit-edit-${h.id}'),
             tooltip: 'Edit',
+            // (compact: the room goes to the row's details line)
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.edit_outlined, size: 20),
             onPressed: () => showHabitEditor(context, habit: h),
           ),
           IconButton(
             key: ValueKey('habit-delete-${h.id}'),
             tooltip: 'Delete',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.delete_outline_rounded, size: 20),
             onPressed: () => _delete(context),
           ),
