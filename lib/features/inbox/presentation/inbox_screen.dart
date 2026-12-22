@@ -347,6 +347,17 @@ class _InboxRowState extends ConsumerState<_InboxRow> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            // The keys that organise it, while it has the
+                            // keyboard (N here makes a note, not a new item).
+                            if (_focused)
+                              Text(
+                                organiseKeysHint,
+                                key: ValueKey('inbox-keys-${item.id}'),
+                                style: context.text.labelMedium?.copyWith(
+                                  color: g.accent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                           ],
                         ),
                       ],

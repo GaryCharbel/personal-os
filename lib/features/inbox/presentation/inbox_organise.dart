@@ -17,6 +17,15 @@ import '../../tasks/application/task_list.dart';
 import '../application/inbox_actions.dart';
 import '../application/inbox_organise.dart';
 
+/// Where an organise editor's text came from (its title's ⓘ).
+const fromInbox =
+    'From your Inbox; it stays there until you save. Undo afterwards '
+    'puts it back.';
+
+/// The keys that organise a focused row, as the button and the row say
+/// them.
+const organiseKeysHint = 'T task, N note, R reminder, E event';
+
 /// The key that makes a focused Inbox row [kind] (T, N, R, E).
 LogicalKeyboardKey organiseKey(OrganiseKind kind) => switch (kind) {
   OrganiseKind.task => LogicalKeyboardKey.keyT,
@@ -55,17 +64,10 @@ Future<bool> showOrganise(
   }
 
   if (kind == OrganiseKind.task) {
-    // (the box closes with true only once the item has left the Inbox)
-    final left = await showDialog<bool>(
-      context: navigator.context,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
-      builder: (_) =>
-          QuickCaptureDialog(initialText: item.content, organising: item),
-    );
-    return left ?? false;
+    return showOrganiseAsTask(navigator.context, item);
   }
 
-  final now = DateTime.now();
+  final now = container.read(nowProvider);
   final c = organiseParse(
     container.read(captureParserProvider),
     item.content,
@@ -89,6 +91,7 @@ Future<bool> showOrganise(
           initial: organiseNoteDraft(c, projectSides: projectSides),
           actions: actions,
           heading: 'Make it a note',
+          headingInfo: fromInbox,
           onSave: (d) => track(inbox.organiseAsNote(item, d)),
         ),
       );
@@ -97,9 +100,10 @@ Future<bool> showOrganise(
       await showDialog<void>(
         context: navigator.context,
         builder: (_) => ReminderEditor(
-          initial: organiseReminderDraft(c, now),
+          initial: organiseReminderDraft(c, now, whole: item.content),
           actions: actions,
           heading: 'Make it a reminder',
+          headingInfo: fromInbox,
           onSave: (d, at) => track(inbox.organiseAsReminder(item, d, at)),
         ),
       );
@@ -110,12 +114,14 @@ Future<bool> showOrganise(
           initial: organiseEventDraft(
             c,
             now,
+            whole: item.content,
             defaultReminder: container
                 .read(settingsProvider)
                 .defaultEventReminder,
             projectSides: projectSides,
           ),
           heading: 'Make it an event',
+          headingInfo: fromInbox,
           onSave: (d) => track(inbox.organiseAsEvent(item, d)),
         ),
       );
@@ -176,7 +182,7 @@ class OrganiseMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: 'Make it a task, note, reminder or event (T, N, R, E)',
+    message: 'Organise ($organiseKeysHint)',
     child: OutlinedButton.icon(
       key: ValueKey('inbox-organise-${item.id}'),
       onPressed: () => _open(context),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/features/capture/presentation/quick_capture_dialog.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -200,7 +202,10 @@ void main() {
       () => (db.select(db.reminders)..where((r) => r.deletedAt.isNull())).get(),
     );
     expect(reminders.single.title, 'Call Alex Doe');
-    expect(find.text('Made “Call Alex Doe” a reminder.'), findsOneWidget);
+    expect(
+      find.textContaining('Made “Call Alex Doe” a reminder. It goes off'),
+      findsOneWidget,
+    );
 
     // The next row has the keyboard: E makes it an event.
     await press(tester, LogicalKeyboardKey.keyE);
@@ -217,8 +222,9 @@ void main() {
     expect(await waiting(tester), isEmpty);
   });
 
-  testWidgets('on the item’s own side; the toast says so when the view '
-      'hides it', (tester) async {
+  testWidgets('on the item’s own side, viewing both: nothing to add', (
+    tester,
+  ) async {
     await add('Book the dentist', env: LifeEnvironment.personal);
     await open(tester);
     await pick(tester, 'Book the dentist');
@@ -229,8 +235,122 @@ void main() {
       (await liveTasks(tester)).single.environment,
       LifeEnvironment.personal,
     );
-    // Viewing both sides: nothing to add.
     expect(find.text('Made “Book the dentist” a task.'), findsOneWidget);
+  });
+
+  testWidgets('made on the side the view hides: the toast names it, and '
+      'keeps Undo', (tester) async {
+    await add('Gym after work #personal');
+    await open(tester);
+    await tester.tap(find.text('WORK').first);
+    await settleApp(tester);
+    await pick(tester, 'Gym after work #personal');
+    await press(tester, LogicalKeyboardKey.keyT);
+    await tester.tap(find.byKey(const Key('capture-add')));
+    await settleApp(tester);
+    expect(
+      (await liveTasks(tester)).single.environment,
+      LifeEnvironment.personal,
+    );
+    expect(
+      find.text(
+        'Made “Gym after work” a task, on the Personal side (you’re '
+        'viewing Work).',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Undo'), findsOneWidget);
+  });
+
+  testWidgets('a reminder’s toast says when it goes off', (tester) async {
+    await add('Call Alex Doe');
+    await open(tester);
+    await pick(tester, 'Call Alex Doe');
+    await press(tester, LogicalKeyboardKey.keyR);
+    await tester.tap(find.byKey(const Key('reminder-save')));
+    await settleApp(tester);
+    expect(
+      find.textContaining(
+        RegExp(r'^Made “Call Alex Doe” a reminder\. It goes off '),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a focused row and the Organise button say the keys', (
+    tester,
+  ) async {
+    final id = await add('Plan the offsite');
+    await open(tester);
+    expect(find.byKey(ValueKey('inbox-keys-$id')), findsNothing);
+    await pick(tester, 'Plan the offsite');
+    expect(find.byKey(ValueKey('inbox-keys-$id')), findsOneWidget);
+    expect(
+      find.byTooltip('Organise (T task, N note, R reminder, E event)'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('while making a task, quick capture (global shortcut, tray) '
+      'opens no '
+      'second box on top', (tester) async {
+    await add('Plan the offsite');
+    await open(tester);
+    await pick(tester, 'Plan the offsite');
+    await press(tester, LogicalKeyboardKey.keyT);
+    // (what the global shortcut and the tray call)
+    var second = true;
+    unawaited(
+      showQuickCapture(
+        tester.element(find.byKey(const Key('inbox-list'))),
+      ).then((v) => second = v),
+    );
+    await settleApp(tester);
+    expect(second, isFalse);
+    expect(find.byKey(const Key('capture-field')), findsOneWidget);
+    expect(find.byKey(const Key('organise-task')), findsOneWidget);
+  });
+
+  testWidgets('the editors say where their text came from', (tester) async {
+    await add('Plan the offsite');
+    await open(tester);
+    for (final key in [
+      LogicalKeyboardKey.keyN,
+      LogicalKeyboardKey.keyR,
+      LogicalKeyboardKey.keyE,
+    ]) {
+      await pick(tester, 'Plan the offsite');
+      await press(tester, key);
+      expect(
+        find.byTooltip(
+          'From your Inbox; it stays there until you save. Undo afterwards '
+          'puts it back.',
+        ),
+        findsOneWidget,
+        reason: '$key',
+      );
+      await press(tester, LogicalKeyboardKey.escape);
+    }
+  });
+
+  testWidgets('a long item made a reminder keeps all its text in the notes', (
+    tester,
+  ) async {
+    final long =
+        'Call Alex Doe about the venue. ${'Bring up the chairs, the '
+                'projector and the guest list at the door. ' * 22}Last line.';
+    final id = await add(long);
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-content-$id')));
+    await settleApp(tester);
+    await press(tester, LogicalKeyboardKey.keyR);
+    await tester.tap(find.byKey(const Key('reminder-save')));
+    await settleApp(tester);
+    final r = (await query(
+      tester,
+      () => (db.select(db.reminders)..where((r) => r.deletedAt.isNull())).get(),
+    )).single;
+    expect(r.notes, long.trim());
   });
 
   testWidgets('changing the text and leaving asks first; the item stays', (
@@ -253,6 +373,24 @@ void main() {
     expect(find.byKey(const Key('organise-task')), findsNothing);
     expect(row(id), findsOneWidget);
     expect(await liveTasks(tester), isEmpty);
+  });
+
+  testWidgets('a long item as a task: says to shorten it or make it a '
+      'note, not Alt+Enter (off here)', (tester) async {
+    final long = 'Plan the offsite ${'with every detail of the venue ' * 50}';
+    final id = await add(long);
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-content-$id')));
+    await settleApp(tester);
+    await press(tester, LogicalKeyboardKey.keyT);
+    final tooLong = tester.widget<Text>(
+      find.byKey(const Key('capture-too-long')),
+    );
+    expect(
+      tooLong.data,
+      endsWith('Shorten it here, or press Esc and make it a note (N).'),
+    );
+    expect(tooLong.data, isNot(contains('Alt+Enter')));
   });
 
   testWidgets('a letter with Ctrl is not an organise key', (tester) async {

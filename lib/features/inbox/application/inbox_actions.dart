@@ -6,6 +6,7 @@ import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/inbox_repository.dart';
+import '../../../data/repositories/inbox_results.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../services/logger.dart';
 import '../../calendar/application/event_actions.dart';
@@ -38,6 +39,7 @@ class InboxActions {
   final GoRouter _router;
 
   InboxRepository get _repo => _container.read(inboxRepositoryProvider);
+  InboxResults get _results => _container.read(inboxResultsProvider);
 
   /// Keeps [content] in the Inbox and returns its id; null when it couldn't
   /// be kept (it said why, starting with [failed]). With [announce], says
@@ -251,11 +253,13 @@ class InboxActions {
     DateTime at,
   ) {
     final title = draft.title.trim();
+    final when = _container.read(dateFormatsProvider).due(at, hasTime: true);
     return _organise(
       item,
       OrganiseKind.reminder,
       env: draft.environment,
       name: title,
+      detail: 'It goes off $when.',
       create: () => _container
           .read(reminderRepositoryProvider)
           .create(
@@ -271,11 +275,24 @@ class InboxActions {
   /// Makes [item] the event [draft] (from the event editor).
   Future<bool> organiseAsEvent(InboxItem item, EventDraft draft) {
     final c = draft.toCompanion();
+    // A reminder whose time has already gone can't go off: say so rather
+    // than leave it silently unset (as adding an event does).
+    final m = draft.reminderMinutes;
+    final tooLate =
+        m != null &&
+        draft.recurrence == null &&
+        !draft.start
+            .subtract(Duration(minutes: m))
+            .isAfter(_container.read(nowProvider));
     return _organise(
       item,
       OrganiseKind.event,
       env: draft.environment,
       name: c.title.value,
+      detail: tooLate
+          ? "Its reminder time has already passed, so it won't remind you; "
+                'pick a shorter reminder to get one.'
+          : null,
       create: () => _container
           .read(eventRepositoryProvider)
           .create(
@@ -308,6 +325,7 @@ class InboxActions {
     required LifeEnvironment env,
     required String name,
     required Future<String> Function() create,
+    String? detail,
     void Function(String message)? onFailed,
   }) async {
     final quote = inboxQuote(item.content);
@@ -332,17 +350,32 @@ class InboxActions {
       return true;
     }
     if (kind != OrganiseKind.note) _poke();
+    final madeId = id;
+    // How it was made: Undo removes it for good only while it's still so.
+    String? made;
+    try {
+      made = await _results.state(kind.entity, madeId);
+    } on Object catch (e, st) {
+      // (then Undo keeps it in the Archive: never loses a change)
+      log.error('reading what an Inbox item became failed', e, st);
+    }
     final view = _container.read(environmentFilterProvider);
     final shown = inboxQuote(name);
+    // One action fits the toast: Undo matters more than Open, so a side
+    // the view hides is named in the text instead.
     Toast.successOn(
       _messenger,
-      view.matches(env)
-          ? 'Made “$shown” ${kind.what}.'
-          : 'Made “$shown” ${kind.what}, on the ${env.label} side.',
+      [
+        view.matches(env)
+            ? 'Made “$shown” ${kind.what}.'
+            : 'Made “$shown” ${kind.what}, on the ${env.label} side '
+                  '(you’re viewing ${view.label}).',
+        ?detail,
+      ].join(' '),
       undo: true,
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () => _unorganise(item, kind),
+        onPressed: () => _unorganise(item, kind, madeId, made),
       ),
     );
     return true;
@@ -350,22 +383,21 @@ class InboxActions {
 
   /// Undoes making [item] a [kind]: what it became is deleted and the item waits
   /// in the Inbox again, together.
-  Future<void> _unorganise(InboxItem item, OrganiseKind kind) async {
+  ///
+  /// [madeId] untouched since it was made (still [made]) is removed for
+  /// good; changed since, it's kept in the Archive.
+  Future<void> _unorganise(
+    InboxItem item,
+    OrganiseKind kind,
+    String madeId,
+    String? made,
+  ) async {
     try {
-      final back = await _repo.unorganise(item.id, (type, id) async {
-        switch (type) {
-          case EntityType.task:
-            await _container.read(taskRepositoryProvider).softDelete([id]);
-          case EntityType.note:
-            await _container.read(noteRepositoryProvider).softDelete(id);
-          case EntityType.reminder:
-            await _container.read(reminderRepositoryProvider).softDelete(id);
-          case EntityType.event:
-            await _container.read(eventRepositoryProvider).softDelete(id);
-          case EntityType.project || EntityType.habit:
-            throw StateError('an Inbox item never becomes a ${type.code}');
-        }
-      });
+      final back = await _repo.unorganise(
+        item.id,
+        (type, id) =>
+            _results.remove(type, id, madeState: id == madeId ? made : null),
+      );
       if (back) {
         if (kind != OrganiseKind.note) _poke();
       } else {
