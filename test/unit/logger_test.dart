@@ -43,6 +43,34 @@ void main() {
     }
   });
 
+  test('an old log that could not be cleared at start is deleted, not '
+      'kept, when it rotates', () async {
+    final dir = await Directory.systemTemp.createTemp('pos_logger_rotate_old');
+    addTearDown(() async {
+      log.close();
+      await dir.delete(recursive: true);
+    });
+    final current = File(p.join(dir.path, 'personal_os.log'))
+      ..writeAsStringSync('{"msg":"old","error":"parameters: Alex Doe"}\n');
+    // The older file can't be deleted at start, so the clear is skipped...
+    final rotated = File(p.join(dir.path, 'personal_os.1.log'));
+    Directory(rotated.path).createSync();
+    await log.init(dir);
+    // ...then it is released while the app runs, and the log rotates.
+    Directory(rotated.path).deleteSync();
+    final payload = 'x' * 60;
+    for (var i = 0; i < 13000; i++) {
+      log.info('line', {'n': i, 'a': payload, 'b': payload, 'c': payload});
+    }
+    await log.flush();
+
+    for (final f in [current, rotated]) {
+      if (!f.existsSync()) continue;
+      expect(f.readAsStringSync(), isNot(contains('Alex Doe')));
+      expect(f.readAsLinesSync().first, AppLogger.formatMarker);
+    }
+  });
+
   group('logs from before the current format', () {
     late Directory dir;
     late File current;

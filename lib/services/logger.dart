@@ -93,6 +93,9 @@ class AppLogger {
 
   /// Rolls the log over. If the rename fails, logging continues in the
   /// current file and the rotation is retried after another [_maxBytes].
+  /// A file from before [formatMarker] (its clear failed at start) is
+  /// deleted rather than kept: kept, the next start would see a marked
+  /// current file and never clear it.
   void _rotate() {
     final dir = _dir;
     if (dir == null) return;
@@ -102,7 +105,11 @@ class AppLogger {
       final current = File(p.join(dir.path, _fileName));
       final rotated = File(p.join(dir.path, _rotatedName));
       if (rotated.existsSync()) rotated.deleteSync();
-      current.renameSync(rotated.path);
+      if (_startsWithMarker(current)) {
+        current.renameSync(rotated.path);
+      } else {
+        current.deleteSync();
+      }
       _retryAt = null;
     } on Object catch (e) {
       debugPrint('Log rotation failed, continuing in place: $e');
