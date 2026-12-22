@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -199,36 +200,18 @@ class _Details extends ConsumerWidget {
               'weeks), a calendar of the last 26 weeks and its last 8 weeks. '
               '$ticking Esc goes back to all habits.',
           actions: [
-            Tooltip(
-              message: archivedAt == null
-                  ? 'Archive it: off the list and out of the figures, with '
-                        'its history kept'
-                  : 'Back on the list, to tick its days again',
-              // (one button that changes its words: the keyboard stays on
-              // it)
-              child: OutlinedButton.icon(
-                key: const Key('habit-details-archive'),
-                onPressed: () => HabitActions.of(
-                  context,
-                ).setArchived(h, archived: archivedAt == null),
-                icon: Icon(
-                  archivedAt == null
-                      ? Icons.archive_outlined
-                      : Icons.unarchive_outlined,
-                  size: 18,
+            _ArchiveButton(habit: h),
+            // (an archived habit is unarchived before it's changed)
+            if (archivedAt == null)
+              Tooltip(
+                message: 'Change its name, colour or schedule',
+                child: OutlinedButton.icon(
+                  key: const Key('habit-details-edit'),
+                  onPressed: () => showHabitEditor(context, habit: h),
+                  icon: const Icon(Icons.edit_rounded, size: 18),
+                  label: const Text('Edit'),
                 ),
-                label: Text(archivedAt == null ? 'Archive' : 'Unarchive'),
               ),
-            ),
-            Tooltip(
-              message: 'Change its name, colour or schedule',
-              child: OutlinedButton.icon(
-                key: const Key('habit-details-edit'),
-                onPressed: () => showHabitEditor(context, habit: h),
-                icon: const Icon(Icons.edit_rounded, size: 18),
-                label: const Text('Edit'),
-              ),
-            ),
           ],
         ),
         Expanded(
@@ -346,6 +329,63 @@ class _Details extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Archive, or Unarchive for an archived habit: one button that changes
+/// its words, so the keyboard stays on it. A second click while the first
+/// is saving, or straight after it (a double click), is ignored: two quick
+/// clicks don't archive and then unarchive.
+class _ArchiveButton extends StatefulWidget {
+  const _ArchiveButton({required this.habit});
+
+  final Habit habit;
+
+  @override
+  State<_ArchiveButton> createState() => _ArchiveButtonState();
+}
+
+class _ArchiveButtonState extends State<_ArchiveButton> {
+  bool _busy = false;
+
+  /// Time since the last change was made (null: none yet).
+  Stopwatch? _since;
+
+  Future<void> _toggle() async {
+    final since = _since;
+    if (_busy || (since != null && since.elapsed < kDoubleTapTimeout)) {
+      return;
+    }
+    _busy = true;
+    try {
+      await HabitActions.of(
+        context,
+      ).setArchived(widget.habit, archived: !isArchived(widget.habit));
+    } finally {
+      _busy = false;
+      _since = Stopwatch()..start();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final archived = isArchived(widget.habit);
+    return Tooltip(
+      message: archived
+          ? 'Back on the list, to tick its days again. The days since it '
+                'was archived count as missed again.'
+          : 'Archive it: off the list and out of the figures, with its '
+                'history kept',
+      child: OutlinedButton.icon(
+        key: const Key('habit-details-archive'),
+        onPressed: _toggle,
+        icon: Icon(
+          archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+          size: 18,
+        ),
+        label: Text(archived ? 'Unarchive' : 'Archive'),
+      ),
     );
   }
 }

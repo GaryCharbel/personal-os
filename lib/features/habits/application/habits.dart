@@ -70,6 +70,23 @@ String scheduleLabel(Habit h) {
   }
 }
 
+/// [h]'s schedule in short, for a row where room is tight: "3×/week" for
+/// a number of times a week; otherwise as [scheduleLabel] says it.
+String scheduleShort(Habit h) => h.schedule == HabitSchedule.weekly
+    ? '${h.timesPerWeek.clamp(1, 7)}×/week'
+    : scheduleLabel(h);
+
+/// The last day [h] is counted up to: [today], or for an archived habit the
+/// day it was archived (in local time) when that's earlier. Its figures
+/// stop there rather than falling day by day while it's put away. Pure.
+DateTime habitEnd(Habit h, DateTime today) {
+  final now = today.startOfDay;
+  final at = h.archivedAt;
+  if (at == null) return now;
+  final day = at.toLocal().startOfDay;
+  return day.isBefore(now) ? day : now;
+}
+
 /// A habit's run of success up to today: in days, or in weeks for "a
 /// number of times a week".
 typedef Streak = ({int count, bool inWeeks});
@@ -80,14 +97,15 @@ typedef Streak = ({int count, bool inWeeks});
 /// By day: the scheduled days done in a row, back from today (days it
 /// isn't scheduled on don't break it). By week: the weeks in a row that
 /// reached the target. Today, or this week, still being open doesn't
-/// break a streak: it just isn't counted yet. Pure.
+/// break a streak: it just isn't counted yet. An archived habit's streak
+/// is counted up to the day it was archived ([habitEnd]). Pure.
 Streak streakOf(
   Habit h,
   Set<String> done,
   DateTime today, {
   int weekStart = DateTime.monday,
 }) {
-  final now = today.startOfDay;
+  final now = habitEnd(h, today);
   if (h.schedule == HabitSchedule.weekly) {
     final target = weekTarget(h);
     final thisWeek = now.startOfWeek(weekStart);

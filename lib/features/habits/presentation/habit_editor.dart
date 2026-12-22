@@ -167,7 +167,8 @@ class _HabitEditorState extends State<HabitEditor> {
                   child: Tooltip(
                     message:
                         'Every day, a number of times a week (on any days), '
-                        'or on the days you pick',
+                        'or on the days you pick.\n'
+                        'A change applies to its past days too.',
                     child: SegmentToggle<HabitSchedule>(
                       key: const Key('habit-schedule'),
                       value: d.schedule,

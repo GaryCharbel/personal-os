@@ -40,6 +40,25 @@ void main() {
     expect(maskOf(const []), 0);
   });
 
+  test('the schedule in short, for a row: a number of times a week as '
+      '"3×/week"', () {
+    expect(
+      scheduleShort(habit(schedule: HabitSchedule.weekly, timesPerWeek: 3)),
+      '3×/week',
+    );
+    expect(
+      scheduleShort(habit(schedule: HabitSchedule.weekly, timesPerWeek: 1)),
+      '1×/week',
+    );
+    expect(scheduleShort(habit()), 'Every day');
+    expect(
+      scheduleShort(
+        habit(schedule: HabitSchedule.custom, weekdayMask: maskOf([1, 3, 5])),
+      ),
+      'Mon, Wed, Fri',
+    );
+  });
+
   test('the schedule in words', () {
     expect(scheduleLabel(habit()), 'Every day');
     expect(
@@ -209,7 +228,7 @@ void main() {
       expect(fresh.copyWith(name: 'Gym').problem, isNull);
       expect(
         fresh.copyWith(name: 'x' * 121).problem,
-        allOf(contains('121'), contains('120')),
+        allOf(contains('121'), contains('at most 120')),
       );
     });
 

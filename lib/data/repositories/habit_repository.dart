@@ -117,14 +117,16 @@ class HabitRepository {
 
   /// Marks [day] done or not done. A day that hasn't come yet can't be
   /// done ([today] is the latest that can). False when nothing was
-  /// written: the habit is gone or deleted, or the day is in the future.
+  /// written: the habit is gone, deleted or archived (its days are only to
+  /// look at), or the day is in the future.
   Future<bool> setDone(
     String habitId,
     DateTime day,
     bool done, {
     DateTime? today,
   }) => _db.transaction(() async {
-    if (await _live(habitId) == null) return false;
+    final h = await _live(habitId);
+    if (h == null || h.archivedAt != null) return false;
     final now = (today ?? DateTime.now()).startOfDay;
     if (day.startOfDay.isAfter(now)) return false;
     final key = dayKey(day);
@@ -144,14 +146,14 @@ class HabitRepository {
   });
 
   /// Archives habit [id] (it leaves the list; the days it was done stay)
-  /// or, with [archived] false, brings it back. Archiving one that is
-  /// archived already keeps the day it was. False when it's gone or
-  /// deleted.
+  /// or, with [archived] false, brings it back. False when nothing was
+  /// changed: it's gone or deleted, or it's already so (archiving it again
+  /// keeps the day it was archived).
   Future<bool> setArchived(String id, {required bool archived}) =>
       _db.transaction(() async {
         final h = await _live(id);
         if (h == null) return false;
-        if ((h.archivedAt != null) == archived) return true;
+        if ((h.archivedAt != null) == archived) return false;
         final now = DateTime.now();
         await (_db.update(_db.habits)..where((x) => x.id.equals(id))).write(
           HabitsCompanion(
@@ -176,7 +178,12 @@ class HabitRepository {
   /// Brings a deleted habit back. False when it no longer exists at all.
   Future<bool> restore(String id) async {
     final n = await (_db.update(_db.habits)..where((h) => h.id.equals(id)))
-        .write(const HabitsCompanion(deletedAt: Value(null)));
+        .write(
+          HabitsCompanion(
+            deletedAt: const Value(null),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
     return n > 0;
   }
 

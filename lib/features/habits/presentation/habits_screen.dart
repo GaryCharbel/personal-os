@@ -23,6 +23,7 @@ class HabitsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
     final page = ref.watch(habitsPageProvider);
     final showArchived = ref.watch(showArchivedHabitsProvider);
     void add() => showHabitEditor(context);
@@ -57,6 +58,16 @@ class HabitsScreen extends ConsumerWidget {
                       : 'Show archived habits',
                   icon: const Icon(Icons.inventory_2_outlined, size: 20),
                   selectedIcon: const Icon(Icons.inventory_2_rounded, size: 20),
+                  // (on: a filled chip in the accent, plain to see)
+                  style: showArchived
+                      ? IconButton.styleFrom(
+                          backgroundColor: g.accent.withValues(alpha: 0.22),
+                          foregroundColor: g.accent,
+                          side: BorderSide(
+                            color: g.accent.withValues(alpha: 0.7),
+                          ),
+                        )
+                      : null,
                   onPressed: () =>
                       ref.read(showArchivedHabitsProvider.notifier).toggle(),
                 ),
@@ -91,8 +102,7 @@ class HabitsScreen extends ConsumerWidget {
                             ? 'Only archived habits'
                             : 'No habits yet',
                         message: page.archivedHidden > 0
-                            ? 'Show them with the archive button above, or '
-                                  'add one with N.'
+                            ? 'Show them with the archive button above.'
                             : 'Add one with N: Gym, Reading, Sleep by 11…',
                       )
                     : ListView(
@@ -107,22 +117,7 @@ class HabitsScreen extends ConsumerWidget {
                           if (page.active.isNotEmpty) ...[
                             _Summary(habits: page.active),
                             const SizedBox(height: Insets.lg),
-                            GlassCard(
-                              key: const Key('habits-active'),
-                              padding: const EdgeInsets.fromLTRB(
-                                Insets.lg,
-                                Insets.sm,
-                                Insets.md,
-                                Insets.sm,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (final e in page.active)
-                                    _HabitRow(habit: e.habit, done: e.done),
-                                ],
-                              ),
-                            ),
+                            _ActiveCard(habits: page.active),
                           ],
                           if (page.archived.isNotEmpty) ...[
                             if (page.active.isNotEmpty)
@@ -207,6 +202,101 @@ class _Summary extends ConsumerWidget {
   }
 }
 
+/// The active habits, a row each.
+class _ActiveCard extends StatefulWidget {
+  const _ActiveCard({required this.habits});
+
+  final List<HabitEntry> habits;
+
+  @override
+  State<_ActiveCard> createState() => _ActiveCardState();
+}
+
+class _ActiveCardState extends State<_ActiveCard> {
+  /// Each row's Archive button's focus, by habit id: archiving one hands
+  /// the keyboard to the next row's.
+  final _archiveFocus = <String, FocusNode>{};
+
+  FocusNode _focusFor(String id) => _archiveFocus.putIfAbsent(
+    id,
+    () => FocusNode(debugLabel: 'archive habit $id'),
+  );
+
+  @override
+  void didUpdateWidget(_ActiveCard old) {
+    super.didUpdateWidget(old);
+    final ids = {for (final e in widget.habits) e.habit.id};
+    final gone = [
+      for (final id in _archiveFocus.keys)
+        if (!ids.contains(id)) id,
+    ];
+    if (gone.isEmpty) return;
+    final nodes = [for (final id in gone) _archiveFocus.remove(id)!];
+    // (after this frame: their buttons let go of them first)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final n in _archiveFocus.values) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Archives [h], then puts the keyboard on the next row's Archive (the
+  /// one before when it was the last; the page when none are left).
+  Future<void> _archive(Habit h) async {
+    final ids = [for (final e in widget.habits) e.habit.id];
+    final i = ids.indexOf(h.id);
+    final next = i + 1 < ids.length
+        ? ids[i + 1]
+        : i > 0
+        ? ids[i - 1]
+        : null;
+    final page = Focus.maybeOf(context);
+    final changed = await HabitActions.of(
+      context,
+    ).setArchived(h, archived: true);
+    if (!changed) return;
+    final target = mounted && next != null ? _archiveFocus[next] : null;
+    if (target != null && target.context != null) {
+      target.requestFocus();
+    } else if (page != null && page.context != null) {
+      page.requestFocus();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      key: const Key('habits-active'),
+      padding: const EdgeInsets.fromLTRB(
+        Insets.lg,
+        Insets.sm,
+        Insets.md,
+        Insets.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final e in widget.habits)
+            _HabitRow(
+              habit: e.habit,
+              done: e.done,
+              archiveFocus: _focusFor(e.habit.id),
+              onArchive: () => _archive(e.habit),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The archived habits, below the active ones: quieter, their days only
 /// to look at, each with Unarchive and Delete.
 class _ArchivedCard extends StatelessWidget {
@@ -255,26 +345,38 @@ class _ArchivedCard extends StatelessWidget {
 }
 
 class _HabitRow extends ConsumerWidget {
-  _HabitRow({required this.habit, required this.done})
-    : super(key: ValueKey('habit-${habit.id}'));
+  _HabitRow({
+    required this.habit,
+    required this.done,
+    this.archiveFocus,
+    this.onArchive,
+  }) : super(key: ValueKey('habit-${habit.id}'));
 
   final Habit habit;
   final Set<String> done;
 
-  /// Archives it, or brings it back. The page keeps the keyboard (the row
+  /// The Archive button's focus (an active row).
+  final FocusNode? archiveFocus;
+
+  /// Archives it (an active row).
+  final VoidCallback? onArchive;
+
+  /// Brings an archived one back. The page keeps the keyboard (the row
   /// goes from where it was), so N and Tab carry on from there.
-  Future<void> _setArchived(BuildContext context, bool archived) async {
+  Future<void> _unarchive(BuildContext context) async {
     final page = Focus.maybeOf(context);
-    await HabitActions.of(context).setArchived(habit, archived: archived);
+    await HabitActions.of(context).setArchived(habit, archived: false);
     if (page != null && page.context != null) page.requestFocus();
   }
 
   /// Deletes it; asks first when it has days done (the Undo that follows
-  /// is brief, and that history is what a habit is worth).
+  /// is brief, and that history is what a habit is worth). The count is
+  /// its "Days done": the days that count for it.
   Future<void> _delete(BuildContext context) async {
     final actions = HabitActions.of(context);
-    if (done.isNotEmpty) {
-      final n = done.length;
+    final counted = countedDays(habit, done);
+    if (counted.isNotEmpty) {
+      final n = counted.length;
       final ok = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -316,15 +418,19 @@ class _HabitRow extends ConsumerWidget {
     final streak = streakOf(h, done, today, weekStart: weekStart);
     final thisWeek = doneThisWeek(h, done, today, weekStart: weekStart);
     final target = weekTarget(h);
-    final details = [
+    // The line under its name, and in full in its tooltip (the line is
+    // short for "a number of times a week", so its count is never cut).
+    List<String> line(String schedule) => [
       // (an archived one says so first: in a narrow window the line ends
       // early)
       if (archivedAt != null)
         'Archived on ${formats.shortDate(archivedAt)} ${archivedAt.year}',
       if (allShown) h.environment.label,
-      scheduleLabel(h),
+      schedule,
       if (archivedAt == null) '$thisWeek of $target this week',
-    ].join(' · ');
+    ];
+    final details = line(scheduleLabel(h)).join(' · ');
+    final shown = line(scheduleShort(h)).join(' · ');
     final start = today.startOfWeek(weekStart);
 
     final content = Row(
@@ -370,7 +476,7 @@ class _HabitRow extends ConsumerWidget {
                 message: details,
                 waitDuration: const Duration(milliseconds: 500),
                 child: Text(
-                  details,
+                  shown,
                   key: ValueKey('habit-details-${h.id}'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -424,7 +530,7 @@ class _HabitRow extends ConsumerWidget {
             child: archivedAt == null
                 ? content
                 // (quieter: it's out of the running)
-                : Opacity(opacity: 0.6, child: content),
+                : Opacity(opacity: 0.7, child: content),
           ),
           const SizedBox(width: Insets.xs),
           if (archivedAt == null) ...[
@@ -438,20 +544,23 @@ class _HabitRow extends ConsumerWidget {
             ),
             IconButton(
               key: ValueKey('habit-archive-${h.id}'),
+              focusNode: archiveFocus,
               tooltip: 'Archive (its history is kept)',
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.archive_outlined, size: 20),
-              onPressed: () => _setArchived(context, true),
+              onPressed: onArchive,
             ),
           ] else ...[
             // (where Edit is on an active row: the buttons line up)
             const SizedBox(width: 40),
             IconButton(
               key: ValueKey('habit-unarchive-${h.id}'),
-              tooltip: 'Unarchive',
+              tooltip:
+                  'Unarchive (the days since it was archived count as '
+                  'missed again)',
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.unarchive_outlined, size: 20),
-              onPressed: () => _setArchived(context, false),
+              onPressed: () => _unarchive(context),
             ),
           ],
           IconButton(
@@ -522,22 +631,25 @@ class _Day extends StatelessWidget {
         ),
       );
     } else if (readOnly) {
+      // Only to look at: a tick drawn in the habit's colour on an empty
+      // circle (not the filled one that can be clicked).
       mark = Tooltip(
-        message: isDone ? '$name: done' : '$name: not done',
+        message:
+            '$name: ${isDone ? 'done' : 'not done'} (read only: it’s '
+            'archived)',
         child: Container(
           key: ValueKey('habit-day-seen-${habit.id}-${dayKey(day)}'),
           width: 20,
           height: 20,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: isDone ? color : null,
             border: Border.all(
-              color: isDone ? color : color.withValues(alpha: 0.7),
-              width: 1.8,
+              color: color.withValues(alpha: isDone ? 0.8 : 0.5),
+              width: 1.5,
             ),
           ),
           child: isDone
-              ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
+              ? Icon(Icons.check_rounded, size: 14, color: color)
               : null,
         ),
       );

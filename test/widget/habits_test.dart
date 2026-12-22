@@ -59,6 +59,8 @@ void main() {
       timesPerWeek: timesPerWeek,
       weekdayMask: maskOf(weekdays),
     );
+    // (added on 1 January 2026, not on the day the test runs)
+    await habits.update(id, HabitsCompanion(createdAt: Value(DateTime(2026))));
     for (final d in done) {
       await habits.setDone(id, DateTime(2026, 3, d), true, today: today);
     }
@@ -106,7 +108,7 @@ void main() {
     expect(text(tester, 'habit-streak-$gym'), '3-day streak');
     expect(
       text(tester, 'habit-details-$read'),
-      'Work · Twice a week · 1 of 2 this week',
+      'Work · 2×/week · 1 of 2 this week',
     );
     expect(text(tester, 'habit-streak-$read'), '1-week streak');
     expect(
@@ -185,7 +187,7 @@ void main() {
     expect(h.schedule, HabitSchedule.weekly);
     expect(h.timesPerWeek, 4);
     expect(h.environment, LifeEnvironment.personal);
-    expect(find.textContaining('4 times a week'), findsOneWidget);
+    expect(find.textContaining('4×/week'), findsOneWidget);
   });
 
   testWidgets('chosen days: none picked says so; picking fixes it', (
@@ -313,8 +315,7 @@ void main() {
     expect(find.text('Archived “Gym”. Its history is kept.'), findsOneWidget);
     expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
     expect(tile(tester, 'habits-tile-today').value, '0 of 1');
-    // (Reading's first tick, on Tuesday, is when it started)
-    expect(tile(tester, 'habits-tile-week').footnote, '1 of 6 times');
+    expect(tile(tester, 'habits-tile-week').footnote, '1 of 7 times');
     expect(tile(tester, 'habits-tile-streak').footnote, '“Reading”');
     // Its days are kept.
     expect(await doneDays(tester, gym), [key(9), key(10), key(11)]);
@@ -325,19 +326,36 @@ void main() {
     expect(text(tester, 'habit-streak-$gym'), '3-day streak');
   });
 
-  testWidgets('archived from the keyboard: the page keeps it, and N still '
-      'adds a habit', (tester) async {
+  /// The focus of the button with [k] (an icon button).
+  FocusNode focusOf(WidgetTester tester, String k) => Focus.of(
+    tester.element(
+      find.descendant(of: find.byKey(ValueKey(k)), matching: find.byType(Icon)),
+    ),
+  );
+
+  testWidgets('archived from the keyboard: the keyboard goes to the next '
+      'row’s Archive, the one before from the last, then the page', (
+    tester,
+  ) async {
     final gym = await add('Gym');
-    await add('Reading');
+    final reading = await add('Reading');
+    final boxing = await add('Boxing');
     await open(tester);
-    final button = find.byKey(ValueKey('habit-archive-$gym'));
-    Focus.of(
-      tester.element(find.descendant(of: button, matching: find.byType(Icon))),
-    ).requestFocus();
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await settleApp(tester);
-    expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
+    Future<void> archiveWithEnter(String id) async {
+      focusOf(tester, 'habit-archive-$id').requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(find.byKey(ValueKey('habit-$id')), findsNothing);
+    }
+
+    await archiveWithEnter(gym);
+    expect(focusOf(tester, 'habit-archive-$reading').hasPrimaryFocus, isTrue);
+    // The last row: the one before it.
+    await archiveWithEnter(boxing);
+    expect(focusOf(tester, 'habit-archive-$reading').hasPrimaryFocus, isTrue);
+    // None left: the page, where N still adds a habit.
+    await archiveWithEnter(reading);
     final focused = FocusManager.instance.primaryFocus!;
     expect(
       focused.context!.findAncestorWidgetOfExactType<HabitsScreen>(),
@@ -346,6 +364,85 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await settleApp(tester);
     expect(find.byKey(const Key('habit-editor')), findsOneWidget);
+  });
+
+  testWidgets('a double click on Archive archives it once, quietly', (
+    tester,
+  ) async {
+    final gym = await add('Gym');
+    await add('Reading');
+    await open(tester);
+    final button = find.byKey(ValueKey('habit-archive-$gym'));
+    await tester.tap(button);
+    await tester.tap(button);
+    await settleApp(tester);
+    expect(find.text('Archived “Gym”. Its history is kept.'), findsOneWidget);
+    expect(find.textContaining('no longer exists'), findsNothing);
+    expect(
+      (await tester.runAsync(() => habits.getHabit(gym)))!.archivedAt,
+      isNotNull,
+    );
+  });
+
+  testWidgets('a times-a-week row says it in short; the full line is in its '
+      'tooltip', (tester) async {
+    final id = await add(
+      'Gym',
+      schedule: HabitSchedule.weekly,
+      timesPerWeek: 3,
+      done: [9],
+    );
+    await open(tester, size: const Size(1100, 700));
+    expect(
+      text(tester, 'habit-details-$id'),
+      'Personal · 3×/week · 1 of 3 this week',
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Tooltip &&
+            w.message == 'Personal · 3 times a week · 1 of 3 this week',
+      ),
+      findsOneWidget,
+    );
+    // (whether it fits is seen on the rendered frames: the test font is
+    // far wider than the app's)
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Show archived looks switched on when it is', (tester) async {
+    await open(tester);
+    final toggle = find.byKey(const Key('habits-show-archived'));
+    expect(tester.widget<IconButton>(toggle).style, isNull);
+    await tester.tap(toggle);
+    await settleApp(tester);
+    expect(tester.widget<IconButton>(toggle).isSelected, isTrue);
+    expect(
+      tester.widget<IconButton>(toggle).style?.backgroundColor?.resolve({
+        WidgetState.selected,
+      }),
+      isNotNull,
+    );
+  });
+
+  testWidgets('deleting asks with the count of days that count for it', (
+    tester,
+  ) async {
+    // Mondays and Fridays, with a tick left on Tuesday and Wednesday from
+    // before its days were changed: 1 day counts (Monday the 9th).
+    final id = await add('Gym', done: [9, 10, 11]);
+    await habits.edit(
+      id,
+      name: 'Gym',
+      color: 0xFF4D8DFF,
+      schedule: HabitSchedule.custom,
+      timesPerWeek: 3,
+      weekdayMask: maskOf([1, 5]),
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('habit-delete-$id')));
+    await settleApp(tester);
+    expect(find.text('The day you ticked goes with it.'), findsOneWidget);
   });
 
   testWidgets('only archived habits: it says so, and shows them on asking', (
@@ -420,6 +517,22 @@ void main() {
       ),
       findsNothing,
     );
+    // A done day is a tick on an empty circle, and says it's read only.
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Tooltip &&
+            w.message == 'Monday 9 Mar: done (read only: it’s archived)',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('habit-day-seen-$gym-${key(9)}')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(ValueKey('habit-day-seen-$gym-${key(11)}')));
     await settleApp(tester);
     expect(await doneDays(tester, gym), [key(9), key(10)]);
@@ -428,6 +541,12 @@ void main() {
     expect(find.byKey(ValueKey('habit-archive-$gym')), findsNothing);
     expect(find.byKey(ValueKey('habit-delete-$gym')), findsOneWidget);
     // Unarchived: back with the active ones, its ticks with it.
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(ValueKey('habit-unarchive-$gym')))
+          .tooltip,
+      'Unarchive (the days since it was archived count as missed again)',
+    );
     await tester.tap(find.byKey(ValueKey('habit-unarchive-$gym')));
     await settleApp(tester);
     expect(find.text('Unarchived “Gym”.'), findsOneWidget);

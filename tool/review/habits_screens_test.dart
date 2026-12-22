@@ -301,8 +301,8 @@ Future<void> main() async {
       await shot('details_days_focused');
       await tester.tap(find.byKey(const Key('habit-back')));
       await settle();
-      // Archiving one, with Undo.
-      await tester.tap(find.byTooltip('Archive (its history is kept)').last);
+      // Archiving one, with Undo: Reading, ticked this week.
+      await tester.tap(find.byTooltip('Archive (its history is kept)').at(1));
       await shot('archived_undo');
       await tester.pump(const Duration(seconds: 8));
       await settle();
@@ -310,8 +310,10 @@ Future<void> main() async {
       await tester.tap(find.byKey(const Key('habits-show-archived')));
       await settle();
       await tester.ensureVisible(find.byKey(const Key('habits-archived')));
+      await settle();
       await shot('archived');
-      // An archived habit's history: only to look at.
+      // An archived habit's history, archived weeks ago: its figures stop
+      // there, and the days since aren't missed. Only to look at.
       await tester.ensureVisible(find.text('Language class'));
       await settle();
       await tester.tap(find.text('Language class'));
@@ -323,6 +325,61 @@ Future<void> main() async {
       // Deleting one, with Undo.
       await tester.tap(find.byTooltip('Delete').last);
       await shot('deleted_undo');
+      await tester.pump(const Duration(seconds: 8));
+      await settle();
+      // Everything archived, and the archived ones hidden.
+      // (one statement for them all: transactions one after another,
+      // inside runAsync while the page's live queries are open, wait on the
+      // test's fake clock)
+      await tester.runAsync(
+        () => (db.update(db.habits)..where((h) => h.archivedAt.isNull())).write(
+          HabitsCompanion(archivedAt: Value(DateTime.now())),
+        ),
+      );
+      await shot('only_archived');
+      // A new habit a number of times a week, added part-way through this
+      // week: the week's figure waits for its first whole week.
+      final today = DateTime(now.year, now.month, now.day);
+      // (added after the week's first day, whatever day this runs)
+      final added = today.weekday == DateTime.monday
+          ? DateTime(today.year, today.month, today.day + 1)
+          : today;
+      // (plain inserts, one statement each: see above)
+      await tester.runAsync(
+        () => db
+            .into(db.habits)
+            .insert(
+              HabitsCompanion.insert(
+                id: const Value('swimming'),
+                name: 'Swimming',
+                environment: LifeEnvironment.personal,
+                schedule: const Value(HabitSchedule.weekly),
+                timesPerWeek: const Value(2),
+                color: const Value(0xFF0EA5E9),
+                sortOrder: const Value(100),
+                createdAt: Value(added),
+              ),
+            ),
+      );
+      await tester.runAsync(
+        () => db
+            .into(db.habitLogs)
+            .insert(
+              HabitLogsCompanion.insert(
+                habitId: 'swimming',
+                day: dayKey(today),
+              ),
+            ),
+      );
+      await shot('week_waiting');
+      // Its history: no full week yet.
+      await tester.tap(find.text('Swimming'));
+      await settle();
+      await tester.drag(
+        find.byKey(const Key('habit-details')),
+        const Offset(0, -600),
+      );
+      await shot('details_new_weekly');
     });
   }
 }

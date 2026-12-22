@@ -10,6 +10,7 @@ import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/habits/application/habit_actions.dart';
 import 'package:personal_os/features/habits/application/habits.dart';
 import 'package:personal_os/features/habits/presentation/habit_details_screen.dart';
 import 'package:personal_os/features/habits/presentation/habit_heatmap.dart';
@@ -387,6 +388,88 @@ void main() {
       await tester.tap(heat(id, key(11)));
       await settleApp(tester);
       expect(await doneDays(tester, id), [key(9), key(10), key(11)]);
+    });
+
+    testWidgets('archived weeks ago: its figures stop on that day, the '
+        'days since aren’t missed, and it can’t be edited', (tester) async {
+      // Done every day from 10 to 20 February, archived that evening.
+      final id = await add(
+        'Gym',
+        done: [for (var d = 10; d <= 20; d++) february(d)],
+      );
+      await habits.update(
+        id,
+        HabitsCompanion(
+          archivedAt: Value(DateTime(2026, 2, 20, 21, 30).toUtc()),
+        ),
+      );
+      await open(tester, id: id);
+      expect(tile(tester, 'habit-tile-streak').value, '11 days');
+      expect(tile(tester, 'habit-tile-best').value, '11 days');
+      expect(tile(tester, 'habit-tile-recent').value, '11 of 30');
+      expect(tile(tester, 'habit-tile-total').value, '11');
+      expect(
+        tip('Monday, 9 March 2026: after it was archived'),
+        findsOneWidget,
+      );
+      expect(tip('Monday, 9 February 2026: missed'), findsOneWidget);
+      // Its weeks end with the week it was archived.
+      expect(find.byKey(ValueKey('habit-week-$id-2026-02-16')), findsOneWidget);
+      expect(find.byKey(ValueKey('habit-week-$id-2026-03-09')), findsNothing);
+      expect(find.byKey(const Key('habit-details-edit')), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message ?? '').contains('count as missed again'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a double click on Archive doesn’t archive and then '
+        'unarchive', (tester) async {
+      final id = await add('Gym');
+      await open(tester, id: id);
+      final button = find.byKey(const Key('habit-details-archive'));
+      await tester.tap(button);
+      // (the first click is saved and the button says Unarchive...)
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(archiveLabel(tester), 'Unarchive');
+      // (...and the second click of the pair does nothing)
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(archiveLabel(tester), 'Unarchive');
+      expect(
+        (await tester.runAsync(() => habits.getHabit(id)))!.archivedAt,
+        isNotNull,
+      );
+    });
+
+    testWidgets('ticking an archived habit says to unarchive it first', (
+      tester,
+    ) async {
+      final id = await add('Gym');
+      await open(tester, id: id);
+      final h = (await tester.runAsync(() => habits.getHabit(id)))!;
+      await tester.runAsync(() => habits.setArchived(id, archived: true));
+      await settleApp(tester);
+      await HabitActions.of(
+        tester.element(find.byType(HabitDetailsScreen)),
+      ).setDone(h, today, done: true);
+      await settleApp(tester);
+      expect(
+        find.text(
+          '“Gym” is archived, so its days can’t be ticked. Unarchive it '
+          'first.',
+        ),
+        findsOneWidget,
+      );
+      expect(await doneDays(tester, id), isEmpty);
     });
 
     testWidgets('Archive from its header: it stays open, archived, with '

@@ -544,28 +544,32 @@ class _Legend extends StatelessWidget {
         key: const Key('habit-heat-legend'),
         spacing: Insets.lg,
         runSpacing: Insets.xs,
-        children: switch (habit.schedule) {
-          // (any day will do: a day without it isn't a miss)
-          HabitSchedule.weekly => [
-            item(HeatState.done, 'Done'),
-            item(HeatState.off, 'Not done'),
-            item(HeatState.open, 'Today'),
-            item(HeatState.upcoming, 'To come'),
-          ],
-          HabitSchedule.daily => [
-            item(HeatState.done, 'Done'),
-            item(HeatState.missed, 'Missed'),
-            item(HeatState.open, 'Today'),
-            item(HeatState.upcoming, 'To come'),
-          ],
-          HabitSchedule.custom => [
-            item(HeatState.done, 'Done'),
-            item(HeatState.missed, 'Missed'),
-            item(HeatState.open, 'Today'),
-            item(HeatState.off, 'Not its day'),
-            item(HeatState.upcoming, 'To come'),
-          ],
-        },
+        children: [
+          ...switch (habit.schedule) {
+            // (any day will do: a day without it isn't a miss)
+            HabitSchedule.weekly => [
+              item(HeatState.done, 'Done'),
+              item(HeatState.off, 'Not done'),
+              item(HeatState.open, 'Today'),
+              item(HeatState.upcoming, 'To come'),
+            ],
+            HabitSchedule.daily => [
+              item(HeatState.done, 'Done'),
+              item(HeatState.missed, 'Missed'),
+              item(HeatState.open, 'Today'),
+              item(HeatState.upcoming, 'To come'),
+            ],
+            HabitSchedule.custom => [
+              item(HeatState.done, 'Done'),
+              item(HeatState.missed, 'Missed'),
+              item(HeatState.open, 'Today'),
+              item(HeatState.off, 'Not its day'),
+              item(HeatState.upcoming, 'To come'),
+            ],
+          },
+          // (the quiet squares after the day it was put away)
+          if (isArchived(habit)) item(HeatState.off, 'After it was archived'),
+        ],
       ),
     );
   }
