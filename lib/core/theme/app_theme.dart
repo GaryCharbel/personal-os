@@ -227,12 +227,14 @@ abstract final class AppTheme {
           side: BorderSide(color: tokens.border),
         ),
       ),
-      // Chips look like the other filter controls (task filter menus): a
-      // glass fill with a hairline border off, an accent tint and border on.
-      // Without this, a chip's Material falls back to canvasColor (the page
-      // background): a near-black box whose border barely shows. Fills are
-      // background/selected colours, not `color`, so a chip's own
-      // selectedColor still wins.
+      // Chips (repeat dialog days, Notes tags, note editor tags): a glass
+      // fill with a hairline border off, an accent tint and border on.
+      // Without this a chip has no fill of its own and shows only its
+      // Material's canvasColor (the page background): a near-black box
+      // whose border barely shows. That canvas still lies under these
+      // translucent fills, so a chip reads a little darker than a glass
+      // pill over the page's glow. Fills are background/selected colours,
+      // not `color`, so a chip's own selectedColor still wins.
       chipTheme: ChipThemeData(
         backgroundColor: tokens.surface,
         disabledColor: tokens.surface,
