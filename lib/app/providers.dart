@@ -199,7 +199,8 @@ final todayProvider = Provider<DateTime>((ref) {
 
 // ================================================================= shell
 
-/// Day selected in the mini calendar (modules such as Calendar follow it).
+/// Day selected in the side panel's mini calendar, listed by its day card;
+/// the Tasks calendar highlights and sets it too.
 /// A selection on today moves to the new day at midnight; any other day
 /// stays where the user put it.
 class SelectedDayController extends Notifier<DateTime> {
