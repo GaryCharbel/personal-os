@@ -150,6 +150,16 @@ class EmptyArchiveDialog extends StatefulWidget {
 class _EmptyArchiveDialogState extends State<EmptyArchiveDialog> {
   bool _understood = false;
 
+  /// The list's scroll: its bar is always shown when it doesn't all fit
+  /// (large text), so it's clear there's more, the tick box included.
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
@@ -193,46 +203,54 @@ class _EmptyArchiveDialogState extends State<EmptyArchiveDialog> {
           maxWidth: PurgeDialog.maxWidth,
           minWidth: 340,
         ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Goes',
-                key: const Key('archive-empty-items'),
-                style: strong,
-              ),
-              for (final line in emptyItems(impact))
-                _Line(text: line, color: danger),
-              if (goes.isNotEmpty) ...[
-                const SizedBox(height: Insets.md),
+        child: Scrollbar(
+          controller: _scroll,
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+            key: const Key('archive-empty-scroll'),
+            controller: _scroll,
+            // Room for the bar, clear of the text.
+            padding: const EdgeInsets.only(right: Insets.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Text(
-                  'Goes with them',
-                  key: const Key('archive-empty-goes'),
+                  'Goes',
+                  key: const Key('archive-empty-items'),
                   style: strong,
                 ),
-                for (final line in goes) _Line(text: line, color: danger),
-              ],
-              if (kept.isNotEmpty) ...[
-                const SizedBox(height: Insets.md),
-                Text(
-                  'Stays',
-                  key: const Key('archive-empty-kept'),
-                  style: strong,
+                for (final line in emptyItems(impact))
+                  _Line(text: line, color: danger),
+                if (goes.isNotEmpty) ...[
+                  const SizedBox(height: Insets.md),
+                  Text(
+                    'Goes with them',
+                    key: const Key('archive-empty-goes'),
+                    style: strong,
+                  ),
+                  for (final line in goes) _Line(text: line, color: danger),
+                ],
+                if (kept.isNotEmpty) ...[
+                  const SizedBox(height: Insets.md),
+                  Text(
+                    'Stays',
+                    key: const Key('archive-empty-kept'),
+                    style: strong,
+                  ),
+                  for (final line in kept)
+                    _Line(text: line, color: g.textSecondary),
+                ],
+                const SizedBox(height: Insets.lg),
+                const _NoUndo(),
+                const SizedBox(height: Insets.sm),
+                _Understood(
+                  total: total,
+                  value: _understood,
+                  onChanged: (v) => setState(() => _understood = v),
                 ),
-                for (final line in kept)
-                  _Line(text: line, color: g.textSecondary),
               ],
-              const SizedBox(height: Insets.lg),
-              const _NoUndo(),
-              const SizedBox(height: Insets.sm),
-              _Understood(
-                total: total,
-                value: _understood,
-                onChanged: (v) => setState(() => _understood = v),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -282,6 +300,9 @@ class _UnderstoodState extends State<_Understood> {
   Widget build(BuildContext context) {
     final g = context.glass;
     final total = widget.total;
+    final label =
+        'I understand ${total == 1 ? 'this item' : 'these $total items'} '
+        'can’t be brought back';
     final shape = BorderRadius.circular(Radii.sm);
     return ListenableBuilder(
       listenable: _focus,
@@ -307,6 +328,8 @@ class _UnderstoodState extends State<_Understood> {
               Checkbox(
                 key: const Key('archive-empty-understood'),
                 focusNode: _focus,
+                // Read out with the box; the text beside it isn't read twice.
+                semanticLabel: label,
                 value: widget.value,
                 // Focus shows as the outline only, never a filled halo.
                 overlayColor: WidgetStateProperty.resolveWith(
@@ -320,12 +343,13 @@ class _UnderstoodState extends State<_Understood> {
               ),
               const SizedBox(width: Insets.xs),
               Expanded(
-                child: Text(
-                  'I understand ${total == 1 ? 'this item' : 'these $total items'} '
-                  'can’t be brought back',
-                  style: context.text.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: g.textPrimary,
+                child: ExcludeSemantics(
+                  child: Text(
+                    label,
+                    style: context.text.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: g.textPrimary,
+                    ),
                   ),
                 ),
               ),

@@ -402,7 +402,11 @@ void main() {
           const EmptyImpact(items: {EntityType.task: 1}),
           LifeEnvironment.work,
         ),
-        'Delete the 1 Work item in the Archive forever?',
+        'Delete the Work item in the Archive forever?',
+      );
+      expect(
+        emptyTitle(const EmptyImpact(items: {EntityType.note: 1}), null),
+        'Delete the item in the Archive forever?',
       );
       expect(emptyItems(impact), ['12 tasks', '2 events', '1 note']);
       expect(emptyGoes(impact), [
@@ -418,6 +422,16 @@ void main() {
       expect(emptyKept(const EmptyImpact(), LifeEnvironment.work), [
         'Everything deleted in Personal stays in the Archive',
       ]);
+      expect(
+        emptyKept(
+          const EmptyImpact(kept: {PurgePart.otherSideReminder: 2}),
+          LifeEnvironment.personal,
+        ),
+        [
+          'Everything deleted in Work stays in the Archive',
+          '2 reminders of these tasks from Work stay, without their task',
+        ],
+      );
       expect(
         emptyDone(15, null),
         'Deleted 15 items forever. The Archive is empty.',

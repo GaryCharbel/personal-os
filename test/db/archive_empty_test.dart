@@ -526,6 +526,71 @@ void main() {
     );
   });
 
+  test('in a side view, a reminder from the other side stays, without its '
+      'task', () async {
+    // A Work task's reminder keeps its side when the task moves.
+    final id = await tasks.create(title: 'Fix the tap', environment: work);
+    final r = await reminders.create(
+      title: 'Fix the tap',
+      environment: work,
+      remindAt: start,
+      taskId: id,
+    );
+    await tasks.moveToEnvironment([id], home);
+    await reminders.softDelete(r);
+    await tasks.softDelete([id]);
+
+    final impact = await purge.emptyImpactOf(env: home);
+    expect(impact.items, {EntityType.task: 1});
+    expect(impact.goes.containsKey(PurgePart.reminder), isFalse);
+    expect(impact.kept, {PurgePart.otherSideReminder: 1});
+    final out = await purge.empty(env: home, shown: impact);
+    expect(out.changed, isFalse);
+    expect(await tasks.getTask(id), isNull);
+    final kept = (await reminders.getReminder(r))!;
+    expect(kept.deletedAt, isNotNull, reason: 'still in the Archive');
+    expect(kept.taskId, isNull);
+    expect((await purge.emptyImpactOf(env: work)).items, {
+      EntityType.reminder: 1,
+    });
+
+    // In All, it goes with its task as usual.
+    final again = await tasks.create(title: 'Paint', environment: work);
+    final r2 = await reminders.create(
+      title: 'Paint',
+      environment: work,
+      remindAt: start,
+      taskId: again,
+    );
+    await tasks.moveToEnvironment([again], home);
+    await tasks.softDelete([again]);
+    await purge.empty(shown: await purge.emptyImpactOf());
+    expect(await reminders.getReminder(r2), isNull);
+  });
+
+  test('across the batch size: 801 tasks with a reminder each', () async {
+    for (var i = 0; i < 801; i++) {
+      final id = await tasks.create(title: 'Task $i', environment: work);
+      await db
+          .into(db.reminders)
+          .insert(
+            RemindersCompanion.insert(
+              title: 'Task $i',
+              environment: work,
+              remindAt: start,
+              taskId: Value(id),
+            ),
+          );
+    }
+    await db.customStatement('UPDATE tasks SET deleted_at = 1900000000');
+    final impact = await purge.emptyImpactOf(env: work);
+    expect(impact.total, 801);
+    expect(impact.goes[PurgePart.reminder], 801);
+    await purge.empty(env: work, shown: impact);
+    expect(await count('tasks'), 0);
+    expect(await count('reminders'), 0);
+  });
+
   test('a few hundred items in one go', () async {
     for (var i = 0; i < 300; i++) {
       final id = await tasks.create(title: 'Task $i', environment: work);

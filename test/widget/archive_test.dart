@@ -913,9 +913,68 @@ void main() {
         ),
         findsOneWidget,
       );
+      // The page says which side is empty.
+      expect(find.text('Nothing deleted in Work'), findsOneWidget);
       view(tester, EnvironmentFilter.all);
       await settleApp(tester);
       expect(row('task:${s.home}'), findsOneWidget);
+    });
+
+    testWidgets('in the Personal view, a moved task’s Work reminder stays, '
+        'and the question says so', (tester) async {
+      final reminders = ReminderRepository(db, ActivityRepository(db));
+      final id = await tasks.create(title: 'Fix the tap', environment: work);
+      final r = await reminders.create(
+        title: 'Fix the tap',
+        environment: work,
+        remindAt: DateTime(2030, 3, 12, 9),
+        taskId: id,
+      );
+      await tasks.moveToEnvironment([id], LifeEnvironment.personal);
+      await reminders.softDelete(r);
+      await tasks.softDelete([id]);
+      await open(tester);
+      view(tester, EnvironmentFilter.personal);
+      await settleApp(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(
+        find.text('Delete the Personal item in the Archive forever?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '1 reminder of these tasks from Work stays, without its task',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(await tester.runAsync(() => tasks.getTask(id)), isNull);
+      final kept = (await tester.runAsync(() => reminders.getReminder(r)))!;
+      expect(kept.deletedAt, isNotNull);
+      expect(kept.taskId, isNull);
+    });
+
+    testWidgets('the tick box is read out with what it means', (tester) async {
+      final handle = tester.ensureSemantics();
+      await seed();
+      await open(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(
+        tester.getSemantics(understood),
+        isSemantics(
+          label: 'I understand these 3 items can’t be brought back',
+          hasCheckedState: true,
+          isChecked: false,
+        ),
+      );
+      await tester.tap(cancel);
+      await settleApp(tester);
+      handle.dispose();
     });
 
     testWidgets('from the keyboard: Tab to Empty, Enter, tick with Space, '
@@ -1017,6 +1076,43 @@ void main() {
       await settleApp(tester);
     });
 
+    testWidgets('while deleting, the button says it’s working; a second press '
+        'is ignored', (tester) async {
+      final s = await seed();
+      final deleted = Completer<void>();
+      final slow = _SlowEmpty(
+        db,
+        AttachmentRepository(db, () async => tmp),
+        Completer<void>()..complete(),
+        deleted,
+      );
+      await open(
+        tester,
+        overrides: [archivePurgeRepositoryProvider.overrideWithValue(slow)],
+      );
+      await tester.tap(button);
+      await settleApp(tester);
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsNothing);
+      expect(find.text('Emptying…'), findsOneWidget);
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsNothing, reason: 'not asked again');
+      deleted.complete();
+      await until(
+        tester,
+        () => find.byKey(const Key('archive-empty')).evaluate().isNotEmpty,
+      );
+      await settleApp(tester);
+      expect(slow.empties, 1);
+      expect(await tester.runAsync(() => tasks.getTask(s.task)), isNull);
+    });
+
     testWidgets('a few hundred items go in one go', (tester) async {
       for (var i = 0; i < 300; i++) {
         await tasks.create(title: 'Task number $i', environment: work);
@@ -1082,14 +1178,35 @@ void main() {
 
 /// An empty that waits for [counted] before it gives the totals.
 class _SlowEmpty extends ArchivePurgeRepository {
-  _SlowEmpty(super.db, super.attachments, this.counted);
+  _SlowEmpty(
+    super.db,
+    super.attachments,
+    this.counted, [
+    Completer<void>? deleted,
+  ]) : deleted = deleted ?? (Completer<void>()..complete());
 
   final Completer<void> counted;
+
+  /// What the delete waits for.
+  final Completer<void> deleted;
+
+  /// How many times it was asked to delete.
+  int empties = 0;
 
   @override
   Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) async {
     await counted.future;
     return super.emptyImpactOf(env: env);
+  }
+
+  @override
+  Future<PurgeOutcome> empty({
+    LifeEnvironment? env,
+    required EmptyImpact shown,
+  }) async {
+    empties++;
+    await deleted.future;
+    return super.empty(env: env, shown: shown);
   }
 }
 

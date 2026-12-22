@@ -104,6 +104,9 @@ class ArchivePurgeRepository {
   /// with them and what stays, each counted once. The same rules as one
   /// item's [purge]: a project's tasks that aren't among them stay, an
   /// event's reminder goes with it, an occurrence changed on its own stays.
+  /// One difference, in a side view: a task's reminder from the other side
+  /// (a moved task's) isn't that side's to delete, so it stays, without
+  /// its task ([PurgePart.otherSideReminder]).
   Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) =>
       _db.transaction(() => _emptyImpact(_Sets(env)));
 
@@ -128,6 +131,15 @@ class ArchivePurgeRepository {
       var done = const _Purged();
       for (final ids in _chunks(await _select(sets.reminders))) {
         done += await _purgeReminders(ids);
+      }
+      // In a side view, a task's reminder from the other side (a moved
+      // task's) stays there, without its task.
+      if (sets.otherSide case final other?) {
+        await _db.customUpdate(
+          'UPDATE reminders SET task_id = NULL '
+          'WHERE task_id IN (${sets.tasks}) AND $other',
+          updates: {_db.reminders},
+        );
       }
       for (final ids in _chunks(await _select(sets.tasks))) {
         done += await _purgeTasks(ids);
@@ -162,7 +174,8 @@ class ArchivePurgeRepository {
     // and events.
     final allReminders =
         'SELECT id FROM reminders WHERE id IN (${s.reminders}) '
-        'OR task_id IN (${s.tasks}) OR event_id IN (${s.events})';
+        'OR (task_id IN (${s.tasks})${s.sameSide}) '
+        'OR event_id IN (${s.events})';
     String owned(EntityType type, String ids) =>
         "(owner_type = '${type.name}' AND owner_id IN ($ids))";
     String logged(EntityType type, String ids) =>
@@ -265,6 +278,11 @@ class ArchivePurgeRepository {
           'projects WHERE id IN (SELECT project_id FROM notes '
           'WHERE id IN (${s.notes})) AND id NOT IN (${s.projects})',
         ),
+        PurgePart.otherSideReminder: s.otherSide == null
+            ? 0
+            : await n(
+                'reminders WHERE task_id IN (${s.tasks}) AND ${s.otherSide}',
+              ),
       }),
     );
   }
@@ -598,6 +616,14 @@ class _Sets {
     : _env = env == null ? '' : " AND environment = '${env.name}'";
 
   final String _env;
+
+  /// ` AND environment = '<view>'`, or nothing in All.
+  String get sameSide => _env;
+
+  /// `environment <> '<view>'` in a side view, else null.
+  String? get otherSide => _env.isEmpty
+      ? null
+      : _env.replaceFirst(' AND ', '').replaceFirst(' = ', ' <> ');
 
   String _of(String table, [String more = '']) =>
       'SELECT id FROM $table WHERE deleted_at IS NOT NULL$more$_env';

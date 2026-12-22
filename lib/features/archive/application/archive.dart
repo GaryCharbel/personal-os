@@ -299,9 +299,10 @@ String _items(int n, LifeEnvironment? env) =>
     '$n ${env == null ? '' : '${env.label} '}${n == 1 ? 'item' : 'items'}';
 
 /// The question before emptying the Archive (or [env]'s view of it). Pure.
-String emptyTitle(EmptyImpact impact, LifeEnvironment? env) =>
-    'Delete ${impact.total == 1 ? 'the' : 'all'} '
-    '${_items(impact.total, env)} in the Archive forever?';
+String emptyTitle(EmptyImpact impact, LifeEnvironment? env) => impact.total == 1
+    ? 'Delete the ${env == null ? '' : '${env.label} '}item in the Archive '
+          'forever?'
+    : 'Delete all ${_items(impact.total, env)} in the Archive forever?';
 
 /// How many of each kind emptying the Archive deletes, one line each, in
 /// the page's order. Pure.
@@ -326,7 +327,9 @@ List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
   final k = impact.kept;
   final rest = {
     for (final e in k.entries)
-      if (e.key != PurgePart.ownTask && e.key != PurgePart.ownProject)
+      if (e.key != PurgePart.ownTask &&
+          e.key != PurgePart.ownProject &&
+          e.key != PurgePart.otherSideReminder)
         e.key: e.value,
   };
   String linked(int n, String one, String many) =>
@@ -337,6 +340,10 @@ List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
   return [
     if (other != null)
       'Everything deleted in ${other.label} stays in the Archive',
+    if ((k[PurgePart.otherSideReminder] ?? 0) > 0 && other != null)
+      '${_n(k[PurgePart.otherSideReminder]!, 'reminder', 'reminders')} of '
+          'these tasks from ${other.label} '
+          '${k[PurgePart.otherSideReminder] == 1 ? 'stays, without its task' : 'stay, without their task'}',
     ...purgeKept(PurgeImpact(kept: rest)),
     if ((k[PurgePart.ownTask] ?? 0) > 0)
       linked(k[PurgePart.ownTask]!, 'task', 'tasks'),

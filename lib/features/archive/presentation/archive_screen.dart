@@ -284,11 +284,14 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 if (_refocus case final r? when !shown.contains(r.gone)) {
                   _refocusSoon();
                 }
+                final side = ref.watch(environmentFilterProvider).environment;
                 return groups.isEmpty
-                    ? const EmptyState(
-                        key: Key('archive-empty'),
+                    ? EmptyState(
+                        key: const Key('archive-empty'),
                         icon: Icons.inventory_2_rounded,
-                        title: 'Nothing deleted',
+                        title: side == null
+                            ? 'Nothing deleted'
+                            : 'Nothing deleted in ${side.label}',
                         message:
                             'What you delete lands here, ready to restore.',
                       )

@@ -31,6 +31,10 @@ enum PurgePart {
   /// A note's own task and project.
   ownTask,
   ownProject,
+
+  /// Emptying one side (Work or Personal): reminders of its tasks that are
+  /// on the other side (a moved task's). They stay, without their task.
+  otherSideReminder,
 }
 
 /// What deleting one archived item for good takes with it ([goes]) and what
