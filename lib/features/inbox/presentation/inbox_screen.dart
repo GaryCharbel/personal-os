@@ -68,9 +68,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     if (mounted) _pageFocus.requestFocus();
   }
 
-  /// Deletes [item] (with Undo) and moves the keyboard to the row that
-  /// takes its place, or the page when it was the last.
+  /// Deletes [item] (with Undo). When the keyboard was on its row (or its
+  /// Delete button), it moves to the row that takes its place, or the page
+  /// when it was the last. A click on an unpicked row's Delete leaves focus
+  /// where it was: moving it would draw the outline round another row.
   Future<void> _delete(InboxItem item, List<InboxItem> items) async {
+    final hadFocus = _focusOf(item.id).hasFocus;
     final i = items.indexWhere((x) => x.id == item.id);
     final next = i + 1 < items.length
         ? items[i + 1]
@@ -78,7 +81,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
         ? items[i - 1]
         : null;
     final deleted = await InboxActions.of(context).delete(item);
-    if (!deleted || !mounted) return;
+    if (!deleted || !hadFocus || !mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       (next == null ? _pageFocus : _focusOf(next.id)).requestFocus();
