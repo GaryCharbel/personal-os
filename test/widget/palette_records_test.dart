@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +33,9 @@ class _FakeSearch extends SearchRepository {
   Completer<void>? hold;
   bool fail = false;
 
+  /// Titles left out of what is found.
+  Set<String> hidden = {};
+
   @override
   Future<List<TaskHit>> findTasks(
     String query, {
@@ -40,7 +45,14 @@ class _FakeSearch extends SearchRepository {
     asked.add(query);
     await hold?.future;
     if (fail) throw StateError('the database is locked');
-    return super.findTasks(query, environment: environment, limit: limit);
+    return [
+      for (final h in await super.findTasks(
+        query,
+        environment: environment,
+        limit: limit,
+      ))
+        if (!hidden.contains(h.task.title)) h,
+    ];
   }
 }
 
@@ -58,6 +70,26 @@ void main() {
   });
 
   final field = find.byKey(const Key('palette-field'));
+
+  /// The clock the dates on the rows are read against.
+  final now = DateTime(2026, 12, 22, 10);
+
+  /// The app at [location], its clock at [now].
+  Future<void> start(
+    WidgetTester tester, {
+    String? location,
+    AppSettings settings = const AppSettings(),
+    Size size = const Size(1440, 900),
+    List<Override> overrides = const [],
+  }) => pumpPersonalOs(
+    tester,
+    db: db,
+    dataDir: tmp,
+    location: location,
+    settings: settings,
+    size: size,
+    overrides: [nowProvider.overrideWithValue(now), ...overrides],
+  );
   Finder row(String id) => find.byKey(ValueKey('palette-item-$id'));
   Finder group(String kind) => find.byKey(ValueKey('palette-group-$kind'));
 
@@ -90,6 +122,13 @@ void main() {
         title: 'Relaunch the garden plan',
         environment: LifeEnvironment.personal,
       );
+      // Of equal matches the latest changed comes first: fixed times, so
+      // the work task is listed first whatever second it was made in.
+      for (final (key, day) in [('task', 2), ('personal', 1)]) {
+        await (db.update(db.tasks)..where((t) => t.id.equals(ids[key]!))).write(
+          TasksCompanion(updatedAt: Value(DateTime.utc(2026, 2, day))),
+        );
+      }
     });
     return ids;
   }
@@ -132,7 +171,7 @@ void main() {
     tester,
   ) async {
     final ids = await seed(tester);
-    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await start(tester, location: '/tasks');
     await open(tester);
     // Nothing but pages, and no headings, before anything is typed.
     expect(group('task'), findsNothing);
@@ -188,7 +227,7 @@ void main() {
   testWidgets('the arrows move through the groups, skipping the headings; '
       'Enter opens a task\'s details on Tasks', (tester) async {
     final ids = await seed(tester);
-    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/overview');
+    await start(tester, location: '/overview');
     await open(tester);
     await typeAndWait(tester, 'relaunch');
     // Two tasks (equal matches go by name), then the project, note and
@@ -225,7 +264,7 @@ void main() {
   testWidgets('Enter opens a project\'s dashboard, a habit\'s page and a '
       'note to read', (tester) async {
     final ids = await seed(tester);
-    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    await start(tester, location: '/tasks');
 
     Future<void> pick(String id) async {
       await open(tester);
@@ -252,10 +291,8 @@ void main() {
 
   testWidgets('follows the Work/Personal toggle', (tester) async {
     final ids = await seed(tester);
-    await pumpPersonalOs(
+    await start(
       tester,
-      db: db,
-      dataDir: tmp,
       location: '/tasks',
       settings: const AppSettings(
         defaultEnvironment: EnvironmentFilter.personal,
@@ -280,10 +317,8 @@ void main() {
       'that it is searching', (tester) async {
     await seed(tester);
     final search = _FakeSearch(db)..hold = Completer<void>();
-    await pumpPersonalOs(
+    await start(
       tester,
-      db: db,
-      dataDir: tmp,
       location: '/tasks',
       overrides: [searchRepositoryProvider.overrideWithValue(search)],
     );
@@ -319,10 +354,8 @@ void main() {
   ) async {
     await seed(tester);
     final search = _FakeSearch(db)..fail = true;
-    await pumpPersonalOs(
+    await start(
       tester,
-      db: db,
-      dataDir: tmp,
       location: '/overview',
       overrides: [searchRepositoryProvider.overrideWithValue(search)],
     );
@@ -374,13 +407,7 @@ void main() {
       });
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await pumpPersonalOs(
-        tester,
-        db: db,
-        dataDir: tmp,
-        location: '/overview',
-        size: const Size(1100, 700),
-      );
+      await start(tester, location: '/overview', size: const Size(1100, 700));
       // The page behind may not fit very large text; only the palette is
       // checked here.
       tester.takeException();
@@ -408,4 +435,45 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Enter opens the row that is highlighted, even after new '
+      'results move it', (tester) async {
+    final ids = await seed(tester);
+    await tester.runAsync(() async {
+      final id = await TaskRepository(
+        db,
+        ActivityRepository(db),
+      ).create(title: 'Relaunch aardvark', environment: LifeEnvironment.work);
+      // The newest: it will be listed first among the tasks.
+      await (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+        TasksCompanion(updatedAt: Value(DateTime.utc(2026, 3, 1))),
+      );
+    });
+    final search = _FakeSearch(db)..hidden = {'Relaunch aardvark'};
+    await start(
+      tester,
+      location: '/overview',
+      overrides: [searchRepositoryProvider.overrideWithValue(search)],
+    );
+    await open(tester);
+    await typeAndWait(tester, 'relaunc');
+    // One more letter: the last finds are shown again at once, and the
+    // keyboard picks the second task before the new search is back.
+    await tester.enterText(field, 'relaunch');
+    await tester.pump();
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(isSelected('task:${ids['personal']}'), isTrue);
+    // The new search finds one more task, listed above it.
+    search.hidden = {};
+    await tester.pump(CommandPalette.searchDelay);
+    await settleApp(tester);
+    expect(find.text('Relaunch aardvark'), findsOneWidget);
+    expect(isSelected('task:${ids['personal']}'), isTrue, reason: 'kept');
+    await press(tester, LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AppShell)),
+    );
+    expect(container.read(selectedTaskProvider), ids['personal']);
+  });
 }

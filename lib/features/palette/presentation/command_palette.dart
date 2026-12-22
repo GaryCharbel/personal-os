@@ -107,7 +107,11 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
   final _focus = FocusNode();
   final _scroll = ScrollController();
   String _query = '';
-  int _selected = 0;
+
+  /// The id of the row the keyboard chose; null for the first row. Kept
+  /// by id, not place: new results arriving can move the row, and Enter
+  /// must open the one that is highlighted.
+  String? _selectedId;
 
   /// The text the records were last asked for ('' for none).
   String _searched = '';
@@ -219,7 +223,7 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
     final wasBlank = _query.trim().isEmpty;
     setState(() {
       _query = text;
-      _selected = 0;
+      _selectedId = null;
       // A row filtered away is removed without being told the mouse left
       // it: forget the hover.
       _hovered = null;
@@ -249,10 +253,19 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
     final results = _view().results;
     final count = results.length;
     if (count == 0) return;
-    final from = _selected.clamp(0, count - 1);
-    setState(() => _selected = (from + by) % count);
+    final to = (_selectedIn(results) + by) % count;
+    setState(() => _selectedId = results[to].id);
     WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
-    _announce(selectionAnnouncement(results[_selected], _selected, count));
+    _announce(selectionAnnouncement(results[to], to, count));
+  }
+
+  /// Where the chosen row is among [results]: the first when none was
+  /// chosen, or the one chosen is gone.
+  int _selectedIn(List<PaletteItem> results) {
+    final at = _selectedId == null
+        ? -1
+        : results.indexWhere((r) => r.id == _selectedId);
+    return at == -1 ? 0 : at;
   }
 
   /// Tells a screen reader what changed: the keyboard stays in the field,
@@ -273,12 +286,14 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
   /// when that is right above it.
   void _reveal() {
     if (!mounted || !_scroll.hasClients) return;
-    final entries = _view().entries;
+    final view = _view();
+    final entries = view.entries;
+    final selected = _selectedIn(view.results);
     var top = 0.0;
     var at = -1;
     for (var i = 0; i < entries.length; i++) {
       final e = entries[i];
-      if (e is _Result && e.index == _selected) {
+      if (e is _Result && e.index == selected) {
         at = i;
         break;
       }
@@ -298,7 +313,7 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
   void _open() {
     final results = _view().results;
     if (results.isEmpty) return;
-    _close(results[_selected.clamp(0, results.length - 1)]);
+    _close(results[_selectedIn(results)]);
   }
 
   /// Closes the palette, running [item] (none: just closes). Only once.
@@ -318,9 +333,7 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
     final view = _view();
     final entries = view.entries;
     final results = view.results;
-    final selected = results.isEmpty
-        ? -1
-        : _selected.clamp(0, results.length - 1);
+    final selected = results.isEmpty ? -1 : _selectedIn(results);
     final scaler = MediaQuery.textScalerOf(context);
     // Grows by what two lines of text grow by (36 px at normal size).
     _rowHeight =
@@ -442,6 +455,13 @@ class _CommandPaletteState extends ConsumerState<CommandPalette> {
                       ),
                     ),
                   ),
+                ),
+              // A rule under the list: a row cut off by its bottom edge
+              // reads as scrolled, not as clipped.
+              if (entries.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: Insets.xs),
+                  child: Divider(height: 1, thickness: 1, color: g.border),
                 ),
               const SizedBox(height: Insets.md),
               _KeyHints(canOpen: results.isNotEmpty),
@@ -661,9 +681,27 @@ class _ResultRow extends StatelessWidget {
                   ),
                   if (item.side case final side?) ...[
                     const SizedBox(width: Insets.sm),
-                    Pill(
-                      label: side.label,
-                      color: AppPalette.environment(side),
+                    // A column as wide as the widest pill, right-aligned,
+                    // so the pills line up whatever the side.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: MediaQuery.textScalerOf(context).scale(72),
+                      ),
+                      child: Align(
+                        widthFactor: 1,
+                        alignment: Alignment.centerRight,
+                        child: Pill(
+                          label: side.label,
+                          // Darker on a light background, to stay readable.
+                          color: g.isDark
+                              ? AppPalette.environment(side)
+                              : Color.lerp(
+                                  AppPalette.environment(side),
+                                  Colors.black,
+                                  0.4,
+                                ),
+                        ),
+                      ),
                     ),
                   ],
                   const SizedBox(width: Insets.sm),
