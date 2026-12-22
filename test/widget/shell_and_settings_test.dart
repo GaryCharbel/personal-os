@@ -341,10 +341,6 @@ void main() {
     await pumpApp(tester, size: const Size(1100, 700));
     final tabs = find.byKey(const Key('settings-tabs'));
     expect(tester.widget(tabs), isNot(isA<ListView>()), reason: 'above');
-    final appearance = find.descendant(
-      of: tabs,
-      matching: find.text('Appearance'),
-    );
 
     /// Whether the keyboard focus is on the Appearance tab.
     bool onAppearance() {
