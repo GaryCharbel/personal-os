@@ -34,8 +34,7 @@ class InboxActions {
 
   /// Keeps [content] in the Inbox and returns its id; null when it couldn't
   /// be kept (it said why, starting with [failed]). With [announce], says
-  /// so: with Undo, or, when the current view hides it (kept on the other
-  /// side), saying where it is with Open, which switches to that side.
+  /// so, with Undo (and the side, when the current view hides it).
   Future<String?> keep(
     String content, {
     InboxKind kind = InboxKind.task,
@@ -65,22 +64,17 @@ class InboxActions {
       return null;
     }
     if (announce) {
+      // When the view hides it (kept on the other side), the text says
+      // where it went; the one action stays Undo.
       final view = _container.read(environmentFilterProvider);
-      if (env != null && !view.matches(env)) {
-        Toast.successOn(
-          _messenger,
-          'Kept in your Inbox, on the ${env.label} side. You’re viewing '
-          '${view.label}; Open switches to it.',
-          action: _openAction(env),
-        );
-      } else {
-        Toast.successOn(
-          _messenger,
-          'Kept in your Inbox.',
-          undo: true,
-          action: SnackBarAction(label: 'Undo', onPressed: () => _remove(id)),
-        );
-      }
+      Toast.successOn(
+        _messenger,
+        env != null && !view.matches(env)
+            ? 'Kept in your Inbox, on the ${env.label} side.'
+            : 'Kept in your Inbox.',
+        undo: true,
+        action: SnackBarAction(label: 'Undo', onPressed: () => _remove(id)),
+      );
     }
     return id;
   }

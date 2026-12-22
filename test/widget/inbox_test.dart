@@ -378,7 +378,14 @@ void main() {
     await settleApp(tester);
     expect(find.byKey(const Key('inbox-editor')), findsOneWidget);
     expect(editable.controller.text, pasted);
-    expect(find.textContaining('That’s 4002 characters'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('inbox-problem')),
+        matching: find.textContaining('That’s 4002 characters'),
+      ),
+      findsOneWidget,
+      reason: 'said under the field, not behind the backdrop',
+    );
     expect(await waiting(tester), isEmpty);
 
     // Under the limit but close: the counter shows the room left.
@@ -420,5 +427,21 @@ void main() {
     await tester.enterText(find.byKey(const Key('inbox-text')), long);
     await tester.pump();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a box opening keeps a toast with Undo: delete, N, Esc, and '
+      'the Undo is still there', (tester) async {
+    final id = await add('Only one');
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-delete-$id')));
+    await settleApp(tester);
+    expect(find.text('Undo'), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.keyN);
+    expect(find.byKey(const Key('inbox-editor')), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.byKey(const Key('inbox-editor')), findsNothing);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(row(id), findsOneWidget);
   });
 }

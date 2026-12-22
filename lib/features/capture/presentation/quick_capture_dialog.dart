@@ -33,8 +33,9 @@ Future<bool> showQuickCapture(
   final navigator = Navigator.of(context, rootNavigator: true);
   if (_openIn[navigator] == true) return false;
   _openIn[navigator] = true;
-  // An earlier toast (and its Undo) doesn't stay up behind the box.
-  ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+  // An earlier plain toast doesn't stay up behind the box (one with
+  // Undo or Open stays: what it offers would be lost).
+  Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
   try {
     final added = await showDialog<bool>(
       context: context,
@@ -44,6 +45,13 @@ Future<bool> showQuickCapture(
     return added ?? false;
   } finally {
     _openIn[navigator] = null;
+    // Closed (saved, or discarded on purpose): nothing left to keep on quit.
+    if (navigator.mounted) {
+      ProviderScope.containerOf(
+        navigator.context,
+        listen: false,
+      ).read(unsavedCaptureProvider.notifier).set(null);
+    }
   }
 }
 
@@ -76,10 +84,11 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   ({String? category, LifeEnvironment env})? _pick;
 
   /// The current reading; follows the parser, so projects that finish
-  /// loading after typing still link.
+  /// loading after typing still link. Of the text's start only, when it's
+  /// long (see [captureParseInput]): keeping it uses the whole text.
   ParsedCapture? get _parsed => _text.trim().isEmpty
       ? null
-      : ref.read(captureParserProvider).parse(_text);
+      : ref.read(captureParserProvider).parse(captureParseInput(_text));
   bool _saving = false;
 
   /// Why the last save failed (nothing was saved; the text is still here).
@@ -92,10 +101,14 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     super.dispose();
   }
 
-  void _interpret(String text) => setState(() {
-    _text = text;
-    _problem = null;
-  });
+  void _interpret(String text) {
+    setState(() {
+      _text = text;
+      _problem = null;
+    });
+    // What quitting now would keep (see keepUnsavedCapture).
+    ref.read(unsavedCaptureProvider.notifier).set(_dirty ? text : null);
+  }
 
   void _failed(String message) {
     if (mounted) setState(() => _problem = message);
@@ -130,8 +143,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   Future<void> _confirm() async {
     final c = _parsed;
     if (c == null || _saving) return;
-    final title = captureTitle(c);
-    if (title.isEmpty || title.length > captureTitleMax) return;
+    if (captureTitle(c).isEmpty || tooLongForTask(_text, c)) return;
     await _save(
       () => CaptureActions.of(context).saveAsTask(
         c,
@@ -146,7 +158,9 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final c = _parsed;
     if (c == null || _saving) return;
     await _save(
-      () => CaptureActions.of(context).keepInInbox(c, onFailed: _failed),
+      () => CaptureActions.of(
+        context,
+      ).keepInInbox(c, raw: _text, onFailed: _failed),
     );
   }
 
@@ -196,8 +210,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final c = _parsed;
     final category = c == null ? null : _categoryFor(c, ref.watch);
     final title = c == null ? '' : captureTitle(c);
-    final canAdd =
-        title.isNotEmpty && title.length <= captureTitleMax && !_saving;
+    final canAdd = title.isNotEmpty && !tooLongForTask(_text, c!) && !_saving;
     final canKeep = c != null && !_saving;
     // Esc, a click outside and Cancel go through [_leave].
     return PopScope(
@@ -279,6 +292,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                         ? const SizedBox(width: double.infinity)
                         : _Interpretation(
                             capture: c,
+                            text: _text,
                             category: category!.category,
                             suggested: category.suggested,
                             categories: {
@@ -381,12 +395,16 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 class _Interpretation extends ConsumerWidget {
   const _Interpretation({
     required this.capture,
+    required this.text,
     required this.category,
     required this.suggested,
     required this.categories,
     required this.onCategory,
   });
   final ParsedCapture capture;
+
+  /// The whole text as typed ([capture] may be of its start only).
+  final String text;
 
   /// What will be saved (null = none), and whether it's the suggestion.
   final String? category;
@@ -408,6 +426,7 @@ class _Interpretation extends ConsumerWidget {
     final reminder = reminderTimeFor(capture, now);
     final when = reminder.at ?? capture.dateTime(now);
     final title = captureTitle(capture);
+    final length = InboxRepository.lengthOf(text);
 
     final rows = <(String, Widget)>[
       (
@@ -423,11 +442,11 @@ class _Interpretation extends ConsumerWidget {
           ),
         ),
       ),
-      if (capture.raw.trim().length > InboxRepository.maxLength)
+      if (length > InboxRepository.maxLength)
         (
           'Too long',
           Text(
-            '${capture.raw.trim().length} characters: too long for a task '
+            '$length characters: too long for a task '
             '($captureTitleMax) or the Inbox (${InboxRepository.maxLength}). '
             'Shorten it, or write it as a note.',
             key: const Key('capture-too-long'),
@@ -437,11 +456,12 @@ class _Interpretation extends ConsumerWidget {
             ),
           ),
         )
-      else if (title.length > captureTitleMax)
+      else if (tooLongForTask(text, capture))
         (
           'Too long',
           Text(
-            '${title.length} characters: a task title holds up to '
+            '${length > capturePreviewMax ? length : title.length} '
+            'characters: a task title holds up to '
             '$captureTitleMax. Alt+Enter keeps it all in your Inbox.',
             key: const Key('capture-too-long'),
             style: context.text.bodySmall?.copyWith(

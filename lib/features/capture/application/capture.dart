@@ -22,6 +22,41 @@ final captureEnvironmentProvider = Provider<LifeEnvironment>(
       ref.watch(settingsProvider.select((s) => s.defaultCaptureEnvironment)),
 );
 
+/// Text typed in an open quick capture box and not yet saved (null when
+/// there's none), so quitting the app can keep it.
+class UnsavedCapture extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? text) =>
+      state = text == null || text.trim().isEmpty ? null : text;
+}
+
+final unsavedCaptureProvider = NotifierProvider<UnsavedCapture, String?>(
+  UnsavedCapture.new,
+);
+
+/// On quit: keeps text still typed in the quick capture box in the Inbox
+/// (as typed, for both sides), so quitting never loses it. True when
+/// something was kept. Bounded in time; a failure is logged, not thrown
+/// (the app is closing).
+Future<bool> keepUnsavedCapture(ProviderContainer container) async {
+  final text = container.read(unsavedCaptureProvider);
+  if (text == null) return false;
+  try {
+    await container
+        .read(inboxRepositoryProvider)
+        .add(text)
+        .timeout(const Duration(seconds: 2));
+    container.read(unsavedCaptureProvider.notifier).set(null);
+    log.info('kept unsaved capture text in the Inbox on quit');
+    return true;
+  } on Object catch (e, st) {
+    log.error('keeping unsaved capture text on quit failed', e, st);
+    return false;
+  }
+}
+
 /// Categories in use per environment, with counts (for suggestions).
 final categoryUsageProvider = StreamProvider.autoDispose
     .family<List<CategoryUsage>, LifeEnvironment>(
@@ -50,6 +85,24 @@ String captureTitle(ParsedCapture c) => c.untitled ? '' : c.title.trim();
 /// The longest task title (the column's limit); longer text can still be
 /// kept in the Inbox.
 const captureTitleMax = 500;
+
+/// The most of the text the preview reads. The interpreter scans the whole
+/// text dozens of times (and once per project for names), so its cost grows
+/// with the length; past this, the text can't be a task title anyway (only
+/// kept in the Inbox, which stores it whole, unread).
+const capturePreviewMax = 600;
+
+/// What the preview interprets of [text]: all of it, or its first
+/// [capturePreviewMax] characters.
+String captureParseInput(String text) => text.length <= capturePreviewMax
+    ? text
+    : text.substring(0, capturePreviewMax);
+
+/// Whether [text] (as typed) is too long to be added as a task, read as
+/// [c]: a title over [captureTitleMax], or text past what the preview reads.
+bool tooLongForTask(String text, ParsedCapture c) =>
+    text.trim().length > capturePreviewMax ||
+    captureTitle(c).length > captureTitleMax;
 
 /// A reminder with a date but no time goes off at 9:00 that day.
 const reminderDefaultMinute = 9 * 60;
@@ -122,13 +175,17 @@ class CaptureActions {
   /// organise later: Alt+Enter. On the side the text names (#work,
   /// #personal), else the current view's (none when viewing both). True
   /// when it was kept (it says so); otherwise it said why.
+  ///
+  /// [raw] is the whole text when [c] was read from only its start (see
+  /// [captureParseInput]).
   Future<bool> keepInInbox(
     ParsedCapture c, {
+    String? raw,
     void Function(String message)? onFailed,
   }) async =>
       await _inbox.keep(
         onFailed: onFailed,
-        c.raw,
+        raw ?? c.raw,
         kind: inboxKindFor(c.kind),
         env:
             taggedSide(c) ??

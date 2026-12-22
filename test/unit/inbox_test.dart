@@ -3,6 +3,7 @@ import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/domain/models/enums.dart';
 import 'package:personal_os/domain/models/parsed_capture.dart';
 import 'package:personal_os/domain/services/capture_parser.dart';
+import 'package:personal_os/features/capture/application/capture.dart';
 import 'package:personal_os/features/inbox/application/inbox.dart';
 import 'package:personal_os/features/inbox/application/inbox_actions.dart';
 
@@ -84,5 +85,34 @@ void main() {
     final long = inboxQuote('word ' * 20);
     expect(long.length, lessThanOrEqualTo(40));
     expect(long, endsWith('…'));
+  });
+
+  group('long captures', () {
+    final parser = CaptureParser(defaultEnvironment: LifeEnvironment.work);
+
+    test('the preview reads at most the first 600 characters', () {
+      final text = 'Plan the relaunch tomorrow ${'x' * 4000}';
+      final input = captureParseInput(text);
+      expect(input.length, capturePreviewMax);
+      expect(text.startsWith(input), isTrue);
+      expect(captureParseInput('Call mum'), 'Call mum');
+      // What it reads is enough to say it's too long for a task.
+      expect(tooLongForTask(text, parser.parse(input)), isTrue);
+    });
+
+    test('a title over 500 is too long; text up to 600 whose title fits is '
+        'not', () {
+      final fits = 'Send ${'a' * 480} tomorrow at 3pm';
+      expect(fits.length, greaterThan(captureTitleMax));
+      expect(
+        tooLongForTask(fits, parser.parse(captureParseInput(fits))),
+        isFalse,
+      );
+      final long = 'Send ${'a' * 520}';
+      expect(
+        tooLongForTask(long, parser.parse(captureParseInput(long))),
+        isTrue,
+      );
+    });
   });
 }

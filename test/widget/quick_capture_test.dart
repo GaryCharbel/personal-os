@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
@@ -12,6 +14,7 @@ import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/capture/application/capture.dart';
 import 'package:personal_os/services/desktop/hotkey_service.dart';
 
 import '../helpers/app_harness.dart';
@@ -504,8 +507,8 @@ void main() {
       expect((await kept()).single.environment, isNull);
     });
 
-    testWidgets('kept on the side the view hides: the toast says where, and '
-        'Open switches to it', (tester) async {
+    testWidgets('kept on the side the view hides: the toast names the side, '
+        'and its action is still Undo', (tester) async {
       await pumpPersonalOs(
         tester,
         db: db,
@@ -519,12 +522,13 @@ void main() {
       await altEnter(tester);
       expect((await kept()).single.environment, LifeEnvironment.personal);
       expect(
-        find.textContaining('on the Personal side. You’re viewing Work'),
+        find.text('Kept in your Inbox, on the Personal side.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('Open'));
+      expect(find.text('Open'), findsNothing);
+      await tester.tap(find.text('Undo'));
       await settleApp(tester);
-      expect(find.text('Buy flowers #personal'), findsOneWidget);
+      expect(await kept(), isEmpty);
     });
 
     testWidgets('a task title too long is never cut: Add is off, and Alt+Enter '
@@ -668,6 +672,53 @@ void main() {
       await altEnter(tester);
       expect(field, findsOneWidget);
       expect(editable.controller.text, 'Buy milk');
+    });
+  });
+
+  group('quitting', () {
+    final field = find.byKey(const Key('capture-field'));
+    Future<List<InboxItem>> kept() =>
+        (db.select(db.inboxItems)..where((i) => i.deletedAt.isNull())).get();
+    ProviderContainer app(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+    testWidgets('quitting with text typed in the box keeps it in the Inbox', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Half a thought tomorrow');
+      await tester.pump();
+      final c = app(tester);
+      expect(c.read(unsavedCaptureProvider), 'Half a thought tomorrow');
+      expect(await tester.runAsync(() => keepUnsavedCapture(c)), isTrue);
+      final item = (await kept()).single;
+      expect(item.content, 'Half a thought tomorrow');
+      expect(item.environment, isNull);
+    });
+
+    testWidgets('nothing is kept once the text was added or discarded', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await settleApp(tester);
+      final c = app(tester);
+      expect(c.read(unsavedCaptureProvider), isNull);
+
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Water plants');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(c.read(unsavedCaptureProvider), isNull);
+      expect(await tester.runAsync(() => keepUnsavedCapture(c)), isFalse);
+      expect(await kept(), isEmpty);
     });
   });
 

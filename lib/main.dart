@@ -15,6 +15,7 @@ import 'app/startup/startup_failed_app.dart';
 import 'app/startup/startup_tasks.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
+import 'features/capture/application/capture.dart';
 import 'services/bootstrap_config.dart';
 import 'services/desktop/autostart_service.dart';
 import 'services/desktop/hotkey_service.dart';
@@ -102,6 +103,8 @@ Future<void> _start(List<String> args, Directory appDir) async {
     } on Object catch (e) {
       log.warn('releasing the global shortcut on quit', e);
     }
+    // Text still typed in quick capture goes to the Inbox, not away.
+    await keepUnsavedCapture(container);
     await window.save();
     await tray.dispose();
     await db.close();

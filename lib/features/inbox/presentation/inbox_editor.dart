@@ -16,8 +16,9 @@ Future<bool> showInboxEditor(BuildContext context) async {
   // The actions report through the app's messenger, which outlives the
   // dialog.
   final actions = InboxActions.of(context);
-  // An earlier toast (and its Undo) doesn't stay up behind the box.
-  ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+  // An earlier plain toast doesn't stay up behind the box (one with
+  // Undo or Open stays: what it offers would be lost).
+  Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
   final kept = await showDialog<bool>(
     context: context,
     // A click outside doesn't throw away what was typed.
@@ -52,6 +53,9 @@ class _InboxEditorState extends State<InboxEditor> {
   InboxKind _kind = InboxKind.task;
   bool _saving = false;
 
+  /// Why the last add failed (nothing was kept; the text is still here).
+  String? _problem;
+
   bool get _dirty => _text.text.trim().isNotEmpty;
 
   @override
@@ -63,12 +67,19 @@ class _InboxEditorState extends State<InboxEditor> {
 
   Future<void> _save() async {
     if (_saving || !_dirty) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
     // (too long: the repository refuses, saying so, and the text stays)
     final id = await widget.actions.keep(
       _text.text,
       kind: _kind,
       env: widget.environment,
+      // Said here, under the field: a toast sits behind the backdrop.
+      onFailed: (message) {
+        if (mounted) setState(() => _problem = message);
+      },
     );
     if (!mounted) return;
     if (id != null) {
@@ -181,7 +192,7 @@ class _InboxEditorState extends State<InboxEditor> {
                       textInputAction: TextInputAction.done,
                       // Enter keeps it (the default would drop the keyboard).
                       onEditingComplete: _save,
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => setState(() => _problem = null),
                       decoration: const InputDecoration(
                         hintText: 'What’s on your mind?',
                       ),
@@ -216,6 +227,30 @@ class _InboxEditorState extends State<InboxEditor> {
                         ),
                     ],
                   ),
+                  if (_problem != null) ...[
+                    const SizedBox(height: Insets.sm),
+                    Row(
+                      key: const Key('inbox-problem'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppPalette.danger,
+                        ),
+                        const SizedBox(width: Insets.sm),
+                        Expanded(
+                          child: Text(
+                            _problem!,
+                            style: context.text.bodySmall?.copyWith(
+                              color: AppPalette.danger,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: Insets.md),
                   Align(
                     alignment: Alignment.centerLeft,
