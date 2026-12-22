@@ -255,6 +255,10 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
             label: const Text('Completed'),
             tooltip: 'Also show finished tasks',
             selected: f.showCompleted,
+            // On, in the accent like an active filter menu beside it.
+            labelStyle: f.showCompleted
+                ? TextStyle(color: context.glass.accent)
+                : null,
             onSelected: (v) => ctrl.update((x) => x.copyWith(showCompleted: v)),
           ),
         if (narrowed)

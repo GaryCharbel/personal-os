@@ -227,6 +227,36 @@ abstract final class AppTheme {
           side: BorderSide(color: tokens.border),
         ),
       ),
+      // Chips look like the other filter controls (task filter menus): a
+      // glass fill with a hairline border off, an accent tint and border on.
+      // Without this, a chip's Material falls back to canvasColor (the page
+      // background): a near-black box whose border barely shows. Fills are
+      // background/selected colours, not `color`, so a chip's own
+      // selectedColor still wins.
+      chipTheme: ChipThemeData(
+        backgroundColor: tokens.surface,
+        disabledColor: tokens.surface,
+        selectedColor: accent.withValues(alpha: 0.14),
+        checkmarkColor: accent,
+        side: WidgetStateBorderSide.resolveWith(
+          (states) => BorderSide(
+            color: states.contains(WidgetState.selected)
+                ? accent.withValues(alpha: 0.4)
+                : tokens.border,
+          ),
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.sm),
+        ),
+        labelStyle: textTheme.labelLarge?.copyWith(
+          color: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? tokens.textSecondary
+                : tokens.textPrimary,
+          ),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: SegmentedButton.styleFrom(
           selectedBackgroundColor: accent.withValues(alpha: 0.18),
