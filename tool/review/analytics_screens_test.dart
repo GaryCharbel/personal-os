@@ -29,6 +29,8 @@ import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/analytics/application/analytics.dart';
+import 'package:personal_os/features/analytics/application/breakdowns.dart';
+import 'package:personal_os/features/habits/application/habits.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -86,7 +88,11 @@ Future<void> _seed(AppDatabase db) async {
 
 /// Made-up habits (one archived ten days ago, one added last week) ticked
 /// in a steady rhythm, and active projects at different stages.
-Future<void> _seedHabitsAndProjects(AppDatabase db, {bool long = false}) async {
+Future<void> _seedHabitsAndProjects(
+  AppDatabase db, {
+  bool long = false,
+  bool withProjects = true,
+}) async {
   final today = DateTime(_now.year, _now.month, _now.day);
   final habits = HabitRepository(db);
   String name(String s) =>
@@ -147,6 +153,7 @@ Future<void> _seedHabitsAndProjects(AppDatabase db, {bool long = false}) async {
     );
   }
 
+  if (!withProjects) return;
   final projects = ProjectRepository(db, ActivityRepository(db));
   final tasks = TaskRepository(db, ActivityRepository(db));
   final projectSpecs = [
@@ -191,6 +198,10 @@ Future<void> _seedHabitsAndProjects(AppDatabase db, {bool long = false}) async {
     status: ProjectStatus.planning,
   );
 }
+
+/// Habits only: the Projects card is empty.
+Future<void> _seedHabitsOnly(AppDatabase db) =>
+    _seedHabitsAndProjects(db, withProjects: false);
 
 /// Habits and projects with very long names, nothing else.
 Future<void> _seedLong(AppDatabase db) =>
@@ -396,9 +407,6 @@ Future<void> main() async {
       );
     });
 
-    // (the cards below the chart: dark at both sizes, light at the large one)
-    final cards = combo != 'light_1100';
-
     Future<void> toCards(WidgetTester tester) async {
       final scrollable = tester.state<ScrollableState>(
         find.descendant(
@@ -414,74 +422,126 @@ Future<void> main() async {
       await tester.pump();
     }
 
-    if (cards) {
-      testWidgets('analytics $combo: habits and projects', (tester) async {
-        await scene(
-          tester,
-          combo: combo,
-          size: size,
-          theme: theme,
-          seed: _seed,
-          steps: (shot) async {
-            await shot('10_page_7days');
-            await toCards(tester);
-            await shot('11_cards_7days');
-            await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
-            await toCards(tester);
-            await shot('12_cards_30days');
-            await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
-            await toCards(tester);
-            await shot('13_cards_12weeks');
-            // The keyboard cursor on the habits list, one row down.
-            for (
-              var n = 0;
-              n < 60 &&
-                  FocusManager.instance.primaryFocus?.debugLabel != 'MeterList';
-              n++
-            ) {
-              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-              await tester.pump();
-            }
-            await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-            await toCards(tester);
-            await shot('14_cards_keyboard');
-            await tester.tap(find.text('WORK').first);
-            await toCards(tester);
-            await shot('15_cards_work');
-          },
-        );
-      });
-
-      testWidgets('analytics $combo: cards, empty', (tester) async {
-        await scene(
-          tester,
-          combo: combo,
-          size: size,
-          theme: theme,
-          steps: (shot) async {
-            await toCards(tester);
-            await shot('16_cards_empty');
-          },
-        );
-      });
-
-      testWidgets('analytics $combo: cards, long names, large text', (
+    testWidgets('analytics $combo: habits and projects', (tester) async {
+      await scene(
         tester,
-      ) async {
-        await scene(
-          tester,
-          combo: combo,
-          size: size,
-          theme: theme,
-          seed: _seedLong,
-          textScale: 1.5,
-          steps: (shot) async {
-            await toCards(tester);
-            await shot('17_cards_long_large_text');
-          },
-        );
-      });
-    }
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        steps: (shot) async {
+          await shot('10_page_7days');
+          await toCards(tester);
+          await shot('11_cards_7days');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+          await toCards(tester);
+          await shot('12_cards_30days');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+          await toCards(tester);
+          await shot('13_cards_12weeks');
+          // The keyboard cursor on the habits list, one row down.
+          for (
+            var n = 0;
+            n < 60 &&
+                FocusManager.instance.primaryFocus?.debugLabel != 'MeterList';
+            n++
+          ) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await toCards(tester);
+          await shot('14_cards_keyboard');
+          await tester.tap(find.text('WORK').first);
+          await toCards(tester);
+          await shot('15_cards_work');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: cards, empty', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('16_cards_empty');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: cards, long names, large text', (
+      tester,
+    ) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedLong,
+        textScale: 1.5,
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('17_cards_long_large_text');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: cards loading', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        overrides: [
+          analyticsHabitsProvider.overrideWith((ref) => const AsyncLoading()),
+          analyticsProjectsProvider.overrideWith((ref) => const AsyncLoading()),
+        ],
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('18_cards_loading');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: a card error', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        overrides: [
+          habitDoneDaysProvider.overrideWith(
+            (ref) => Stream<Map<String, Set<String>>>.error(
+              StateError('database is locked'),
+            ),
+          ),
+        ],
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('19_cards_error');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: Personal, one card empty', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedHabitsOnly,
+        steps: (shot) async {
+          await tester.tap(find.text('PERSONAL').first);
+          await toCards(tester);
+          await shot('20_personal_one_empty');
+        },
+      );
+    });
 
     testWidgets('analytics $combo: one task', (tester) async {
       await scene(
