@@ -2,7 +2,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/analytics/presentation/analytics_screen.dart';
+import '../features/archive/presentation/archive_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/habits/presentation/habit_details_screen.dart';
+import '../features/habits/presentation/habits_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
 import '../features/notes/presentation/notes_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
@@ -104,8 +107,18 @@ final List<AppSection> appSections = [
     usesEnvironment: true,
     builder: (context, state) => const NotesScreen(),
   ),
-  // Last of the main sections (after Habits, once it lands), so its
-  // Ctrl+digit is the next free one.
+  AppSection(
+    id: 'habits',
+    label: 'Habits',
+    icon: Icons.repeat_rounded,
+    path: '/habits',
+    usesEnvironment: true,
+    // One habit's history is the same page with `?id=`, like a project.
+    builder: (context, state) => switch (state.uri.queryParameters['id']) {
+      final id? => HabitDetailsScreen(key: ValueKey(id), habitId: id),
+      null => const HabitsScreen(),
+    },
+  ),
   AppSection(
     id: 'analytics',
     label: 'Analytics',
@@ -113,6 +126,14 @@ final List<AppSection> appSections = [
     path: '/analytics',
     usesEnvironment: true,
     builder: (context, state) => const AnalyticsScreen(),
+  ),
+  AppSection(
+    id: 'archive',
+    label: 'Archive',
+    icon: Icons.inventory_2_rounded,
+    path: '/archive',
+    usesEnvironment: true,
+    builder: (context, state) => const ArchiveScreen(),
   ),
   AppSection(
     id: 'settings',

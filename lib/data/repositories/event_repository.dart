@@ -405,15 +405,25 @@ class EventRepository {
   });
 
   /// Undeletes (Undo, or from the Archive); its reminder comes back too.
-  Future<void> restore(String id) => update(
-    id,
-    const EventsCompanion(deletedAt: Value(null)),
-    log: 'restored',
-  );
+  /// False when it isn't deleted (already back, or deleted for good).
+  Future<bool> restore(String id) => _db.transaction(() async {
+    final e = await getEvent(id);
+    if (e == null || e.deletedAt == null) return false;
+    await update(
+      id,
+      const EventsCompanion(deletedAt: Value(null)),
+      log: 'restored',
+    );
+    return true;
+  });
 
   Future<void> purge(String id) =>
       (_db.delete(_e)..where((e) => e.id.equals(id))).go();
 
+  /// Deleted events, the most recently deleted first.
   Stream<List<Event>> watchDeleted() =>
-      (_db.select(_e)..where((e) => e.deletedAt.isNotNull())).watch();
+      (_db.select(_e)
+            ..where((e) => e.deletedAt.isNotNull())
+            ..orderBy([(e) => OrderingTerm.desc(e.deletedAt)]))
+          .watch();
 }

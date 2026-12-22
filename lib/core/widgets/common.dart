@@ -303,6 +303,9 @@ class StatTile extends StatelessWidget {
                   style: context.text.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: g.textPrimary,
+                    // Figures of one width: a narrow "1" otherwise closes
+                    // up on the word after it ("1of 6").
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 if (footnote != null) ...[
@@ -354,6 +357,7 @@ class SectionCard extends StatelessWidget {
     this.trailing,
     this.info,
     this.padding = const EdgeInsets.all(Insets.lg),
+    this.fill = false,
   });
 
   final String title;
@@ -361,6 +365,11 @@ class SectionCard extends StatelessWidget {
   final Widget? trailing;
   final String? info;
   final EdgeInsetsGeometry padding;
+
+  /// Whether [child] takes all the height the card is given (a card made
+  /// as tall as the one next to it). Otherwise the card is as tall as its
+  /// child.
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -391,7 +400,12 @@ class SectionCard extends StatelessWidget {
           ),
           const SizedBox(height: Insets.md),
           // Ink (ListTile hover, InkWell) must paint above the card fill.
-          Material(type: MaterialType.transparency, child: child),
+          if (fill)
+            Expanded(
+              child: Material(type: MaterialType.transparency, child: child),
+            )
+          else
+            Material(type: MaterialType.transparency, child: child),
         ],
       ),
     );
@@ -547,11 +561,15 @@ class Pill extends StatelessWidget {
     this.color,
     this.icon,
     this.onTap,
+    this.semanticLabel,
   });
   final String label;
   final Color? color;
   final IconData? icon;
   final VoidCallback? onTap;
+
+  /// For a pill with [onTap]: what a screen reader calls the button.
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -587,9 +605,42 @@ class Pill extends StatelessWidget {
       ),
     );
     if (onTap == null) return pill;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(onTap: onTap, child: pill),
+    // A pill that does something is a button: a tab stop, pressed with
+    // Space or Enter, with a ring while it has the keyboard.
+    return Semantics(
+      button: true,
+      // (what pressing it does, when the label alone doesn't say)
+      label: semanticLabel,
+      excludeSemantics: semanticLabel != null,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              onTap!();
+              return null;
+            },
+          ),
+        },
+        child: Builder(
+          builder: (context) => DecoratedBox(
+            // A ring around it (drawn over, outside its edge: a shadow
+            // would show through the pill's see-through fill).
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Focus.of(context).hasPrimaryFocus
+                  ? Border.all(
+                      color: g.textPrimary,
+                      width: 2,
+                      strokeAlign: BorderSide.strokeAlignOutside,
+                    )
+                  : null,
+            ),
+            child: GestureDetector(onTap: onTap, child: pill),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -639,12 +690,18 @@ class AnimatedCheck extends StatelessWidget {
       },
       child: Builder(
         builder: (context) => DecoratedBox(
+          // A ring around it (drawn over, outside its edge: a shadow
+          // would fill an unticked circle).
+          position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            boxShadow: [
-              if (Focus.of(context).hasPrimaryFocus)
-                BoxShadow(color: g.textPrimary, spreadRadius: 3),
-            ],
+            border: Focus.of(context).hasPrimaryFocus
+                ? Border.all(
+                    color: g.textPrimary,
+                    width: 2,
+                    strokeAlign: BorderSide.strokeAlignOutside,
+                  )
+                : null,
           ),
           child: check,
         ),
