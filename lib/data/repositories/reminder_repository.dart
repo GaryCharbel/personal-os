@@ -72,6 +72,10 @@ class ReminderRepository {
   /// being rescheduled, would otherwise wait for its next check).
   Stream<void> get queueChanges => _queueChanges.stream;
 
+  /// Tells the scheduler that queued notifications went some other way
+  /// (deleted for good from the Archive).
+  void queueChanged() => _queueChanges.add(null);
+
   $RemindersTable get _r => _db.reminders;
 
   Stream<List<Reminder>> watchAll({
