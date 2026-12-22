@@ -166,32 +166,12 @@ class _CaptureFieldState extends State<_CaptureField> {
 class _TodayTiles extends ConsumerWidget {
   const _TodayTiles();
 
-  /// The narrowest a tile may be: 220, or with enlarged text, wide enough
-  /// for the longest label on one line beside its icon (a tile cuts its
-  /// label short with "…").
-  static double _tileWidth(BuildContext context, List<String> labels) {
-    const normal = 220.0;
-    // The tile's padding either side, its icon chip and its border.
-    const chrome = 2 * Insets.lg + 32 + 2;
-    final scaler = MediaQuery.textScalerOf(context);
-    if (scaler.scale(1) <= 1) return normal;
-    // (a tile's label)
-    final style = context.text.labelLarge?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
-    var widest = 0.0;
-    for (final l in labels) {
-      final painter = TextPainter(
-        text: TextSpan(text: l, style: style),
-        textDirection: Directionality.of(context),
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout();
-      widest = math.max(widest, painter.width);
-      painter.dispose();
-    }
-    return math.max(normal, widest.ceilToDouble() + chrome + Insets.md);
-  }
+  static const _completed = 'Completed today';
+  static const _remaining = 'Remaining today';
+  static const _overdue = 'Overdue';
+  static const _next = 'Next reminder';
+  static const _work = 'Today’s work';
+  static const _labels = [_completed, _remaining, _overdue, _next, _work];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -210,27 +190,27 @@ class _TodayTiles extends ConsumerWidget {
         final tiles = [
           StatTile(
             key: const Key('tile-completed'),
-            label: 'Completed today',
+            label: _completed,
             value: '${s.completed}',
             icon: Icons.check_circle_rounded,
             color: AppPalette.success,
           ),
           StatTile(
             key: const Key('tile-remaining'),
-            label: 'Remaining today',
+            label: _remaining,
             value: '${s.remaining}',
             icon: Icons.radio_button_unchecked_rounded,
           ),
           StatTile(
             key: const Key('tile-overdue'),
-            label: 'Overdue',
+            label: _overdue,
             value: '${s.overdue}',
             icon: Icons.error_outline_rounded,
             color: s.overdue > 0 ? AppPalette.danger : null,
           ),
           StatTile(
             key: const Key('tile-next-reminder'),
-            label: 'Next reminder',
+            label: _next,
             value: next == null ? 'None' : formats.due(next.at, hasTime: true),
             footnote: next?.title,
             icon: Icons.notifications_active_rounded,
@@ -241,7 +221,7 @@ class _TodayTiles extends ConsumerWidget {
                 'on My Day (My Day’s own progress counts only its list)',
             child: StatTile(
               key: const Key('tile-percent'),
-              label: 'Today’s work',
+              label: _work,
               value: '${s.percent}%',
               footnote: s.completed + s.remaining + s.overdue == 0
                   ? 'Nothing due today'
@@ -250,10 +230,6 @@ class _TodayTiles extends ConsumerWidget {
             ),
           ),
         ];
-        final labels = [
-          for (final t in tiles)
-            ((t is Tooltip ? t.child : t)! as StatTile).label,
-        ];
         // As many per row as fit (no horizontal scroll at 1100x700); each
         // row fills the width (a shorter last row stretches) and its tiles
         // share one height.
@@ -261,9 +237,20 @@ class _TodayTiles extends ConsumerWidget {
           builder: (context, c) {
             const gap = Insets.md;
             // As many as fit, then balanced (5 tiles: 3+2, never 4+1).
-            final fit = (c.maxWidth / _tileWidth(context, labels))
-                .floor()
-                .clamp(1, tiles.length);
+            // With enlarged text, a tile at least wide enough for the
+            // longest label (a tile cuts its label short with "…"); at
+            // normal size, the 220 px rule as before.
+            final fit =
+                (MediaQuery.textScalerOf(context).scale(1) <= 1
+                        ? c.maxWidth / 220
+                        : (c.maxWidth + gap) /
+                              (math.max(
+                                    220.0,
+                                    StatTile.minWidthFor(context, _labels),
+                                  ) +
+                                  gap))
+                    .floor()
+                    .clamp(1, tiles.length);
             final rows = (tiles.length / fit).ceil();
             final perRow = (tiles.length / rows).ceil();
             return Column(
