@@ -972,6 +972,86 @@ void main() {
       }
     });
 
+    testWidgets('a note longer than a task title (500 to 600) is saved whole', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final words = ('word ' * 110).trim();
+      final typed = 'note: $words';
+      expect(typed.length, inInclusiveRange(501, 600));
+      await tester.enterText(find.byKey(const Key('capture-field')), typed);
+      await tester.pump();
+      expect(find.byKey(const Key('capture-too-long')), findsNothing);
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsNothing);
+      final n = (await tester.runAsync(notes))!.single;
+      expect(n.title, '', reason: 'one line too long for a title');
+      expect(n.body, words, reason: 'nothing cut');
+    });
+
+    testWidgets('a note past 600 characters: Add note is off, the warning '
+        'says why, and Enter does nothing', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final typed = 'note: ${('word ' * 130).trim()}';
+      expect(typed.length, greaterThan(capturePreviewMax));
+      await tester.enterText(find.byKey(const Key('capture-field')), typed);
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('capture-add')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('capture-too-long'))).data,
+        contains('a note added here holds up to 600'),
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsOneWidget);
+      expect(await tester.runAsync(notes), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a note that can’t be saved as written (21 tags) says why '
+        'inside the box, and keeps the text', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final typed =
+          'note: Ideas for the launch ${[for (var i = 1; i <= 21; i++) '#t$i'].join(' ')}';
+      await tester.enterText(find.byKey(const Key('capture-field')), typed);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      final field = find.byKey(const Key('capture-field'));
+      expect(field, findsOneWidget, reason: 'still open');
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('capture-problem')),
+          matching: find.textContaining('That’s 21 tags'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(of: field, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        typed,
+      );
+      expect(await tester.runAsync(notes), isEmpty);
+      expect(
+        await tester.runAsync(() => db.select(db.inboxItems).get()),
+        isEmpty,
+        reason: 'fixable in the box: not sent to the Inbox',
+      );
+    });
+
     testWidgets('Open goes to it on the Notes page, clearing what hid it', (
       tester,
     ) async {

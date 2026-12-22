@@ -120,10 +120,12 @@ const captureTitleMax = 500;
 const capturePreviewMax = 600;
 
 /// What the preview interprets of [text]: all of it, or its first
-/// [capturePreviewMax] characters.
-String captureParseInput(String text) => text.length <= capturePreviewMax
-    ? text
-    : text.substring(0, capturePreviewMax);
+/// [capturePreviewMax] characters, counted from its first non-blank one
+/// (as [tooLongToAdd] counts), so leading blank lines never cut its end.
+String captureParseInput(String text) {
+  final t = text.trimLeft();
+  return t.length <= capturePreviewMax ? t : t.substring(0, capturePreviewMax);
+}
 
 /// Whether [text] (as typed) is too long to be added as what [c] reads as
 /// (it can still be kept in the Inbox): text past what the preview reads

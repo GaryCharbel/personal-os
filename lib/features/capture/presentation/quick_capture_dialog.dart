@@ -471,9 +471,15 @@ class _Interpretation extends ConsumerWidget {
         (
           'Too long',
           Text(
-            '$length characters: too long for a task '
-            '($captureTitleMax) or the Inbox (${InboxRepository.maxLength}). '
-            'Shorten it, or write it as a note.',
+            isNote
+                ? '$length characters: too long for a note added here '
+                      '($capturePreviewMax) or the Inbox '
+                      '(${InboxRepository.maxLength}). Shorten it, or write '
+                      'it on the Notes page.'
+                : '$length characters: too long for a task '
+                      '($captureTitleMax) or the Inbox '
+                      '(${InboxRepository.maxLength}). Shorten it, or write '
+                      'it as a note.',
             key: const Key('capture-too-long'),
             style: context.text.bodySmall?.copyWith(
               color: AppPalette.danger,

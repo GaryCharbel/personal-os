@@ -122,6 +122,20 @@ void main() {
       expect(tooLongToAdd(long, parser.parse(captureParseInput(long))), isTrue);
     });
 
+    test('leading blank lines don\'t cut the end off what is added', () {
+      // 4 newlines + "note: " + 592 characters: 602 typed, 598 trimmed.
+      final note = '\n\n\n\nnote: ${'a' * 592}';
+      expect(note.length, 602);
+      final read = parser.parse(captureParseInput(note));
+      expect(tooLongToAdd(note, read), isFalse);
+      expect(captureNote(read).body, 'a' * 592, reason: 'saved whole');
+
+      final task = '${'\n' * 590}Call Sam tomorrow at 3pm';
+      final c = parser.parse(captureParseInput(task));
+      expect(tooLongToAdd(task, c), isFalse);
+      expect(c.minuteOfDay, 15 * 60, reason: '"at 3pm", not "at 3"');
+    });
+
     test('a note may run past a task title, up to what the preview reads', () {
       final note = 'note: ${'word ' * 110}'.trim();
       expect(note.length, inInclusiveRange(captureTitleMax + 1, 600));
