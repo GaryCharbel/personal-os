@@ -237,7 +237,9 @@ class ReminderRepository {
     final whenChanged = timeChanged || was != rule;
     var c = RemindersCompanion(
       title: Value(title.trim()),
-      environment: Value(environment),
+      // A task's reminder is on its task's side (the task may have moved
+      // while the editor was open).
+      environment: r.taskId != null ? const Value.absent() : Value(environment),
       notes: Value(notes),
       updatedAt: Value(DateTime.now()),
     );
