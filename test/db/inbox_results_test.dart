@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/inbox_results.dart';
@@ -20,9 +24,11 @@ void main() {
   late ReminderRepository reminders;
   late EventRepository events;
   late InboxResults results;
+  late Directory store;
 
-  setUp(() {
+  setUp(() async {
     db = newTestDatabase();
+    store = await Directory.systemTemp.createTemp('pos_inbox_results');
     inbox = InboxRepository(db);
     final activity = ActivityRepository(db);
     reminders = ReminderRepository(db, activity);
@@ -39,9 +45,20 @@ void main() {
       notes: notes,
       reminders: reminders,
       events: events,
+      archive: ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => store),
+        reminders: reminders,
+      ),
     );
   });
-  tearDown(() => db.close());
+  tearDown(() async {
+    await db.close();
+    await store.delete(recursive: true);
+  });
+
+  Future<Task?> taskRow(String id) =>
+      (db.select(db.tasks)..where((t) => t.id.equals(id))).getSingleOrNull();
 
   /// Organises a new item into what [create] makes; its id and the state it
   /// was made in.
@@ -186,4 +203,91 @@ void main() {
     )..where((n) => n.deletedAt.isNull())).get();
     expect(live, hasLength(1));
   });
+
+  group('a task changed after it was made is kept (in the Archive)', () {
+    Future<({String item, String made, String state})> plan() => organise(
+      EntityType.task,
+      () => tasks.create(title: 'Plan', environment: LifeEnvironment.work),
+    );
+
+    Future<void> keptInArchive(String item, String state, String made) async {
+      expect(await undo(item, state), isTrue);
+      final t = await taskRow(made);
+      expect(t, isNotNull);
+      expect(t!.deletedAt, isNotNull);
+    }
+
+    test('a subtask added', () async {
+      final o = await plan();
+      await tasks.addSubtask(o.made, 'Book the room');
+      await keptInArchive(o.item, o.state, o.made);
+    });
+
+    test('a dependency added', () async {
+      final o = await plan();
+      final other = await tasks.create(
+        title: 'Budget',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addDependency(o.made, other);
+      await keptInArchive(o.item, o.state, o.made);
+    });
+
+    test('a note linked to it', () async {
+      final o = await plan();
+      await notes.create(
+        environment: LifeEnvironment.work,
+        title: 'Venue ideas',
+        taskId: o.made,
+      );
+      await keptInArchive(o.item, o.state, o.made);
+    });
+
+    test('an event linked to it', () async {
+      final o = await plan();
+      final start = DateTime.now().add(const Duration(days: 3));
+      await events.create(
+        title: 'Walk the venue',
+        environment: LifeEnvironment.work,
+        startAt: start,
+        endAt: start.add(const Duration(hours: 1)),
+        taskId: o.made,
+      );
+      await keptInArchive(o.item, o.state, o.made);
+    });
+
+    test('untouched: gone, not in the Archive either', () async {
+      final o = await plan();
+      expect(await undo(o.item, o.state), isTrue);
+      expect(await taskRow(o.made), isNull);
+    });
+  });
+
+  test(
+    'undo of an untouched event leaves no history for its reminder',
+    () async {
+      final start = DateTime.now().add(const Duration(days: 2));
+      final o = await organise(
+        EntityType.event,
+        () => events.create(
+          title: 'Lunch with Alex Doe',
+          environment: LifeEnvironment.personal,
+          startAt: start,
+          endAt: start.add(const Duration(hours: 1)),
+          reminderMinutesBefore: 15,
+        ),
+      );
+      final reminderIds = [
+        for (final r in await (db.select(
+          db.reminders,
+        )..where((r) => r.eventId.equals(o.made))).get())
+          r.id,
+      ];
+      expect(reminderIds, isNotEmpty);
+      expect(await undo(o.item, o.state), isTrue);
+      for (final id in [o.made, ...reminderIds]) {
+        expect(await activityFor(id), 0, reason: id);
+      }
+    },
+  );
 }

@@ -99,6 +99,7 @@ final inboxResultsProvider = Provider(
     notes: ref.watch(noteRepositoryProvider),
     reminders: ref.watch(reminderRepositoryProvider),
     events: ref.watch(eventRepositoryProvider),
+    archive: ref.watch(archivePurgeRepositoryProvider),
   ),
 );
 final habitRepositoryProvider = Provider(
