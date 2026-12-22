@@ -89,7 +89,7 @@ class ArchiveRow extends StatelessWidget {
           '${e.kind.noun} ${e.title}',
           ago,
           ?e.detail,
-          if (e.wasArchived) 'was archived',
+          if (e.wasArchived) 'archived before it was deleted',
         ].join(', '),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -184,16 +184,19 @@ class ArchiveRow extends StatelessWidget {
             // Habits page's archived ones, so it says where it goes back.
             if (e.wasArchived) ...[
               const SizedBox(width: Insets.sm),
-              Tooltip(
-                message:
-                    'It was archived before it was deleted. Restored, it '
-                    'goes back among the archived habits (Show archived '
-                    'habits on the Habits page).',
-                child: Pill(
-                  key: ValueKey('archive-was-archived-${e.key}'),
-                  label: 'was archived',
-                  icon: Icons.inventory_2_rounded,
-                  color: g.accent,
+              // (shrinks with an ellipsis when the row is short of room)
+              Flexible(
+                child: Tooltip(
+                  message:
+                      'It was archived before it was deleted. Restored, it '
+                      'stays archived: Show archived habits on the Habits '
+                      'page lists it.',
+                  child: Pill(
+                    key: ValueKey('archive-was-archived-${e.key}'),
+                    label: 'archived before it was deleted',
+                    icon: Icons.inventory_2_rounded,
+                    color: g.accent,
+                  ),
                 ),
               ),
             ],
