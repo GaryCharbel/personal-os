@@ -102,6 +102,18 @@ void main() {
       expect(await habits.restore(id), isFalse, reason: 'deleted for good');
     });
 
+    test('a second restore writes nothing', () async {
+      final id = await habit('Stretch');
+      await habits.softDelete(id);
+      expect(await habits.restore(id), isTrue);
+      // Any write now fails: the second restore must not try one.
+      await db.customStatement(
+        'CREATE TRIGGER no_write BEFORE UPDATE ON habits '
+        "BEGIN SELECT RAISE(ABORT, 'written again'); END",
+      );
+      expect(await habits.restore(id), isFalse);
+    });
+
     test('deleted ones, live, with how many days each logged', () async {
       final a = await habit('Read 20 pages', days: 4);
       final b = await habit('Stretch', days: 0);
