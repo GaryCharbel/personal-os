@@ -59,6 +59,29 @@ Future<bool> showQuickCapture(
   }
 }
 
+/// Opens the box to make Inbox [item] a task: its text filled in and read
+/// as a task; Enter adds it and takes the item out of the Inbox. Like
+/// [showQuickCapture], does nothing while a box is open (the global
+/// shortcut or the tray can't stack another on it, nor this on theirs).
+///
+/// True when the item left the Inbox (made, or found already gone).
+Future<bool> showOrganiseAsTask(BuildContext context, InboxItem item) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  if (_openIn[navigator] == true) return false;
+  _openIn[navigator] = true;
+  try {
+    final left = await showDialog<bool>(
+      context: navigator.context,
+      barrierColor: Colors.black.withValues(alpha: 0.35),
+      builder: (_) =>
+          QuickCaptureDialog(initialText: item.content, organising: item),
+    );
+    return left ?? false;
+  } finally {
+    _openIn[navigator] = null;
+  }
+}
+
 /// Type a thought; see what it was understood as; Enter adds it. Nothing is
 /// saved before that confirmation.
 class QuickCaptureDialog extends ConsumerStatefulWidget {
@@ -360,6 +383,7 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                             categories: {
                               for (final u in category.usage) u.category,
                             }.toList()..sort(),
+                            organising: organising,
                             onCategory: (v) {
                               setState(
                                 () => _pick = (
@@ -473,8 +497,13 @@ class _Interpretation extends ConsumerWidget {
     required this.suggested,
     required this.categories,
     required this.onCategory,
+    this.organising = false,
   });
   final ParsedCapture capture;
+
+  /// An Inbox item is being made into a task: there's no keeping it in the
+  /// Inbox from here (it already is).
+  final bool organising;
 
   /// The whole text as typed ([capture] may be of its start only).
   final String text;
@@ -562,7 +591,8 @@ class _Interpretation extends ConsumerWidget {
           Text(
             '${length > capturePreviewMax ? length : title.length} '
             'characters: a task title holds up to '
-            '$captureTitleMax. Alt+Enter keeps it all in your Inbox.',
+            '$captureTitleMax. '
+            '${organising ? 'Shorten it here, or press Esc and make it a note (N).' : 'Alt+Enter keeps it all in your Inbox.'}',
             key: const Key('capture-too-long'),
             style: context.text.bodySmall?.copyWith(
               color: AppPalette.warning,
