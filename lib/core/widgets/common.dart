@@ -825,6 +825,37 @@ abstract final class Toast {
   }
 }
 
+/// Asks before closing a box with unsaved typing. Keep editing is the
+/// primary choice (Enter picks it); true only when they chose Discard.
+Future<bool> confirmDiscard(
+  BuildContext context, {
+  String title = 'Discard what you typed?',
+  String message = 'It hasn’t been saved.',
+}) async {
+  final discard = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const Key('discard-prompt'),
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          key: const Key('discard-confirm'),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Discard'),
+        ),
+        FilledButton(
+          key: const Key('discard-keep'),
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Keep editing'),
+        ),
+      ],
+    ),
+  );
+  return discard ?? false;
+}
+
 /// Confirmation dialog for destructive actions. Returns true when confirmed.
 Future<bool> confirmAction(
   BuildContext context, {

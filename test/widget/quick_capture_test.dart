@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -100,10 +101,98 @@ void main() {
     await tester.enterText(find.byKey(const Key('capture-field')), 'Call mum');
     await tester.pump();
     expect(add().onPressed, isNotNull);
+    // With text typed, Esc asks first.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('discard-confirm')));
     await settleApp(tester);
     expect(find.byKey(const Key('capture-field')), findsNothing);
     expect(await tasks(), isEmpty);
+  });
+
+  group('typed text is never thrown away without asking', () {
+    final field = find.byKey(const Key('capture-field'));
+
+    String typed(WidgetTester tester) => tester
+        .widget<EditableText>(
+          find.descendant(of: field, matching: find.byType(EditableText)),
+        )
+        .controller
+        .text;
+
+    testWidgets('Esc asks; Keep editing goes back to the text, with the '
+        'keyboard', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
+      // Keep editing is the primary choice: Enter picks it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
+      expect(typed(tester), 'Call mum');
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.focusNode.hasFocus, isTrue);
+    });
+
+    testWidgets('a click outside asks too; Cancel as well', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await settleApp(tester);
+      expect(typed(tester), 'Call mum');
+
+      await tester.tap(find.byKey(const Key('capture-cancel')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await settleApp(tester);
+      expect(field, findsNothing);
+    });
+
+    testWidgets('with nothing typed, Esc just closes', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(field, findsNothing);
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
+    });
+
+    testWidgets('it can’t be closed while saving', (tester) async {
+      final gate = _SlowTasks(db);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [taskRepositoryProvider.overrideWithValue(gate)],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      expect(field, findsOneWidget, reason: 'still saving');
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
+      gate.release();
+      await settleApp(tester);
+      expect(field, findsNothing, reason: 'closed once saved');
+      expect((await tasks()).single.title, 'Call mum');
+    });
   });
 
   testWidgets('a title naming a project can be added, linked to it', (
@@ -584,6 +673,47 @@ class _FailingTasks extends TaskRepository {
     String? myDayDate,
     List<String> tagIds = const [],
   }) async => throw StateError('database is locked');
+}
+
+/// Adding a task waits until [release] (a slow disk).
+class _SlowTasks extends TaskRepository {
+  _SlowTasks(AppDatabase db) : super(db, ActivityRepository(db));
+  final _gate = Completer<void>();
+  void release() => _gate.complete();
+
+  @override
+  Future<String> create({
+    required String title,
+    required LifeEnvironment environment,
+    String description = '',
+    String? category,
+    String? projectId,
+    Priority priority = Priority.none,
+    TaskStatus status = TaskStatus.todo,
+    DateTime? startDate,
+    DateTime? dueAt,
+    bool hasDueTime = false,
+    int? estimatedMinutes,
+    String? notes,
+    RecurrenceRule? recurrence,
+    DateTime? seriesStart,
+    String? myDayDate,
+    List<String> tagIds = const [],
+  }) async {
+    await _gate.future;
+    return super.create(
+      title: title,
+      environment: environment,
+      priority: priority,
+      dueAt: dueAt,
+      hasDueTime: hasDueTime,
+      estimatedMinutes: estimatedMinutes,
+      recurrence: recurrence,
+      category: category,
+      projectId: projectId,
+      tagIds: tagIds,
+    );
+  }
 }
 
 /// Keeping in the Inbox always fails too.

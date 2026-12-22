@@ -150,6 +150,25 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     }
   }
 
+  /// Whether closing now would lose typing: text that isn't just what it
+  /// opened with (the Overview keeps that in its own field).
+  bool get _dirty => _text.trim().isNotEmpty && _text != widget.initialText;
+
+  /// Closes without saving; asks first when something typed would be
+  /// lost. Not while saving (the box closes itself once saved).
+  Future<void> _leave() async {
+    if (_saving) return;
+    if (_dirty) {
+      final discard = await confirmDiscard(context);
+      if (!mounted || _saving) return;
+      if (!discard) {
+        _focus.requestFocus();
+        return;
+      }
+    }
+    Navigator.of(context).pop(false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
@@ -158,132 +177,142 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final category = c == null ? null : _categoryFor(c, ref.watch);
     final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
     final canKeep = c != null && !_saving;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, alt: true): _keep,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter, alt: true): _keep,
+    // Esc, a click outside and Cancel go through [_leave].
+    return PopScope(
+      canPop: !_saving && !_dirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
       },
-      child: Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(Insets.xl),
-        alignment: const Alignment(0, -0.45),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620),
-          child: GlassPanel(
-            strong: true,
-            padding: const EdgeInsets.all(Insets.lg),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.bolt_rounded, color: g.accent),
-                    const SizedBox(width: Insets.sm),
-                    Text(
-                      'Quick capture',
-                      style: context.text.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(width: Insets.sm),
-                    Tooltip(
-                      message:
-                          'Write it as you would say it: "Finish Acme landing '
-                          'page tomorrow at 3 PM #design !!", "call mum every '
-                          'sunday", "gym in 2 hours for 1h". Enter adds it.',
-                      child: Icon(
-                        Icons.info_outline_rounded,
-                        size: 16,
-                        color: g.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Insets.md),
-                TextField(
-                  key: const Key('capture-field'),
-                  controller: _controller,
-                  focusNode: _focus,
-                  autofocus: true,
-                  maxLength: 500,
-                  enabled: !_saving,
-                  style: context.text.titleMedium,
-                  textInputAction: TextInputAction.done,
-                  onChanged: _interpret,
-                  // Not onSubmitted: that drops focus, leaving the box dead
-                  // when Enter can't add yet (e.g. only a date typed).
-                  onEditingComplete: _confirm,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Finish Acme landing page tomorrow at 3 PM',
-                    counterText: '',
-                  ),
-                ),
-                const SizedBox(height: Insets.md),
-                AnimatedSize(
-                  duration: context.motion(Motion.fast),
-                  alignment: Alignment.topCenter,
-                  child: c == null
-                      ? const SizedBox(width: double.infinity)
-                      : _Interpretation(
-                          capture: c,
-                          category: category!.category,
-                          suggested: category.suggested,
-                          categories: {
-                            for (final u in category.usage) u.category,
-                          }.toList()..sort(),
-                          onCategory: (v) {
-                            setState(
-                              () => _pick = (
-                                category: v,
-                                env: _envOf(c, ref.read),
-                              ),
-                            );
-                            // Back to typing: Enter adds, not reopens the menu.
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) _focus.requestFocus();
-                            });
-                          },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter, alt: true): _keep,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter, alt: true):
+              _keep,
+        },
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(Insets.xl),
+          alignment: const Alignment(0, -0.45),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: GlassPanel(
+              strong: true,
+              padding: const EdgeInsets.all(Insets.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.bolt_rounded, color: g.accent),
+                      const SizedBox(width: Insets.sm),
+                      Text(
+                        'Quick capture',
+                        style: context.text.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
                         ),
-                ),
-                const SizedBox(height: Insets.md),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Enter to add · Alt+Enter to keep in Inbox · Esc to '
-                        'cancel',
-                        style: context.text.bodySmall?.copyWith(
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      Tooltip(
+                        message:
+                            'Write it as you would say it: "Finish Acme landing '
+                            'page tomorrow at 3 PM #design !!", "call mum every '
+                            'sunday", "gym in 2 hours for 1h". Enter adds it.',
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          size: 16,
                           color: g.textSecondary,
                         ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: Insets.md),
+                  TextField(
+                    key: const Key('capture-field'),
+                    controller: _controller,
+                    focusNode: _focus,
+                    autofocus: true,
+                    maxLength: 500,
+                    enabled: !_saving,
+                    style: context.text.titleMedium,
+                    textInputAction: TextInputAction.done,
+                    onChanged: _interpret,
+                    // Not onSubmitted: that drops focus, leaving the box dead
+                    // when Enter can't add yet (e.g. only a date typed).
+                    onEditingComplete: _confirm,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'e.g. Finish Acme landing page tomorrow at 3 PM',
+                      counterText: '',
                     ),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: Insets.sm),
-                    Tooltip(
-                      message:
-                          'Keep the text as typed in your Inbox, to organise '
-                          'later (Alt+Enter)',
-                      child: OutlinedButton.icon(
-                        key: const Key('capture-keep'),
-                        onPressed: canKeep ? _keep : null,
-                        icon: const Icon(Icons.inbox_rounded, size: 18),
-                        label: const Text('Keep in Inbox'),
+                  ),
+                  const SizedBox(height: Insets.md),
+                  AnimatedSize(
+                    duration: context.motion(Motion.fast),
+                    alignment: Alignment.topCenter,
+                    child: c == null
+                        ? const SizedBox(width: double.infinity)
+                        : _Interpretation(
+                            capture: c,
+                            category: category!.category,
+                            suggested: category.suggested,
+                            categories: {
+                              for (final u in category.usage) u.category,
+                            }.toList()..sort(),
+                            onCategory: (v) {
+                              setState(
+                                () => _pick = (
+                                  category: v,
+                                  env: _envOf(c, ref.read),
+                                ),
+                              );
+                              // Back to typing: Enter adds, not reopens the menu.
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) _focus.requestFocus();
+                              });
+                            },
+                          ),
+                  ),
+                  const SizedBox(height: Insets.md),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Enter to add · Alt+Enter to keep in Inbox · Esc to '
+                          'cancel',
+                          style: context.text.bodySmall?.copyWith(
+                            color: g.textSecondary,
+                          ),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: Insets.sm),
-                    FilledButton.icon(
-                      key: const Key('capture-add'),
-                      onPressed: canAdd ? _confirm : null,
-                      icon: const Icon(Icons.add_task_rounded, size: 18),
-                      label: const Text('Add task'),
-                    ),
-                  ],
-                ),
-              ],
+                      TextButton(
+                        key: const Key('capture-cancel'),
+                        onPressed: _saving ? null : _leave,
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      Tooltip(
+                        message:
+                            'Keep the text as typed in your Inbox, to organise '
+                            'later (Alt+Enter)',
+                        child: OutlinedButton.icon(
+                          key: const Key('capture-keep'),
+                          onPressed: canKeep ? _keep : null,
+                          icon: const Icon(Icons.inbox_rounded, size: 18),
+                          label: const Text('Keep in Inbox'),
+                        ),
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      FilledButton.icon(
+                        key: const Key('capture-add'),
+                        onPressed: canAdd ? _confirm : null,
+                        icon: const Icon(Icons.add_task_rounded, size: 18),
+                        label: const Text('Add task'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
