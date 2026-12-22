@@ -21,7 +21,7 @@ Future<void> showReminderEditor(BuildContext context, {Reminder? reminder}) {
       : ReminderDraft.fresh(
           container.read(environmentFilterProvider).environment ??
               LifeEnvironment.personal,
-          DateTime.now(),
+          container.read(nowProvider),
         );
   // The page's actions report through the app's messenger, which outlives
   // the dialog.
@@ -40,6 +40,7 @@ class ReminderEditor extends ConsumerStatefulWidget {
     required this.actions,
     this.reminder,
     this.heading,
+    this.headingInfo,
     this.onSave,
   });
 
@@ -51,6 +52,9 @@ class ReminderEditor extends ConsumerStatefulWidget {
 
   /// A new reminder's title in the box ('New reminder' when null).
   final String? heading;
+
+  /// Shown as an ⓘ tooltip after a new one's [heading] (where it came from).
+  final String? headingInfo;
 
   /// Saves a new reminder, going off at the time given, instead of
   /// [actions] (e.g. made from an Inbox item): true when it was saved and
@@ -86,7 +90,7 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
     if (_problem != null) {
       _problem = d
           .copyWith(title: _title.text)
-          .resolve(DateTime.now(), original: widget.reminder)
+          .resolve(ref.read(nowProvider), original: widget.reminder)
           .problem;
     }
   });
@@ -94,7 +98,10 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
   Future<void> _save() async {
     if (_saving) return;
     final draft = _current;
-    final resolved = draft.resolve(DateTime.now(), original: widget.reminder);
+    final resolved = draft.resolve(
+      ref.read(nowProvider),
+      original: widget.reminder,
+    );
     final at = resolved.at;
     if (at == null) {
       setState(() => _problem = resolved.problem);
@@ -131,8 +138,9 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
       },
       child: AlertDialog(
         key: const Key('reminder-editor'),
-        title: Text(
+        title: InfoTitle(
           _editing ? 'Edit reminder' : widget.heading ?? 'New reminder',
+          info: _editing ? null : widget.headingInfo,
         ),
         content: SizedBox(
           width: 480,

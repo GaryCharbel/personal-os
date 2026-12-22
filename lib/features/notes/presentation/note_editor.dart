@@ -96,6 +96,7 @@ class NoteEditor extends StatefulWidget {
     this.note,
     this.sideOf,
     this.heading,
+    this.headingInfo,
     this.onSave,
   });
 
@@ -111,6 +112,9 @@ class NoteEditor extends StatefulWidget {
 
   /// A new note's title in the box ('New note' when null).
   final String? heading;
+
+  /// Shown as an ⓘ tooltip after a new one's [heading] (where it came from).
+  final String? headingInfo;
 
   /// Saves a new note instead of [actions] (e.g. made from an Inbox item):
   /// true when it was saved and the box can close; otherwise it said why.
@@ -318,12 +322,13 @@ class _NoteEditorState extends State<NoteEditor> {
           autofocus: _reading,
           child: AlertDialog(
             key: const Key('note-editor'),
-            title: Text(
+            title: InfoTitle(
               !_editing
                   ? widget.heading ?? 'New note'
                   : _reading
                   ? 'Note'
                   : 'Edit note',
+              info: _editing ? null : widget.headingInfo,
             ),
             content: SizedBox(
               width: 560,
