@@ -18,8 +18,10 @@ class TopBar extends ConsumerWidget {
     final ctrl = ref.read(settingsProvider.notifier);
     final env = ref.watch(environmentFilterProvider);
 
-    return SizedBox(
-      height: 44,
+    // 44 tall at normal text size; taller when large text needs it, so the
+    // environment toggle is never clipped.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         children: [
           if (settings.sidebarCollapsed) ...[

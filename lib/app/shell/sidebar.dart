@@ -121,21 +121,27 @@ class _Brand extends ConsumerWidget {
         if (!collapsed) ...[
           const SizedBox(width: 10),
           Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  const TextSpan(text: 'Personal '),
-                  TextSpan(
-                    text: 'OS',
-                    style: TextStyle(color: g.accent),
-                  ),
-                ],
+            // The name is the logo: with very large text it shrinks to fit
+            // instead of being cut to "Perso…".
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(text: 'Personal '),
+                    TextSpan(
+                      text: 'OS',
+                      style: TextStyle(color: g.accent),
+                    ),
+                  ],
+                ),
+                style: context.text.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                ),
+                overflow: TextOverflow.ellipsis,
               ),
-              style: context.text.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
-              ),
-              overflow: TextOverflow.ellipsis,
             ),
           ),
           Tooltip(
@@ -212,7 +218,8 @@ class _NavTileState extends State<_NavTile> {
     final content = AnimatedContainer(
       duration: context.motion(Motion.fast),
       curve: Motion.curve,
-      height: 40,
+      // 40 tall at normal text size; taller when large text needs it.
+      constraints: const BoxConstraints(minHeight: 40),
       margin: const EdgeInsets.symmetric(vertical: 2),
       padding: EdgeInsets.symmetric(
         horizontal: widget.collapsed ? 0 : Insets.md,
