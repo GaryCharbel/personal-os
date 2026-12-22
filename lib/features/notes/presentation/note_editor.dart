@@ -341,7 +341,8 @@ class _NoteEditorState extends State<NoteEditor> {
                       children: [
                         Tooltip(
                           message: _editing
-                              ? 'A note stays on the side it was written on'
+                              ? 'A note stays on its side; it moves only when its '
+                                    'task or project does'
                               : widget.sideOf ?? 'Work or Personal',
                           child: IgnorePointer(
                             ignoring: _sideFixed,

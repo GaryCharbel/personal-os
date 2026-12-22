@@ -1032,10 +1032,23 @@ class TaskRepository {
           ))
           .go();
       // Its notes go with it (a note is on its task's side): without
-      // the project and tags that stay on the other side.
+      // the project and tags that stay on the other side. Each project a
+      // note leaves says so in its history.
+      final leaving = await (_db.select(
+        _db.notes,
+      )..where((n) => n.taskId.equals(id) & n.projectId.isNotNull())).get();
       await (_db.update(_db.notes)..where((n) => n.taskId.equals(id))).write(
         NotesCompanion(environment: Value(env), projectId: const Value(null)),
       );
+      for (final n in leaving) {
+        await _activity.log(
+          EntityType.note,
+          n.id,
+          'unlinked',
+          details: n.title,
+          projectId: n.projectId,
+        );
+      }
       await (_db.delete(_db.noteTags)..where(
             (nt) =>
                 nt.noteId.isInQuery(
@@ -1055,6 +1068,9 @@ class TaskRepository {
         id,
         'moved to ${env.label}',
         details: task.title,
+        // (the project it left, read before the move took it off: its
+        // history shows the task going)
+        projectId: task.projectId,
       );
     }
   });
