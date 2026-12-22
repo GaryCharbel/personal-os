@@ -567,8 +567,9 @@ void main() {
       expect(find.byKey(const Key('archive-empty')), findsOneWidget);
     });
 
-    testWidgets('a project says its live tasks stay and takes its deleted '
-        'ones', (tester) async {
+    testWidgets('a project: its tasks, deleted or not, stay without it', (
+      tester,
+    ) async {
       final project = await projects.create(
         name: 'Website relaunch',
         environment: work,
@@ -589,19 +590,89 @@ void main() {
       await tester.tap(purgeButton('project:$project'));
       await settleApp(tester);
       expect(
-        find.text(
-          '1 deleted task from the Archive, with everything that goes '
-          'with it',
-        ),
+        find.text('1 deleted task stays in the Archive, without a project'),
         findsOneWidget,
       );
       expect(find.text('1 task stays, without a project'), findsOneWidget);
       await tester.tap(confirm);
       await settleApp(tester);
       expect(row('project:$project'), findsNothing);
-      expect(row('task:$gone'), findsNothing);
+      // Its deleted task stays, no longer pointing at the project.
+      expect(row('task:$gone'), findsOneWidget);
+      expect(find.byKey(ValueKey('archive-parent-task:$gone')), findsNothing);
       expect((await task(tester, live)).projectId, isNull);
       expect(find.text('Deleted “Website relaunch” forever.'), findsOneWidget);
+    });
+
+    testWidgets('when rows next to it go with it, the keys land on the '
+        'nearest row left', (tester) async {
+      // Its reminder (deleted too) is the row right after it: both go.
+      final t = await tasks.create(title: 'Pay rent', environment: work);
+      final reminders = ReminderRepository(db, ActivityRepository(db));
+      final r = await reminders.create(
+        title: 'Pay rent',
+        environment: work,
+        remindAt: DateTime(2030, 3, 12, 9),
+        taskId: t,
+      );
+      await reminders.softDelete(r);
+      await tasks.softDelete([t]);
+      final n = await notes.create(environment: work, title: 'Ideas');
+      await notes.softDelete(n);
+      await open(tester);
+      expect(row('reminder:$r'), findsOneWidget);
+
+      await tester.tap(find.byKey(ValueKey('archive-title-task:$t')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(find.text('1 reminder'), findsOneWidget);
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(row('reminder:$r'), findsNothing);
+      expect(focused(), 'archive-note:$n');
+    });
+
+    testWidgets('changed while the question was open: nothing deleted, says '
+        'to look again', (tester) async {
+      final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      await open(tester);
+      await tester.tap(purgeButton('task:$id'));
+      await settleApp(tester);
+      await tester.runAsync(() => tasks.addSubtask(id, 'One more'));
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(
+        find.textContaining('changed while you were deciding'),
+        findsOneWidget,
+      );
+      expect((await task(tester, id)).deletedAt, isNotNull);
+      expect(row('task:$id'), findsOneWidget);
+    });
+
+    testWidgets('a long title wraps in a dialog of capped width', (
+      tester,
+    ) async {
+      final long = ('Prepare the quarterly report for the board ' * 3).trim();
+      final id = await deletedTask(long, DateTime(2030, 3, 9));
+      await open(tester, size: const Size(1100, 700));
+      await tester.tap(purgeButton('task:$id'));
+      await settleApp(tester);
+      final title = find.byKey(const Key('archive-purge-title'));
+      final card = find
+          .descendant(of: dialog, matching: find.byType(Material))
+          .first;
+      expect(tester.getSize(card).width, lessThan(620));
+      expect(tester.getSize(title).width, lessThanOrEqualTo(460));
+      expect(
+        find.ancestor(of: title, matching: find.byType(Tooltip)),
+        findsWidgets,
+      );
+      final tip = tester.widget<Tooltip>(
+        find.ancestor(of: title, matching: find.byType(Tooltip)).first,
+      );
+      expect(tip.message, long);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('already gone elsewhere: says so, nothing asked', (
@@ -676,8 +747,11 @@ void main() {
       await tester.tap(confirm);
       await settleApp(tester);
       expect(row('task:$id'), findsNothing);
-      expect(find.textContaining('It’s still at $folder'), findsOneWidget);
-      expect(find.textContaining('delete it there by hand'), findsOneWidget);
+      expect(
+        find.textContaining('(open in another app?): $folder.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('delete that folder by hand'), findsOneWidget);
     });
 
     testWidgets('fits the smallest window, with large text too', (
@@ -715,6 +789,9 @@ class _FailingPurge extends ArchivePurgeRepository {
   _FailingPurge(super.db, super.attachments);
 
   @override
-  Future<PurgeOutcome?> purge(EntityType type, String id) async =>
-      throw StateError('disk full');
+  Future<PurgeOutcome?> purge(
+    EntityType type,
+    String id, {
+    PurgeImpact? shown,
+  }) async => throw StateError('disk full');
 }

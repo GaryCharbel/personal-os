@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/models/purge_impact.dart';
 import '../application/archive.dart';
+import 'archive_row.dart';
 
 /// Asks before [e] is deleted forever, saying what goes with it and what
 /// stays ([impact]) and that there's no Undo. True when confirmed. Cancel
@@ -26,6 +27,9 @@ class PurgeDialog extends StatelessWidget {
   final ArchiveEntry entry;
   final PurgeImpact impact;
 
+  /// The widest the question and its lists get.
+  static const maxWidth = 460.0;
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
@@ -39,14 +43,24 @@ class PurgeDialog extends StatelessWidget {
     return AlertDialog(
       key: const Key('archive-purge-dialog'),
       icon: Icon(Icons.delete_forever_rounded, color: danger, size: 32),
-      title: Text(
-        'Delete “${entry.title}” forever?',
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.center,
+      // A long title wraps (three lines at most) inside the dialog's
+      // width instead of widening it; the whole title is in the tooltip.
+      title: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: maxWidth),
+        child: Tooltip(
+          message: entry.title,
+          waitDuration: const Duration(milliseconds: 500),
+          child: Text(
+            'Delete “${entry.title}” forever?',
+            key: const Key('archive-purge-title'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+          ),
+        ),
       ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460, minWidth: 340),
+        constraints: const BoxConstraints(maxWidth: maxWidth, minWidth: 340),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -106,16 +120,19 @@ class PurgeDialog extends StatelessWidget {
         TextButton(
           key: const Key('archive-purge-cancel'),
           autofocus: true,
+          style: archiveFocusOutline(g.accent),
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
           key: const Key('archive-purge-confirm'),
-          style: FilledButton.styleFrom(
-            backgroundColor: AppPalette.dangerTextLight,
-            foregroundColor: Colors.white,
-            textStyle: context.text.labelLarge?.copyWith(
-              fontWeight: FontWeight.w700,
+          style: archiveFocusOutline(g.textPrimary).merge(
+            FilledButton.styleFrom(
+              backgroundColor: AppPalette.dangerFill,
+              foregroundColor: AppPalette.onDanger,
+              textStyle: context.text.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           onPressed: () => Navigator.of(context).pop(true),
@@ -135,25 +152,29 @@ class _Line extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: Insets.xs),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 6, right: Insets.sm),
-          child: Icon(Icons.circle, size: 7, color: color),
-        ),
-        Expanded(
-          child: Text(
-            text,
-            style: context.text.bodyMedium?.copyWith(
-              color: context.glass.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
+  Widget build(BuildContext context) {
+    final style = context.text.bodyMedium?.copyWith(
+      color: context.glass.textPrimary,
+      fontWeight: FontWeight.w600,
+    );
+    // The bullet sits in a box one line of text high, so it stays centred
+    // on the first line at any text size.
+    final line = MediaQuery.textScalerOf(
+      context,
+    ).scale((style?.fontSize ?? 14) * (style?.height ?? 1.4));
+    return Padding(
+      padding: const EdgeInsets.only(top: Insets.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: line,
+            child: Center(child: Icon(Icons.circle, size: 7, color: color)),
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(width: Insets.sm),
+          Expanded(child: Text(text, style: style)),
+        ],
+      ),
+    );
+  }
 }

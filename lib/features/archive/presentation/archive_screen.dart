@@ -36,6 +36,10 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   /// Every row's key, in page order (as last built).
   List<String> _order = const [];
 
+  /// A row that went while the keyboard was on it, and the order of the
+  /// page then: once it has left the page, the keyboard moves on.
+  ({String gone, List<String> order})? _refocus;
+
   @override
   void dispose() {
     _pageFocus.dispose();
@@ -104,15 +108,31 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     }
   }
 
-  /// Puts the keyboard on the row that takes [e]'s place in [order] (the
-  /// next one, else the one before), or on the page when it was the last.
+  /// Once [e]'s row has left the page, puts the keyboard on the row that
+  /// takes its place: the first row after it in [order] that's still there
+  /// (rows next to it may have gone with it: a task's reminder), else the
+  /// nearest one before it, else the page.
   void _focusAfter(ArchiveEntry e, List<String> order) {
-    final i = order.indexOf(e.key);
-    final next = i + 1 < order.length
-        ? order[i + 1]
-        : i > 0
-        ? order[i - 1]
-        : null;
+    _refocus = (gone: e.key, order: order);
+    if (!_order.contains(e.key)) _refocusSoon();
+  }
+
+  void _refocusSoon() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _applyRefocus());
+
+  void _applyRefocus() {
+    final r = _refocus;
+    if (r == null || !mounted || _order.contains(r.gone)) return;
+    _refocus = null;
+    final shown = _order.toSet();
+    final i = r.order.indexOf(r.gone);
+    String? next;
+    for (var j = i + 1; j < r.order.length && next == null; j++) {
+      if (shown.contains(r.order[j])) next = r.order[j];
+    }
+    for (var j = i - 1; j >= 0 && next == null; j--) {
+      if (shown.contains(r.order[j])) next = r.order[j];
+    }
     (next == null ? _pageFocus : _rowFocus(next)).requestFocus();
   }
 
@@ -214,6 +234,9 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 // Restored rows that have left can be restored again
                 // (after Undo).
                 _busy.retainAll(shown);
+                if (_refocus case final r? when !shown.contains(r.gone)) {
+                  _refocusSoon();
+                }
                 return groups.isEmpty
                     ? const EmptyState(
                         key: Key('archive-empty'),
