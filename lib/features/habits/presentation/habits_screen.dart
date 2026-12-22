@@ -252,9 +252,12 @@ class _ActiveCardState extends State<_ActiveCard> {
     super.dispose();
   }
 
-  /// Archives [h], then puts the keyboard on the next row's Archive (the
-  /// one before when it was the last; the page when none are left).
+  /// Archives [h]. When the keyboard was on its Archive button, it moves to
+  /// the next row's Archive (the one before when it was the last; the page
+  /// when none are left). A click leaves focus where it was: moving it would
+  /// draw the focus outline on another habit's button.
   Future<void> _archive(Habit h) async {
+    final hadFocus = _archiveFocus[h.id]?.hasFocus ?? false;
     final ids = [for (final e in widget.habits) e.habit.id];
     final i = ids.indexOf(h.id);
     final next = i + 1 < ids.length
@@ -266,7 +269,7 @@ class _ActiveCardState extends State<_ActiveCard> {
     final changed = await HabitActions.of(
       context,
     ).setArchived(h, archived: true);
-    if (!changed) return;
+    if (!changed || !hadFocus) return;
     final target = mounted && next != null ? _archiveFocus[next] : null;
     if (target != null && target.context != null) {
       target.requestFocus();
