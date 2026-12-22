@@ -310,6 +310,69 @@ Future<void> _seedHabits(AppDatabase db) async {
   await tasks.softDelete([t]);
 }
 
+/// Archived tasks (put away from various statuses, one whose project is
+/// deleted, a long title) beside a few deleted things.
+Future<void> _seedArchivedTasks(AppDatabase db) async {
+  final activity = ActivityRepository(db);
+  final tasks = TaskRepository(db, activity);
+  final projects = ProjectRepository(db, activity);
+  final now = DateTime.now();
+  const work = LifeEnvironment.work, home = LifeEnvironment.personal;
+
+  Future<void> archived(
+    String title,
+    Duration ago, {
+    TaskStatus from = TaskStatus.todo,
+    LifeEnvironment env = work,
+    String? projectId,
+  }) async {
+    final id = await tasks.create(
+      title: title,
+      environment: env,
+      projectId: projectId,
+    );
+    if (from != TaskStatus.todo) await tasks.setStatus(id, from);
+    await tasks.archive([id]);
+    await db.customUpdate(
+      'UPDATE tasks SET archived_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  final site = await projects.create(
+    name: 'Website relaunch',
+    environment: work,
+  );
+  await archived(
+    'Pick a font',
+    const Duration(hours: 5),
+    from: TaskStatus.inProgress,
+    projectId: site,
+  );
+  await archived(
+    'Ask the printer for a quote',
+    const Duration(days: 2),
+    from: TaskStatus.waiting,
+  );
+  await archived(
+    'Plan the summer trip',
+    const Duration(days: 8),
+    from: TaskStatus.completed,
+    env: home,
+  );
+  await archived(
+    'Collect the signed contracts from the three suppliers, check the '
+    'delivery terms against the quote and send the summary to finance',
+    const Duration(days: 30),
+  );
+  await projects.softDelete(site);
+  final gone = await tasks.create(title: 'Book the dentist', environment: home);
+  await tasks.softDelete([gone]);
+}
+
 Future<void> main() async {
   var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
   while (!Directory(
@@ -948,6 +1011,66 @@ Future<void> main() async {
     seed: (db) async {},
     body: (tester, db, shot, settle) async {
       await shot('empty_page');
+    },
+  );
+
+  // Archived tasks: their own group, Unarchive from the keyboard, the
+  // toast, and Empty leaving them.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    frames(
+      'archived_tasks_$name',
+      size,
+      theme: mode,
+      seed: _seedArchivedTasks,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        final unarchive = find.descendant(
+          of: find.ancestor(
+            of: find.text('Ask the printer for a quote'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tabTo(tester, unarchive);
+        await shot('focus_unarchive');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await shot('unarchived');
+        messenger(tester).clearSnackBars();
+        await settle();
+        await tester.tap(emptyButton);
+        await shot('empty_confirm');
+      },
+    );
+  }
+
+  frames(
+    'archived_tasks_dark_min_1100_large_text',
+    min,
+    seed: _seedArchivedTasks,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      final list = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('archive-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      list.position.jumpTo(list.position.maxScrollExtent);
+      await shot('end');
     },
   );
 
