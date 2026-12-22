@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/analytics/presentation/analytics_screen.dart';
 import '../features/archive/presentation/archive_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/finance/presentation/finance_screen.dart';
 import '../features/focus/presentation/focus_screen.dart';
 import '../features/habits/presentation/habit_details_screen.dart';
 import '../features/habits/presentation/habits_screen.dart';
@@ -168,6 +169,15 @@ final List<AppSection> appSections = [
     keywords: ['timer', 'pomodoro', 'session', 'concentrate'],
     usesEnvironment: true,
     builder: (context, state) => const FocusScreen(),
+  ),
+  AppSection(
+    id: 'finance',
+    label: 'Finance',
+    icon: Icons.account_balance_wallet_rounded,
+    path: '/finance',
+    keywords: ['money', 'expenses', 'income', 'budget'],
+    usesEnvironment: true,
+    builder: (context, state) => const FinanceScreen(),
   ),
   AppSection(
     id: 'archive',
