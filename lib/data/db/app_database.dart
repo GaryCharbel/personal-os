@@ -106,9 +106,12 @@ class AppDatabase extends _$AppDatabase {
 
   /// Dismisses the active reminders matching [where] and cancels their
   /// pending deliveries, so nothing fires for a deleted task or event.
+  /// [at] stamps the dismissal (default now): a task passes its deletion
+  /// time, so restoring it can tell which reminders the delete dismissed.
   Future<void> dismissRemindersWhere(
-    Expression<bool> Function($RemindersTable r) where,
-  ) async {
+    Expression<bool> Function($RemindersTable r) where, {
+    DateTime? at,
+  }) async {
     final ids =
         await (selectOnly(reminders)
               ..addColumns([reminders.id])
@@ -116,7 +119,7 @@ class AppDatabase extends _$AppDatabase {
             .map((row) => row.read(reminders.id)!)
             .get();
     if (ids.isEmpty) return;
-    final now = DateTime.now();
+    final now = at ?? DateTime.now();
     await (update(reminders)..where((r) => r.id.isIn(ids))).write(
       RemindersCompanion(
         status: const Value(ReminderStatus.dismissed),
