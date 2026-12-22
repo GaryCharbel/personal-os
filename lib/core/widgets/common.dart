@@ -298,11 +298,19 @@ class StatTile extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  value,
-                  style: context.text.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: g.textPrimary,
+                // One line, figures of equal width; a figure too long for
+                // the tile (a large amount) shrinks rather than wraps.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: context.text.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: g.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
                 if (footnote != null) ...[

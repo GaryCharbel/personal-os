@@ -12,6 +12,7 @@ import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
+import '../data/repositories/finance_repository.dart';
 import '../data/repositories/habit_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/project_repository.dart';
@@ -83,6 +84,9 @@ final noteRepositoryProvider = Provider(
     ref.watch(databaseProvider),
     ref.watch(activityRepositoryProvider),
   ),
+);
+final financeRepositoryProvider = Provider(
+  (ref) => FinanceRepository(ref.watch(databaseProvider)),
 );
 final habitRepositoryProvider = Provider(
   (ref) => HabitRepository(ref.watch(databaseProvider)),
