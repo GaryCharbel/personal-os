@@ -160,16 +160,6 @@ final List<AppSection> appSections = [
     badge: inboxCountProvider,
     builder: (context, state) => const InboxScreen(),
   ),
-  // Past the ninth page, so it has no Ctrl+number; Ctrl+Shift+F starts it.
-  AppSection(
-    id: 'focus',
-    label: 'Focus',
-    icon: Icons.center_focus_strong_rounded,
-    path: '/focus',
-    keywords: ['timer', 'pomodoro', 'session', 'concentrate'],
-    usesEnvironment: true,
-    builder: (context, state) => const FocusScreen(),
-  ),
   AppSection(
     id: 'finance',
     label: 'Finance',
@@ -178,6 +168,15 @@ final List<AppSection> appSections = [
     keywords: ['money', 'expenses', 'income', 'budget'],
     usesEnvironment: true,
     builder: (context, state) => const FinanceScreen(),
+  ),
+  AppSection(
+    id: 'focus',
+    label: 'Focus',
+    icon: Icons.center_focus_strong_rounded,
+    path: '/focus',
+    keywords: ['timer', 'pomodoro', 'session', 'concentrate'],
+    usesEnvironment: true,
+    builder: (context, state) => const FocusScreen(),
   ),
   AppSection(
     id: 'archive',
