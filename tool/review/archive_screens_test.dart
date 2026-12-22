@@ -1,0 +1,429 @@
+// Renders the Archive page from the REAL widget tree to PNGs for visual review
+// (and PR screenshots). Not part of the test suite.
+// Run:  flutter test tool/review/archive_screens_test.dart
+// Output: build/review_frames/archive_*.png
+//
+// Uses an in-memory database with made-up deleted things: no personal data.
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' show Variable, driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:personal_os/app/app.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/reminder_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/archive/application/archive.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
+
+const outDir = 'build/review_frames';
+
+Future<void> _loadFont(String family, List<String> files) async {
+  final loader = FontLoader(family);
+  for (final f in files) {
+    final bytes = File(f).readAsBytesSync();
+    loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+}
+
+/// A believable Archive: things deleted over the last weeks, one task whose
+/// project is deleted too, and a very long title.
+Future<void> _seed(AppDatabase db) async {
+  final activity = ActivityRepository(db);
+  final reminders = ReminderRepository(db, activity);
+  final tasks = TaskRepository(db, activity);
+  final projects = ProjectRepository(db, activity);
+  final events = EventRepository(db, activity, reminders: reminders);
+  final notes = NoteRepository(db, activity);
+  final now = DateTime.now();
+  const work = LifeEnvironment.work, home = LifeEnvironment.personal;
+
+  Future<void> stamp(String table, String id, Duration ago) => db.customUpdate(
+    'UPDATE $table SET deleted_at = ? WHERE id = ?',
+    variables: [
+      Variable.withDateTime(now.subtract(ago)),
+      Variable.withString(id),
+    ],
+  );
+
+  // Everything is made while what it belongs to is still there, then
+  // deleted, as in the app (a deleted task or project takes no new note).
+  final site = await projects.create(
+    name: 'Website relaunch',
+    environment: work,
+  );
+  final podcast = await projects.create(name: 'Podcast', environment: home);
+
+  Future<String> task(
+    String title,
+    Duration ago, {
+    LifeEnvironment env = work,
+    String? projectId,
+  }) async {
+    final id = await tasks.create(
+      title: title,
+      environment: env,
+      projectId: projectId,
+    );
+    await tasks.softDelete([id]);
+    await stamp('tasks', id, ago);
+    return id;
+  }
+
+  await task(
+    'Write the launch announcement',
+    const Duration(minutes: 12),
+    projectId: site,
+  );
+  await task('Book the dentist', const Duration(hours: 3), env: home);
+  await task(
+    'Collect the signed contracts from the three suppliers, check the '
+    'delivery terms against the quote and send the summary to finance '
+    'before the quarterly review',
+    const Duration(days: 1),
+  );
+  await task('Renew the parking permit', const Duration(days: 9), env: home);
+  // A task reminder removed by hand, then its task deleted.
+  final invoice = await tasks.create(
+    title: 'Send the March invoice',
+    environment: work,
+  );
+  final nudge = await reminders.create(
+    title: 'Send the March invoice',
+    environment: work,
+    remindAt: DateTime(now.year, now.month, now.day + 3, 9),
+    taskId: invoice,
+  );
+  await reminders.softDelete(nudge);
+  await stamp('reminders', nudge, const Duration(days: 4));
+  await tasks.softDelete([invoice]);
+  await stamp('tasks', invoice, const Duration(days: 4));
+  // A note on a task, the note deleted and then its task. (A note is
+  // always on its task's side: moving a task takes its notes along.)
+  final outline = await tasks.create(
+    title: 'Draft the episode outline',
+    environment: home,
+  );
+  final episode = await notes.create(
+    environment: home,
+    title: 'Episode ideas',
+    taskId: outline,
+  );
+  await notes.softDelete(episode);
+  await stamp('notes', episode, const Duration(days: 6));
+  await tasks.softDelete([outline]);
+  await stamp('tasks', outline, const Duration(days: 6));
+
+  final start = DateTime(now.year, now.month, now.day + 2, 10);
+  final review = await events.create(
+    title: 'Design review',
+    environment: work,
+    startAt: start,
+    endAt: start.add(const Duration(hours: 1)),
+  );
+  await events.softDelete(review);
+  await stamp('events', review, const Duration(days: 2));
+
+  final call = await reminders.create(
+    title: 'Call the bank about the card',
+    environment: home,
+    remindAt: start,
+  );
+  await reminders.softDelete(call);
+  await stamp('reminders', call, const Duration(days: 5));
+
+  final ideas = await notes.create(
+    environment: work,
+    title: 'Homepage ideas',
+    projectId: site,
+  );
+  await notes.softDelete(ideas);
+  await stamp('notes', ideas, const Duration(days: 3));
+  final list = await notes.create(
+    environment: home,
+    body: 'Packing list\n- passport\n- charger',
+  );
+  await notes.softDelete(list);
+  await stamp('notes', list, const Duration(days: 21));
+
+  await projects.softDelete(site);
+  await stamp('projects', site, const Duration(days: 3));
+  await projects.softDelete(podcast);
+  await stamp('projects', podcast, const Duration(days: 40));
+}
+
+Future<void> main() async {
+  var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
+      root.parent.path != root.path) {
+    root = root.parent;
+  }
+
+  setUpAll(() async {
+    await _loadFont('Inter', [
+      for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold'])
+        'assets/fonts/Inter-$w.ttf',
+    ]);
+    await _loadFont('MaterialIcons', [
+      p.join(
+        root.path,
+        'bin',
+        'cache',
+        'artifacts',
+        'material_fonts',
+        'materialicons-regular.otf',
+      ),
+    ]);
+    Directory(outDir).createSync(recursive: true);
+  });
+
+  /// Pumps the app on a fresh database seeded by [seed], runs [body] and
+  /// writes frames named archive_<name>_<suffix>.png.
+  void frames(
+    String name,
+    Size size, {
+    AppThemeMode theme = AppThemeMode.dark,
+    Future<void> Function(AppDatabase db)? seed,
+    List<Override> overrides = const [],
+    required Future<void> Function(
+      WidgetTester tester,
+      AppDatabase db,
+      Future<void> Function(String) shot,
+      Future<void> Function() settle,
+    )
+    body,
+  }) {
+    testWidgets('archive $name', (tester) async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() => (seed ?? _seed)(db));
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                AppSettings(userName: 'Alex Doe', themeMode: theme),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+              ...overrides,
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'archive_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/archive');
+      await settle();
+      await body(tester, db, shot, settle);
+    });
+  }
+
+  ScaffoldMessengerState messenger(WidgetTester tester) =>
+      ScaffoldMessenger.of(tester.element(find.byType(AppShell)));
+  ProviderContainer container(WidgetTester tester) =>
+      ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+  Finder visibleRestore() => find.text('Restore').hitTestable();
+
+  const sizes = [('1600', Size(1600, 1000)), ('min_1100', Size(1100, 700))];
+
+  for (final (theme, mode) in [
+    ('dark', AppThemeMode.dark),
+    ('light', AppThemeMode.light),
+  ]) {
+    for (final (label, size) in sizes) {
+      final name = '${theme}_$label';
+      frames(
+        name,
+        size,
+        theme: mode,
+        body: (tester, db, shot, settle) async {
+          await shot('page');
+          // The keyboard on the first row (Tab).
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await shot('focused');
+          // Restored, with Undo (the toast sits below the last row).
+          await tester.tap(visibleRestore().at(1));
+          await shot('restored');
+          messenger(tester).clearSnackBars();
+          await settle();
+          if (mode == AppThemeMode.light) return;
+          // The link to the project that's deleted too.
+          await tester.tap(find.text('project deleted too').first);
+          await shot('parent');
+          // A reminder whose task is deleted too.
+          final list = tester.state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(const Key('archive-list')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          await tester.ensureVisible(find.text('task deleted too').first);
+          await shot('task_link');
+          // Already restored elsewhere: the click says so.
+          final first = find.text('Restore').hitTestable().first;
+          final key =
+              (tester
+                          .widget<OutlinedButton>(
+                            find.ancestor(
+                              of: first,
+                              matching: find.byType(OutlinedButton),
+                            ),
+                          )
+                          .key!
+                      as ValueKey<String>)
+                  .value
+                  .replaceFirst('archive-restore-', '');
+          final (kind, id) = (key.split(':').first, key.split(':').last);
+          await tester.runAsync(
+            () => db.customUpdate(
+              'UPDATE ${kind}s SET deleted_at = NULL WHERE id = ?',
+              variables: [Variable.withString(id)],
+            ),
+          );
+          await tester.tap(first);
+          await shot('already_gone');
+          messenger(tester).clearSnackBars();
+          await settle();
+          // Only the Personal side; a note's link to its task there.
+          list.position.jumpTo(0);
+          container(tester)
+              .read(environmentFilterProvider.notifier)
+              .set(EnvironmentFilter.personal);
+          await shot('personal');
+          await tester.tap(find.text('task deleted too').first);
+          await shot('personal_link');
+          messenger(tester).clearSnackBars();
+          await settle();
+          // Nothing left.
+          for (final env in [
+            EnvironmentFilter.personal,
+            EnvironmentFilter.all,
+          ]) {
+            container(tester).read(environmentFilterProvider.notifier).set(env);
+            await settle();
+            for (
+              var i = 0;
+              i < 30 && visibleRestore().evaluate().isNotEmpty;
+              i++
+            ) {
+              await tester.tap(visibleRestore().first);
+              await settle();
+              messenger(tester).clearSnackBars();
+              await settle();
+            }
+          }
+          await shot('empty');
+        },
+      );
+    }
+  }
+
+  // Sixty deleted tasks, scrolled to the end.
+  for (final (label, size) in sizes) {
+    frames(
+      'dark_${label}_sixty',
+      size,
+      seed: (db) async {
+        final tasks = TaskRepository(db, ActivityRepository(db));
+        for (var i = 1; i <= 60; i++) {
+          final id = await tasks.create(
+            title: 'Follow up on order #${1000 + i}',
+            environment: i.isEven
+                ? LifeEnvironment.work
+                : LifeEnvironment.personal,
+          );
+          await tasks.softDelete([id]);
+        }
+      },
+      body: (tester, db, shot, settle) async {
+        final list = tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byKey(const Key('archive-list')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        list.position.jumpTo(list.position.maxScrollExtent);
+        await shot('end');
+      },
+    );
+
+    // Loading, then an error with Try again.
+    final never = StreamController<List<Task>>.broadcast();
+    tearDownAll(never.close);
+    frames(
+      'dark_${label}_loading',
+      size,
+      overrides: [deletedTasksProvider.overrideWith((ref) => never.stream)],
+      body: (tester, db, shot, settle) async {
+        await shot('spinner');
+        never.addError(
+          StateError('the database file is locked by another program'),
+        );
+        await shot('error');
+      },
+    );
+  }
+}

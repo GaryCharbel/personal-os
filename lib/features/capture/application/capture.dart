@@ -9,6 +9,8 @@ import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/capture_parser.dart';
 import '../../../domain/services/category_suggester.dart';
 import '../../../services/logger.dart';
+import '../../notes/application/note_draft.dart';
+import '../../notes/application/notes.dart';
 import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 
@@ -44,6 +46,16 @@ final captureParserProvider = Provider<CaptureParser>((ref) {
 
 /// The task's title, or '' when the text was only details ("tomorrow 3pm").
 String captureTitle(ParsedCapture c) => c.untitled ? '' : c.title.trim();
+
+/// The note a "note: …" capture becomes: its first line is the title
+/// (when it fits one), the rest its text; a single long line is all text.
+({String title, String body}) captureNote(ParsedCapture c) {
+  final text = c.title.trim();
+  final br = text.indexOf('\n');
+  final first = (br < 0 ? text : text.substring(0, br)).trim();
+  if (first.length > NoteDraft.maxTitle) return (title: '', body: text);
+  return (title: first, body: br < 0 ? '' : text.substring(br + 1).trim());
+}
 
 /// A reminder with a date but no time goes off at 9:00 that day.
 const reminderDefaultMinute = 9 * 60;
@@ -109,6 +121,72 @@ class CaptureActions {
   final ProviderContainer _container;
   final ScaffoldMessengerState _messenger;
   final GoRouter _router;
+
+  /// Creates the note the capture describes. Returns its id, or null (with
+  /// an actionable message) if it couldn't be saved.
+  Future<String?> saveAsNote(ParsedCapture c) async {
+    final note = captureNote(c);
+    final draft = NoteDraft(
+      environment: c.environment ?? _container.read(captureEnvironmentProvider),
+      title: note.title,
+      body: note.body,
+      tags: c.tags,
+    );
+    final problem = draft.problem;
+    if (problem != null) {
+      if (_messenger.mounted) Toast.errorOn(_messenger, problem);
+      return null;
+    }
+    final env = draft.environment;
+    try {
+      final id = await _container
+          .read(noteRepositoryProvider)
+          .create(
+            environment: env,
+            title: draft.title,
+            body: draft.body,
+            tags: draft.tags,
+          );
+      if (!_messenger.mounted) return id;
+      final view = _container.read(environmentFilterProvider);
+      final otherEnv = !view.matches(env);
+      // What the note is known by, short enough for a message.
+      var name = draft.title.isNotEmpty
+          ? draft.title
+          : plainLine(draft.body.split('\n').first);
+      if (name.isEmpty) name = 'Untitled note';
+      if (name.length > 60) name = '${name.substring(0, 60)}…';
+      Toast.successOn(
+        _messenger,
+        otherEnv
+            ? 'Note added to ${env.label}: “$name”. You’re viewing '
+                  '${view.label}; Open switches to it.'
+            : 'Note added: “$name”.',
+        action: SnackBarAction(
+          label: 'Open',
+          onPressed: () {
+            if (otherEnv) {
+              _container
+                  .read(environmentFilterProvider.notifier)
+                  .set(EnvironmentFilter.values.byName(env.name));
+            }
+            // (so a search or tag left on the page doesn't hide it)
+            _container.read(notesSearchProvider.notifier).set('');
+            _container.read(notesTagFilterProvider.notifier).set(null);
+            _router.go('/notes');
+          },
+        ),
+      );
+      return id;
+    } on Object catch (e, st) {
+      log.error('saving note capture failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't add the note: $e. Nothing was saved; try again.",
+      );
+      return null;
+    }
+  }
 
   /// Creates the task the capture describes. Returns its id, or null (with
   /// an actionable message) if it couldn't be saved.

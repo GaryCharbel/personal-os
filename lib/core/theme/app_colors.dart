@@ -16,6 +16,13 @@ abstract final class AppPalette {
   static const warning = Color(0xFFFBBF24);
   static const danger = Color(0xFFF87171);
 
+  /// [warning] as small text (a link, a note): amber on the dark theme,
+  /// darkened toward the text colour on the light one so it keeps its
+  /// contrast.
+  static const warningTextLight = Color(0xFF846923);
+  static Color warningText({required bool isDark}) =>
+      isDark ? warning : warningTextLight;
+
   // Light mode counterparts.
   static const lightBackground = Color(0xFFEEF1F8);
   static const lightBackgroundAlt = Color(0xFFE2E7F2);

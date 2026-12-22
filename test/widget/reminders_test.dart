@@ -135,6 +135,39 @@ void main() {
     expect(find.text('Stretch'), findsOneWidget);
   });
 
+  testWidgets('deleted just before its time, Undo just after: it still goes '
+      'off', (tester) async {
+    // The reminders' own clock: 9:59:58 at the delete, 10:00:02 at Undo.
+    var clock = DateTime(2030, 3, 4, 9, 59, 58);
+    final timed = ReminderRepository(
+      db,
+      ActivityRepository(db),
+      clock: () => clock,
+    );
+    final due = DateTime(2030, 3, 4, 10);
+    final id = await timed.create(
+      title: 'Join the call',
+      environment: LifeEnvironment.work,
+      remindAt: due,
+    );
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      location: '/reminders',
+      overrides: [reminderRepositoryProvider.overrideWithValue(timed)],
+    );
+    await tester.tap(find.byKey(ValueKey('reminder-delete-$id')));
+    await settleApp(tester);
+    expect((await get(tester, id)).deletedAt, isNotNull);
+    clock = DateTime(2030, 3, 4, 10, 0, 2);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    final back = await get(tester, id);
+    expect(back.deletedAt, isNull);
+    expect(ReminderRepository.nextFireTime(back), due);
+  });
+
   testWidgets('each kind gets the actions that make sense for it', (
     tester,
   ) async {

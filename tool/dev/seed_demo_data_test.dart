@@ -48,7 +48,10 @@ void main() {
       name: 'Northwind POS',
       environment: work,
     );
-    final rosea = await projects.create(name: 'Rosea salon', environment: work);
+    final salon = await projects.create(
+      name: 'Harbour salon',
+      environment: work,
+    );
     final fitness = await projects.create(
       name: 'Fitness',
       environment: personal,
@@ -157,18 +160,18 @@ void main() {
       subtasksDone: 2,
     );
     await add(
-      'Client follow-up: Rosea demo feedback',
+      'Client follow-up: Harbour demo feedback',
       work,
-      project: rosea,
+      project: salon,
       status: TaskStatus.waiting,
       due: day(3),
       category: 'Sales',
       tagIds: [client],
     );
     await add(
-      'Prepare Rosea proposal v2',
+      'Prepare Harbour proposal v2',
       work,
-      project: rosea,
+      project: salon,
       priority: Priority.medium,
       due: day(5, 10),
       time: true,
@@ -205,7 +208,7 @@ void main() {
       tagIds: [backend],
     );
     await add(
-      'Update portfolio with Rosea case study',
+      'Update portfolio with Harbour case study',
       work,
       status: TaskStatus.inbox,
       priority: Priority.low,
@@ -308,9 +311,8 @@ void main() {
       due: day(-2),
     );
 
-    final count = (await tasks.fetch(
-      const TaskQuery(includeArchived: true),
-    )).length;
+    final count = (await tasks.fetch(const TaskQuery(includeArchived: true)))
+        .length;
     // ignore: avoid_print
     print('Seeded: $count tasks, 5 projects, 6 tags.');
   });

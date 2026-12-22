@@ -177,6 +177,8 @@ class _TaskLines extends ConsumerWidget {
                 children: [
                   AnimatedCheck(
                     size: 18,
+                    // (Enter on the row opens the task; this ticks it)
+                    focusable: true,
                     checked: !t.status.isOpen,
                     semanticLabel: t.status.isOpen
                         ? 'Complete ${t.title}'
