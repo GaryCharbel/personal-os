@@ -16,6 +16,7 @@ import 'package:drift/drift.dart'
 // wrapped in a DriftRemoteException.
 import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:drift/native.dart' show SqliteException;
+import 'package:flutter/services.dart' show PlatformException;
 
 /// Longest error description, message or text value kept in a log line.
 const maxLoggedErrorLength = 300;
@@ -23,8 +24,9 @@ const maxLoggedMessageLength = 160;
 
 /// [error] as its type plus only the parts known to carry no content: a
 /// SQLite result code, operation and message (the engine's text, never the
-/// values), a drift validation rule's field, a file error's OS code. Any
-/// other error is its type alone.
+/// values), a drift validation rule's field, a file error's wording and OS
+/// error (never a path), a platform error's code. Any other error is its
+/// type alone.
 String describeError(Object error) =>
     _cap(_describe(error, 0), maxLoggedErrorLength);
 
@@ -45,17 +47,35 @@ String _describe(Object error, int depth) {
     InvalidDataException(:final errors) =>
       '$type: ${[for (final e in errors.entries) '${e.key.dartGetterName}: ${e.value.message}'].join('; ')}',
     FileSystemException(:final message, :final osError) =>
-      '$type: $message'
-          '${osError == null ? '' : ' (OS error ${osError.errorCode}: ${osError.message})'}',
+      '$type${_withoutPath(message, ': ')}'
+          '${osError == null ? '' : ' (OS error ${osError.errorCode}${_withoutPath(osError.message, ': ')})'}',
+    PlatformException(:final code) when _identifier.hasMatch(code) =>
+      '$type($code)',
     TimeoutException(:final duration) => '$type after $duration',
     _ => type,
-  }.replaceAll(RegExp(r'\s*\n\s*'), ' ');
+  }.replaceAll(_lineBreak, ' ');
+}
+
+final _lineBreak = RegExp(r'\s*\n\s*');
+final _quote = RegExp('[\'"]');
+final _pathChars = RegExp(r'[\\/]');
+
+/// [text] after [prefix], or nothing when it may name a path. The SDK quotes
+/// paths inside file errors (`Cannot copy file to '<path>'`), so only the
+/// words before the first quote are kept, and only when no path is left.
+/// (An OS message is kept on the same terms: on Windows it comes from the
+/// system's message table, which doesn't name files, but this doesn't rely
+/// on that.)
+String _withoutPath(String text, String prefix) {
+  final quote = text.indexOf(_quote);
+  final head = (quote < 0 ? text : text.substring(0, quote)).trim();
+  return head.isEmpty || _pathChars.hasMatch(head) ? '' : '$prefix$head';
 }
 
 /// A log message as one capped line. Messages name the operation; they are
 /// written in code, never built from what was typed.
 String logMessage(String message) =>
-    _cap(message.replaceAll(RegExp(r'\s*\n\s*'), ' '), maxLoggedMessageLength);
+    _cap(message.replaceAll(_lineBreak, ' '), maxLoggedMessageLength);
 
 final _identifier = RegExp(r'^[A-Za-z0-9_.:\-]{0,64}$');
 
