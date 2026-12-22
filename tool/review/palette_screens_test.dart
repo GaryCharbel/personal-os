@@ -3,7 +3,7 @@
 // Run:  flutter test tool/review/palette_screens_test.dart
 // Output: build/review_frames/palette_*.png
 //
-// Uses an in-memory database with made-up tasks: no personal data.
+// Uses an in-memory database with made-up records: no personal data.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -23,6 +23,9 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/palette/application/palette.dart';
@@ -39,18 +42,53 @@ Future<void> _loadFont(String family, List<String> files) async {
   await loader.load();
 }
 
-/// A few tasks, so the page behind the palette isn't empty.
+/// A few made-up tasks, projects, notes and habits: the page behind the
+/// palette isn't empty, and "relaunch" finds some of each.
 Future<void> _seed(AppDatabase db) async {
-  final tasks = TaskRepository(db, ActivityRepository(db));
-  for (final (title, env) in [
-    ('Website relaunch: final copy review', LifeEnvironment.work),
-    ('Send the invoice to Alex Doe', LifeEnvironment.work),
-    ('Book the dentist', LifeEnvironment.personal),
-    ('Plan the team offsite agenda', LifeEnvironment.work),
-    ('Renew the gym membership', LifeEnvironment.personal),
+  final activity = ActivityRepository(db);
+  final project = await ProjectRepository(db, activity).create(
+    name: 'Website relaunch',
+    environment: LifeEnvironment.work,
+    deadline: DateTime(2027, 3, 12),
+  );
+  await ProjectRepository(db, activity).create(
+    name: 'Relaunch the newsletter',
+    environment: LifeEnvironment.work,
+    status: ProjectStatus.planning,
+  );
+  final tasks = TaskRepository(db, activity);
+  for (final (title, env, inProject) in [
+    ('Website relaunch: final copy review', LifeEnvironment.work, true),
+    ('Relaunch day: check the redirects', LifeEnvironment.work, true),
+    ('Send the invoice to Alex Doe', LifeEnvironment.work, false),
+    ('Book the dentist', LifeEnvironment.personal, false),
+    ('Plan the team offsite agenda', LifeEnvironment.work, false),
+    ('Renew the gym membership', LifeEnvironment.personal, false),
   ]) {
-    await tasks.create(title: title, environment: env);
+    await tasks.create(
+      title: title,
+      environment: env,
+      projectId: inProject ? project : null,
+      dueAt: inProject ? DateTime(2027, 3, 2) : null,
+    );
   }
+  final notes = NoteRepository(db, activity);
+  await notes.create(
+    title: 'Relaunch retro',
+    body: 'What went well: the new menu and the faster pages.',
+    environment: LifeEnvironment.work,
+  );
+  await notes.create(
+    body: 'Relaunch the reading club\nAsk Sam about the March book.',
+    environment: LifeEnvironment.personal,
+  );
+  final habits = HabitRepository(db);
+  await habits.create(
+    name: 'Review the relaunch numbers',
+    environment: LifeEnvironment.work,
+    schedule: HabitSchedule.weekly,
+    timesPerWeek: 2,
+  );
 }
 
 /// Made-up entries with long names, for the overflow check: more than the
@@ -212,6 +250,10 @@ Future<void> main() async {
             await shot('large_open');
             await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
             await shot('large_end');
+            await tester.enterText(field, 'relaunch');
+            await shot('large_grouped');
+            await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+            await shot('large_grouped_end');
             await tester.enterText(field, 'zebra');
             await shot('large_no_match');
           case 'light':
@@ -219,6 +261,8 @@ Future<void> main() async {
             await shot('open');
             await tester.enterText(field, 'cal');
             await shot('typed');
+            await tester.enterText(field, 'relaunch');
+            await shot('grouped');
             await tester.enterText(field, 'zebra');
             await shot('no_match');
             await closePalette();
@@ -255,6 +299,14 @@ Future<void> main() async {
             await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
             await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
             await shot('moved');
+            // Tasks, projects, notes and habits, grouped after the pages.
+            await tester.enterText(field, 'relaunch');
+            await shot('grouped');
+            // The keyboard on the project, below the tasks' group.
+            for (var i = 0; i < 2; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+            }
+            await shot('item_selected');
             await tester.enterText(field, 'zebra');
             await shot('no_match');
             await closePalette();
