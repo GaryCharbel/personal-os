@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass.dart';
 import '../../features/capture/presentation/quick_capture_dialog.dart';
+import '../../features/palette/application/palette.dart';
+import '../../features/palette/presentation/command_palette.dart';
 import '../providers.dart';
 import '../sections.dart';
 import 'right_panel.dart';
@@ -34,6 +38,12 @@ class QuickCaptureIntent extends Intent {
   const QuickCaptureIntent();
 }
 
+/// Ctrl+K (Cmd+K on macOS): the command palette, to find a page and go
+/// there.
+class OpenPaletteIntent extends Intent {
+  const OpenPaletteIntent();
+}
+
 /// Three-area desktop layout: floating sidebar · workspace · right panel.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.location, required this.child});
@@ -41,7 +51,20 @@ class AppShell extends ConsumerWidget {
   final String location;
   final Widget child;
 
-  static final shortcuts = <ShortcutActivator, Intent>{
+  /// The shortcuts for the platform running: the palette's key depends on
+  /// it. Built once per platform, not on every build.
+  static Map<ShortcutActivator, Intent> get shortcuts =>
+      _shortcutsByPlatform.putIfAbsent(
+        defaultTargetPlatform,
+        () => _shortcutsFor(defaultTargetPlatform),
+      );
+
+  static final _shortcutsByPlatform =
+      <TargetPlatform, Map<ShortcutActivator, Intent>>{};
+
+  static Map<ShortcutActivator, Intent> _shortcutsFor(
+    TargetPlatform platform,
+  ) => {
     const SingleActivator(LogicalKeyboardKey.keyB, control: true):
         const ToggleSidebarIntent(),
     const SingleActivator(LogicalKeyboardKey.period, control: true):
@@ -50,6 +73,7 @@ class AppShell extends ConsumerWidget {
         const OpenSettingsIntent(),
     const SingleActivator(LogicalKeyboardKey.space, control: true):
         const QuickCaptureIntent(),
+    paletteActivator(platform): const OpenPaletteIntent(),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -107,6 +131,9 @@ class AppShell extends ConsumerWidget {
           ),
           QuickCaptureIntent: CallbackAction<QuickCaptureIntent>(
             onInvoke: (_) => showQuickCapture(context),
+          ),
+          OpenPaletteIntent: CallbackAction<OpenPaletteIntent>(
+            onInvoke: (_) => showCommandPalette(context),
           ),
           GoToSectionIntent: CallbackAction<GoToSectionIntent>(
             onInvoke: (i) {

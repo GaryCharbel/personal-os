@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../app/sections.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../../../services/desktop/hotkey_service.dart';
+import '../../palette/application/palette.dart';
 import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
 
@@ -27,6 +30,7 @@ class ShortcutsSection extends ConsumerWidget {
       ('Toggle side panel', 'Ctrl + .'),
       ('Open settings', 'Ctrl + ,'),
       ('Quick capture', 'Ctrl + Space'),
+      ('Go to a page by name', paletteShortcutLabel(defaultTargetPlatform)),
       if (supported && status == HotkeyStatus.active)
         ('Quick capture from any app', GlobalHotkeys.label),
       for (var i = 0; i < main.length && i < 9; i++)
@@ -67,26 +71,7 @@ class ShortcutsSection extends ConsumerWidget {
             child: Row(
               children: [
                 Expanded(child: Text(label, style: context.text.bodyMedium)),
-                for (final k in keys.split(' + ')) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    margin: const EdgeInsets.only(left: 4),
-                    decoration: BoxDecoration(
-                      color: context.glass.surfaceStrong,
-                      borderRadius: BorderRadius.circular(Radii.sm),
-                      border: Border.all(color: context.glass.border),
-                    ),
-                    child: Text(
-                      k,
-                      style: context.text.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
+                KeyCaps(keys: keys),
               ],
             ),
           ),

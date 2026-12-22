@@ -303,6 +303,9 @@ class StatTile extends StatelessWidget {
                   style: context.text.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: g.textPrimary,
+                    // Figures of one width: a narrow "1" otherwise closes
+                    // up on the word after it ("1of 6").
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 if (footnote != null) ...[
@@ -354,6 +357,7 @@ class SectionCard extends StatelessWidget {
     this.trailing,
     this.info,
     this.padding = const EdgeInsets.all(Insets.lg),
+    this.fill = false,
   });
 
   final String title;
@@ -361,6 +365,11 @@ class SectionCard extends StatelessWidget {
   final Widget? trailing;
   final String? info;
   final EdgeInsetsGeometry padding;
+
+  /// Whether [child] takes all the height the card is given (a card made
+  /// as tall as the one next to it). Otherwise the card is as tall as its
+  /// child.
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -391,7 +400,12 @@ class SectionCard extends StatelessWidget {
           ),
           const SizedBox(height: Insets.md),
           // Ink (ListTile hover, InkWell) must paint above the card fill.
-          Material(type: MaterialType.transparency, child: child),
+          if (fill)
+            Expanded(
+              child: Material(type: MaterialType.transparency, child: child),
+            )
+          else
+            Material(type: MaterialType.transparency, child: child),
         ],
       ),
     );
@@ -508,6 +522,44 @@ class LoadingState extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A key combination drawn as key caps, e.g. 'Ctrl + K' as two caps.
+class KeyCaps extends StatelessWidget {
+  const KeyCaps({super.key, required this.keys});
+
+  /// The keys, joined by ' + '.
+  final String keys;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Semantics(
+      label: keys,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final k in keys.split(' + '))
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              margin: const EdgeInsets.only(left: 4),
+              decoration: BoxDecoration(
+                color: g.surfaceStrong,
+                borderRadius: BorderRadius.circular(Radii.sm),
+                border: Border.all(color: g.border),
+              ),
+              child: Text(
+                k,
+                style: context.text.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Small priority flag/dot.
@@ -755,6 +807,18 @@ class AnimatedCheck extends StatelessWidget {
 abstract final class Toast {
   static const _actionDuration = Duration(seconds: 6);
 
+  /// Per messenger: whether the toast it showed last has an action.
+  static final _hasAction = Expando<bool>('toast has an action');
+
+  /// Takes down the toast on screen unless it has an action (Undo, Open):
+  /// for a box that opens over it. A toast with an action stays, so what it
+  /// offers isn't lost.
+  static void hidePlain(ScaffoldMessengerState? messenger) {
+    if (messenger == null || !messenger.mounted) return;
+    if (_hasAction[messenger] == true) return;
+    messenger.hideCurrentSnackBar();
+  }
+
   static void success(
     BuildContext context,
     String message, {
@@ -801,14 +865,19 @@ abstract final class Toast {
     );
   }
 
-  static void errorOn(ScaffoldMessengerState messenger, String message) {
+  /// [action]: a way to deal with it (e.g. Open where the thing went).
+  static void errorOn(
+    ScaffoldMessengerState messenger,
+    String message, {
+    SnackBarAction? action,
+  }) {
     if (!messenger.mounted) return;
     _present(
       messenger,
       message,
       Icons.error_rounded,
       AppPalette.danger,
-      null,
+      action,
       const Duration(seconds: 6),
     );
   }
@@ -841,6 +910,7 @@ abstract final class Toast {
     // Flutter 3.50 keeps every SnackBar with an action up until it's
     // dismissed. Toasts leave after their duration, except for screen-reader
     // and switch users, who keep the action until they get to it.
+    _hasAction[messenger] = action != null;
     final persist =
         action != null &&
         (MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false);
@@ -861,6 +931,37 @@ abstract final class Toast {
         ),
       );
   }
+}
+
+/// Asks before closing a box with unsaved typing. Keep editing is the
+/// primary choice (Enter picks it); true only when they chose Discard.
+Future<bool> confirmDiscard(
+  BuildContext context, {
+  String title = 'Discard what you typed?',
+  String message = 'It hasn’t been saved.',
+}) async {
+  final discard = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const Key('discard-prompt'),
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          key: const Key('discard-confirm'),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Discard'),
+        ),
+        FilledButton(
+          key: const Key('discard-keep'),
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Keep editing'),
+        ),
+      ],
+    ),
+  );
+  return discard ?? false;
 }
 
 /// Confirmation dialog for destructive actions. Returns true when confirmed.

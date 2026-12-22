@@ -219,6 +219,8 @@ abstract final class AppTheme {
         behavior: SnackBarBehavior.floating,
         backgroundColor: tokens.surfaceStrong,
         contentTextStyle: textTheme.bodyMedium,
+        // A toast's action (Undo, Open) in the accent, not a dim tint.
+        actionTextColor: accent,
         width: 420,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.md),

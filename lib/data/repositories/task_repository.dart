@@ -18,6 +18,16 @@ enum TaskSort {
   final String label;
 }
 
+/// One finished task as Analytics counts it (see
+/// [TaskRepository.watchCompletedBetween]).
+typedef CompletedTask = ({
+  DateTime completedAt,
+  LifeEnvironment environment,
+  String? projectId,
+  int? estimatedMinutes,
+  int? actualMinutes,
+});
+
 /// Declarative task filter used by every task view.
 class TaskQuery {
   const TaskQuery({
@@ -757,6 +767,46 @@ class TaskRepository {
         .watch();
   }
 
+  /// Tasks finished in [start]..[end), for Analytics: only the columns it
+  /// counts. Tasks still finished count, archived ones included (archiving
+  /// keeps when a task was finished); reopened tasks (no completion date
+  /// any more) and deleted ones don't. Bucketing into local days is left to
+  /// the caller: instants are UTC, and days in SQL would break on a
+  /// daylight-saving change.
+  Stream<List<CompletedTask>> watchCompletedBetween(
+    DateTime start,
+    DateTime end,
+  ) {
+    final q = _db.selectOnly(_t)
+      ..addColumns([
+        _t.completedAt,
+        _t.environment,
+        _t.projectId,
+        _t.estimatedMinutes,
+        _t.actualMinutes,
+      ])
+      ..where(
+        _t.deletedAt.isNull() &
+            _t.completedAt.isBiggerOrEqualValue(start) &
+            _t.completedAt.isSmallerThanValue(end),
+      )
+      ..orderBy([OrderingTerm.asc(_t.completedAt)]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          (
+            completedAt: r.read(_t.completedAt)!,
+            environment: r.readWithConverter<LifeEnvironment, String>(
+              _t.environment,
+            )!,
+            projectId: r.read(_t.projectId),
+            estimatedMinutes: r.read(_t.estimatedMinutes),
+            actualMinutes: r.read(_t.actualMinutes),
+          ),
+      ],
+    );
+  }
+
   /// Undoes adding tasks to [today]'s list in one transaction: each task
   /// still on today's list gets back its previous day; tasks changed since
   /// (removed, moved to another day) are left as they are.
@@ -1136,14 +1186,25 @@ class TaskRepository {
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {
     final now = DateTime.now();
+    await TaskReminderSync.markDeletesRestorable(_db, now);
     for (final id in ids) {
       final task = await getTask(id);
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(deletedAt: Value(now), updatedAt: Value(now)),
       );
-      // Cancel reminders attached to a deleted task (and their queued
-      // notifications).
-      await _db.dismissRemindersWhere((r) => r.taskId.equals(id));
+      // Cancel the active reminders attached to a deleted task (and their
+      // queued notifications), stamped with the deletion time so [restore]
+      // brings back exactly these. Completed or dismissed ones are left as
+      // they are, and so are removed ones (in the Archive): they stay
+      // active underneath, so restoring one brings it back working (quiet
+      // while its task is deleted).
+      await _db.dismissRemindersWhere(
+        (r) =>
+            r.taskId.equals(id) &
+            r.deletedAt.isNull() &
+            r.status.equalsValue(ReminderStatus.active),
+        at: now,
+      );
       // (with its title and project, so its project's history has it)
       await _activity.log(
         EntityType.task,
@@ -1155,14 +1216,23 @@ class TaskRepository {
     }
   });
 
-  Future<void> restore(Iterable<String> ids) => _db.transaction(() async {
+  /// Undeletes (Undo, or from the Archive). The reminders deleting dismissed
+  /// come back too; ones whose time passed meanwhile count as delivered.
+  /// Tasks that aren't deleted (already back, or deleted for good) are
+  /// skipped. True when at least one came back.
+  Future<bool> restore(Iterable<String> ids) => _db.transaction(() async {
+    var any = false;
     for (final id in ids) {
+      final deletedAt = (await getTask(id))?.deletedAt;
+      if (deletedAt == null) continue;
+      any = true;
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now()),
         ),
       );
+      await _reminderSync?.restored(id, deletedAt);
       final task = await getTask(id);
       await _activity.log(
         EntityType.task,
@@ -1172,6 +1242,7 @@ class TaskRepository {
         projectId: task?.projectId,
       );
     }
+    return any;
   });
 
   /// Permanent removal (Archive → Delete forever).
