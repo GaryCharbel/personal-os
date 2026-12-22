@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/utils/money.dart';
 import '../../../domain/models/enums.dart';
 import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
@@ -17,10 +18,17 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
   late final _name = TextEditingController(
     text: ref.read(settingsProvider).userName,
   );
+  late final _currency = TextEditingController(
+    text: ref.read(settingsProvider).currency,
+  );
+
+  /// Whether the currency typed isn't a code (it isn't saved until it is).
+  bool _badCurrency = false;
 
   @override
   void dispose() {
     _name.dispose();
+    _currency.dispose();
     super.dispose();
   }
 
@@ -75,6 +83,39 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
               options: {for (final e in LifeEnvironment.values) e: e.label},
               onChanged: (v) =>
                   ctrl.update((x) => x.copyWith(defaultCaptureEnvironment: v)),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          title: 'Finance',
+          children: [
+            SettingRow(
+              label: 'Default currency',
+              help:
+                  'New transactions start in this currency (three letters, '
+                  'such as USD or EUR). Each one can use another; totals in '
+                  'different currencies are shown side by side, never '
+                  'converted.',
+              control: SizedBox(
+                width: 120,
+                child: TextField(
+                  key: const Key('settings-currency'),
+                  controller: _currency,
+                  maxLength: 3,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    counterText: '',
+                    errorText: _badCurrency ? 'Three letters' : null,
+                  ),
+                  onChanged: (v) {
+                    final code = normalizeCurrency(v);
+                    setState(() => _badCurrency = code == null);
+                    if (code != null) {
+                      ctrl.update((x) => x.copyWith(currency: code));
+                    }
+                  },
+                ),
+              ),
             ),
           ],
         ),
