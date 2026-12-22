@@ -307,6 +307,24 @@ void main() {
     );
     // Three lines (Work USD, Personal USD, Personal EUR): one table.
     expect(find.byKey(const Key('finance-summary-table')), findsOneWidget);
+    // A screen reader hears each line whole.
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel(
+        'Personal, USD: income 100.00 USD, expenses 25.00 USD, '
+        'net 75.00 USD',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'Personal, EUR: income 0.00 EUR, expenses 40.00 EUR, '
+        'net -40.00 EUR',
+      ),
+      findsOneWidget,
+    );
+    semantics.dispose();
     expect(tileText(tester, 'finance-income-personal-USD'), contains('100.00'));
     expect(tileText(tester, 'finance-net-personal-USD'), contains('75.00 USD'));
     expect(

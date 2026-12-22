@@ -222,6 +222,7 @@ class _SummaryRow extends StatelessWidget {
             value: formatAmount(s.income, code),
             icon: Icons.north_east_rounded,
             color: AppPalette.success,
+            shrinkFigure: true,
           ),
         ),
         const SizedBox(width: Insets.md),
@@ -232,6 +233,7 @@ class _SummaryRow extends StatelessWidget {
             value: formatAmount(s.expenses, code),
             icon: Icons.south_east_rounded,
             color: AppPalette.danger,
+            shrinkFigure: true,
           ),
         ),
         const SizedBox(width: Insets.md),
@@ -242,12 +244,21 @@ class _SummaryRow extends StatelessWidget {
             value: formatAmount(s.net, code),
             icon: Icons.balance_rounded,
             color: s.net < 0 ? AppPalette.warning : AppPalette.blue,
+            shrinkFigure: true,
           ),
         ),
       ],
     );
   }
 }
+
+/// One summary line as a screen reader says it: "Work, USD: income
+/// 1,500.00 USD, expenses 150.00 USD, net 1,350.00 USD". Pure.
+String summaryLabel(CurrencySummary s) =>
+    '${s.environment.label}, ${s.currency}: '
+    'income ${formatAmount(s.income, s.currency)}, '
+    'expenses ${formatAmount(s.expenses, s.currency)}, '
+    'net ${formatAmount(s.net, s.currency)}';
 
 /// Many sides and currencies at once: one line each, Income / Expenses /
 /// Net in columns. Still never a combined line.
@@ -263,22 +274,18 @@ class _SummaryTable extends StatelessWidget {
       color: g.textSecondary,
       fontWeight: FontWeight.w600,
     );
+    // Stops shrinking at 75%, then cuts with an ellipsis, like the tiles.
     Widget figure(String key, int minor, String code, {Color? color}) =>
         Expanded(
           child: Align(
             alignment: Alignment.centerRight,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                formatAmount(minor, code),
-                key: ValueKey(key),
-                maxLines: 1,
-                style: context.text.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: color ?? g.textPrimary,
-                  fontFeatures: _tabular,
-                ),
+            child: ShrinkingFigure(
+              formatAmount(minor, code),
+              key: ValueKey(key),
+              style: context.text.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: color ?? g.textPrimary,
+                fontFeatures: _tabular,
               ),
             ),
           ),
@@ -325,50 +332,58 @@ class _SummaryTable extends StatelessWidget {
           ]),
           const SizedBox(height: Insets.sm),
           for (final s in rows)
-            Padding(
+            // A screen reader hears each line whole, not bare figures
+            // under a header it heard once.
+            Semantics(
               key: ValueKey(
                 'finance-summary-${s.environment.name}-${s.currency}',
               ),
-              padding: const EdgeInsets.symmetric(vertical: Insets.xs + 2),
-              child: columns(
-                Row(
-                  children: [
-                    // The side gives way first in a tight row; the code
-                    // stays whole.
-                    Flexible(
-                      child: Pill(
-                        label: s.environment.label,
-                        color: AppPalette.environment(s.environment),
+              // Its own node, so it isn't merged into the card's.
+              container: true,
+              label: summaryLabel(s),
+              excludeSemantics: true,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: Insets.xs + 2),
+                child: columns(
+                  Row(
+                    children: [
+                      // The side gives way first in a tight row; the code
+                      // stays whole.
+                      Flexible(
+                        child: Pill(
+                          label: s.environment.label,
+                          color: AppPalette.environment(s.environment),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: Insets.sm),
-                    Text(
+                      const SizedBox(width: Insets.sm),
+                      Text(
+                        s.currency,
+                        style: context.text.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: g.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  [
+                    figure(
+                      'finance-income-${s.environment.name}-${s.currency}',
+                      s.income,
                       s.currency,
-                      style: context.text.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: g.textPrimary,
-                      ),
+                    ),
+                    figure(
+                      'finance-expenses-${s.environment.name}-${s.currency}',
+                      s.expenses,
+                      s.currency,
+                    ),
+                    figure(
+                      'finance-net-${s.environment.name}-${s.currency}',
+                      s.net,
+                      s.currency,
+                      color: s.net < 0 ? AppPalette.danger : null,
                     ),
                   ],
                 ),
-                [
-                  figure(
-                    'finance-income-${s.environment.name}-${s.currency}',
-                    s.income,
-                    s.currency,
-                  ),
-                  figure(
-                    'finance-expenses-${s.environment.name}-${s.currency}',
-                    s.expenses,
-                    s.currency,
-                  ),
-                  figure(
-                    'finance-net-${s.environment.name}-${s.currency}',
-                    s.net,
-                    s.currency,
-                    color: s.net < 0 ? AppPalette.danger : null,
-                  ),
-                ],
               ),
             ),
         ],
