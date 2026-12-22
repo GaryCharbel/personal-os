@@ -893,6 +893,7 @@ Future<void> main() async {
     ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
     ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
     ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
   ]) {
     frames(
       'habits_$name',

@@ -256,13 +256,19 @@ String habitDetail(Habit h, int loggedDays) =>
 
 /// The message after [e] was restored; [quiet]: a reminder whose time
 /// passed while it was deleted (it won't go off). A habit that was
-/// archived before it was deleted says where it went back to. Pure.
+/// archived before it was deleted says where it went back to; a live one,
+/// that the days it spent deleted count as missed. Pure.
 String restoredMessage(ArchiveEntry e, {bool quiet = false}) => [
-  'Restored “${e.title}”.',
-  if (quiet) "Its time passed while it was deleted, so it won't go off.",
   if (e.wasArchived)
-    'It was archived, so it’s back among the archived habits: Show '
-        'archived habits on the Habits page.',
+    'Restored “${e.title}”, still archived: Habits page → Show archived '
+        'habits.'
+  else
+    'Restored “${e.title}”.',
+  if (quiet) "Its time passed while it was deleted, so it won't go off.",
+  // A live habit's figures run from the day it was added, so the days it
+  // spent deleted count as missed.
+  if (e.kind == ArchiveKind.habit && !e.wasArchived)
+    'Days while it was deleted count as missed; tick any you did.',
 ].join(' ');
 
 /// What deleting an item forever takes with it, one line each, in a fixed

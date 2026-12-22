@@ -1243,6 +1243,8 @@ void main() {
         find.byKey(ValueKey('archive-was-archived-habit:$shelved')),
         findsOneWidget,
       );
+      // Not "this row is archived": what it was before it was deleted.
+      expect(find.text('archived before it was deleted'), findsOneWidget);
       expect(
         find.byKey(ValueKey('archive-was-archived-habit:$id')),
         findsNothing,
@@ -1257,7 +1259,13 @@ void main() {
       await tester.tap(find.byKey(ValueKey('archive-restore-habit:$id')));
       await settleApp(tester);
       expect((await habit(tester, id))!.deletedAt, isNull);
-      expect(find.text('Restored “Read 20 pages”.'), findsOneWidget);
+      expect(
+        find.text(
+          'Restored “Read 20 pages”. Days while it was deleted count as '
+          'missed; tick any you did.',
+        ),
+        findsOneWidget,
+      );
       expect(row('habit:$id'), findsNothing);
       final logs = await tester.runAsync(() => habits.watchHabitLogs(id).first);
       expect(logs, hasLength(3));
@@ -1283,7 +1291,7 @@ void main() {
       expect(back.deletedAt, isNull);
       expect(back.archivedAt, isNotNull);
       expect(
-        find.textContaining('It was archived, so it’s back among the archived'),
+        find.textContaining('still archived: Habits page → Show archived'),
         findsOneWidget,
       );
     });
