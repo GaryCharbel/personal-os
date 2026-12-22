@@ -354,8 +354,8 @@ class TaskActions {
       title: 'Delete ${_count(tasks.length)}?',
       message:
           'Their subtasks and checklists go with them, and their reminders '
-          'are turned off. You can undo right after deleting (reminders stay '
-          'off).',
+          'are turned off. Undo right after deleting brings them back with '
+          'their reminders.',
     );
     if (!sure || !_messenger.mounted) return;
     final ids = [for (final t in tasks) t.id];
@@ -550,8 +550,8 @@ class TaskActions {
       title: 'Delete “${task.title}”?',
       message:
           'Its subtasks and checklist go with it, and its reminders are '
-          'turned off. You can undo right after deleting (reminders stay '
-          'off).',
+          'turned off. Undo right after deleting brings it back with its '
+          'reminders.',
     );
     if (!sure || !_messenger.mounted) return;
     final ok = await _guard('delete the task', () async {

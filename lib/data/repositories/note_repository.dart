@@ -305,18 +305,25 @@ class NoteRepository {
     return true;
   });
 
-  /// Brings a deleted note back. False when it no longer exists at all.
+  /// Brings a deleted note back. False when it isn't deleted (already
+  /// back, or deleted for good).
   Future<bool> restore(String id) async {
-    final n = await (_db.update(_n)..where((n) => n.id.equals(id))).write(
-      const NotesCompanion(deletedAt: Value(null)),
-    );
+    final n =
+        await (_db.update(_n)
+              ..where((n) => n.id.equals(id) & n.deletedAt.isNotNull()))
+            .write(const NotesCompanion(deletedAt: Value(null)));
     return n > 0;
   }
 
   Future<void> purge(String id) =>
       (_db.delete(_n)..where((n) => n.id.equals(id))).go();
+
+  /// Deleted notes, the most recently deleted first.
   Stream<List<Note>> watchDeleted() =>
-      (_db.select(_n)..where((n) => n.deletedAt.isNotNull())).watch();
+      (_db.select(_n)
+            ..where((n) => n.deletedAt.isNotNull())
+            ..orderBy([(n) => OrderingTerm.desc(n.deletedAt)]))
+          .watch();
 
   Stream<List<Tag>> watchNoteTags(String noteId) {
     final q = _db.select(_db.tags).join([

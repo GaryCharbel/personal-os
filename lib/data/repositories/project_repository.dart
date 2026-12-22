@@ -232,6 +232,10 @@ class ProjectRepository {
   );
 
   /// Moves a project (and all its tasks and notes) to the other environment.
+  /// A note is on its task's side: a note of the project whose task is not
+  /// one of the project's stays with that task and leaves the project, and
+  /// a note of one of its tasks comes along and leaves any other project.
+  /// Each project a note leaves says so in its history.
   Future<void> moveToEnvironment(
     String id,
     LifeEnvironment env,
@@ -245,15 +249,38 @@ class ProjectRepository {
     await (_db.update(_db.tasks)..where((t) => t.projectId.equals(id))).write(
       TasksCompanion(environment: Value(env), updatedAt: Value(now)),
     );
+    final tasksOfProject = _db.selectOnly(_db.tasks)
+      ..addColumns([_db.tasks.id])
+      ..where(_db.tasks.projectId.equals(id));
+    // A note of the project linked to a task elsewhere stays with its task.
+    final staying =
+        await (_db.select(_db.notes)..where(
+              (n) =>
+                  n.projectId.equals(id) &
+                  n.taskId.isNotNull() &
+                  n.taskId.isNotInQuery(tasksOfProject),
+            ))
+            .get();
+    // A note of one of its tasks that was in another project comes along.
+    final leavingOther =
+        await (_db.select(_db.notes)..where(
+              (n) =>
+                  n.taskId.isInQuery(tasksOfProject) &
+                  n.projectId.isNotNull() &
+                  n.projectId.equals(id).not(),
+            ))
+            .get();
+    if (staying.isNotEmpty) {
+      await (_db.update(_db.notes)
+            ..where((n) => n.id.isIn(staying.map((s) => s.id))))
+          .write(const NotesCompanion(projectId: Value(null)));
+    }
     await (_db.update(_db.notes)..where((n) => n.projectId.equals(id))).write(
       // (not an edit of the note: it keeps its place and "edited" time)
       NotesCompanion(environment: Value(env)),
     );
     // The notes of its tasks go too (a note is on its task's side); one
     // that was in another project leaves that project behind.
-    final tasksOfProject = _db.selectOnly(_db.tasks)
-      ..addColumns([_db.tasks.id])
-      ..where(_db.tasks.projectId.equals(id));
     await (_db.update(_db.notes)..where(
           (n) =>
               n.taskId.isInQuery(tasksOfProject) &
@@ -262,6 +289,15 @@ class ProjectRepository {
         .write(
           NotesCompanion(environment: Value(env), projectId: const Value(null)),
         );
+    for (final n in [...staying, ...leavingOther]) {
+      await _activity.log(
+        EntityType.note,
+        n.id,
+        'unlinked',
+        details: n.title,
+        projectId: n.projectId,
+      );
+    }
     await (_db.delete(
       _db.projectTags,
     )..where((pt) => pt.projectId.equals(id))).go();
@@ -304,7 +340,11 @@ class ProjectRepository {
     await _activity.log(EntityType.project, id, 'deleted', projectId: id);
   });
 
-  Future<void> restore(String id) => _db.transaction(() async {
+  /// Undeletes project [id] (Undo, or from the Archive). False when it
+  /// isn't deleted (already back, or deleted for good).
+  Future<bool> restore(String id) => _db.transaction(() async {
+    final p = await getProject(id);
+    if (p == null || p.deletedAt == null) return false;
     await (_db.update(_p)..where((p) => p.id.equals(id))).write(
       ProjectsCompanion(
         deletedAt: const Value(null),
@@ -312,13 +352,18 @@ class ProjectRepository {
       ),
     );
     await _activity.log(EntityType.project, id, 'restored', projectId: id);
+    return true;
   });
 
   Future<void> purge(String id) =>
       (_db.delete(_p)..where((p) => p.id.equals(id))).go();
 
+  /// Deleted projects, the most recently deleted first.
   Stream<List<Project>> watchDeleted() =>
-      (_db.select(_p)..where((p) => p.deletedAt.isNotNull())).watch();
+      (_db.select(_p)
+            ..where((p) => p.deletedAt.isNotNull())
+            ..orderBy([(p) => OrderingTerm.desc(p.deletedAt)]))
+          .watch();
 
   // ----------------------------------------------------------- milestones
 
