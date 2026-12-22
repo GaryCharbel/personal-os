@@ -49,13 +49,15 @@ void main() {
     }
   });
 
-  test('tasks: any case, with or without accents, letters in order; every '
-      'word must be there', () async {
+  test('tasks: any case, with or without accents; every word must be '
+      'there unbroken', () async {
     await tasks.create(title: 'Website relaunch', environment: work);
     await tasks.create(title: 'Café order for the team', environment: work);
     await tasks.create(title: 'Book the dentist', environment: personal);
     expect(await taskTitles('WEBSITE'), ['Website relaunch']);
-    expect(await taskTitles('wbr'), ['Website relaunch']);
+    expect(await taskTitles('wbr'), isEmpty, reason: 'letters spread out');
+    expect(await taskTitles('LAUNCH'), ['Website relaunch']);
+    expect(await taskTitles('Strasse'), isEmpty);
     expect(await taskTitles('cafe team'), ['Café order for the team']);
     expect(await taskTitles('CAFÉ'), ['Café order for the team']);
     expect(await taskTitles('dentist web'), isEmpty);
@@ -115,14 +117,11 @@ void main() {
 
   test('a short query on many rows still brings the names that start with '
       'it, within the limit', () async {
-    // Older names with the letters spread out...
+    // Newer names with it inside a word...
     for (var i = 0; i < 120; i++) {
-      await tasks.create(
-        title: 'Read chapter $i of the manual',
-        environment: work,
-      );
+      await tasks.create(title: 'Prove theorem $i', environment: work);
     }
-    // ...and one that starts with them, saved first.
+    // ...and an older one that starts with it.
     final starts = await db
         .into(db.tasks)
         .insert(
@@ -217,5 +216,92 @@ void main() {
       (await search.findHabits('morn', environment: work)).map((h) => h.name),
       ['Morning standup'],
     );
+  });
+
+  test('wildcard characters typed are looked for as themselves', () async {
+    await tasks.create(title: 'Plan *now*', environment: work);
+    await tasks.create(title: 'Plan now', environment: work);
+    await tasks.create(title: 'Why? Because', environment: work);
+    await tasks.create(title: 'Why not', environment: work);
+    await tasks.create(title: '[draft] budget', environment: work);
+    await tasks.create(title: 'd budget', environment: work);
+    expect(await taskTitles('*'), ['Plan *now*']);
+    expect(await taskTitles('n*'), isEmpty);
+    expect(await taskTitles('*now'), ['Plan *now*']);
+    expect(await taskTitles('?'), ['Why? Because']);
+    expect(await taskTitles('y?'), ['Why? Because']);
+    expect(await taskTitles('[d'), ['[draft] budget']);
+    expect(await taskTitles('[draft]'), ['[draft] budget']);
+    expect(await taskTitles(']'), ['[draft] budget']);
+  });
+
+  test(
+    'accents and ligatures in the name are found from plain letters',
+    () async {
+      await tasks.create(title: 'Straße 12 handover', environment: work);
+      await tasks.create(title: 'ÆSOP reading', environment: work);
+      expect(await taskTitles('strasse'), ['Straße 12 handover']);
+      expect(await taskTitles('aesop'), ['ÆSOP reading']);
+    },
+  );
+
+  test('an open task is found before finished copies of it, even past the '
+      'limit', () async {
+    // A repeating task: the open one is the oldest row...
+    await db
+        .into(db.tasks)
+        .insert(
+          TasksCompanion.insert(
+            title: 'Weekly review',
+            environment: work,
+            status: const Value(TaskStatus.todo),
+            updatedAt: Value(DateTime.utc(2020)),
+          ),
+        );
+    // ...and sixty finished copies are newer.
+    for (var i = 0; i < 60; i++) {
+      await db
+          .into(db.tasks)
+          .insert(
+            TasksCompanion.insert(
+              title: 'Weekly review',
+              environment: work,
+              status: const Value(TaskStatus.completed),
+              updatedAt: Value(DateTime.utc(2021, 1, 1 + i)),
+            ),
+          );
+    }
+    final hits = await search.findTasks('weekly', limit: 10);
+    expect(hits, hasLength(10));
+    expect(hits.first.task.status, TaskStatus.todo);
+    // The finished ones newest first.
+    expect(hits[1].task.updatedAt.isAfter(hits[2].task.updatedAt), isTrue);
+  });
+
+  test('an untitled note is found by the start of its text only, so many '
+      'newer notes mentioning the words later never crowd it out', () async {
+    final filler = 'Lorem ipsum dolor sit amet. ' * 10; // 280 characters
+    await db
+        .into(db.notes)
+        .insert(
+          NotesCompanion.insert(
+            body: const Value('Plan the trip\n- book the train'),
+            environment: personal,
+            updatedAt: Value(DateTime.utc(2020)),
+          ),
+        );
+    for (var i = 0; i < 60; i++) {
+      await db
+          .into(db.notes)
+          .insert(
+            NotesCompanion.insert(
+              body: Value('Note $i\n${filler}plan B'),
+              environment: personal,
+              updatedAt: Value(DateTime.utc(2021, 1, 1 + i)),
+            ),
+          );
+    }
+    final hits = await search.findNotes('plan', limit: 50);
+    expect(hits.map((n) => n.body), ['Plan the trip\n- book the train']);
   });
 }

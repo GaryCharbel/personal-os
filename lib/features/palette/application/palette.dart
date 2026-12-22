@@ -53,6 +53,8 @@ class PaletteItem {
     this.side,
     this.keywords = const [],
     this.shortcut,
+    this.done = false,
+    this.changedAt,
   }) : foldedLabel = foldText(label),
        foldedWithKeywords = foldText('$label ${keywords.join(' ')}');
 
@@ -73,6 +75,14 @@ class PaletteItem {
 
   /// The key combination that does the same, e.g. 'Ctrl + 3'.
   final String? shortcut;
+
+  /// Finished (a completed task): listed after open ones that match as
+  /// well.
+  final bool done;
+
+  /// When it was last changed: of equal matches, the latest comes first.
+  /// None for a page.
+  final DateTime? changedAt;
   final void Function(PaletteContext ctx) run;
 
   /// [label] through [foldText].
@@ -155,8 +165,12 @@ final _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
 /// A blank query keeps [items] in their given order. Otherwise a match on
 /// the label ranks above one found only through the keywords, where each
 /// word must appear as a substring (letters scattered across several
-/// keywords find too much). Ties go by kind order, then label, then id, so
-/// equal entries never swap places between keystrokes.
+/// keywords find too much). A page's label may also match by letters in
+/// order; a task's, project's, note's or habit's only by each word
+/// unbroken (letters scattered over a long title find too much). Ties go
+/// by kind order, then open before finished, then the most recently
+/// changed, then label, then id, so equal entries never swap places
+/// between keystrokes.
 List<PaletteItem> rankItems(
   String query,
   List<PaletteItem> items, {
@@ -167,7 +181,11 @@ List<PaletteItem> rankItems(
   final words = foldedWords(query);
   final scored = <(PaletteItem, int)>[];
   for (final item in items) {
-    var s = _scoreFolded(words, item.foldedLabel, lettersInOrder: true);
+    var s = _scoreFolded(
+      words,
+      item.foldedLabel,
+      lettersInOrder: item.kind == PaletteKind.section,
+    );
     if (s == null && item.keywords.isNotEmpty) {
       final viaKeywords = _scoreFolded(
         words,
@@ -183,6 +201,9 @@ List<PaletteItem> rankItems(
     if (byScore != 0) return byScore;
     final byKind = a.$1.kind.index.compareTo(b.$1.kind.index);
     if (byKind != 0) return byKind;
+    if (a.$1.done != b.$1.done) return a.$1.done ? 1 : -1;
+    final (ta, tb) = (a.$1.changedAt, b.$1.changedAt);
+    if (ta != null && tb != null && ta != tb) return tb.compareTo(ta);
     final byLabel = a.$1.label.toLowerCase().compareTo(
       b.$1.label.toLowerCase(),
     );

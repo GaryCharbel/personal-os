@@ -12,9 +12,13 @@ PaletteItem _item(
   PaletteKind kind = PaletteKind.section,
   List<String> keywords = const [],
   String? shortcut,
+  bool done = false,
+  DateTime? changedAt,
 }) => PaletteItem(
   id: id ?? label,
   shortcut: shortcut,
+  done: done,
+  changedAt: changedAt,
   kind: kind,
   label: label,
   icon: Icons.circle,
@@ -199,6 +203,57 @@ void main() {
         rowLabel(item),
         'Send the invoice, Task, Work, Website relaunch · Due Tomorrow',
       );
+    });
+  });
+
+  group('ranking tasks, projects, notes and habits', () {
+    test('equal matches: open before finished, then the most recently '
+        'changed, whatever the ids', () {
+      // A repeating task: six finished copies (older ids first) and the
+      // open one, all called the same.
+      final copies = [
+        for (var i = 0; i < 6; i++)
+          _item(
+            'Weekly review',
+            id: 'task:0$i',
+            kind: PaletteKind.task,
+            done: true,
+            changedAt: DateTime(2026, 1, 1 + i),
+          ),
+        _item(
+          'Weekly review',
+          id: 'task:99',
+          kind: PaletteKind.task,
+          changedAt: DateTime(2025, 12, 1),
+        ),
+      ];
+      final ranked = rankItems('weekly review', copies, limit: 5);
+      expect(ranked.first.id, 'task:99', reason: 'the open one');
+      expect(ranked.skip(1).map((i) => i.id), [
+        'task:05',
+        'task:04',
+        'task:03',
+        'task:02',
+      ]);
+      final groups = paletteGroups('weekly', const [], copies);
+      expect(groups.single.items.first.id, 'task:99');
+    });
+
+    test('each word must appear unbroken; letters in order find pages '
+        'only', () {
+      final invoice = _item(
+        'Send the invoice to Alex Doe',
+        id: 'task:1',
+        kind: PaletteKind.task,
+      );
+      final calendar = _item('Calendar');
+      expect(rankItems('cal', [invoice, calendar]), [calendar]);
+      expect(rankItems('cldr', [invoice, calendar]), [calendar]);
+      expect(rankItems('voice ALEX', [invoice]), [invoice]);
+      expect(rankItems('invoce', [invoice]), isEmpty);
+      // Case and accents still don't matter.
+      final cafe = _item('Café order', id: 'note:1', kind: PaletteKind.note);
+      expect(rankItems('CAFE ord', [cafe]), [cafe]);
     });
   });
 

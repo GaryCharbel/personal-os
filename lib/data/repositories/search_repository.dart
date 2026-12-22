@@ -9,19 +9,21 @@ typedef TaskHit = ({Task task, String? projectName});
 
 /// Finds tasks, projects, notes and habits by name for the command palette.
 ///
-/// Each kind is one query. SQL narrows the table with GLOB patterns that
-/// let through every name with the typed letters in order, in any case and
-/// with or without accents ([lettersInOrderGlobs]); names that start with
-/// the first word come first, then those with every word unbroken, then
-/// the most recently changed, up to [limit]. The exact ranking is done on
-/// that short list, in Dart. Deleted and archived rows are never found. A
-/// blank query runs no query and finds nothing.
+/// Each kind is one query. SQL keeps the names that have every typed word
+/// unbroken, in any case and with or without accents ([runGlobs]); names
+/// that start with the first word come first, then the most recently
+/// changed (for tasks, open ones before finished ones), up to [limit]. The
+/// exact ranking is done on that short list, in Dart. Deleted and archived
+/// rows are never found. A blank query runs no query and finds nothing.
 class SearchRepository {
   SearchRepository(this._db);
   final AppDatabase _db;
 
   /// How many of each kind a search hands back at most.
   static const defaultLimit = 50;
+
+  /// How far into an untitled note's text its words are looked for.
+  static const untitledReach = 200;
 
   /// Tasks whose title has the words of [query], on [environment]'s side
   /// (null: both).
@@ -46,6 +48,8 @@ class SearchRepository {
     s
       ..orderBy([
         OrderingTerm.asc(_closeness(query, t.title)),
+        // (a repeating task's open copy before its many finished ones)
+        OrderingTerm.asc(t.status.equalsValue(TaskStatus.completed)),
         OrderingTerm.desc(t.updatedAt),
         OrderingTerm.asc(t.id),
       ])
@@ -86,9 +90,9 @@ class SearchRepository {
     return s.get();
   }
 
-  /// Notes whose title has the words of [query]; an untitled note is found
-  /// by its text, as it is named by its first line. On [environment]'s
-  /// side (null: both).
+  /// Notes whose title has the words of [query]; an untitled note, which is
+  /// named by its first line, is found by the start of its text (the first
+  /// [untitledReach] characters). On [environment]'s side (null: both).
   Future<List<Note>> findNotes(
     String query, {
     LifeEnvironment? environment,
@@ -96,7 +100,7 @@ class SearchRepository {
   }) async {
     final n = _db.notes;
     final byTitle = _matches(query, n.title);
-    final byText = _matches(query, n.body);
+    final byText = _matches(query, n.body.substr(1, untitledReach));
     if (byTitle == null || byText == null) return const [];
     final untitled = n.title.trim().equals('');
     final s = _db.select(n)
@@ -106,7 +110,15 @@ class SearchRepository {
     }
     s
       ..orderBy([
-        (n) => OrderingTerm.asc(_closeness(query, n.title)),
+        (n) => OrderingTerm.asc(
+          _closeness(
+            query,
+            CaseWhenExpression(
+              cases: [CaseWhen(untitled, then: n.body)],
+              orElse: n.title,
+            ),
+          ),
+        ),
         (n) => OrderingTerm.desc(n.updatedAt),
         (n) => OrderingTerm.asc(n.id),
       ])
@@ -139,30 +151,24 @@ class SearchRepository {
     return s.get();
   }
 
-  /// [column] has the words of [query], letters in order; null when the
-  /// query is blank.
+  /// [column] has every word of [query] unbroken; null when the query is
+  /// blank.
   static Expression<bool>? _matches(String query, Expression<String> column) {
-    final patterns = lettersInOrderGlobs(query);
+    final patterns = runGlobs(query);
     if (patterns.isEmpty) return null;
     return Expression.and([for (final g in patterns) _glob(g, column)]);
   }
 
-  /// 0 when [column] starts with the first word of [query], 1 when it has
-  /// every word unbroken, else 2: lower comes first.
+  /// 0 when [column] starts with the first word of [query], else 1: lower
+  /// comes first.
   static Expression<int> _closeness(String query, Expression<String> column) {
     final prefix = prefixGlob(query);
-    final runs = runGlobs(query);
     return CaseWhenExpression(
       cases: [
         if (prefix != null)
           CaseWhen(_glob(prefix, column), then: const Constant(0)),
-        if (runs.isNotEmpty)
-          CaseWhen(
-            Expression.and([for (final g in runs) _glob(g, column)]),
-            then: const Constant(1),
-          ),
       ],
-      orElse: const Constant(2),
+      orElse: const Constant(1),
     );
   }
 

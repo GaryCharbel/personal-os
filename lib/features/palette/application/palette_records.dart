@@ -10,7 +10,6 @@ import '../../../data/db/app_database.dart';
 import '../../../data/repositories/search_repository.dart';
 import '../../habits/application/habits.dart';
 import '../../notes/application/notes.dart';
-import '../../notes/presentation/note_editor.dart';
 import '../../tasks/application/task_list.dart';
 import 'palette.dart';
 
@@ -59,6 +58,8 @@ PaletteItem taskItem(TaskHit hit, DateFormats formats, DateTime today) {
     label: t.title,
     icon: _iconOf('tasks'),
     side: t.environment,
+    done: t.status == TaskStatus.completed,
+    changedAt: t.updatedAt,
     detail: taskDetail(
       status: t.status,
       projectName: hit.projectName,
@@ -85,6 +86,8 @@ PaletteItem projectItem(Project p, DateFormats formats, DateTime today) =>
       label: p.name,
       icon: _iconOf('projects'),
       side: p.environment,
+      done: p.status == ProjectStatus.completed,
+      changedAt: p.updatedAt,
       detail: projectDetail(
         status: p.status,
         deadline: p.deadline,
@@ -97,20 +100,25 @@ PaletteItem projectItem(Project p, DateFormats formats, DateTime today) =>
     );
 
 /// [n] as a palette row, named as on its card; Enter opens it to read on
-/// the Notes page.
+/// the Notes page. An untitled one is also found by the start of its text,
+/// as far as the search looks ([SearchRepository.untitledReach]).
 PaletteItem noteItem(Note n, DateFormats formats, DateTime today) {
   final preview = notePreview(n, maxLines: 1);
   return PaletteItem(
+    keywords: [
+      if (n.title.trim().isEmpty)
+        String.fromCharCodes(n.body.runes.take(SearchRepository.untitledReach)),
+    ],
     id: 'note:${n.id}',
     kind: PaletteKind.note,
     label: noteHeading(n),
     icon: _iconOf('notes'),
     side: n.environment,
+    changedAt: n.updatedAt,
     detail: preview.isNotEmpty ? preview : editedLabel(n, formats, today),
-    run: (ctx) {
-      ctx.router.go('/notes');
-      unawaited(showNoteEditor(ctx.context, note: n));
-    },
+    run: (ctx) => ctx.router.go(
+      Uri(path: '/notes', queryParameters: {'id': n.id}).toString(),
+    ),
   );
 }
 
@@ -121,6 +129,7 @@ PaletteItem habitItem(Habit h) => PaletteItem(
   label: h.name,
   icon: _iconOf('habits'),
   side: h.environment,
+  changedAt: h.updatedAt,
   detail: scheduleLabel(h),
   run: (ctx) => ctx.router.go(
     Uri(path: '/habits', queryParameters: {'id': h.id}).toString(),
@@ -138,10 +147,12 @@ final paletteRecordsProvider = FutureProvider.autoDispose
       final formats = ref.watch(dateFormatsProvider);
       final today = ref.watch(todayProvider);
       final search = ref.watch(searchRepositoryProvider);
-      final tasks = await search.findTasks(query, environment: env);
-      final projects = await search.findProjects(query, environment: env);
-      final notes = await search.findNotes(query, environment: env);
-      final habits = await search.findHabits(query, environment: env);
+      final (tasks, projects, notes, habits) = await (
+        search.findTasks(query, environment: env),
+        search.findProjects(query, environment: env),
+        search.findNotes(query, environment: env),
+        search.findHabits(query, environment: env),
+      ).wait;
       return [
         for (final t in tasks) taskItem(t, formats, today),
         for (final p in projects) projectItem(p, formats, today),
