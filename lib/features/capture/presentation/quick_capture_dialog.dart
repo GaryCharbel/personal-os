@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
@@ -7,9 +8,11 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
+import '../../../data/repositories/inbox_repository.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/category_suggester.dart';
+import '../../notes/application/notes.dart';
 import '../../tasks/application/task_list.dart';
 import '../application/capture.dart';
 
@@ -31,6 +34,9 @@ Future<bool> showQuickCapture(
   final navigator = Navigator.of(context, rootNavigator: true);
   if (_openIn[navigator] == true) return false;
   _openIn[navigator] = true;
+  // An earlier plain toast doesn't stay up behind the box (one with
+  // Undo or Open stays: what it offers would be lost).
+  Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
   try {
     final added = await showDialog<bool>(
       context: context,
@@ -40,6 +46,13 @@ Future<bool> showQuickCapture(
     return added ?? false;
   } finally {
     _openIn[navigator] = null;
+    // Closed (saved, or discarded on purpose): nothing left to keep on quit.
+    if (navigator.mounted) {
+      ProviderScope.containerOf(
+        navigator.context,
+        listen: false,
+      ).read(unsavedCaptureProvider.notifier).set(null);
+    }
   }
 }
 
@@ -72,11 +85,15 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
   ({String? category, LifeEnvironment env})? _pick;
 
   /// The current reading; follows the parser, so projects that finish
-  /// loading after typing still link.
+  /// loading after typing still link. Of the text's start only, when it's
+  /// long (see [captureParseInput]): keeping it uses the whole text.
   ParsedCapture? get _parsed => _text.trim().isEmpty
       ? null
-      : ref.read(captureParserProvider).parse(_text);
+      : ref.read(captureParserProvider).parse(captureParseInput(_text));
   bool _saving = false;
+
+  /// Why the last save failed (nothing was saved; the text is still here).
+  String? _problem;
 
   @override
   void dispose() {
@@ -85,7 +102,18 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     super.dispose();
   }
 
-  void _interpret(String text) => setState(() => _text = text);
+  void _interpret(String text) {
+    setState(() {
+      _text = text;
+      _problem = null;
+    });
+    // What quitting now would keep (see keepUnsavedCapture).
+    ref.read(unsavedCaptureProvider.notifier).set(_dirty ? text : null);
+  }
+
+  void _failed(String message) {
+    if (mounted) setState(() => _problem = message);
+  }
 
   LifeEnvironment _envOf(
     ParsedCapture c,
@@ -115,15 +143,48 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 
   Future<void> _confirm() async {
     final c = _parsed;
-    if (c == null || captureTitle(c).isEmpty || _saving) return;
-    setState(() => _saving = true);
-    final id = await CaptureActions.of(
-      context,
-    ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
+    if (c == null || _saving) return;
+    if (captureTitle(c).isEmpty || tooLongToAdd(_text, c)) return;
+    final actions = CaptureActions.of(context);
+    await _save(
+      () => c.kind == CaptureKind.note
+          ? actions.saveAsNote(c, onFailed: _failed)
+          : actions.saveAsTask(
+              c,
+              category: _categoryFor(c, ref.read).category,
+              onFailed: _failed,
+            ),
+    );
+  }
+
+  /// Alt+Enter: keeps the text as typed in the Inbox, to organise later,
+  /// whatever it reads as ("note: …" included).
+  Future<void> _keep() async {
+    final c = _parsed;
+    if (c == null || _saving) return;
+    await _save(
+      () => CaptureActions.of(
+        context,
+      ).keepInInbox(c, raw: _text, onFailed: _failed),
+    );
+  }
+
+  /// Runs [save]; closes when it saved, otherwise (it said why) gives the
+  /// box back with the text as it was.
+  Future<void> _save(Future<bool> Function() save) async {
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
+    // Being saved: a quit now mustn't keep a second copy in the Inbox.
+    final unsaved = ref.read(unsavedCaptureProvider.notifier)..set(null);
+    final saved = await save();
     if (!mounted) return;
-    if (id != null) {
+    if (saved) {
       Navigator.of(context).pop(true);
     } else {
+      // Not saved, the box stays open: quitting keeps the text again.
+      unsaved.set(_dirty ? _text : null);
       setState(() => _saving = false);
       // The field was disabled while saving: give it the keyboard back.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -132,119 +193,215 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     }
   }
 
+  /// Whether closing now would lose typing: text that isn't just what it
+  /// opened with (the Overview keeps that in its own field).
+  bool get _dirty => _text.trim().isNotEmpty && _text != widget.initialText;
+
+  /// Closes without saving; asks first when something typed would be
+  /// lost. Not while saving (the box closes itself once saved).
+  Future<void> _leave() async {
+    if (_saving) return;
+    if (_dirty) {
+      final discard = await confirmDiscard(context);
+      if (!mounted || _saving) return;
+      if (!discard) {
+        _focus.requestFocus();
+        return;
+      }
+    }
+    Navigator.of(context).pop(false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
     ref.watch(captureParserProvider);
     final c = _parsed;
     final category = c == null ? null : _categoryFor(c, ref.watch);
-    final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(Insets.xl),
-      alignment: const Alignment(0, -0.45),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620),
-        child: GlassPanel(
-          strong: true,
-          padding: const EdgeInsets.all(Insets.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+    final title = c == null ? '' : captureTitle(c);
+    final canAdd = title.isNotEmpty && !tooLongToAdd(_text, c!) && !_saving;
+    final canKeep = c != null && !_saving;
+    final isNote = c?.kind == CaptureKind.note;
+    // Esc, a click outside and Cancel go through [_leave].
+    return PopScope(
+      canPop: !_saving && !_dirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter, alt: true): _keep,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter, alt: true):
+              _keep,
+        },
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(Insets.xl),
+          alignment: const Alignment(0, -0.45),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: GlassPanel(
+              strong: true,
+              padding: const EdgeInsets.all(Insets.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.bolt_rounded, color: g.accent),
-                  const SizedBox(width: Insets.sm),
-                  Text(
-                    'Quick capture',
-                    style: context.text.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
+                  Row(
+                    children: [
+                      Icon(Icons.bolt_rounded, color: g.accent),
+                      const SizedBox(width: Insets.sm),
+                      Text(
+                        'Quick capture',
+                        style: context.text.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      Tooltip(
+                        message:
+                            'Write it as you would say it: "Finish Acme landing '
+                            'page tomorrow at 3 PM #design !!", "call mum every '
+                            'sunday", "gym in 2 hours for 1h". Start with "note:" '
+                            'for a note. Enter adds it.',
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          size: 16,
+                          color: g.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Insets.md),
+                  TextField(
+                    key: const Key('capture-field'),
+                    controller: _controller,
+                    focusNode: _focus,
+                    autofocus: true,
+                    // Nothing typed or pasted is cut: text too long for a
+                    // task can still be kept in the Inbox (up to its limit).
+                    maxLength: InboxRepository.maxLength,
+                    maxLengthEnforcement: MaxLengthEnforcement.none,
+                    enabled: !_saving,
+                    style: context.text.titleMedium,
+                    textInputAction: TextInputAction.done,
+                    onChanged: _interpret,
+                    // Not onSubmitted: that drops focus, leaving the box dead
+                    // when Enter can't add yet (e.g. only a date typed).
+                    onEditingComplete: _confirm,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'e.g. Finish Acme landing page tomorrow at 3 PM',
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: Insets.sm),
-                  Tooltip(
-                    message:
-                        'Write it as you would say it: "Finish Acme landing '
-                        'page tomorrow at 3 PM #design !!", "call mum every '
-                        'sunday", "gym in 2 hours for 1h". Enter adds it.',
-                    child: Icon(
-                      Icons.info_outline_rounded,
-                      size: 16,
-                      color: g.textSecondary,
+                  const SizedBox(height: Insets.md),
+                  AnimatedSize(
+                    duration: context.motion(Motion.fast),
+                    alignment: Alignment.topCenter,
+                    child: c == null
+                        ? const SizedBox(width: double.infinity)
+                        : _Interpretation(
+                            capture: c,
+                            text: _text,
+                            category: category!.category,
+                            suggested: category.suggested,
+                            categories: {
+                              for (final u in category.usage) u.category,
+                            }.toList()..sort(),
+                            onCategory: (v) {
+                              setState(
+                                () => _pick = (
+                                  category: v,
+                                  env: _envOf(c, ref.read),
+                                ),
+                              );
+                              // Back to typing: Enter adds, not reopens the menu.
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) _focus.requestFocus();
+                              });
+                            },
+                          ),
+                  ),
+                  if (_problem != null) ...[
+                    const SizedBox(height: Insets.md),
+                    Row(
+                      key: const Key('capture-problem'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppPalette.danger,
+                        ),
+                        const SizedBox(width: Insets.sm),
+                        Expanded(
+                          child: Text(
+                            _problem!,
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.bodySmall?.copyWith(
+                              color: AppPalette.danger,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  ],
+                  const SizedBox(height: Insets.md),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Alt+Enter keeps it in Inbox',
+                          key: const Key('capture-hint'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.bodySmall?.copyWith(
+                            color: g.textSecondary,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('capture-cancel'),
+                        onPressed: _saving ? null : _leave,
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      Tooltip(
+                        message:
+                            'Keep the text as typed in your Inbox, to organise '
+                            'later (Alt+Enter)',
+                        child: OutlinedButton.icon(
+                          key: const Key('capture-keep'),
+                          onPressed: canKeep ? _keep : null,
+                          icon: const Icon(Icons.inbox_rounded, size: 18),
+                          label: const Text('Keep in Inbox'),
+                        ),
+                      ),
+                      const SizedBox(width: Insets.sm),
+                      Tooltip(
+                        message:
+                            'Add it as a ${isNote ? 'note' : 'task'} (Enter). '
+                            'Esc cancels.',
+                        child: FilledButton.icon(
+                          key: const Key('capture-add'),
+                          onPressed: canAdd ? _confirm : null,
+                          icon: Icon(
+                            isNote
+                                ? Icons.sticky_note_2_outlined
+                                : Icons.add_task_rounded,
+                            size: 18,
+                          ),
+                          label: Text(isNote ? 'Add note' : 'Add task'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: Insets.md),
-              TextField(
-                key: const Key('capture-field'),
-                controller: _controller,
-                focusNode: _focus,
-                autofocus: true,
-                maxLength: 500,
-                enabled: !_saving,
-                style: context.text.titleMedium,
-                textInputAction: TextInputAction.done,
-                onChanged: _interpret,
-                // Not onSubmitted: that drops focus, leaving the box dead
-                // when Enter can't add yet (e.g. only a date typed).
-                onEditingComplete: _confirm,
-                decoration: const InputDecoration(
-                  hintText: 'e.g. Finish Acme landing page tomorrow at 3 PM',
-                  counterText: '',
-                ),
-              ),
-              const SizedBox(height: Insets.md),
-              AnimatedSize(
-                duration: context.motion(Motion.fast),
-                alignment: Alignment.topCenter,
-                child: c == null
-                    ? const SizedBox(width: double.infinity)
-                    : _Interpretation(
-                        capture: c,
-                        category: category!.category,
-                        suggested: category.suggested,
-                        categories: {
-                          for (final u in category.usage) u.category,
-                        }.toList()..sort(),
-                        onCategory: (v) {
-                          setState(
-                            () =>
-                                _pick = (category: v, env: _envOf(c, ref.read)),
-                          );
-                          // Back to typing: Enter adds, not reopens the menu.
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) _focus.requestFocus();
-                          });
-                        },
-                      ),
-              ),
-              const SizedBox(height: Insets.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Enter to add · Esc to cancel',
-                      style: context.text.bodySmall?.copyWith(
-                        color: g.textSecondary,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: Insets.sm),
-                  FilledButton.icon(
-                    key: const Key('capture-add'),
-                    onPressed: canAdd ? _confirm : null,
-                    icon: const Icon(Icons.add_task_rounded, size: 18),
-                    label: const Text('Add task'),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -256,12 +413,16 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 class _Interpretation extends ConsumerWidget {
   const _Interpretation({
     required this.capture,
+    required this.text,
     required this.category,
     required this.suggested,
     required this.categories,
     required this.onCategory,
   });
   final ParsedCapture capture;
+
+  /// The whole text as typed ([capture] may be of its start only).
+  final String text;
 
   /// What will be saved (null = none), and whether it's the suggestion.
   final String? category;
@@ -282,20 +443,78 @@ class _Interpretation extends ConsumerWidget {
     final now = DateTime.now();
     final reminder = reminderTimeFor(capture, now);
     final when = reminder.at ?? capture.dateTime(now);
-    final title = captureTitle(capture);
+    final isNote = capture.kind == CaptureKind.note;
+    final note = isNote ? captureNote(capture) : null;
+    // (a note with no title is known by its first line)
+    final title = note == null
+        ? captureTitle(capture)
+        : note.title.isNotEmpty
+        ? note.title
+        : plainLine(note.body.split('\n').first);
+    final length = InboxRepository.lengthOf(text);
 
     final rows = <(String, Widget)>[
       (
-        'Task',
+        isNote ? 'Note' : 'Task',
         Text(
           title.isEmpty ? 'Add a few words to say what it is' : title,
           key: const Key('capture-title'),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
           style: context.text.bodyMedium?.copyWith(
             fontWeight: FontWeight.w800,
             color: title.isEmpty ? g.textSecondary : g.textPrimary,
           ),
         ),
       ),
+      if (length > InboxRepository.maxLength)
+        (
+          'Too long',
+          Text(
+            isNote
+                ? '$length characters: too long for a note added here '
+                      '($capturePreviewMax) or the Inbox '
+                      '(${InboxRepository.maxLength}). Shorten it, or write '
+                      'it on the Notes page.'
+                : '$length characters: too long for a task '
+                      '($captureTitleMax) or the Inbox '
+                      '(${InboxRepository.maxLength}). Shorten it, or write '
+                      'it as a note.',
+            key: const Key('capture-too-long'),
+            style: context.text.bodySmall?.copyWith(
+              color: AppPalette.danger,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        )
+      else if (isNote && tooLongToAdd(text, capture))
+        (
+          'Too long',
+          Text(
+            '$length characters: a note added here holds up to '
+            '$capturePreviewMax. Alt+Enter keeps it all in your Inbox, or '
+            'write it on the Notes page.',
+            key: const Key('capture-too-long'),
+            style: context.text.bodySmall?.copyWith(
+              color: AppPalette.warning,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        )
+      else if (tooLongToAdd(text, capture))
+        (
+          'Too long',
+          Text(
+            '${length > capturePreviewMax ? length : title.length} '
+            'characters: a task title holds up to '
+            '$captureTitleMax. Alt+Enter keeps it all in your Inbox.',
+            key: const Key('capture-too-long'),
+            style: context.text.bodySmall?.copyWith(
+              color: AppPalette.warning,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
       if (when != null)
         (
           'When',
@@ -372,7 +591,18 @@ class _Interpretation extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
-      if (category != null || categories.isNotEmpty)
+      if (note != null && note.title.isNotEmpty && note.body.isNotEmpty)
+        (
+          'Text',
+          Text(
+            note.body,
+            key: const Key('capture-note-text'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      if (!isNote && (category != null || categories.isNotEmpty))
         (
           'Category',
           _CategoryPicker(
@@ -432,8 +662,7 @@ class _Interpretation extends ConsumerWidget {
                 ],
               ),
             ),
-          if (capture.kind == CaptureKind.event ||
-              capture.kind == CaptureKind.note)
+          if (capture.kind == CaptureKind.event)
             Padding(
               padding: const EdgeInsets.only(top: Insets.sm),
               child: Text(
