@@ -303,6 +303,9 @@ class StatTile extends StatelessWidget {
                   style: context.text.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: g.textPrimary,
+                    // Figures of one width: a narrow "1" otherwise closes
+                    // up on the word after it ("1of 6").
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 if (footnote != null) ...[
@@ -354,6 +357,7 @@ class SectionCard extends StatelessWidget {
     this.trailing,
     this.info,
     this.padding = const EdgeInsets.all(Insets.lg),
+    this.fill = false,
   });
 
   final String title;
@@ -361,6 +365,11 @@ class SectionCard extends StatelessWidget {
   final Widget? trailing;
   final String? info;
   final EdgeInsetsGeometry padding;
+
+  /// Whether [child] takes all the height the card is given (a card made
+  /// as tall as the one next to it). Otherwise the card is as tall as its
+  /// child.
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -391,7 +400,12 @@ class SectionCard extends StatelessWidget {
           ),
           const SizedBox(height: Insets.md),
           // Ink (ListTile hover, InkWell) must paint above the card fill.
-          Material(type: MaterialType.transparency, child: child),
+          if (fill)
+            Expanded(
+              child: Material(type: MaterialType.transparency, child: child),
+            )
+          else
+            Material(type: MaterialType.transparency, child: child),
         ],
       ),
     );
@@ -508,6 +522,44 @@ class LoadingState extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A key combination drawn as key caps, e.g. 'Ctrl + K' as two caps.
+class KeyCaps extends StatelessWidget {
+  const KeyCaps({super.key, required this.keys});
+
+  /// The keys, joined by ' + '.
+  final String keys;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Semantics(
+      label: keys,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final k in keys.split(' + '))
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              margin: const EdgeInsets.only(left: 4),
+              decoration: BoxDecoration(
+                color: g.surfaceStrong,
+                borderRadius: BorderRadius.circular(Radii.sm),
+                border: Border.all(color: g.border),
+              ),
+              child: Text(
+                k,
+                style: context.text.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Small priority flag/dot.
