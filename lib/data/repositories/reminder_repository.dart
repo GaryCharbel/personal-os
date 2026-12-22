@@ -42,9 +42,13 @@ class DueNotification {
 }
 
 class ReminderRepository {
-  ReminderRepository(this._db, this._activity);
+  ReminderRepository(this._db, this._activity, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  /// "Now" for deleting and restoring (tests set it).
+  final DateTime Function() _clock;
 
   final _queueChanges = StreamController<void>.broadcast(sync: true);
 
@@ -397,36 +401,56 @@ class ReminderRepository {
   }
 
   Future<void> softDelete(String id) => _db.transaction(() async {
-    final now = DateTime.now();
+    final now = _clock();
     await (_db.update(_r)..where((r) => r.id.equals(id))).write(
       RemindersCompanion(deletedAt: Value(now), updatedAt: Value(now)),
     );
     await syncQueue(id);
   });
 
-  /// Undeletes reminder [id] (Undo, or from the Archive). A one-time
-  /// reminder whose moment passed counts as delivered instead of firing now
-  /// as "missed"; a snooze that ran out is dropped. False when it isn't
-  /// deleted (already back, or deleted for good). [now] is for tests.
-  Future<bool> restore(String id, {DateTime? now}) => _db.transaction(() async {
+  /// How late a restore may come and a one-time reminder still go off (an
+  /// Undo a moment after its time).
+  static const restoreGrace = Duration(minutes: 2);
+
+  /// Whether deleted reminder [r], restored at [now], stays quiet: it is
+  /// one-time, not yet delivered, was deleted before its time (or its
+  /// snooze's) and that time passed more than [restoreGrace] ago. Then it
+  /// counts as delivered instead of going off late. Pure.
+  static bool passedWhileDeleted(Reminder r, DateTime now) {
+    final deletedAt = r.deletedAt;
+    if (deletedAt == null || r.recurrence != null) return false;
+    final due = r.snoozedUntil ?? r.remindAt;
+    final delivered =
+        r.snoozedUntil == null &&
+        r.lastFiredAt != null &&
+        !r.lastFiredAt!.isBefore(r.remindAt);
+    return !delivered &&
+        deletedAt.isBefore(due) &&
+        now.isAfter(due.add(restoreGrace));
+  }
+
+  /// Whether restoring reminder [id] now would keep it quiet (see
+  /// [passedWhileDeleted]); false when it isn't deleted.
+  Future<bool> restoreKeepsQuiet(String id) async {
+    final r = await getReminder(id);
+    return r != null && passedWhileDeleted(r, _clock());
+  }
+
+  /// Undeletes reminder [id] (Undo, or from the Archive). One whose time
+  /// passed while it was deleted counts as delivered (see
+  /// [passedWhileDeleted]); otherwise it goes off as it would have. False
+  /// when it isn't deleted (already back, or deleted for good).
+  Future<bool> restore(String id) => _db.transaction(() async {
     final r = await getReminder(id);
     if (r == null || r.deletedAt == null) return false;
-    final at = now ?? DateTime.now();
-    final fired = r.lastFiredAt != null && !r.lastFiredAt!.isBefore(r.remindAt);
-    final snoozePassed = r.snoozedUntil != null && !r.snoozedUntil!.isAfter(at);
-    final passed =
-        r.recurrence == null &&
-        !fired &&
-        !r.remindAt.isAfter(at) &&
-        (r.snoozedUntil == null || snoozePassed);
+    final now = _clock();
+    final quiet = passedWhileDeleted(r, now);
     await (_db.update(_r)..where((r) => r.id.equals(id))).write(
       RemindersCompanion(
         deletedAt: const Value(null),
-        updatedAt: Value(at),
-        snoozedUntil: snoozePassed && r.recurrence == null
-            ? const Value(null)
-            : const Value.absent(),
-        lastFiredAt: passed ? Value(r.remindAt) : const Value.absent(),
+        updatedAt: Value(now),
+        snoozedUntil: quiet ? const Value(null) : const Value.absent(),
+        lastFiredAt: quiet ? Value(r.remindAt) : const Value.absent(),
       ),
     );
     await syncQueue(id);

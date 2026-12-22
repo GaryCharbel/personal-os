@@ -1108,10 +1108,14 @@ class TaskRepository {
       // Cancel the active reminders attached to a deleted task (and their
       // queued notifications), stamped with the deletion time so [restore]
       // brings back exactly these. Completed or dismissed ones are left as
-      // they are.
+      // they are, and so are removed ones (in the Archive): they stay
+      // active underneath, so restoring one brings it back working (quiet
+      // while its task is deleted).
       await _db.dismissRemindersWhere(
         (r) =>
-            r.taskId.equals(id) & r.status.equalsValue(ReminderStatus.active),
+            r.taskId.equals(id) &
+            r.deletedAt.isNull() &
+            r.status.equalsValue(ReminderStatus.active),
         at: now,
       );
       // (with its title and project, so its project's history has it)

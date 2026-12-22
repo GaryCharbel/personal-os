@@ -6,7 +6,9 @@ import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
+import 'package:personal_os/data/repositories/task_reminder_sync.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/test_db.dart';
 
@@ -20,11 +22,19 @@ void main() {
   late ReminderRepository reminders;
   late NoteRepository notes;
 
+  /// The reminders' clock: tests move it.
+  var clock = DateTime(2030, 3, 4, 8);
+
   setUp(() {
     db = newTestDatabase();
     final activity = ActivityRepository(db);
-    reminders = ReminderRepository(db, activity);
-    tasks = TaskRepository(db, activity);
+    clock = DateTime(2030, 3, 4, 8);
+    reminders = ReminderRepository(db, activity, clock: () => clock);
+    tasks = TaskRepository(
+      db,
+      activity,
+      reminders: TaskReminderSync(db, reminders, clock: () => clock),
+    );
     projects = ProjectRepository(db, activity);
     events = EventRepository(db, activity, reminders: reminders);
     notes = NoteRepository(db, activity);
@@ -111,35 +121,232 @@ void main() {
     });
   });
 
-  group('a restored reminder', () {
-    final now = DateTime(2030, 3, 4, 12);
+  Future<List<QueuedNotification>> pending(String id) =>
+      (db.select(db.notificationQueue)..where(
+            (q) =>
+                q.reminderId.equals(id) &
+                q.status.equalsValue(QueueStatus.pending),
+          ))
+          .get();
 
-    Future<List<QueuedNotification>> pending(String id) =>
-        (db.select(db.notificationQueue)..where(
-              (q) =>
-                  q.reminderId.equals(id) &
-                  q.status.equalsValue(QueueStatus.pending),
-            ))
-            .get();
+  group('a one-time reminder restored after its time', () {
+    // Due at 10:00.
+    final due = DateTime(2030, 3, 4, 10);
 
-    test('whose one-time moment passed does not notify', () async {
-      final id = await reminder('Call the bank', at: DateTime(2030, 3, 4, 9));
+    Future<String> deletedAt(DateTime at, {RecurrenceRule? repeat}) async {
+      final id = await reminders.create(
+        title: 'Call the bank',
+        environment: work,
+        remindAt: due,
+        recurrence: repeat,
+      );
+      clock = at;
       await reminders.softDelete(id);
-      expect(await reminders.restore(id, now: now), isTrue);
+      return id;
+    }
+
+    Future<Reminder> restoredAt(String id, DateTime at) async {
+      clock = at;
+      expect(await reminders.restore(id), isTrue);
+      return (await reminders.getReminder(id))!;
+    }
+
+    test(
+      'deleted before it and back over two minutes late: stays quiet',
+      () async {
+        final id = await deletedAt(DateTime(2030, 3, 4, 9));
+        final at = DateTime(2030, 3, 4, 10, 2, 1);
+        clock = at;
+        final r = (await reminders.getReminder(id))!;
+        expect(ReminderRepository.passedWhileDeleted(r, at), isTrue);
+        final back = await restoredAt(id, at);
+        expect(back.status, ReminderStatus.active);
+        expect(ReminderRepository.nextFireTime(back), isNull);
+        expect(await pending(id), isEmpty);
+      },
+    );
+
+    test('back within two minutes of its time: it still goes off', () async {
+      // Deleted at 9:59:58, Undo at 10:00:02.
+      final id = await deletedAt(DateTime(2030, 3, 4, 9, 59, 58));
+      final back = await restoredAt(id, DateTime(2030, 3, 4, 10, 0, 2));
+      expect(ReminderRepository.nextFireTime(back), due);
+      expect((await pending(id)).single.fireAt.isAtSameMomentAs(due), isTrue);
+    });
+
+    test('exactly two minutes late: it still goes off', () async {
+      final id = await deletedAt(DateTime(2030, 3, 4, 9));
+      final back = await restoredAt(id, DateTime(2030, 3, 4, 10, 2));
+      expect(ReminderRepository.nextFireTime(back), due);
+    });
+
+    test('deleted after its time (already missed): it goes off', () async {
+      final id = await deletedAt(DateTime(2030, 3, 4, 10, 30));
+      final back = await restoredAt(id, DateTime(2030, 3, 4, 12));
+      expect(ReminderRepository.nextFireTime(back), due);
+      expect(await pending(id), hasLength(1));
+    });
+
+    test('still ahead: armed again', () async {
+      final id = await deletedAt(DateTime(2030, 3, 4, 9));
+      final back = await restoredAt(id, DateTime(2030, 3, 4, 9, 30));
+      expect((await pending(id)).single.fireAt.isAtSameMomentAs(due), isTrue);
+      expect(back.lastFiredAt, isNull);
+    });
+
+    test('a repeating one restored late fires its missed time', () async {
+      final id = await deletedAt(
+        DateTime(2030, 3, 4, 9),
+        repeat: RecurrenceRule.daily,
+      );
+      final r = (await reminders.getReminder(id))!;
+      expect(
+        ReminderRepository.passedWhileDeleted(r, DateTime(2030, 3, 4, 12)),
+        isFalse,
+      );
+      final back = await restoredAt(id, DateTime(2030, 3, 4, 12));
+      expect(ReminderRepository.nextFireTime(back), due);
+      expect(await pending(id), hasLength(1));
+    });
+
+    test(
+      'a snoozed one whose snooze ran out while deleted stays quiet',
+      () async {
+        final id = await reminders.create(
+          title: 'Call the bank',
+          environment: work,
+          remindAt: DateTime(2030, 3, 4, 7),
+        );
+        await reminders.snooze(
+          id,
+          SnoozeOption.hour1,
+          now: DateTime(2030, 3, 4, 7),
+        );
+        clock = DateTime(2030, 3, 4, 7, 30);
+        await reminders.softDelete(id);
+        final back = await restoredAt(id, DateTime(2030, 3, 4, 9));
+        expect(back.snoozedUntil, isNull);
+        expect(ReminderRepository.nextFireTime(back), isNull);
+        expect(await pending(id), isEmpty);
+      },
+    );
+
+    test('a snoozed one restored before its snooze ends keeps it', () async {
+      final id = await reminders.create(
+        title: 'Call the bank',
+        environment: work,
+        remindAt: DateTime(2030, 3, 4, 7),
+      );
+      await reminders.snooze(
+        id,
+        SnoozeOption.hour1,
+        now: DateTime(2030, 3, 4, 7),
+      );
+      clock = DateTime(2030, 3, 4, 7, 30);
+      await reminders.softDelete(id);
+      final back = await restoredAt(id, DateTime(2030, 3, 4, 7, 40));
+      expect(ReminderRepository.nextFireTime(back), DateTime(2030, 3, 4, 8));
+    });
+  });
+
+  group('a task reminder removed by hand, and its task deleted', () {
+    Future<(String, String)> setUpBoth() async {
+      final taskId = await tasks.create(
+        title: 'Send the invoice',
+        environment: work,
+        dueAt: DateTime(2030, 3, 5, 12),
+      );
+      final id = await reminders.create(
+        title: 'Send the invoice',
+        environment: work,
+        remindAt: DateTime(2030, 3, 5, 9),
+        taskId: taskId,
+      );
+      // "Remove this reminder", then the task is deleted a minute later.
+      await reminders.softDelete(id);
+      clock = clock.add(const Duration(minutes: 1));
+      await tasks.softDelete([taskId]);
+      return (taskId, id);
+    }
+
+    test('the task delete leaves the removed reminder as it was', () async {
+      final (_, id) = await setUpBoth();
       final r = (await reminders.getReminder(id))!;
       expect(r.status, ReminderStatus.active);
-      expect(ReminderRepository.nextFireTime(r), isNull);
-      expect(await pending(id), isEmpty);
+      expect(r.deletedAt, isNotNull);
     });
 
-    test('still ahead is armed again', () async {
-      final at = DateTime(2030, 3, 4, 15);
-      final id = await reminder('Call the bank', at: at);
-      await reminders.softDelete(id);
-      expect(await pending(id), isEmpty);
-      expect(await reminders.restore(id, now: now), isTrue);
-      expect((await pending(id)).single.fireAt.isAtSameMomentAs(at), isTrue);
+    test('reminder first, then the task: it is active and armed', () async {
+      final (taskId, id) = await setUpBoth();
+      expect(await reminders.restore(id), isTrue);
+      expect((await reminders.getReminder(id))!.status, ReminderStatus.active);
+      // Quiet while its task is deleted.
+      expect(await reminders.dueAt(DateTime(2030, 3, 5, 10)), isEmpty);
+      expect(await tasks.restore([taskId]), isTrue);
+      final r = (await reminders.getReminder(id))!;
+      expect(r.status, ReminderStatus.active);
+      expect(r.deletedAt, isNull);
+      expect(await pending(id), hasLength(1));
+      expect(await reminders.dueAt(DateTime(2030, 3, 5, 10)), hasLength(1));
     });
+
+    test('task first, then the reminder: it is active and armed', () async {
+      final (taskId, id) = await setUpBoth();
+      expect(await tasks.restore([taskId]), isTrue);
+      // Still removed (it was removed before the task went).
+      expect((await reminders.getReminder(id))!.deletedAt, isNotNull);
+      expect(await reminders.restore(id), isTrue);
+      final r = (await reminders.getReminder(id))!;
+      expect(r.status, ReminderStatus.active);
+      expect(await pending(id), hasLength(1));
+      expect(await reminders.dueAt(DateTime(2030, 3, 5, 10)), hasLength(1));
+    });
+  });
+
+  test('a task restored while its project stays deleted', () async {
+    final projectId = await project('Website relaunch');
+    final id = await tasks.create(
+      title: 'Write the copy',
+      environment: work,
+      projectId: projectId,
+    );
+    await tasks.softDelete([id]);
+    await projects.softDelete(projectId);
+    expect(await tasks.restore([id]), isTrue);
+    final t = (await tasks.getTask(id))!;
+    expect(t.deletedAt, isNull);
+    expect(t.projectId, projectId, reason: 'the link is kept for later');
+    expect((await projects.getProject(projectId))!.deletedAt, isNotNull);
+    // Restoring the project afterwards puts the task back in it.
+    expect(await projects.restore(projectId), isTrue);
+    expect((await tasks.getTask(id))!.projectId, projectId);
+  });
+
+  test("an event's reminder comes back with it", () async {
+    final eventsWithReminder = EventRepository(
+      db,
+      ActivityRepository(db),
+      reminders: reminders,
+    );
+    final id = await eventsWithReminder.create(
+      title: 'Design review',
+      environment: work,
+      startAt: start,
+      endAt: start.add(const Duration(hours: 1)),
+      reminderMinutesBefore: 15,
+    );
+    Future<List<Reminder>> live() => (db.select(
+      db.reminders,
+    )..where((r) => r.eventId.equals(id) & r.deletedAt.isNull())).get();
+    expect(await live(), hasLength(1));
+    await eventsWithReminder.softDelete(id);
+    expect(await live(), isEmpty);
+    // The Archive leaves the event's reminder out; the event brings it.
+    expect(await eventsWithReminder.restore(id), isTrue);
+    final back = await live();
+    expect(back, hasLength(1));
+    expect(back.single.status, ReminderStatus.active);
+    expect(await pending(back.single.id), hasLength(1));
   });
 
   group('watchDeleted is newest-deleted first', () {
