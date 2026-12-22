@@ -616,6 +616,21 @@ class TaskRepository {
                   x.ownerId.equals(id),
             ))
             .get();
+    // Links that don't touch the task row itself: a dependency either way,
+    // a note, event or focus session made for it.
+    final dependencies = await (_db.select(
+      _db.taskDependencies,
+    )..where((x) => x.taskId.equals(id) | x.dependsOnId.equals(id))).get();
+    Future<List<String>> linked<T extends HasResultSet, R>(
+      ResultSetImplementation<T, R> table,
+      Expression<String> Function(T) taskId,
+      String Function(R) idOf,
+    ) async => [
+      for (final r in await (_db.select(
+        table,
+      )..where((x) => taskId(x).equals(id))).get())
+        idOf(r),
+    ]..sort();
     return [
       t.status.name,
       t.updatedAt.toIso8601String(),
@@ -624,6 +639,10 @@ class TaskRepository {
       for (final x in reminders) '${x.id}/${x.updatedAt.toIso8601String()}',
       ...(await _tagIdsFor(id))..sort(),
       'files:${attachments.length}',
+      for (final d in dependencies) 'dep:${d.taskId}>${d.dependsOnId}',
+      'notes:${(await linked(_db.notes, (n) => n.taskId, (n) => n.id)).join(',')}',
+      'events:${(await linked(_db.events, (e) => e.taskId, (e) => e.id)).join(',')}',
+      'focus:${(await linked(_db.focusSessions, (f) => f.taskId, (f) => f.id)).join(',')}',
     ].join('|');
   }
 
