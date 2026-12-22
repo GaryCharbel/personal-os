@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
@@ -453,8 +456,8 @@ class EmptyState extends StatelessWidget {
                     ),
                     if (message != null) ...[
                       const SizedBox(height: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 360),
+                      _MaxWidth(
+                        maxWidth: 360,
                         child: Text(
                           message!,
                           style: context.text.bodySmall,
@@ -474,6 +477,42 @@ class EmptyState extends StatelessWidget {
               .slideY(begin: 0.04, end: 0),
     );
   }
+}
+
+/// Like `ConstrainedBox(maxWidth: ...)`, except that its height is also
+/// measured at that width when asked ahead of layout. (A ConstrainedBox
+/// measures its text at the full width offered, where it takes fewer lines,
+/// so an IntrinsicHeight around an empty state came out too short.)
+class _MaxWidth extends SingleChildRenderObjectWidget {
+  const _MaxWidth({required this.maxWidth, super.child});
+
+  final double maxWidth;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMaxWidth(maxWidth);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMaxWidth renderObject) =>
+      renderObject.maxWidth = maxWidth;
+}
+
+class _RenderMaxWidth extends RenderConstrainedBox {
+  _RenderMaxWidth(double maxWidth)
+    : super(additionalConstraints: BoxConstraints(maxWidth: maxWidth));
+
+  set maxWidth(double value) =>
+      additionalConstraints = BoxConstraints(maxWidth: value);
+
+  double get _max => additionalConstraints.maxWidth;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      super.computeMinIntrinsicHeight(math.min(width, _max));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      super.computeMaxIntrinsicHeight(math.min(width, _max));
 }
 
 /// Actionable error block: what happened + what to do + retry.
