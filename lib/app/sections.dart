@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/my_day/presentation/my_day_screen.dart';
+import '../features/notes/presentation/notes_screen.dart';
 import '../features/overview/presentation/overview_screen.dart';
 import '../features/projects/presentation/project_screen.dart';
 import '../features/projects/presentation/projects_screen.dart';
@@ -93,6 +94,14 @@ final List<AppSection> appSections = [
       final id? => ProjectScreen(key: ValueKey(id), projectId: id),
       null => const ProjectsScreen(),
     },
+  ),
+  AppSection(
+    id: 'notes',
+    label: 'Notes',
+    icon: Icons.sticky_note_2_rounded,
+    path: '/notes',
+    usesEnvironment: true,
+    builder: (context, state) => const NotesScreen(),
   ),
   AppSection(
     id: 'settings',
