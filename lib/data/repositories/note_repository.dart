@@ -8,6 +8,15 @@ import 'activity_repository.dart';
 String cleanTagName(String name) =>
     name.replaceFirst(RegExp(r'^[#\s]+'), '').trim();
 
+/// A note can't be linked as asked: [message] says why and what to do.
+class NoteLinkException implements Exception {
+  const NoteLinkException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class NoteRepository {
   NoteRepository(this._db, this._activity);
   final AppDatabase _db;
@@ -65,6 +74,8 @@ class NoteRepository {
     String? projectId,
     List<String> tags = const [],
   }) => _db.transaction(() async {
+    if (projectId != null) await _checkProject(projectId, environment);
+    if (taskId != null) await _checkTask(taskId, environment);
     final id = newId();
     await _db
         .into(_n)
@@ -94,15 +105,52 @@ class NoteRepository {
   /// exactly those names). Only what differs is written, so saving a note
   /// as it was doesn't count as an edit (it keeps its place and its
   /// "edited" time); nor does a change of tags alone. False when the note
-  /// is gone or deleted.
+  /// is gone or deleted. With [projectId], links it to that project (null:
+  /// to none), and with [taskId] to that task; neither is an edit.
   Future<bool> edit(
     String id, {
     required String title,
     required String body,
     List<String>? tags,
+    Value<String?> projectId = const Value.absent(),
+    Value<String?> taskId = const Value.absent(),
   }) => _db.transaction(() async {
     final now = await _live(id);
     if (now == null) return false;
+    if (taskId.present && taskId.value != now.taskId) {
+      final to = taskId.value;
+      if (to != null) await _checkTask(to, now.environment);
+      await (_db.update(
+        _n,
+      )..where((n) => n.id.equals(id))).write(NotesCompanion(taskId: taskId));
+    }
+    if (projectId.present && projectId.value != now.projectId) {
+      final from = now.projectId, to = projectId.value;
+      if (to != null) await _checkProject(to, now.environment);
+      await (_db.update(_n)..where((n) => n.id.equals(id))).write(
+        NotesCompanion(projectId: projectId),
+      );
+      // Each project's history says the note came or went.
+      final name = title.trim();
+      if (from != null) {
+        await _activity.log(
+          EntityType.note,
+          id,
+          'unlinked',
+          details: name,
+          projectId: from,
+        );
+      }
+      if (to != null) {
+        await _activity.log(
+          EntityType.note,
+          id,
+          'linked',
+          details: name,
+          projectId: to,
+        );
+      }
+    }
     final t = title.trim();
     if (now.title != t || now.body != body) {
       await (_db.update(_n)..where((n) => n.id.equals(id))).write(
@@ -116,6 +164,50 @@ class NoteRepository {
     if (tags != null) await _writeTags(id, now.environment, tags);
     return true;
   });
+
+  /// Throws when task [taskId] can't take a note of [environment]: it's
+  /// gone, or on the other side.
+  Future<void> _checkTask(String taskId, LifeEnvironment environment) async {
+    final t = await (_db.select(
+      _db.tasks,
+    )..where((t) => t.id.equals(taskId))).getSingleOrNull();
+    if (t == null || t.deletedAt != null) {
+      throw const NoteLinkException(
+        'that task no longer exists. Take the task off the note (the × '
+        'next to it)',
+      );
+    }
+    if (t.environment != environment) {
+      throw NoteLinkException(
+        '“${t.title}” is a ${t.environment.label} task and this is a '
+        '${environment.label} note. Take the task off the note (the × '
+        'next to it)',
+      );
+    }
+  }
+
+  /// Throws when project [projectId] can't take a note of [environment]:
+  /// it's gone, or on the other side.
+  Future<void> _checkProject(
+    String projectId,
+    LifeEnvironment environment,
+  ) async {
+    final p = await (_db.select(
+      _db.projects,
+    )..where((p) => p.id.equals(projectId))).getSingleOrNull();
+    if (p == null || p.deletedAt != null) {
+      throw const NoteLinkException(
+        'that project no longer exists. Pick another project, or No '
+        'project',
+      );
+    }
+    if (p.environment != environment) {
+      throw NoteLinkException(
+        '“${p.name}” is a ${p.environment.label} project and this is a '
+        '${environment.label} note. Pick a project on the same side',
+      );
+    }
+  }
 
   /// Sets note [id]'s tags to exactly [names]: the tags of those names on
   /// [environment]'s side, made where there isn't one. Names are matched
