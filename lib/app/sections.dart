@@ -159,7 +159,6 @@ final List<AppSection> appSections = [
     badge: inboxCountProvider,
     builder: (context, state) => const InboxScreen(),
   ),
-  // After the first nine pages, so it takes no one's Ctrl+number.
   AppSection(
     id: 'finance',
     label: 'Finance',
