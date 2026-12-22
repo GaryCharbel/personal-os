@@ -524,6 +524,44 @@ class LoadingState extends StatelessWidget {
   );
 }
 
+/// A key combination drawn as key caps, e.g. 'Ctrl + K' as two caps.
+class KeyCaps extends StatelessWidget {
+  const KeyCaps({super.key, required this.keys});
+
+  /// The keys, joined by ' + '.
+  final String keys;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Semantics(
+      label: keys,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final k in keys.split(' + '))
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              margin: const EdgeInsets.only(left: 4),
+              decoration: BoxDecoration(
+                color: g.surfaceStrong,
+                borderRadius: BorderRadius.circular(Radii.sm),
+                border: Border.all(color: g.border),
+              ),
+              child: Text(
+                k,
+                style: context.text.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Small priority flag/dot.
 class PriorityDot extends StatelessWidget {
   const PriorityDot({super.key, required this.priority, this.size = 10});
