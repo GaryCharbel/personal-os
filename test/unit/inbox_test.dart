@@ -121,6 +121,22 @@ void main() {
       final long = 'Send ${'a' * 520}';
       expect(tooLongToAdd(long, parser.parse(captureParseInput(long))), isTrue);
     });
+
+    test('a note may run past a task title, up to what the preview reads', () {
+      final note = 'note: ${'word ' * 110}'.trim();
+      expect(note.length, inInclusiveRange(captureTitleMax + 1, 600));
+      expect(
+        tooLongToAdd(note, parser.parse(captureParseInput(note))),
+        isFalse,
+      );
+      final past = 'note: ${'word ' * 130}'.trim();
+      expect(past.length, greaterThan(capturePreviewMax));
+      expect(
+        tooLongToAdd(past, parser.parse(captureParseInput(past))),
+        isTrue,
+        reason: 'only its start was read: adding it would cut the end',
+      );
+    });
   });
 
   group('quitting with text typed', () {

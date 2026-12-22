@@ -474,4 +474,14 @@ Future<void> main() async {
     );
     await shot('capture_too_long_for_task');
   });
+
+  // A "note:" line: Add note, and Keep in Inbox beside it.
+  scenario('capture_note', (tester, shot, settle, key) async {
+    await capture(
+      tester,
+      'note: Launch party venue needs chairs, a projector and the guest '
+      'list at the door #events',
+    );
+    await shot('capture_note');
+  });
 }

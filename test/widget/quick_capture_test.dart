@@ -11,6 +11,7 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -601,6 +602,52 @@ void main() {
       expect(find.text('Buy milk tomorrow'), findsOneWidget);
     });
 
+    testWidgets('Alt+Enter on a "note:" line keeps the raw text, not a note', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      const typed = 'note: Parking is behind the venue #travel';
+      await tester.enterText(field, typed);
+      await tester.pump();
+      expect(find.text('Add note'), findsOneWidget);
+      await altEnter(tester);
+      expect(field, findsNothing);
+      expect(await db.select(db.notes).get(), isEmpty, reason: 'not a note');
+      final item = (await kept()).single;
+      expect(item.content, typed, reason: 'as typed, prefix and tag kept');
+      expect(item.kind, InboxKind.note);
+      expect(find.text('Kept in your Inbox.'), findsOneWidget);
+    });
+
+    testWidgets('when adding a note fails, the text goes to the Inbox '
+        'instead', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          noteRepositoryProvider.overrideWithValue(_FailingNotes(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      const typed = 'n: Door code is on the fridge #home';
+      await tester.enterText(field, typed);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsNothing);
+      expect(await db.select(db.notes).get(), isEmpty);
+      final item = (await kept()).single;
+      expect(item.content, typed);
+      expect(item.kind, InboxKind.note);
+      expect(
+        find.text('Couldn’t add it as a note; it is kept in your Inbox.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('the fallback on the side the view hides: Open switches to '
         'it, so it is never invisible', (tester) async {
       await pumpPersonalOs(
@@ -990,6 +1037,22 @@ class _FailingTasks extends TaskRepository {
     DateTime? seriesStart,
     String? myDayDate,
     List<String> tagIds = const [],
+  }) async => throw StateError('database is locked');
+}
+
+/// Adding a note always fails (a full disk, a locked database).
+class _FailingNotes extends NoteRepository {
+  _FailingNotes(AppDatabase db) : super(db, ActivityRepository(db));
+
+  @override
+  Future<String> create({
+    required LifeEnvironment environment,
+    String title = '',
+    String body = '',
+    bool pinned = false,
+    String? taskId,
+    String? projectId,
+    List<String> tags = const [],
   }) async => throw StateError('database is locked');
 }
 
