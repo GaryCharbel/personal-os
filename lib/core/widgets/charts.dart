@@ -556,7 +556,8 @@ class MeterRow {
   /// The bar's colour; the list's when null.
   final Color? color;
 
-  /// A small label after the name ("Archived").
+  /// A small label after the name ("Archived", "+2 in 7 days"); it
+  /// shrinks with an ellipsis before the figure does.
   final String? tag;
 }
 
@@ -717,12 +718,15 @@ class _Meter extends StatelessWidget {
                           ),
                           if (row.tag != null) ...[
                             const SizedBox(width: Insets.sm),
-                            Text(
-                              row.tag!,
-                              maxLines: 1,
-                              style: context.text.labelSmall?.copyWith(
-                                color: g.textSecondary,
-                                fontWeight: FontWeight.w700,
+                            Flexible(
+                              child: Text(
+                                row.tag!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.text.labelSmall?.copyWith(
+                                  color: g.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],

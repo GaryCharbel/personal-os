@@ -172,7 +172,7 @@ void main() {
     await open(tester);
     expect(rows(tester, 'analytics-habits-list').single.detail, '7 of 7 days');
     // Finished on 1 March: not in the last 7 days.
-    expect(rows(tester, 'analytics-projects-list').single.detail, '67%');
+    expect(rows(tester, 'analytics-projects-list').single.tag, isNull);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
     await settleApp(tester);
@@ -180,10 +180,8 @@ void main() {
       rows(tester, 'analytics-habits-list').single.detail,
       '18 of 30 days',
     );
-    expect(
-      rows(tester, 'analytics-projects-list').single.detail,
-      '67% · +2 in 30 days',
-    );
+    final relaunch = rows(tester, 'analytics-projects-list').single;
+    expect((relaunch.detail, relaunch.tag), ('67%', '+2 in 30 days'));
     expect(texts(tester, 'analytics-projects-overall'), contains('2 of 3'));
   });
 

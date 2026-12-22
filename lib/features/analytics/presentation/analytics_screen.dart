@@ -466,7 +466,7 @@ class _ProjectsCard extends ConsumerWidget {
       info:
           'Active projects, most open tasks first: their tasks done of all '
           'their tasks (archived and deleted tasks left out), as on the '
-          'Projects page. “+N” is how many of their tasks were finished in '
+          'Projects page. “+N” beside a name is how many of their tasks were finished in '
           '${period.phrase}. Tab to the list and use Up and Down.',
       child: data.when(
         skipLoadingOnReload: true,
@@ -522,8 +522,10 @@ class _ProjectsCard extends ConsumerWidget {
                       fraction: r.total == 0 ? 0 : r.done / r.total,
                       detail: r.total == 0
                           ? null
-                          : '${percentLabel(r.done, r.total)}'
-                                '${r.doneInPeriod > 0 ? ' · +${r.doneInPeriod} in ${period.label}' : ''}',
+                          : percentLabel(r.done, r.total),
+                      tag: r.doneInPeriod > 0
+                          ? '+${r.doneInPeriod} in ${period.label}'
+                          : null,
                       color: Color(r.project.color | 0xFF000000),
                       tooltip: _projectTip(r, period),
                     ),
