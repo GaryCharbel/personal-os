@@ -712,6 +712,18 @@ class AnimatedCheck extends StatelessWidget {
 abstract final class Toast {
   static const _actionDuration = Duration(seconds: 6);
 
+  /// Per messenger: whether the toast it showed last has an action.
+  static final _hasAction = Expando<bool>('toast has an action');
+
+  /// Takes down the toast on screen unless it has an action (Undo, Open):
+  /// for a box that opens over it. A toast with an action stays, so what it
+  /// offers isn't lost.
+  static void hidePlain(ScaffoldMessengerState? messenger) {
+    if (messenger == null || !messenger.mounted) return;
+    if (_hasAction[messenger] == true) return;
+    messenger.hideCurrentSnackBar();
+  }
+
   static void success(
     BuildContext context,
     String message, {
@@ -798,6 +810,7 @@ abstract final class Toast {
     // Flutter 3.50 keeps every SnackBar with an action up until it's
     // dismissed. Toasts leave after their duration, except for screen-reader
     // and switch users, who keep the action until they get to it.
+    _hasAction[messenger] = action != null;
     final persist =
         action != null &&
         (MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false);

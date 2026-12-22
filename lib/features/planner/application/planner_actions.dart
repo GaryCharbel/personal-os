@@ -168,11 +168,11 @@ class PlannerActions {
     () => _tasks.setMyDay([task.id], null),
   );
 
-  /// Puts [task] on [day]'s My Day list from the plan sheet: as a
-  /// suggestion added, or a taken-off task put back. A task that was
+  /// Puts [task] on [day]'s My Day list from the plan sheet: a suggestion
+  /// added, or ([putBack]) a taken-off task put back. A task that was
   /// completed or deleted meanwhile is left alone, and that is said. True
   /// when it is on the list.
-  Future<bool> putOn(Task task, String day) async {
+  Future<bool> putOn(Task task, String day, {required bool putBack}) async {
     final ok = await _guard('add the task to My Day', () async {
       final now = await _tasks.getTask(task.id);
       if (!canPutBack(now)) return false;
@@ -182,9 +182,13 @@ class PlannerActions {
     if (ok == false) {
       Toast.errorOn(
         _messenger,
-        '“${task.title}” was completed or deleted after you took it off, so '
-        'it wasn’t put back. Reopen or restore it in Tasks if you still need '
-        'it today.',
+        putBack
+            ? '“${task.title}” was completed or deleted after you took it '
+                  'off, so it wasn’t put back. Reopen or restore it in Tasks '
+                  'if you still need it that day.'
+            : '“${task.title}” was completed or deleted a moment ago, so it '
+                  'wasn’t added. Reopen or restore it in Tasks if you still '
+                  'need it that day.',
       );
     }
     return ok == true;

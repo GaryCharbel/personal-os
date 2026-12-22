@@ -29,9 +29,14 @@ class PlanningRepository {
 
   $DailyReviewsTable get _t => _db.dailyReviews;
 
+  /// [text] on one line: line breaks (pasted, say) become single spaces,
+  /// and it is trimmed. The intention is shown as one line.
+  static String oneLine(String text) =>
+      text.replaceAll(RegExp(r'[ \t]*[\r\n]+[ \t]*'), ' ').trim();
+
   /// Why [intention] can't be saved (too long), or null when it can.
   static String? intentionProblem(String intention) {
-    final n = visibleLength(intention.trim());
+    final n = visibleLength(oneLine(intention));
     if (n <= maxIntention) return null;
     return 'The intention is $n characters; the limit is $maxIntention. '
         'Keep it to one line and put the details in a note.';
@@ -67,7 +72,7 @@ class PlanningRepository {
     if (intentionProblem(intention) case final p?) {
       throw PlanningInputException(p);
     }
-    final clean = intention.trim();
+    final clean = oneLine(intention);
     return _db.transaction(() async {
       final now = DateTime.now();
       final existing = await getDay(day);

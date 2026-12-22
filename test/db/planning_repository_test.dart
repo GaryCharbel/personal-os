@@ -30,6 +30,11 @@ void main() {
     expect(r.reviewedAt, isNull);
   });
 
+  test('a pasted line break in the intention becomes one space', () async {
+    await repo.savePlan(day, intention: ' First\r\nSecond \n\n Third ');
+    expect((await repo.getDay(day))!.intention, 'First Second Third');
+  });
+
   test('editing the plan keeps the first plannedAt and the review', () async {
     await repo.savePlan(day, intention: 'First');
     await repo.saveReview(day, wins: 'A win', blockers: 'A blocker', rating: 4);

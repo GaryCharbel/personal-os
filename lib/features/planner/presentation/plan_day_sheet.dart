@@ -23,8 +23,9 @@ import 'planner_widgets.dart';
 Future<void> showPlanDaySheet(BuildContext context) {
   final container = ProviderScope.containerOf(context, listen: false);
   final saved = container.read(dailyReviewProvider).value;
-  // A toast behind the sheet can't be reached; it has said its piece.
-  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  // A plain toast behind the sheet has said its piece; one with Undo
+  // stays, so it can still be used once the sheet closes.
+  Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
   return showDialog<void>(
     context: context,
     // A click outside doesn't throw away what was typed.
@@ -145,7 +146,7 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
   Future<void> _leave() async {
     if (_saving) return;
     if (_dirty &&
-        !await confirmDiscard(
+        !await confirmPlannerDiscard(
           context,
           key: const Key('plan-discard'),
           title: widget.editing
@@ -171,7 +172,9 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
   Future<void> _putBack(Task t) async {
     // (it stays listed as taken off until the list has it again)
     setState(() => _follow = (id: t.id, picked: true));
-    if (await widget.actions.putOn(t, _dayKey) || !mounted) return;
+    if (await widget.actions.putOn(t, _dayKey, putBack: true) || !mounted) {
+      return;
+    }
     // Completed or deleted meanwhile: it said so; the row goes.
     setState(() {
       _follow = null;
@@ -182,7 +185,9 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
 
   Future<void> _add(Task t, int index) async {
     _refocus = (id: t.id, index: index);
-    if (!await widget.actions.putOn(t, _dayKey)) _refocus = null;
+    if (!await widget.actions.putOn(t, _dayKey, putBack: false)) {
+      _refocus = null;
+    }
   }
 
   /// Once the added suggestion has gone from [suggested], focuses the one
@@ -292,6 +297,14 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
                       buildCounter: nearLimitCounter(
                         PlanningRepository.maxIntention,
                       ),
+                      // One line on the page: a pasted line break becomes
+                      // a space.
+                      inputFormatters: [
+                        FilteringTextInputFormatter.deny(
+                          RegExp(r'[\r\n]+'),
+                          replacementString: ' ',
+                        ),
+                      ],
                       onSubmitted: (_) => _save(),
                       onChanged: (_) => setState(() {
                         if (_problem != null) {
@@ -372,6 +385,9 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
     final minutes = o.minutesPlanned;
     final side = widget.environment;
     final listName = past == null ? 'On today’s list' : 'On the list for $past';
+    // A day that has passed is for looking back: its list stays as it was.
+    const passed = 'This day has passed';
+    final open = past == null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -412,8 +428,8 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
             button: IconButton(
               key: ValueKey('plan-remove-${t.id}'),
               focusNode: _nodeFor(t.id),
-              tooltip: 'Take off the list',
-              onPressed: () => _takeOff(t),
+              tooltip: open ? 'Take off the list' : passed,
+              onPressed: open ? () => _takeOff(t) : null,
               icon: const Icon(Icons.remove_circle_outline_rounded),
             ),
           ),
@@ -424,8 +440,8 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
             button: IconButton(
               key: ValueKey('plan-put-back-${t.id}'),
               focusNode: _nodeFor(t.id),
-              tooltip: 'Put back on the list',
-              onPressed: () => _putBack(t),
+              tooltip: open ? 'Put back on the list' : passed,
+              onPressed: open ? () => _putBack(t) : null,
               icon: const Icon(Icons.undo_rounded),
             ),
           ),
@@ -456,8 +472,8 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
             button: IconButton(
               key: ValueKey('plan-add-${s.task.id}'),
               focusNode: _nodeFor(s.task.id),
-              tooltip: 'Add to the list',
-              onPressed: () => _add(s.task, i),
+              tooltip: open ? 'Add to the list' : passed,
+              onPressed: open ? () => _add(s.task, i) : null,
               icon: Icon(
                 Icons.add_circle_outline_rounded,
                 color: context.glass.accent,

@@ -17,8 +17,9 @@ import 'planner_widgets.dart';
 Future<void> showReviewDaySheet(BuildContext context) {
   final container = ProviderScope.containerOf(context, listen: false);
   final saved = container.read(dailyReviewProvider).value;
-  // A toast behind the sheet can't be reached; it has said its piece.
-  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  // A plain toast behind the sheet has said its piece; one with Undo
+  // stays, so it can still be used once the sheet closes.
+  Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
   return showDialog<void>(
     context: context,
     // A click outside doesn't throw away what was typed.
@@ -132,7 +133,7 @@ class _ReviewDaySheetState extends ConsumerState<ReviewDaySheet> {
   Future<void> _leave() async {
     if (_saving) return;
     if (_dirty &&
-        !await confirmDiscard(
+        !await confirmPlannerDiscard(
           context,
           key: const Key('review-discard'),
           title: _editing ? 'Discard your changes?' : 'Discard this review?',

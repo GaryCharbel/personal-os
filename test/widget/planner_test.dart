@@ -515,13 +515,17 @@ void main() {
       );
     });
 
-    testWidgets('a plan left open keeps its day: adding writes that day', (
-      tester,
-    ) async {
+    testWidgets('a plan left open keeps its day, its list read-only; the '
+        'intention still saves', (tester) async {
       final overdue = await tasks.create(
         title: 'Send the invoice',
         environment: LifeEnvironment.work,
         dueAt: DateTime(2026, 3, 29),
+      );
+      final picked = await tasks.create(
+        title: 'Write the brief',
+        environment: LifeEnvironment.work,
+        myDayDate: todayKey,
       );
       await pump(tester);
       await tapKey(tester, 'day-plan-button');
@@ -530,8 +534,16 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('plan-title'))).data,
         'Plan Tuesday, 31 March',
       );
-      await tapKey(tester, 'plan-add-$overdue');
-      expect((await byTitle('Send the invoice')).myDayDate, todayKey);
+      // Looking back: nothing to add or take off.
+      for (final key in ['plan-add-$overdue', 'plan-remove-$picked']) {
+        final button = tester.widget<IconButton>(find.byKey(ValueKey(key)));
+        expect(button.onPressed, isNull);
+        expect(button.tooltip, 'This day has passed');
+      }
+      await tester.tap(find.byKey(ValueKey('plan-add-$overdue')));
+      await settleApp(tester);
+      expect((await byTitle('Send the invoice')).myDayDate, isNull);
+      expect((await byTitle('Write the brief')).myDayDate, todayKey);
       await tester.enterText(find.byKey(const Key('plan-intention')), 'Late');
       await tapKey(tester, 'plan-save');
       expect((await plans.getDay(todayKey))!.intention, 'Late');
@@ -716,5 +728,68 @@ void main() {
     expect(find.text('Plan saved for today.'), findsOneWidget);
     await tapKey(tester, 'day-review-button');
     expect(find.text('Plan saved for today.'), findsNothing);
+  });
+
+  testWidgets('adding a suggestion completed meanwhile says it was not added', (
+    tester,
+  ) async {
+    final id = await tasks.create(
+      title: 'Send the invoice',
+      environment: LifeEnvironment.work,
+      dueAt: DateTime(2026, 3, 29),
+    );
+    await pump(tester);
+    await tapKey(tester, 'day-plan-button');
+    // Completed elsewhere; pressed before the sheet has caught up.
+    await tasks.toggleComplete(id);
+    await tester.tap(find.byKey(ValueKey('plan-add-$id')));
+    await settleApp(tester);
+    expect((await byTitle('Send the invoice')).myDayDate, isNull);
+    expect(find.textContaining('so it wasn’t added'), findsOneWidget);
+    expect(find.textContaining('took it off'), findsNothing);
+  });
+
+  testWidgets('a pasted line break in the intention becomes a space', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tapKey(tester, 'day-plan-button');
+    await tester.enterText(
+      find.byKey(const Key('plan-intention')),
+      'First line\nsecond line',
+    );
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('plan-intention')),
+    );
+    expect(field.controller!.text, 'First line second line');
+    await tapKey(tester, 'plan-save');
+    expect((await plans.getDay(todayKey))!.intention, 'First line second line');
+  });
+
+  testWidgets('reopening Review keeps the carry’s Undo, which still works', (
+    tester,
+  ) async {
+    for (final t in ['Open one', 'Open two']) {
+      await tasks.create(
+        title: t,
+        environment: LifeEnvironment.work,
+        myDayDate: todayKey,
+      );
+    }
+    await pump(tester);
+    await tapKey(tester, 'day-review-button');
+    await tapKey(tester, 'review-carry');
+    await tapKey(tester, 'review-save');
+    expect(find.text('Undo'), findsOneWidget);
+    // Back in to look at it again: the Undo stays behind the sheet.
+    await tapKey(tester, 'day-review-button');
+    expect(find.byKey(const Key('review-sheet')), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+    await tapKey(tester, 'review-cancel');
+    expect(find.byKey(const Key('review-sheet')), findsNothing);
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect((await byTitle('Open one')).myDayDate, todayKey);
+    expect((await byTitle('Open two')).myDayDate, todayKey);
   });
 }

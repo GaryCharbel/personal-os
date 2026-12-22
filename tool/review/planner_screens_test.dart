@@ -378,6 +378,10 @@ Future<void> main() async {
     await settle();
     await shot('s6_reviewed');
     await tester.tap(find.byKey(const Key('day-review-button')));
+    await settle();
+    // The test machine poses as a phone and draws a touch handle under the
+    // cursor; the desktop app doesn't. Leave the field for the frame.
+    FocusManager.instance.primaryFocus?.unfocus();
     await shot('s7_review_reopened');
   });
 

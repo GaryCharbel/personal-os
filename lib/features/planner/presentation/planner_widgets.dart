@@ -183,7 +183,7 @@ class PlannerProblem extends StatelessWidget {
 
 /// Asks before throwing away typed text. True to discard. [kept] says
 /// what is saved anyway.
-Future<bool> confirmDiscard(
+Future<bool> confirmPlannerDiscard(
   BuildContext context, {
   required Key key,
   required String title,
