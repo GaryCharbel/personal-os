@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass.dart';
 import '../../features/capture/presentation/quick_capture_dialog.dart';
+import '../../features/palette/presentation/command_palette.dart';
 import '../providers.dart';
 import '../sections.dart';
 import 'right_panel.dart';
@@ -34,6 +35,11 @@ class QuickCaptureIntent extends Intent {
   const QuickCaptureIntent();
 }
 
+/// Ctrl+K: the command palette, to find a page and go there.
+class OpenPaletteIntent extends Intent {
+  const OpenPaletteIntent();
+}
+
 /// Three-area desktop layout: floating sidebar · workspace · right panel.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.location, required this.child});
@@ -50,6 +56,10 @@ class AppShell extends ConsumerWidget {
         const OpenSettingsIntent(),
     const SingleActivator(LogicalKeyboardKey.space, control: true):
         const QuickCaptureIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+        const OpenPaletteIntent(),
+    const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+        const OpenPaletteIntent(),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -107,6 +117,9 @@ class AppShell extends ConsumerWidget {
           ),
           QuickCaptureIntent: CallbackAction<QuickCaptureIntent>(
             onInvoke: (_) => showQuickCapture(context),
+          ),
+          OpenPaletteIntent: CallbackAction<OpenPaletteIntent>(
+            onInvoke: (_) => showCommandPalette(context),
           ),
           GoToSectionIntent: CallbackAction<GoToSectionIntent>(
             onInvoke: (i) {

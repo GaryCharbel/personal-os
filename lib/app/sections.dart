@@ -23,6 +23,7 @@ class AppSection {
     this.group = SectionGroup.main,
     this.usesEnvironment = false,
     this.routes = const [],
+    this.keywords = const [],
   });
 
   final String id;
@@ -37,6 +38,9 @@ class AppSection {
 
   /// Nested routes (e.g. /projects/:id).
   final List<RouteBase> routes;
+
+  /// Other words that find this page in the command palette (Ctrl+K).
+  final List<String> keywords;
 }
 
 enum SectionGroup { main, spaces, system }
@@ -47,6 +51,7 @@ final List<AppSection> appSections = [
     label: 'Overview',
     icon: Icons.space_dashboard_rounded,
     path: '/overview',
+    keywords: ['home', 'dashboard', 'start'],
     usesEnvironment: true,
     builder: (context, state) => const OverviewScreen(),
   ),
@@ -55,6 +60,7 @@ final List<AppSection> appSections = [
     label: 'My Day',
     icon: Icons.wb_sunny_rounded,
     path: '/my-day',
+    keywords: ['today', 'plan', 'focus'],
     usesEnvironment: true,
     builder: (context, state) => const MyDayScreen(),
   ),
@@ -63,6 +69,7 @@ final List<AppSection> appSections = [
     label: 'Tasks',
     icon: Icons.task_alt_rounded,
     path: '/tasks',
+    keywords: ['to-do', 'todo', 'list'],
     usesEnvironment: true,
     builder: (context, state) => const TasksScreen(),
   ),
@@ -71,6 +78,7 @@ final List<AppSection> appSections = [
     label: 'Calendar',
     icon: Icons.calendar_month_rounded,
     path: '/calendar',
+    keywords: ['events', 'schedule', 'agenda'],
     usesEnvironment: true,
     builder: (context, state) => const CalendarScreen(),
   ),
@@ -79,6 +87,7 @@ final List<AppSection> appSections = [
     label: 'Reminders',
     icon: Icons.notifications_rounded,
     path: '/reminders',
+    keywords: ['alerts', 'notifications', 'alarm'],
     usesEnvironment: true,
     builder: (context, state) => const RemindersScreen(),
   ),
@@ -87,6 +96,7 @@ final List<AppSection> appSections = [
     label: 'Projects',
     icon: Icons.folder_special_rounded,
     path: '/projects',
+    keywords: ['clients', 'work'],
     usesEnvironment: true,
     // One project's dashboard is the same page with `?id=`: a nested route
     // would paint the list underneath it.
@@ -100,6 +110,7 @@ final List<AppSection> appSections = [
     label: 'Notes',
     icon: Icons.sticky_note_2_rounded,
     path: '/notes',
+    keywords: ['notebook', 'memo', 'write'],
     usesEnvironment: true,
     builder: (context, state) => const NotesScreen(),
   ),
@@ -108,6 +119,7 @@ final List<AppSection> appSections = [
     label: 'Settings',
     icon: Icons.tune_rounded,
     path: '/settings',
+    keywords: ['preferences', 'options', 'shortcuts', 'backup'],
     group: SectionGroup.system,
     builder: (context, state) =>
         SettingsScreen(initialTab: state.uri.queryParameters['tab']),

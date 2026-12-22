@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../../features/palette/presentation/command_palette.dart';
 import '../providers.dart';
 import '../sections.dart';
 
@@ -40,6 +41,13 @@ class TopBar extends ConsumerWidget {
               ),
             ),
           const Spacer(),
+          GlassIconButton(
+            key: const Key('open-palette'),
+            icon: Icons.search_rounded,
+            tooltip: 'Go to a page (Ctrl+K)',
+            onPressed: () => showCommandPalette(context),
+          ),
+          const SizedBox(width: Insets.sm),
           Builder(
             builder: (context) {
               final width = MediaQuery.sizeOf(context).width;
