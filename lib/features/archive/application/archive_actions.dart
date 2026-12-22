@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/repositories/reminder_repository.dart';
+import '../../../domain/models/enums.dart';
+import '../../../domain/models/purge_impact.dart';
 import '../../../services/logger.dart';
 import 'archive.dart';
 
-/// What the Archive page does: each reports what happened (with Undo) or
-/// an actionable error. Like ProjectActions, they hold the app's container
+/// What the Archive page does: each reports what happened (with Undo where
+/// it can be undone) or an actionable error. Like ProjectActions, they hold the app's container
 /// and messenger so messages survive the row going.
 class ArchiveActions {
   ArchiveActions._(this._container, this._messenger);
@@ -88,12 +90,7 @@ class ArchiveActions {
     final quiet = outcome == ReminderRestore.restoredQuiet;
     if (!_messenger.mounted) return ok;
     if (!ok) {
-      Toast.errorOn(
-        _messenger,
-        '“${e.title}” is no longer in the Archive: it was restored or '
-        'deleted for good elsewhere, so nothing was changed. Look for it '
-        'on its page.',
-      );
+      _gone(e);
       return false;
     }
     Toast.successOn(
@@ -111,6 +108,124 @@ class ArchiveActions {
         }),
       ),
     );
+    return true;
+  }
+
+  void _gone(ArchiveEntry e) => Toast.errorOn(
+    _messenger,
+    '“${e.title}” is no longer in the Archive: it was restored or '
+    'deleted for good elsewhere, so nothing was changed. Look for it '
+    'on its page.',
+  );
+
+  /// Deletes [e] for good, once [confirm] (shown what goes with it and
+  /// what stays) says yes. There's no Undo. True when it went; otherwise
+  /// it was cancelled or it said why. Attachment files that couldn't be
+  /// removed don't stop it: the message says where they are.
+  Future<bool> deleteForever(
+    ArchiveEntry e, {
+    required Future<bool> Function(PurgeImpact impact) confirm,
+  }) async {
+    final repo = _container.read(archivePurgeRepositoryProvider);
+    final found = await _guard(
+      'check what goes with “${e.title}”',
+      () async => (impact: await repo.impactOf(e.kind.type, e.id)),
+    );
+    if (found == null) return false;
+    final impact = found.impact;
+    if (impact == null) {
+      if (_messenger.mounted) _gone(e);
+      return false;
+    }
+    if (!await confirm(impact)) return false;
+    final done = await _guard(
+      'delete “${e.title}” forever',
+      () async => (outcome: await repo.purge(e.kind.type, e.id, shown: impact)),
+    );
+    if (done == null) return false;
+    final outcome = done.outcome;
+    if (outcome == null) {
+      if (_messenger.mounted) _gone(e);
+      return false;
+    }
+    if (outcome.changed) {
+      Toast.errorOn(
+        _messenger,
+        'What goes with “${e.title}” changed while you were deciding '
+        '(something was added, restored or deleted), so nothing was '
+        'deleted. Use Delete forever again to see the new list.',
+      );
+      return false;
+    }
+    final left = outcome.leftFiles;
+    for (final f in left) {
+      log.warn('archive purge left an attachment on disk', null, {
+        'path': f.path,
+        'reason': f.reason.name,
+        'error': ?f.error,
+      });
+    }
+    if (left.isEmpty) {
+      Toast.successOn(_messenger, 'Deleted “${e.title}” forever.');
+    } else {
+      Toast.errorOn(_messenger, leftFilesMessage(e.title, left));
+    }
+    return true;
+  }
+
+  /// Empties the Archive, or only [env]'s items (the Work/Personal view),
+  /// once [confirm] (shown the totals, what goes with them and what stays)
+  /// says yes. There's no Undo. True when they went; otherwise it was
+  /// cancelled or it said why. Attachment files that couldn't be removed
+  /// don't stop it: the message says where they are.
+  Future<bool> emptyArchive(
+    LifeEnvironment? env, {
+    required Future<bool> Function(EmptyImpact impact) confirm,
+  }) async {
+    final repo = _container.read(archivePurgeRepositoryProvider);
+    final impact = await _guard(
+      'count what’s in the Archive',
+      () => repo.emptyImpactOf(env: env),
+    );
+    if (impact == null) return false;
+    if (impact.isEmpty) {
+      Toast.errorOn(
+        _messenger,
+        'There’s nothing ${env == null ? '' : 'from ${env.label} '}in the '
+        'Archive any more (it was restored or deleted elsewhere), so '
+        'nothing was changed.',
+      );
+      return false;
+    }
+    if (!await confirm(impact)) return false;
+    final outcome = await _guard(
+      'empty the Archive',
+      () => repo.empty(env: env, shown: impact),
+    );
+    if (outcome == null) return false;
+    if (outcome.changed) {
+      Toast.errorOn(
+        _messenger,
+        'The Archive changed while you were deciding (something was '
+        'deleted, restored or added), so nothing was deleted. Use Empty '
+        'again to see the new totals.',
+      );
+      return false;
+    }
+    final left = outcome.leftFiles;
+    for (final f in left) {
+      log.warn('archive empty left an attachment on disk', null, {
+        'path': f.path,
+        'reason': f.reason.name,
+        'error': ?f.error,
+      });
+    }
+    final done = emptyDone(impact.total, env);
+    if (left.isEmpty) {
+      Toast.successOn(_messenger, done);
+    } else {
+      Toast.errorOn(_messenger, leftFilesMessage('', left, done: done));
+    }
     return true;
   }
 }

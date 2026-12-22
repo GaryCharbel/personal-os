@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
@@ -95,19 +99,26 @@ void main() {
     },
   );
 
-  test('soft delete hides, restore brings back, purge removes', () async {
-    final id = await tasks.create(
-      title: 'X',
-      environment: LifeEnvironment.work,
-    );
-    await tasks.softDelete([id]);
-    expect(await tasks.fetch(const TaskQuery()), isEmpty);
-    expect(await tasks.watchDeleted().first, hasLength(1));
-    await tasks.restore([id]);
-    expect(await tasks.fetch(const TaskQuery()), hasLength(1));
-    await tasks.purge([id]);
-    expect(await tasks.getTask(id), isNull);
-  });
+  test(
+    'soft delete hides, restore brings back, delete forever removes',
+    () async {
+      final id = await tasks.create(
+        title: 'X',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.softDelete([id]);
+      expect(await tasks.fetch(const TaskQuery()), isEmpty);
+      expect(await tasks.watchDeleted().first, hasLength(1));
+      await tasks.restore([id]);
+      expect(await tasks.fetch(const TaskQuery()), hasLength(1));
+      await tasks.softDelete([id]);
+      await ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => Directory.systemTemp),
+      ).purge(EntityType.task, id);
+      expect(await tasks.getTask(id), isNull);
+    },
+  );
 
   test('archived tasks are excluded unless requested', () async {
     final id = await tasks.create(
