@@ -450,9 +450,9 @@ void main() {
       await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
       await openWithShortcut(tester);
       expect(
-        find.textContaining('Alt+Enter to keep in Inbox'),
+        find.text('Alt+Enter keeps it in Inbox'),
         findsOneWidget,
-        reason: 'the hint line says how',
+        reason: 'the hint line says how, on one line',
       );
       const typed = 'Remind me to call Sam tomorrow at 3 PM #personal !!';
       await tester.enterText(field, typed);
@@ -463,7 +463,11 @@ void main() {
       final item = (await kept()).single;
       expect(item.content, typed);
       expect(item.kind, InboxKind.reminder);
-      expect(item.environment, isNull, reason: 'viewing both sides');
+      expect(
+        item.environment,
+        LifeEnvironment.personal,
+        reason: 'the text names its side',
+      );
       expect(find.text('Kept in your Inbox.'), findsOneWidget);
 
       await tester.tap(find.text('Undo'));
@@ -488,6 +492,80 @@ void main() {
       final item = (await kept()).single;
       expect(item.content, 'tomorrow');
       expect(item.environment, LifeEnvironment.work, reason: 'the view');
+    });
+
+    testWidgets('without a side tag, it is kept for both sides when viewing '
+        'both', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Prepare the client meeting agenda');
+      await tester.pump();
+      await altEnter(tester);
+      expect((await kept()).single.environment, isNull);
+    });
+
+    testWidgets('kept on the side the view hides: the toast says where, and '
+        'Open switches to it', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy flowers #personal');
+      await tester.pump();
+      await altEnter(tester);
+      expect((await kept()).single.environment, LifeEnvironment.personal);
+      expect(
+        find.textContaining('on the Personal side. You’re viewing Work'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Buy flowers #personal'), findsOneWidget);
+    });
+
+    testWidgets('a task title too long is never cut: Add is off, and Alt+Enter '
+        'keeps all of it', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final long = 'Draft the press release ${'and more words ' * 50}'.trim();
+      expect(long.length, greaterThan(500));
+      await tester.enterText(field, long);
+      await tester.pump();
+      FilledButton add() =>
+          tester.widget<FilledButton>(find.byKey(const Key('capture-add')));
+      expect(add().onPressed, isNull);
+      expect(find.byKey(const Key('capture-too-long')), findsOneWidget);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsOneWidget, reason: 'Enter can’t add it');
+      expect(await tasks(), isEmpty);
+      await altEnter(tester);
+      expect(field, findsNothing);
+      expect((await kept()).single.content, long);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('past the Inbox limit too: it says so, and the box keeps the '
+        'text', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final huge = 'x' * 4100;
+      await tester.enterText(field, huge);
+      await tester.pump();
+      expect(find.textContaining('4100 characters'), findsOneWidget);
+      await altEnter(tester);
+      expect(field, findsOneWidget);
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.controller.text, huge, reason: 'nothing cut or lost');
+      expect(find.textContaining('That’s 4100 characters'), findsOneWidget);
+      expect(await kept(), isEmpty);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('when adding the task fails, the text goes to the Inbox '
@@ -518,6 +596,31 @@ void main() {
       expect(find.text('Buy milk tomorrow'), findsOneWidget);
     });
 
+    testWidgets('the fallback on the side the view hides: Open switches to '
+        'it, so it is never invisible', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        settings: const AppSettings(
+          defaultEnvironment: EnvironmentFilter.personal,
+        ),
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Send the report #work');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect((await kept()).single.environment, LifeEnvironment.work);
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Send the report #work'), findsOneWidget);
+    });
+
     testWidgets('when even the Inbox fails, the box stays open with the '
         'text, and says what to do', (tester) async {
       await pumpPersonalOs(
@@ -536,6 +639,14 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await settleApp(tester);
       expect(field, findsOneWidget, reason: 'still open');
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('capture-problem')),
+          matching: find.textContaining('nor keep it in your Inbox'),
+        ),
+        findsOneWidget,
+        reason: 'said inside the box, not behind its backdrop',
+      );
       final editable = tester.widget<EditableText>(
         find.descendant(of: field, matching: find.byType(EditableText)),
       );

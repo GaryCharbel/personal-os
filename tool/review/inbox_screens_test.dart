@@ -5,6 +5,7 @@
 // Output: build/review_frames/inbox_*.png
 //
 // Uses an in-memory database with made-up captures: no personal data.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -13,6 +14,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,8 +23,12 @@ import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/inbox/application/inbox.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -36,27 +42,31 @@ Future<void> _loadFont(String family, List<String> files) async {
   await loader.load();
 }
 
-/// A believable set of captures, at fixed times before [now].
-Future<void> _seed(AppDatabase db, DateTime now) async {
-  final inbox = InboxRepository(db);
-  Future<void> item(
-    String content,
-    Duration ago, {
-    InboxKind kind = InboxKind.task,
-    LifeEnvironment? env,
-  }) async {
-    final id = await inbox.add(content, kind: kind, env: env);
-    await (db.update(db.inboxItems)..where((i) => i.id.equals(id))).write(
-      InboxItemsCompanion(createdAt: Value(now.subtract(ago))),
-    );
-  }
+final _now = DateTime(2026, 3, 18, 15, 30);
 
-  await item(
+Future<void> _item(
+  AppDatabase db,
+  String content,
+  Duration ago, {
+  InboxKind kind = InboxKind.task,
+  LifeEnvironment? env,
+}) async {
+  final id = await InboxRepository(db).add(content, kind: kind, env: env);
+  await (db.update(db.inboxItems)..where((i) => i.id.equals(id))).write(
+    InboxItemsCompanion(createdAt: Value(_now.subtract(ago))),
+  );
+}
+
+/// A believable set of captures, at fixed times before [_now].
+Future<void> _seed(AppDatabase db) async {
+  await _item(
+    db,
     'Ask Sam about the press kit deadline',
     const Duration(minutes: 12),
     env: LifeEnvironment.work,
   );
-  await item(
+  await _item(
+    db,
     'Idea: a short video walking through the website relaunch, one feature '
     'per scene, ending on the new pricing page. Check with Maya whether the '
     'launch budget covers a voice-over, and whether the beta testers would '
@@ -64,33 +74,106 @@ Future<void> _seed(AppDatabase db, DateTime now) async {
     const Duration(hours: 3),
     kind: InboxKind.idea,
   );
-  await item(
+  await _item(
+    db,
     'Remind me to renew the car insurance next month',
     const Duration(hours: 26),
     kind: InboxKind.reminder,
     env: LifeEnvironment.personal,
   );
-  await item(
+  await _item(
+    db,
     'Lunch with Alex Doe on Thursday at 1pm',
     const Duration(days: 2),
     kind: InboxKind.event,
     env: LifeEnvironment.personal,
   );
-  await item(
+  await _item(
+    db,
     'Note: the staging password rotates on the 1st',
     const Duration(days: 5),
     kind: InboxKind.note,
     env: LifeEnvironment.work,
   );
-  await item('Book flights for the conference', const Duration(days: 12));
+  await _item(db, 'Book flights for the conference', const Duration(days: 12));
   for (var i = 1; i <= 6; i++) {
-    await item(
+    await _item(
+      db,
       'Follow up on the onboarding kit, part $i',
       Duration(days: 20 + i),
       env: LifeEnvironment.work,
     );
   }
 }
+
+/// A 4000-character capture (the most an item holds) on top of the rest.
+Future<void> _seedLongest(AppDatabase db) async {
+  await _seed(db);
+  final words = StringBuffer();
+  while (words.length < InboxRepository.maxLength) {
+    words.write('Notes from the relaunch retro: what went well, what to ');
+  }
+  await _item(
+    db,
+    words.toString().substring(0, InboxRepository.maxLength),
+    const Duration(minutes: 1),
+    kind: InboxKind.note,
+  );
+}
+
+/// More than 99 waiting, for the "99+" badge.
+Future<void> _seedMany(AppDatabase db) async {
+  for (var i = 1; i <= 120; i++) {
+    await _item(db, 'Quick thought number $i', Duration(minutes: i * 7));
+  }
+}
+
+/// Adding a task always fails (a full disk, a locked database).
+class _FailingTasks extends TaskRepository {
+  _FailingTasks(AppDatabase db) : super(db, ActivityRepository(db));
+
+  @override
+  Future<String> create({
+    required String title,
+    required LifeEnvironment environment,
+    String description = '',
+    String? category,
+    String? projectId,
+    Priority priority = Priority.none,
+    TaskStatus status = TaskStatus.todo,
+    DateTime? startDate,
+    DateTime? dueAt,
+    bool hasDueTime = false,
+    int? estimatedMinutes,
+    String? notes,
+    RecurrenceRule? recurrence,
+    DateTime? seriesStart,
+    String? myDayDate,
+    List<String> tagIds = const [],
+  }) async => throw StateError('database is locked');
+}
+
+/// Keeping in the Inbox always fails too.
+class _FailingInbox extends InboxRepository {
+  _FailingInbox(super.db);
+
+  @override
+  Future<String> add(
+    String content, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async => throw StateError('disk is full');
+}
+
+/// The steps of one scenario: [shot] saves a frame, [settle] lets it
+/// render, [key] presses a key (with Ctrl).
+typedef _Script =
+    Future<void> Function(
+      WidgetTester tester,
+      Future<void> Function(String) shot,
+      Future<void> Function() settle,
+      Future<void> Function(LogicalKeyboardKey, {bool ctrl}) key,
+    );
 
 Future<void> main() async {
   var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
@@ -119,17 +202,21 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  final now = DateTime(2026, 3, 18, 15, 30);
-
-  for (final (name, size) in [
-    ('dark_1600', const Size(1600, 1000)),
-    ('dark_min_1100', const Size(1100, 700)),
-  ]) {
-    // First an empty Inbox (and keeping a capture), then a full one. The
-    // data goes in before the app starts: a write from outside while its
-    // live queries run would stall the test.
-    for (final full in [false, true]) {
-      testWidgets('inbox $name ${full ? 'full' : 'empty'}', (tester) async {
+  /// One scenario at [size]: the data goes in before the app starts (a
+  /// write from outside while its live queries run would stall the test).
+  void scenario(
+    String name,
+    _Script script, {
+    Future<void> Function(AppDatabase)? seed,
+    AppThemeMode theme = AppThemeMode.dark,
+    List<Override> Function(AppDatabase)? overrides,
+  }) {
+    for (final (sizeName, size) in [
+      ('1600', const Size(1600, 1000)),
+      ('min_1100', const Size(1100, 700)),
+    ]) {
+      final prefix = '${theme.name}_$sizeName';
+      testWidgets('inbox $prefix $name', (tester) async {
         driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
         final db = AppDatabase(NativeDatabase.memory());
         final tmp = Directory.systemTemp.createTempSync('pos_review');
@@ -139,7 +226,7 @@ Future<void> main() async {
           await db.close();
           tmp.deleteSync(recursive: true);
         });
-        if (full) await tester.runAsync(() => _seed(db, now));
+        if (seed != null) await tester.runAsync(() => seed(db));
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -154,12 +241,13 @@ Future<void> main() async {
               overrides: [
                 databaseProvider.overrideWithValue(db),
                 initialSettingsProvider.overrideWithValue(
-                  const AppSettings(userName: 'Alex Doe'),
+                  AppSettings(userName: 'Alex Doe', themeMode: theme),
                 ),
                 bootstrapConfigProvider.overrideWithValue(bootstrap!),
                 appDataDirProvider.overrideWithValue(() async => tmp),
-                nowProvider.overrideWithValue(now),
+                nowProvider.overrideWithValue(_now),
                 todayProvider.overrideWithValue(DateTime(2026, 3, 18)),
+                ...?overrides?.call(db),
               ],
               child: const PersonalOsApp(),
             ),
@@ -184,7 +272,7 @@ Future<void> main() async {
             final image = await ro.toImage(pixelRatio: 1);
             final png = await image.toByteData(format: ui.ImageByteFormat.png);
             File(
-              p.join(outDir, 'inbox_${name}_$suffix.png'),
+              p.join(outDir, 'inbox_${prefix}_$suffix.png'),
             ).writeAsBytesSync(png!.buffer.asUint8List());
             image.dispose();
           });
@@ -200,55 +288,168 @@ Future<void> main() async {
 
         await settle();
         GoRouter.of(tester.element(find.byType(AppShell))).go('/inbox');
-        if (!full) {
-          await shot('empty');
-          // Quick capture: Alt+Enter / Keep in Inbox.
-          await key(LogicalKeyboardKey.space, ctrl: true);
-          await tester.enterText(
-            find.byKey(const Key('capture-field')),
-            'Remind me to call the venue about the launch party tomorrow at '
-            '10am',
-          );
-          await shot('capture_keep');
-          await tester.tap(find.byKey(const Key('capture-keep')));
-          await shot('kept_toast');
-          return;
-        }
-        // A page full of captures.
-        await shot('page');
-        // A focused row (Tab), outlined.
-        for (var i = 0; i < 40; i++) {
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump();
-          if (FocusManager.instance.primaryFocus?.debugLabel?.startsWith(
-                'inbox ',
-              ) ??
-              false) {
-            break;
-          }
-        }
-        await shot('row_focused');
-        await key(LogicalKeyboardKey.delete);
-        await shot('deleted_undo');
-        // Adding one by hand.
-        await tester.tap(find.byKey(const Key('inbox-new')));
         await settle();
-        await tester.enterText(
-          find.byKey(const Key('inbox-text')),
-          'Check whether the old blog URLs still redirect',
-        );
-        await shot('editor');
-        await tester.tap(find.byKey(const Key('inbox-cancel')));
-        await shot('discard');
-        await tester.tap(find.byKey(const Key('inbox-discard-confirm')));
-        await settle();
-        // The Work view: work items and the ones kept for both.
-        await tester.tap(find.text('WORK').first);
-        await shot('work_view');
-        // The sidebar collapsed: the count on the icon.
-        await key(LogicalKeyboardKey.keyB, ctrl: true);
-        await shot('sidebar_collapsed');
+        await script(tester, shot, settle, key);
       });
     }
   }
+
+  Future<void> capture(WidgetTester tester, String text) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await tester.enterText(find.byKey(const Key('capture-field')), text);
+  }
+
+  Future<void> altEnter(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+  }
+
+  for (final theme in [AppThemeMode.dark, AppThemeMode.light]) {
+    // Empty, then keeping a capture from the quick capture box.
+    scenario('empty', theme: theme, (tester, shot, settle, key) async {
+      await shot('empty');
+      await capture(
+        tester,
+        'Remind me to call the venue about the launch party tomorrow at '
+        '10am',
+      );
+      await shot('capture_keep');
+      await tester.tap(find.byKey(const Key('capture-keep')));
+      await shot('kept_toast');
+    });
+
+    // A page full of captures.
+    scenario('page', theme: theme, seed: _seed, (
+      tester,
+      shot,
+      settle,
+      key,
+    ) async {
+      await shot('page');
+      if (theme == AppThemeMode.light) return;
+      // A focused row (Tab), outlined.
+      for (var i = 0; i < 40; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        if (FocusManager.instance.primaryFocus?.debugLabel?.startsWith(
+              'inbox ',
+            ) ??
+            false) {
+          break;
+        }
+      }
+      await shot('row_focused');
+      await key(LogicalKeyboardKey.delete);
+      await shot('deleted_undo');
+      // Adding one by hand: the toast goes when the box opens.
+      await tester.tap(find.byKey(const Key('inbox-new')));
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('inbox-text')),
+        'Check whether the old blog URLs still redirect',
+      );
+      await shot('editor');
+      await tester.tap(find.byKey(const Key('inbox-cancel')));
+      await shot('discard');
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await settle();
+      // The Work view: work items and the ones kept for both.
+      await tester.tap(find.text('WORK').first);
+      await shot('work_view');
+      // The sidebar collapsed: the count on the icon.
+      await key(LogicalKeyboardKey.keyB, ctrl: true);
+      await shot('sidebar_collapsed');
+    });
+  }
+
+  // The editor near and past its limit.
+  scenario('editor_limit', (tester, shot, settle, key) async {
+    await key(LogicalKeyboardKey.keyN);
+    await tester.enterText(
+      find.byKey(const Key('inbox-text')),
+      'Pasted meeting notes ${'and a long list of points ' * 160}',
+    );
+    await shot('editor_too_long');
+  });
+
+  // A 4000-character item.
+  scenario('longest', seed: _seedLongest, (tester, shot, settle, key) async {
+    await shot('longest_item');
+  });
+
+  // The badge past 99, expanded and collapsed.
+  scenario('many', seed: _seedMany, (tester, shot, settle, key) async {
+    await shot('badge_99_expanded');
+    await key(LogicalKeyboardKey.keyB, ctrl: true);
+    await shot('badge_99_collapsed');
+  });
+
+  // Loading and error.
+  scenario(
+    'loading',
+    overrides: (_) => [
+      inboxItemsProvider.overrideWith(
+        (ref) => StreamController<List<InboxItem>>().stream,
+      ),
+    ],
+    (tester, shot, settle, key) async => shot('loading'),
+  );
+  scenario(
+    'error',
+    overrides: (_) => [
+      inboxItemsProvider.overrideWith(
+        (ref) => Stream.error(StateError('the database file is locked')),
+      ),
+    ],
+    (tester, shot, settle, key) async => shot('error'),
+  );
+
+  // Adding the task fails: it goes to the Inbox, with Open.
+  scenario(
+    'fallback',
+    overrides: (db) => [
+      taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+    ],
+    (tester, shot, settle, key) async {
+      await capture(tester, 'Send the slides to Maya tomorrow');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await shot('fallback_toast');
+    },
+  );
+
+  // Even the Inbox fails: the box stays open with the text.
+  scenario(
+    'double_failure',
+    overrides: (db) => [
+      taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+      inboxRepositoryProvider.overrideWithValue(_FailingInbox(db)),
+    ],
+    (tester, shot, settle, key) async {
+      await capture(tester, 'Send the slides to Maya tomorrow');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await shot('double_failure');
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'Send the slides to Maya tomorrow #work',
+      );
+      await settle();
+      await altEnter(tester);
+      await shot('double_failure_keep');
+    },
+  );
+
+  // Too long for a task title: Alt+Enter keeps all of it.
+  scenario('capture_long', (tester, shot, settle, key) async {
+    await capture(
+      tester,
+      'Draft the press release ${'with every detail of the relaunch ' * 18}',
+    );
+    await shot('capture_too_long_for_task');
+  });
 }

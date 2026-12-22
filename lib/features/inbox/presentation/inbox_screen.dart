@@ -239,69 +239,79 @@ class _InboxRowState extends ConsumerState<_InboxRow> {
           // A click picks the row, so Delete works on it.
           onTap: widget.focusNode.requestFocus,
           behavior: HitTestBehavior.opaque,
-          child: GlassCard(
-            // The focus outline: the card's border in the accent colour.
-            selected: _focused,
-            padding: const EdgeInsets.fromLTRB(
-              Insets.lg,
-              Insets.md,
-              Insets.sm,
-              Insets.md,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.content,
-                        key: ValueKey('inbox-content-${item.id}'),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: g.textPrimary,
+          // The focus outline: a 2 px accent border drawn over the card's
+          // edge (a foreground, never a fill).
+          child: Container(
+            key: ValueKey('inbox-focus-ring-${item.id}'),
+            foregroundDecoration: _focused
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(Radii.lg),
+                    border: Border.all(color: g.accent, width: 2),
+                  )
+                : null,
+            child: GlassCard(
+              padding: const EdgeInsets.fromLTRB(
+                Insets.lg,
+                Insets.md,
+                Insets.sm,
+                Insets.md,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.content,
+                          key: ValueKey('inbox-content-${item.id}'),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.bodyLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: g.textPrimary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: Insets.sm),
-                      Wrap(
-                        spacing: Insets.sm,
-                        runSpacing: Insets.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Pill(
-                            key: ValueKey('inbox-kind-${item.id}'),
-                            label: item.kind.label,
-                            color: g.accent,
-                          ),
-                          if (side != null)
+                        const SizedBox(height: Insets.sm),
+                        Wrap(
+                          spacing: Insets.sm,
+                          runSpacing: Insets.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
                             Pill(
-                              key: ValueKey('inbox-side-${item.id}'),
-                              label: side.label,
-                              color: AppPalette.environment(side),
+                              key: ValueKey('inbox-kind-${item.id}'),
+                              // Neutral: only the side pill is coloured (in the
+                              // app's Work/Personal colours).
+                              label: item.kind.label,
                             ),
-                          Text(
-                            captured,
-                            key: ValueKey('inbox-when-${item.id}'),
-                            style: context.text.labelMedium?.copyWith(
-                              color: g.textSecondary,
-                              fontWeight: FontWeight.w600,
+                            if (side != null)
+                              Pill(
+                                key: ValueKey('inbox-side-${item.id}'),
+                                label: side.label,
+                                color: AppPalette.environment(side),
+                              ),
+                            Text(
+                              captured,
+                              key: ValueKey('inbox-when-${item.id}'),
+                              style: context.text.labelMedium?.copyWith(
+                                color: g.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  key: ValueKey('inbox-delete-${item.id}'),
-                  tooltip: 'Delete (Del)',
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                  onPressed: widget.onDelete,
-                ),
-              ],
+                  IconButton(
+                    key: ValueKey('inbox-delete-${item.id}'),
+                    tooltip: 'Delete (Del)',
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    onPressed: widget.onDelete,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

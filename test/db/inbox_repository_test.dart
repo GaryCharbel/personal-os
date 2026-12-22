@@ -133,4 +133,38 @@ void main() {
     await inbox.softDelete(a);
     expect(await inbox.watchOpenCount().first, 2);
   });
+
+  test('the count by side: that side and the items without one', () async {
+    await inbox.add('W', env: LifeEnvironment.work);
+    await inbox.add('P', env: LifeEnvironment.personal);
+    await inbox.add('Both');
+    expect(await inbox.watchOpenCount(env: LifeEnvironment.work).first, 2);
+    expect(await inbox.watchOpenCount(env: LifeEnvironment.personal).first, 2);
+    expect(await inbox.watchOpenCount().first, 3);
+    // The same rule as the list.
+    for (final env in [null, ...LifeEnvironment.values]) {
+      expect(
+        await inbox.watchOpenCount(env: env).first,
+        (await inbox.watchOpen(env: env).first).length,
+      );
+    }
+  });
+
+  test('the length is counted as the database counts it (an emoji is '
+      'two)', () async {
+    expect(InboxRepository.lengthOf('  ab  '), 2);
+    expect(InboxRepository.lengthOf('👍'), 2);
+    final emoji = '👍' * 2000; // 4000 by that count
+    await inbox.add(emoji);
+    await expectLater(
+      inbox.add('$emoji!'),
+      throwsA(
+        isA<InboxException>().having(
+          (e) => e.message,
+          'message',
+          contains('4001'),
+        ),
+      ),
+    );
+  });
 }

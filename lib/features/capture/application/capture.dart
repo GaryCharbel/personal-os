@@ -47,6 +47,10 @@ final captureParserProvider = Provider<CaptureParser>((ref) {
 /// The task's title, or '' when the text was only details ("tomorrow 3pm").
 String captureTitle(ParsedCapture c) => c.untitled ? '' : c.title.trim();
 
+/// The longest task title (the column's limit); longer text can still be
+/// kept in the Inbox.
+const captureTitleMax = 500;
+
 /// A reminder with a date but no time goes off at 9:00 that day.
 const reminderDefaultMinute = 9 * 60;
 
@@ -114,14 +118,21 @@ class CaptureActions {
 
   late final _inbox = InboxActions(_container, _messenger, _router);
 
-  /// Keeps what was typed ([raw], as typed) in the Inbox, to organise
-  /// later: Alt+Enter. On the current view's side (none when viewing both).
-  /// True when it was kept (it says so, with Undo); otherwise it said why.
-  Future<bool> keepInInbox(String raw, {required CaptureKind kind}) async =>
+  /// Keeps what was typed ([c]'s raw text, as typed) in the Inbox, to
+  /// organise later: Alt+Enter. On the side the text names (#work,
+  /// #personal), else the current view's (none when viewing both). True
+  /// when it was kept (it says so); otherwise it said why.
+  Future<bool> keepInInbox(
+    ParsedCapture c, {
+    void Function(String message)? onFailed,
+  }) async =>
       await _inbox.keep(
-        raw,
-        kind: inboxKindFor(kind),
-        env: _container.read(environmentFilterProvider).environment,
+        onFailed: onFailed,
+        c.raw,
+        kind: inboxKindFor(c.kind),
+        env:
+            taggedSide(c) ??
+            _container.read(environmentFilterProvider).environment,
       ) !=
       null;
 
@@ -129,9 +140,16 @@ class CaptureActions {
   /// as that task, or, when adding the task failed, in the Inbox instead
   /// (so it's never lost). False when there's no title yet, or when even
   /// the Inbox couldn't keep it (it said why; the text stays in the box).
-  Future<bool> saveAsTask(ParsedCapture c, {String? category}) async {
+  ///
+  /// [onFailed] gets the message when nothing could be saved (the box shows
+  /// it); without it, a toast says it.
+  Future<bool> saveAsTask(
+    ParsedCapture c, {
+    String? category,
+    void Function(String message)? onFailed,
+  }) async {
     final title = captureTitle(c);
-    if (title.isEmpty) return false;
+    if (title.isEmpty || title.length > captureTitleMax) return false;
     final LifeEnvironment env =
         c.environment ?? _container.read(captureEnvironmentProvider);
     final now = DateTime.now();
@@ -238,9 +256,10 @@ class CaptureActions {
         env: env,
         announce: false,
         failed: 'Couldn’t add it as a task, nor keep it in your Inbox',
+        onFailed: onFailed,
       );
       if (kept == null) return false;
-      _inbox.keptInstead();
+      _inbox.keptInstead(env: env);
       return true;
     }
   }

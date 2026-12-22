@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
-import 'package:personal_os/core/widgets/glass.dart';
+import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -187,13 +187,22 @@ void main() {
     );
     await tester.pump();
     await press(tester, LogicalKeyboardKey.escape);
-    expect(find.byKey(const Key('inbox-discard')), findsOneWidget);
-    await tester.tap(find.text('Keep editing'));
-    await settleApp(tester);
+    expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
+    // Keep editing is the primary choice: Enter picks it, and the text
+    // field has the keyboard again.
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(find.byKey(const Key('discard-prompt')), findsNothing);
     expect(find.text('Half a thought'), findsOneWidget);
+    final editable = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const Key('inbox-text')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(editable.focusNode.hasFocus, isTrue);
     await tester.tap(find.byKey(const Key('inbox-cancel')));
     await settleApp(tester);
-    await tester.tap(find.byKey(const Key('inbox-discard-confirm')));
+    await tester.tap(find.byKey(const Key('discard-confirm')));
     await settleApp(tester);
     expect(find.byKey(const Key('inbox-editor')), findsNothing);
     expect(await waiting(tester), isEmpty);
@@ -235,29 +244,150 @@ void main() {
     }
     expect(reached, isTrue);
     await settleApp(tester);
-    final card = tester.widget<GlassCard>(
-      find.descendant(of: row(id), matching: find.byType(GlassCard)),
+    final ring = tester.widget<Container>(
+      find.byKey(ValueKey('inbox-focus-ring-$id')),
     );
-    expect(card.selected, isTrue, reason: 'the accent border outlines it');
+    final border =
+        (ring.foregroundDecoration! as BoxDecoration).border! as Border;
+    expect(border.top.width, 2, reason: 'a 2 px outline, drawn over the card');
     await press(tester, LogicalKeyboardKey.delete);
     expect(await waiting(tester), isEmpty);
     expect(find.byKey(const Key('inbox-empty')), findsOneWidget);
   });
 
-  testWidgets('Ctrl+8 opens the Inbox; the pages before keep their '
-      'numbers', (tester) async {
-    await open(tester, location: '/overview');
-    Future<void> ctrl(LogicalKeyboardKey key) async {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(key);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  testWidgets('the Inbox comes after the existing pages, which keep their '
+      'Ctrl+numbers; its own opens it', (tester) async {
+    final main = appSections
+        .where((s) => s.group != SectionGroup.system)
+        .toList();
+    expect(main.take(7).map((s) => s.id), [
+      'overview',
+      'my-day',
+      'tasks',
+      'calendar',
+      'reminders',
+      'projects',
+      'notes',
+    ]);
+    expect(main.indexWhere((s) => s.id == 'inbox'), greaterThan(6));
+
+    /// The section's Ctrl+number, from its place; null past 9.
+    int? digitOf(String id) {
+      final n = main.indexWhere((s) => s.id == id) + 1;
+      return n >= 1 && n <= 9 ? n : null;
+    }
+
+    Future<void> go(String id) async {
+      final n = digitOf(id);
+      if (n == null) {
+        // (no number: the sidebar still reaches it)
+        await tester.tap(
+          find.text(main.firstWhere((s) => s.id == id).label).first,
+        );
+      } else {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(
+          LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + n - 1),
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
       await settleApp(tester);
     }
 
-    await ctrl(LogicalKeyboardKey.digit8);
+    await open(tester, location: '/overview');
+    await go('inbox');
     expect(find.byKey(const Key('inbox-empty')), findsOneWidget);
-    await ctrl(LogicalKeyboardKey.digit7);
+    await go('notes');
     expect(find.byKey(const Key('notes-empty')), findsOneWidget);
+  });
+
+  testWidgets('the sidebar count follows the view, like the page', (
+    tester,
+  ) async {
+    await add('Send the invoice', env: LifeEnvironment.work);
+    await add('Water plants', env: LifeEnvironment.personal);
+    await add('Read about habits');
+    await open(tester);
+    String count() => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('nav-count-inbox')),
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+    expect(count(), '3');
+    await tester.tap(find.text('WORK').first);
+    await settleApp(tester);
+    expect(count(), '2');
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('inbox-item-'),
+      ),
+      findsNWidgets(2),
+    );
+  });
+
+  testWidgets('Shift+Enter adds a new line; Enter adds the item', (
+    tester,
+  ) async {
+    await open(tester);
+    await press(tester, LogicalKeyboardKey.keyN);
+    final field = find.byKey(const Key('inbox-text'));
+    await tester.enterText(field, 'Groceries');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(find.byKey(const Key('inbox-editor')), findsOneWidget);
+    expect(
+      find.text('Enter adds · Shift+Enter for a new line'),
+      findsOneWidget,
+    );
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    editable.controller.value = TextEditingValue(
+      text: '${editable.controller.text}milk',
+      selection: TextSelection.collapsed(
+        offset: editable.controller.text.length + 4,
+      ),
+    );
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settleApp(tester);
+    expect((await waiting(tester)).single.content, 'Groceries\nmilk');
+  });
+
+  testWidgets('pasting past the limit cuts nothing: the counter shows, and '
+      'adding says what to do and keeps the text', (tester) async {
+    await open(tester);
+    await press(tester, LogicalKeyboardKey.keyN);
+    final field = find.byKey(const Key('inbox-text'));
+    final pasted = '👍' * 2001; // 4002 as the database counts
+    await tester.enterText(field, pasted);
+    await tester.pump();
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(editable.controller.text, pasted, reason: 'nothing cut');
+    expect(find.text('4002 / 4000: too long'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('inbox-save')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('inbox-editor')), findsOneWidget);
+    expect(editable.controller.text, pasted);
+    expect(find.textContaining('That’s 4002 characters'), findsOneWidget);
+    expect(await waiting(tester), isEmpty);
+
+    // Under the limit but close: the counter shows the room left.
+    await tester.enterText(field, 'a' * 3700);
+    await tester.pump();
+    expect(find.text('3700 / 4000'), findsOneWidget);
+    await tester.enterText(field, 'short');
+    await tester.pump();
+    expect(find.byKey(const Key('inbox-counter')), findsNothing);
   });
 
   testWidgets('fits the smallest window with long items and many of them', (

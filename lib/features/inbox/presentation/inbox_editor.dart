@@ -16,6 +16,8 @@ Future<bool> showInboxEditor(BuildContext context) async {
   // The actions report through the app's messenger, which outlives the
   // dialog.
   final actions = InboxActions.of(context);
+  // An earlier toast (and its Undo) doesn't stay up behind the box.
+  ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
   final kept = await showDialog<bool>(
     context: context,
     // A click outside doesn't throw away what was typed.
@@ -27,6 +29,9 @@ Future<bool> showInboxEditor(BuildContext context) async {
   );
   return kept ?? false;
 }
+
+/// The length from which the editor shows how much room is left.
+const inboxCounterFrom = 3600;
 
 /// A text field and a kind: what to keep in the Inbox.
 class InboxEditor extends StatefulWidget {
@@ -59,6 +64,7 @@ class _InboxEditorState extends State<InboxEditor> {
   Future<void> _save() async {
     if (_saving || !_dirty) return;
     setState(() => _saving = true);
+    // (too long: the repository refuses, saying so, and the text stays)
     final id = await widget.actions.keep(
       _text.text,
       kind: _kind,
@@ -76,40 +82,44 @@ class _InboxEditorState extends State<InboxEditor> {
     }
   }
 
+  /// Shift+Enter: a new line where the cursor is (Enter adds).
+  void _newLine() {
+    final v = _text.value;
+    final sel = v.selection.isValid
+        ? v.selection
+        : TextSelection.collapsed(offset: v.text.length);
+    final text = v.text.replaceRange(sel.start, sel.end, '\n');
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: sel.start + 1),
+    );
+    setState(() {});
+  }
+
   /// Closes without keeping; asks first when something typed would be lost.
   Future<void> _leave() async {
     if (_saving) return;
     if (_dirty) {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          key: const Key('inbox-discard'),
-          title: const Text('Discard this?'),
-          content: const Text('What you typed hasn’t been kept.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Keep editing'),
-            ),
-            FilledButton(
-              key: const Key('inbox-discard-confirm'),
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Discard'),
-            ),
-          ],
-        ),
+      final discard = await confirmDiscard(
+        context,
+        title: 'Discard this?',
+        message: 'What you typed hasn’t been kept.',
       );
-      if (discard != true || !mounted) {
-        if (mounted) _focus.requestFocus();
+      if (!mounted) return;
+      if (!discard) {
+        _focus.requestFocus();
         return;
       }
     }
-    if (mounted) Navigator.of(context).pop(false);
+    Navigator.of(context).pop(false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final g = context.glass;
     final side = widget.environment;
+    final length = InboxRepository.lengthOf(_text.text);
+    const max = InboxRepository.maxLength;
     return PopScope(
       // Escape and Cancel go through [_leave].
       canPop: false,
@@ -138,7 +148,7 @@ class _InboxEditorState extends State<InboxEditor> {
                 child: Icon(
                   Icons.info_outline_rounded,
                   size: 18,
-                  color: context.glass.textSecondary,
+                  color: g.textSecondary,
                 ),
               ),
             ],
@@ -150,24 +160,61 @@ class _InboxEditorState extends State<InboxEditor> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(
-                    key: const Key('inbox-text'),
-                    controller: _text,
-                    focusNode: _focus,
-                    autofocus: true,
-                    enabled: !_saving,
-                    minLines: 3,
-                    maxLines: 8,
-                    maxLength: InboxRepository.maxLength,
-                    textCapitalization: TextCapitalization.sentences,
-                    textInputAction: TextInputAction.done,
-                    // Enter keeps it (the default would drop the keyboard).
-                    onEditingComplete: _save,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      hintText: 'What’s on your mind?',
-                      counterText: '',
+                  CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        shift: true,
+                      ): _newLine,
+                    },
+                    child: TextField(
+                      key: const Key('inbox-text'),
+                      controller: _text,
+                      focusNode: _focus,
+                      autofocus: true,
+                      enabled: !_saving,
+                      minLines: 3,
+                      maxLines: 8,
+                      // Nothing pasted is cut: past the limit, the counter
+                      // says so and adding says what to do.
+                      textCapitalization: TextCapitalization.sentences,
+                      textInputAction: TextInputAction.done,
+                      // Enter keeps it (the default would drop the keyboard).
+                      onEditingComplete: _save,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'What’s on your mind?',
+                      ),
                     ),
+                  ),
+                  const SizedBox(height: Insets.sm),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Enter adds · Shift+Enter for a new line',
+                          key: const Key('inbox-hint'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.bodySmall?.copyWith(
+                            color: g.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (length >= inboxCounterFrom)
+                        Text(
+                          length > max
+                              ? '$length / $max: too long'
+                              : '$length / $max',
+                          key: const Key('inbox-counter'),
+                          style: context.text.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: length > max
+                                ? AppPalette.danger
+                                : g.textSecondary,
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: Insets.md),
                   Align(

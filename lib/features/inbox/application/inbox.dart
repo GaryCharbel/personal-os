@@ -12,6 +12,14 @@ InboxKind inboxKindFor(CaptureKind kind) => switch (kind) {
   CaptureKind.note => InboxKind.note,
 };
 
+/// The side [c]'s text names with a tag (#work, #personal, #home, #life),
+/// or null when it names none (a side only guessed from its words or the
+/// default doesn't count: kept text isn't interpreted).
+LifeEnvironment? taggedSide(ParsedCapture c) {
+  final env = c.environment;
+  return env != null && c.recognised.contains(env.label) ? env : null;
+}
+
 /// What's waiting in the Inbox, newest first, in the current Work/Personal
 /// view (items kept without a side show in both).
 final inboxItemsProvider = StreamProvider.autoDispose<List<InboxItem>>(
@@ -20,7 +28,10 @@ final inboxItemsProvider = StreamProvider.autoDispose<List<InboxItem>>(
       .watchOpen(env: ref.watch(environmentFilterProvider).environment),
 );
 
-/// How many items are waiting, on both sides (the sidebar's badge).
+/// How many items the Inbox page lists in the current view (the sidebar's
+/// badge), so the two always agree.
 final inboxCountProvider = StreamProvider<int>(
-  (ref) => ref.watch(inboxRepositoryProvider).watchOpenCount(),
+  (ref) => ref
+      .watch(inboxRepositoryProvider)
+      .watchOpenCount(env: ref.watch(environmentFilterProvider).environment),
 );

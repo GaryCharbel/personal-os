@@ -247,6 +247,9 @@ class _NavTileState extends State<_NavTile> {
           Badge(
             key: ValueKey('nav-badge-${widget.section.id}'),
             isLabelVisible: widget.collapsed && badge > 0,
+            // Out past the icon's corner, so it doesn't cover the icon.
+            alignment: AlignmentDirectional.topEnd,
+            offset: const Offset(7, -9),
             label: Text(count),
             backgroundColor: g.accent,
             textColor: Colors.white,

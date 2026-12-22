@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
+import '../../../data/repositories/inbox_repository.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/category_suggester.dart';
@@ -32,6 +33,8 @@ Future<bool> showQuickCapture(
   final navigator = Navigator.of(context, rootNavigator: true);
   if (_openIn[navigator] == true) return false;
   _openIn[navigator] = true;
+  // An earlier toast (and its Undo) doesn't stay up behind the box.
+  ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
   try {
     final added = await showDialog<bool>(
       context: context,
@@ -79,6 +82,9 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
       : ref.read(captureParserProvider).parse(_text);
   bool _saving = false;
 
+  /// Why the last save failed (nothing was saved; the text is still here).
+  String? _problem;
+
   @override
   void dispose() {
     _controller.dispose();
@@ -86,7 +92,14 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     super.dispose();
   }
 
-  void _interpret(String text) => setState(() => _text = text);
+  void _interpret(String text) => setState(() {
+    _text = text;
+    _problem = null;
+  });
+
+  void _failed(String message) {
+    if (mounted) setState(() => _problem = message);
+  }
 
   LifeEnvironment _envOf(
     ParsedCapture c,
@@ -116,11 +129,15 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
 
   Future<void> _confirm() async {
     final c = _parsed;
-    if (c == null || captureTitle(c).isEmpty || _saving) return;
+    if (c == null || _saving) return;
+    final title = captureTitle(c);
+    if (title.isEmpty || title.length > captureTitleMax) return;
     await _save(
-      () => CaptureActions.of(
-        context,
-      ).saveAsTask(c, category: _categoryFor(c, ref.read).category),
+      () => CaptureActions.of(context).saveAsTask(
+        c,
+        category: _categoryFor(c, ref.read).category,
+        onFailed: _failed,
+      ),
     );
   }
 
@@ -129,14 +146,17 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final c = _parsed;
     if (c == null || _saving) return;
     await _save(
-      () => CaptureActions.of(context).keepInInbox(c.raw, kind: c.kind),
+      () => CaptureActions.of(context).keepInInbox(c, onFailed: _failed),
     );
   }
 
   /// Runs [save]; closes when it saved, otherwise (it said why) gives the
   /// box back with the text as it was.
   Future<void> _save(Future<bool> Function() save) async {
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _problem = null;
+    });
     final saved = await save();
     if (!mounted) return;
     if (saved) {
@@ -175,7 +195,9 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     ref.watch(captureParserProvider);
     final c = _parsed;
     final category = c == null ? null : _categoryFor(c, ref.watch);
-    final canAdd = c != null && captureTitle(c).isNotEmpty && !_saving;
+    final title = c == null ? '' : captureTitle(c);
+    final canAdd =
+        title.isNotEmpty && title.length <= captureTitleMax && !_saving;
     final canKeep = c != null && !_saving;
     // Esc, a click outside and Cancel go through [_leave].
     return PopScope(
@@ -232,7 +254,10 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                     controller: _controller,
                     focusNode: _focus,
                     autofocus: true,
-                    maxLength: 500,
+                    // Nothing typed or pasted is cut: text too long for a
+                    // task can still be kept in the Inbox (up to its limit).
+                    maxLength: InboxRepository.maxLength,
+                    maxLengthEnforcement: MaxLengthEnforcement.none,
                     enabled: !_saving,
                     style: context.text.titleMedium,
                     textInputAction: TextInputAction.done,
@@ -273,13 +298,41 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                             },
                           ),
                   ),
+                  if (_problem != null) ...[
+                    const SizedBox(height: Insets.md),
+                    Row(
+                      key: const Key('capture-problem'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppPalette.danger,
+                        ),
+                        const SizedBox(width: Insets.sm),
+                        Expanded(
+                          child: Text(
+                            _problem!,
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.bodySmall?.copyWith(
+                              color: AppPalette.danger,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: Insets.md),
                   Row(
                     children: [
                       Expanded(
                         child: Text(
-                          'Enter to add · Alt+Enter to keep in Inbox · Esc to '
-                          'cancel',
+                          'Alt+Enter keeps it in Inbox',
+                          key: const Key('capture-hint'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: context.text.bodySmall?.copyWith(
                             color: g.textSecondary,
                           ),
@@ -303,11 +356,14 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                         ),
                       ),
                       const SizedBox(width: Insets.sm),
-                      FilledButton.icon(
-                        key: const Key('capture-add'),
-                        onPressed: canAdd ? _confirm : null,
-                        icon: const Icon(Icons.add_task_rounded, size: 18),
-                        label: const Text('Add task'),
+                      Tooltip(
+                        message: 'Add it as a task (Enter). Esc cancels.',
+                        child: FilledButton.icon(
+                          key: const Key('capture-add'),
+                          onPressed: canAdd ? _confirm : null,
+                          icon: const Icon(Icons.add_task_rounded, size: 18),
+                          label: const Text('Add task'),
+                        ),
                       ),
                     ],
                   ),
@@ -359,12 +415,41 @@ class _Interpretation extends ConsumerWidget {
         Text(
           title.isEmpty ? 'Add a few words to say what it is' : title,
           key: const Key('capture-title'),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
           style: context.text.bodyMedium?.copyWith(
             fontWeight: FontWeight.w800,
             color: title.isEmpty ? g.textSecondary : g.textPrimary,
           ),
         ),
       ),
+      if (capture.raw.trim().length > InboxRepository.maxLength)
+        (
+          'Too long',
+          Text(
+            '${capture.raw.trim().length} characters: too long for a task '
+            '($captureTitleMax) or the Inbox (${InboxRepository.maxLength}). '
+            'Shorten it, or write it as a note.',
+            key: const Key('capture-too-long'),
+            style: context.text.bodySmall?.copyWith(
+              color: AppPalette.danger,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        )
+      else if (title.length > captureTitleMax)
+        (
+          'Too long',
+          Text(
+            '${title.length} characters: a task title holds up to '
+            '$captureTitleMax. Alt+Enter keeps it all in your Inbox.',
+            key: const Key('capture-too-long'),
+            style: context.text.bodySmall?.copyWith(
+              color: AppPalette.warning,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
       if (when != null)
         (
           'When',

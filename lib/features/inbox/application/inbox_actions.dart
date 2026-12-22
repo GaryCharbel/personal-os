@@ -34,24 +34,30 @@ class InboxActions {
 
   /// Keeps [content] in the Inbox and returns its id; null when it couldn't
   /// be kept (it said why, starting with [failed]). With [announce], says
-  /// so with Undo; otherwise the caller does.
+  /// so: with Undo, or, when the current view hides it (kept on the other
+  /// side), saying where it is with Open, which switches to that side.
   Future<String?> keep(
     String content, {
     InboxKind kind = InboxKind.task,
     LifeEnvironment? env,
     bool announce = true,
     String failed = 'Couldn’t keep it in your Inbox',
+    void Function(String message)? onFailed,
   }) async {
     final String id;
+    // A box that stays open shows why inside it ([onFailed]): a toast sits
+    // behind its dimmed backdrop.
+    void fail(String message) => onFailed != null
+        ? onFailed(message)
+        : Toast.errorOn(_messenger, message);
     try {
       id = await _repo.add(content, kind: kind, env: env);
     } on InboxException catch (e) {
-      Toast.errorOn(_messenger, '$failed: ${e.message}');
+      fail('$failed: ${e.message}');
       return null;
     } on Object catch (e, st) {
       log.error('keeping in the Inbox failed', e, st);
-      Toast.errorOn(
-        _messenger,
+      fail(
         '$failed: $e. Your text is still in the box: try again, or copy it '
         'somewhere safe before closing. If it keeps failing, restart '
         'Personal OS and check Settings → Data.',
@@ -59,25 +65,47 @@ class InboxActions {
       return null;
     }
     if (announce) {
-      Toast.successOn(
-        _messenger,
-        'Kept in your Inbox.',
-        undo: true,
-        action: SnackBarAction(label: 'Undo', onPressed: () => _remove(id)),
-      );
+      final view = _container.read(environmentFilterProvider);
+      if (env != null && !view.matches(env)) {
+        Toast.successOn(
+          _messenger,
+          'Kept in your Inbox, on the ${env.label} side. You’re viewing '
+          '${view.label}; Open switches to it.',
+          action: _openAction(env),
+        );
+      } else {
+        Toast.successOn(
+          _messenger,
+          'Kept in your Inbox.',
+          undo: true,
+          action: SnackBarAction(label: 'Undo', onPressed: () => _remove(id)),
+        );
+      }
     }
     return id;
   }
 
+  /// Opens the Inbox where an item kept on [env]'s side shows: switches the
+  /// view to that side when the current one hides it.
+  SnackBarAction _openAction(LifeEnvironment? env) => SnackBarAction(
+    label: 'Open',
+    onPressed: () {
+      final view = _container.read(environmentFilterProvider);
+      if (env != null && !view.matches(env)) {
+        _container
+            .read(environmentFilterProvider.notifier)
+            .set(EnvironmentFilter.values.byName(env.name));
+      }
+      _router.go('/inbox');
+    },
+  );
+
   /// Says that a capture couldn't be added as a task and went to the Inbox
-  /// instead, with a way to see it there.
-  void keptInstead() => Toast.errorOn(
+  /// instead (on [env]'s side), with a way to see it there.
+  void keptInstead({LifeEnvironment? env}) => Toast.errorOn(
     _messenger,
     'Couldn’t add it as a task; it is kept in your Inbox.',
-    action: SnackBarAction(
-      label: 'Open',
-      onPressed: () => _router.go('/inbox'),
-    ),
+    action: _openAction(env),
   );
 
   /// Undoes keeping item [id].

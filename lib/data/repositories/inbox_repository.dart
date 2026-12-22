@@ -21,16 +21,26 @@ class InboxRepository {
   /// The most an item can hold (the column's limit).
   static const maxLength = 4000;
 
+  /// [content]'s length as kept (trimmed) and as the database counts it:
+  /// UTF-16 units, so an emoji counts as two. The editor's counter uses the
+  /// same.
+  static int lengthOf(String content) => content.trim().length;
+
   $InboxItemsTable get _i => _db.inboxItems;
+
+  /// Waiting (not deleted, not processed), and with [env] on that side or
+  /// on none (an item without a side belongs to both). The one rule for
+  /// the list and its count.
+  Expression<bool> _waiting($InboxItemsTable i, LifeEnvironment? env) {
+    final open = i.deletedAt.isNull() & i.processedAt.isNull();
+    if (env == null) return open;
+    return open & (i.environment.equalsValue(env) | i.environment.isNull());
+  }
 
   /// What's waiting, newest first. With [env], that side's items and the
   /// ones kept without a side (they belong to both).
   Stream<List<InboxItem>> watchOpen({LifeEnvironment? env}) {
-    final s = _db.select(_i)
-      ..where((i) => i.deletedAt.isNull() & i.processedAt.isNull());
-    if (env != null) {
-      s.where((i) => i.environment.equalsValue(env) | i.environment.isNull());
-    }
+    final s = _db.select(_i)..where((i) => _waiting(i, env));
     s.orderBy([
       (i) => OrderingTerm.desc(i.createdAt),
       // (captures in the same second: the later one first)
@@ -39,12 +49,12 @@ class InboxRepository {
     return s.watch();
   }
 
-  /// How many items are waiting, on both sides.
-  Stream<int> watchOpenCount() {
+  /// How many items [watchOpen] lists for [env].
+  Stream<int> watchOpenCount({LifeEnvironment? env}) {
     final count = _i.id.count();
     final q = _db.selectOnly(_i)
       ..addColumns([count])
-      ..where(_i.deletedAt.isNull() & _i.processedAt.isNull());
+      ..where(_waiting(_i, env));
     return q.watchSingle().map((r) => r.read(count) ?? 0);
   }
 
@@ -60,14 +70,15 @@ class InboxRepository {
     LifeEnvironment? env,
   }) async {
     final text = content.trim();
+    final length = lengthOf(text);
     if (text.isEmpty) {
       throw const InboxException(
         'There’s nothing to keep: type what you want to remember first.',
       );
     }
-    if (text.length > maxLength) {
+    if (length > maxLength) {
       throw InboxException(
-        'That’s ${text.length} characters; an Inbox item holds up to '
+        'That’s $length characters; an Inbox item holds up to '
         '$maxLength. Shorten it, or keep it as a note instead.',
       );
     }

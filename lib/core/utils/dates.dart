@@ -89,7 +89,7 @@ class DateFormats {
 
 /// How long before [now] [at] was, in words: "just now", "5 minutes ago",
 /// "3 hours ago", "yesterday", "4 days ago", "2 weeks ago", "3 months ago",
-/// "1 year ago". Under a day it counts hours; past that, calendar days (so
+/// "1 year ago" (never "12 months"). Under a day it counts hours; past that, calendar days (so
 /// a daylight-saving change doesn't make it a day off). A time after [now]
 /// (the clock was changed) is "just now".
 String timeAgo(DateTime at, DateTime now) {
@@ -109,7 +109,8 @@ String timeAgo(DateTime at, DateTime now) {
   if (days <= 1) return 'yesterday';
   if (days < 7) return plural(days, 'day');
   if (days < 30) return plural(days ~/ 7, 'week');
-  if (days < 365) return plural(days ~/ 30, 'month');
+  // (360-364 days is still "11 months", never "12 months")
+  if (days < 365) return plural(days ~/ 30 > 11 ? 11 : days ~/ 30, 'month');
   return plural(days ~/ 365, 'year');
 }
 

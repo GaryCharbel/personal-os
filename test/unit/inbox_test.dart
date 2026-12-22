@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/domain/models/enums.dart';
 import 'package:personal_os/domain/models/parsed_capture.dart';
+import 'package:personal_os/domain/services/capture_parser.dart';
 import 'package:personal_os/features/inbox/application/inbox.dart';
 import 'package:personal_os/features/inbox/application/inbox_actions.dart';
 
@@ -11,6 +12,25 @@ void main() {
     expect(inboxKindFor(CaptureKind.reminder), InboxKind.reminder);
     expect(inboxKindFor(CaptureKind.event), InboxKind.event);
     expect(inboxKindFor(CaptureKind.note), InboxKind.note);
+  });
+
+  test('only a side tag in the text counts as naming a side', () {
+    final parser = CaptureParser(defaultEnvironment: LifeEnvironment.work);
+    expect(
+      taggedSide(parser.parse('Call Sam #personal')),
+      LifeEnvironment.personal,
+    );
+    expect(
+      taggedSide(parser.parse('Fix the leak #home')),
+      LifeEnvironment.personal,
+    );
+    expect(taggedSide(parser.parse('Send report #work')), LifeEnvironment.work);
+    expect(taggedSide(parser.parse('Call Sam')), isNull, reason: 'default');
+    expect(
+      taggedSide(parser.parse('Prepare the client meeting agenda')),
+      isNull,
+      reason: 'guessed from its words',
+    );
   });
 
   group('timeAgo', () {
@@ -45,6 +65,16 @@ void main() {
       expect(timeAgo(DateTime(2025, 9, 18, 9), now), '6 months ago');
       expect(timeAgo(DateTime(2025, 3, 18, 9), now), '1 year ago');
       expect(timeAgo(DateTime(2023, 1, 1), now), '3 years ago');
+    });
+
+    test('never 12 months: up to 364 days is at most 11 months', () {
+      String days(int n) =>
+          timeAgo(DateTime(now.year, now.month, now.day - n, 9), now);
+      expect(days(329), '10 months ago');
+      expect(days(330), '11 months ago');
+      expect(days(360), '11 months ago');
+      expect(days(364), '11 months ago');
+      expect(days(365), '1 year ago');
     });
   });
 
