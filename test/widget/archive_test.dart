@@ -369,13 +369,20 @@ void main() {
   testWidgets('a note whose task is deleted too links to the task', (
     tester,
   ) async {
-    final taskId = await deletedTask('Plan the launch', DateTime(2030, 3, 9));
+    // As it really happens: the note is written on the live task, then
+    // both are deleted (a deleted task can't take a new note).
+    final taskId = await tasks.create(
+      title: 'Plan the launch',
+      environment: work,
+    );
     final note = await notes.create(
       environment: work,
       title: 'Launch checklist',
       taskId: taskId,
     );
     await notes.softDelete(note);
+    await tasks.softDelete([taskId]);
+    await deletedAt('tasks', taskId, DateTime(2030, 3, 9));
     await open(tester);
     expect(find.text('task deleted too'), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('archive-parent-note:$note')));

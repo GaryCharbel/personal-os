@@ -63,15 +63,13 @@ Future<void> _seed(AppDatabase db) async {
     ],
   );
 
+  // Everything is made while what it belongs to is still there, then
+  // deleted, as in the app (a deleted task or project takes no new note).
   final site = await projects.create(
     name: 'Website relaunch',
     environment: work,
   );
-  await projects.softDelete(site);
-  await stamp('projects', site, const Duration(days: 3));
   final podcast = await projects.create(name: 'Podcast', environment: home);
-  await projects.softDelete(podcast);
-  await stamp('projects', podcast, const Duration(days: 40));
 
   Future<String> task(
     String title,
@@ -117,10 +115,11 @@ Future<void> _seed(AppDatabase db) async {
   await stamp('reminders', nudge, const Duration(days: 4));
   await tasks.softDelete([invoice]);
   await stamp('tasks', invoice, const Duration(days: 4));
-  // A personal note on a work task: its link is hidden in Personal.
-  final outline = await task(
-    'Draft the episode outline',
-    const Duration(days: 6),
+  // A note on a task, the note deleted and then its task. (A note is
+  // always on its task's side: moving a task takes its notes along.)
+  final outline = await tasks.create(
+    title: 'Draft the episode outline',
+    environment: home,
   );
   final episode = await notes.create(
     environment: home,
@@ -129,6 +128,8 @@ Future<void> _seed(AppDatabase db) async {
   );
   await notes.softDelete(episode);
   await stamp('notes', episode, const Duration(days: 6));
+  await tasks.softDelete([outline]);
+  await stamp('tasks', outline, const Duration(days: 6));
 
   final start = DateTime(now.year, now.month, now.day + 2, 10);
   final review = await events.create(
@@ -161,6 +162,11 @@ Future<void> _seed(AppDatabase db) async {
   );
   await notes.softDelete(list);
   await stamp('notes', list, const Duration(days: 21));
+
+  await projects.softDelete(site);
+  await stamp('projects', site, const Duration(days: 3));
+  await projects.softDelete(podcast);
+  await stamp('projects', podcast, const Duration(days: 40));
 }
 
 Future<void> main() async {
@@ -339,14 +345,14 @@ Future<void> main() async {
           await shot('already_gone');
           messenger(tester).clearSnackBars();
           await settle();
-          // Only the Personal side; a link whose row is in Work.
+          // Only the Personal side; a note's link to its task there.
           list.position.jumpTo(0);
           container(tester)
               .read(environmentFilterProvider.notifier)
               .set(EnvironmentFilter.personal);
           await shot('personal');
           await tester.tap(find.text('task deleted too').first);
-          await shot('hidden_link');
+          await shot('personal_link');
           messenger(tester).clearSnackBars();
           await settle();
           // Nothing left.
