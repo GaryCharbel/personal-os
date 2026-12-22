@@ -177,7 +177,7 @@ class OrganiseMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: 'Make it a task, note, reminder or event (T, N, R, E)',
-    child: FilledButton.tonalIcon(
+    child: OutlinedButton.icon(
       key: ValueKey('inbox-organise-${item.id}'),
       onPressed: () => _open(context),
       icon: const Icon(Icons.drive_file_move_outline, size: 18),
