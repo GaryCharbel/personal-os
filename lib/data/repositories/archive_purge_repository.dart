@@ -105,8 +105,9 @@ class ArchivePurgeRepository {
   /// item's [purge]: a project's tasks that aren't among them stay, an
   /// event's reminder goes with it, an occurrence changed on its own stays.
   /// One difference, in a side view: a task's reminder from the other side
-  /// (a moved task's) isn't that side's to delete, so it stays, without
-  /// its task ([PurgePart.otherSideReminder]).
+  /// (a moved task's) that is in the Archive itself isn't that side's to
+  /// delete, so it stays there, without its task
+  /// ([PurgePart.otherSideReminder]); a live one goes with its task.
   Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) =>
       _db.transaction(() => _emptyImpact(_Sets(env)));
 
@@ -133,11 +134,13 @@ class ArchivePurgeRepository {
         done += await _purgeReminders(ids);
       }
       // In a side view, a task's reminder from the other side (a moved
-      // task's) stays there, without its task.
-      if (sets.otherSide case final other?) {
+      // task's) that is in the Archive itself stays there, without its
+      // task. A live one goes with its task, as with one item's delete.
+      if (sets.keptReminder case final kept?) {
         await _db.customUpdate(
-          'UPDATE reminders SET task_id = NULL '
-          'WHERE task_id IN (${sets.tasks}) AND $other',
+          'UPDATE reminders SET task_id = NULL, updated_at = ? '
+          'WHERE task_id IN (${sets.tasks}) AND $kept',
+          variables: [Variable.withDateTime(DateTime.now())],
           updates: {_db.reminders},
         );
       }
@@ -174,7 +177,8 @@ class ArchivePurgeRepository {
     // and events.
     final allReminders =
         'SELECT id FROM reminders WHERE id IN (${s.reminders}) '
-        'OR (task_id IN (${s.tasks})${s.sameSide}) '
+        'OR (task_id IN (${s.tasks})'
+        '${s.keptReminder == null ? '' : ' AND NOT (${s.keptReminder})'}) '
         'OR event_id IN (${s.events})';
     String owned(EntityType type, String ids) =>
         "(owner_type = '${type.name}' AND owner_id IN ($ids))";
@@ -278,10 +282,11 @@ class ArchivePurgeRepository {
           'projects WHERE id IN (SELECT project_id FROM notes '
           'WHERE id IN (${s.notes})) AND id NOT IN (${s.projects})',
         ),
-        PurgePart.otherSideReminder: s.otherSide == null
+        PurgePart.otherSideReminder: s.keptReminder == null
             ? 0
             : await n(
-                'reminders WHERE task_id IN (${s.tasks}) AND ${s.otherSide}',
+                'reminders WHERE task_id IN (${s.tasks}) '
+                'AND ${s.keptReminder}',
               ),
       }),
     );
@@ -617,13 +622,13 @@ class _Sets {
 
   final String _env;
 
-  /// ` AND environment = '<view>'`, or nothing in All.
-  String get sameSide => _env;
-
-  /// `environment <> '<view>'` in a side view, else null.
-  String? get otherSide => _env.isEmpty
+  /// In a side view, which of its tasks' reminders stay (unlinked)
+  /// rather than go with them: those from the other side that are in the
+  /// Archive themselves. Null in All (they all go).
+  String? get keptReminder => _env.isEmpty
       ? null
-      : _env.replaceFirst(' AND ', '').replaceFirst(' = ', ' <> ');
+      : '${_env.replaceFirst(' AND ', '').replaceFirst(' = ', ' <> ')} '
+            'AND deleted_at IS NOT NULL';
 
   String _of(String table, [String more = '']) =>
       'SELECT id FROM $table WHERE deleted_at IS NOT NULL$more$_env';

@@ -568,6 +568,62 @@ void main() {
     expect(await reminders.getReminder(r2), isNull);
   });
 
+  for (final dismissed in [false, true]) {
+    test('in a side view, a LIVE other-side reminder of a deleted task goes '
+        'with it${dismissed ? ' (dismissed)' : ' (active)'}', () async {
+      final id = await tasks.create(title: 'Fix the tap', environment: work);
+      final r = await reminders.create(
+        title: 'Fix the tap',
+        environment: work,
+        remindAt: start,
+        taskId: id,
+      );
+      await tasks.moveToEnvironment([id], home);
+      await reminders.softDelete(r);
+      await tasks.softDelete([id]);
+      // Restored from the Work Archive: live again, quiet while its task
+      // is deleted.
+      await reminders.restore(r);
+      if (dismissed) await reminders.dismiss(r);
+      expect((await reminders.getReminder(r))!.deletedAt, isNull);
+
+      final impact = await purge.emptyImpactOf(env: home);
+      expect(impact.goes[PurgePart.reminder], 1);
+      expect(impact.kept.containsKey(PurgePart.otherSideReminder), isFalse);
+      final out = await purge.empty(env: home, shown: impact);
+      expect(out.changed, isFalse);
+      expect(await tasks.getTask(id), isNull);
+      expect(await reminders.getReminder(r), isNull);
+      expect(await count('notification_queue', "status = 'pending'"), 0);
+    });
+  }
+
+  test(
+    'the archived other-side reminder that stays is marked changed',
+    () async {
+      final id = await tasks.create(title: 'Fix the tap', environment: work);
+      final r = await reminders.create(
+        title: 'Fix the tap',
+        environment: work,
+        remindAt: start,
+        taskId: id,
+      );
+      await tasks.moveToEnvironment([id], home);
+      await reminders.softDelete(r);
+      await tasks.softDelete([id]);
+      await db.customStatement(
+        "UPDATE reminders SET updated_at = 1000 WHERE id = '$r'",
+      );
+      await purge.empty(
+        env: home,
+        shown: await purge.emptyImpactOf(env: home),
+      );
+      final kept = (await reminders.getReminder(r))!;
+      expect(kept.taskId, isNull);
+      expect(kept.updatedAt.isAfter(DateTime(2000)), isTrue);
+    },
+  );
+
   test('across the batch size: 801 tasks with a reminder each', () async {
     for (var i = 0; i < 801; i++) {
       final id = await tasks.create(title: 'Task $i', environment: work);
