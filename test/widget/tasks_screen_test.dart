@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
@@ -1299,6 +1300,18 @@ void main() {
       await tester.tap(find.textContaining('A very long task title').first);
       await settle(tester);
       expect(find.byKey(const Key('detail-title')), findsOneWidget);
+      // The whole long title shows: the field grows past three lines
+      // rather than hiding words.
+      final title = tester
+          .renderObjectList(
+            find.descendant(
+              of: find.byKey(const Key('detail-title')),
+              matching: find.byWidgetPredicate((_) => true),
+            ),
+          )
+          .whereType<RenderEditable>()
+          .first;
+      expect(title.size.height, greaterThan(3 * title.preferredLineHeight));
       expect(tester.takeException(), isNull, reason: 'the details panel');
       await reveal(tester, find.byKey(const Key('attach-files')));
       expect(tester.takeException(), isNull, reason: 'the details, scrolled');
