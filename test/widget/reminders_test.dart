@@ -135,6 +135,40 @@ void main() {
     expect(find.text('Stretch'), findsOneWidget);
   });
 
+  testWidgets('a task moved to the other side: its reminder shows on that '
+      'side', (tester) async {
+    final task = await tasks.create(
+      title: 'Website relaunch',
+      environment: LifeEnvironment.work,
+    );
+    await reminders.create(
+      title: 'Send the brief',
+      environment: LifeEnvironment.work,
+      remindAt: today.addDays(2).add(const Duration(hours: 9)),
+      taskId: task,
+    );
+    await open(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AppShell)),
+    );
+    void view(EnvironmentFilter f) =>
+        container.read(environmentFilterProvider.notifier).set(f);
+    view(EnvironmentFilter.work);
+    await settleApp(tester);
+    expect(find.text('Send the brief'), findsOneWidget);
+
+    await tester.runAsync(
+      () => container.read(taskRepositoryProvider).moveToEnvironment([
+        task,
+      ], LifeEnvironment.personal),
+    );
+    await settleApp(tester);
+    expect(find.text('Send the brief'), findsNothing);
+    view(EnvironmentFilter.personal);
+    await settleApp(tester);
+    expect(find.text('Send the brief'), findsOneWidget);
+  });
+
   testWidgets('deleted just before its time, Undo just after: it still goes '
       'off', (tester) async {
     // The reminders' own clock: 9:59:58 at the delete, 10:00:02 at Undo.
