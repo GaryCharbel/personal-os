@@ -1158,6 +1158,7 @@ Future<void> main() async {
     ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
     ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
     ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
   ]) {
     frames(
       'inbox_$name',
@@ -1201,6 +1202,43 @@ Future<void> main() async {
       },
     );
   }
+
+  // The Personal view's Empty: its own items and those with no side.
+  for (final (label, size) in sizes) {
+    frames(
+      'inbox_dark_${label}_personal',
+      size,
+      seed: _seedInbox,
+      body: (tester, db, shot, settle) async {
+        container(tester)
+            .read(environmentFilterProvider.notifier)
+            .set(EnvironmentFilter.personal);
+        await settle();
+        await shot('page');
+        await tester.tap(emptyButton);
+        await shot('empty_confirm');
+        await tester.tap(understood);
+        await settle();
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await shot('emptied');
+      },
+    );
+  }
+
+  // Every group at once, in order: a tall render.
+  frames(
+    'all_groups_dark_1600_tall',
+    const Size(1600, 3400),
+    seed: (db) async {
+      await _seed(db);
+      await _seedHabits(db);
+      await _seedInbox(db);
+      await _seedArchivedTasks(db);
+    },
+    body: (tester, db, shot, settle) async {
+      await shot('page');
+    },
+  );
 
   frames(
     'inbox_dark_min_1100_large_text',
