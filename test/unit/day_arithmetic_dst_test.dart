@@ -5,17 +5,7 @@ import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/calendar/application/calendar.dart';
 
-/// The first local day in 2026–2028 whose midnight doesn't exist on this
-/// machine (the clocks go forward at 00:00), or null in a zone without one.
-DateTime? hostMidnightGap() {
-  for (var d = DateTime.utc(2026); d.year < 2029; d = d.add(_day)) {
-    final local = DateTime(d.year, d.month, d.day);
-    if (local.hour != 0) return local;
-  }
-  return null;
-}
-
-const _day = Duration(days: 1);
+import '../helpers/gap_zone.dart';
 
 void main() {
   // These only bite on a machine whose time zone moves its clocks forward

@@ -7,6 +7,7 @@ import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 
+import '../helpers/gap_zone.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -394,6 +395,104 @@ void main() {
       final days = (await starts(id)).map((d) => (d.day, d.hour)).toList();
       expect(days, [(8, 10), (22, 10), (29, 10)], reason: 'the 15th stays out');
     });
+
+    // Only bites in a zone whose clocks go forward at midnight; skipped
+    // elsewhere, CI (UTC) included. The pure rule is checked everywhere in
+    // test/unit/shift_across_gap_test.dart.
+    final gap = hostMidnightGap();
+    test(
+      'an all-day series moved across, onto or off a day with no midnight '
+      'keeps what it skipped out',
+      () async {
+        DateTime day(int offset) =>
+            DateTime(gap!.year, gap.month, gap.day + offset);
+        final id = await events.create(
+          title: 'Website relaunch',
+          environment: LifeEnvironment.work,
+          startAt: day(-1),
+          endAt: day(0),
+          allDay: true,
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.daily,
+          ),
+        );
+        // The days shown, as day(n) offsets.
+        Future<List<int>> shown() async => [
+          for (final o in EventRepository.expand(
+            [(await events.getEvent(id))!],
+            day(-3),
+            day(8),
+          ))
+            DateTime.utc(
+              o.start.year,
+              o.start.month,
+              o.start.day,
+            ).difference(DateTime.utc(gap!.year, gap.month, gap.day)).inDays,
+        ];
+        Future<void> skip(int offset) async {
+          final e = (await events.getEvent(id))!;
+          final o = EventRepository.expand([e], day(offset), day(offset + 1));
+          await events.skipOccurrence(id, o.single.start);
+        }
+
+        // "Only this one" deleted: the day with no midnight, and day 2.
+        await skip(0);
+        await skip(2);
+        expect(await shown(), [-1, 1, 3, 4, 5, 6, 7]);
+        // Two days later, across that day.
+        await events.reschedule(id, day(1), newEnd: day(2));
+        expect(await shown(), [1, 3, 5, 6, 7]);
+        // Onto it (its occurrences now all fall at 01:00).
+        await events.reschedule(id, day(0), newEnd: day(1));
+        expect(await shown(), [0, 2, 4, 5, 6, 7]);
+        // And off it again.
+        await events.reschedule(id, day(1), newEnd: day(2));
+        expect(await shown(), [1, 3, 5, 6, 7]);
+      },
+      skip: gap == null
+          ? 'this time zone has no day without a midnight'
+          : false,
+    );
+
+    test(
+      'an all-day series made timed keeps a skipped day with no midnight out',
+      () async {
+        DateTime day(int offset, [int hour = 0]) =>
+            DateTime(gap!.year, gap.month, gap.day + offset, hour);
+        final id = await events.create(
+          title: 'Website relaunch',
+          environment: LifeEnvironment.work,
+          startAt: day(-1),
+          endAt: day(0),
+          allDay: true,
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.daily,
+          ),
+        );
+        final e = (await events.getEvent(id))!;
+        await events.skipOccurrence(
+          id,
+          EventRepository.expand([e], day(0), day(1)).single.start,
+        );
+        await events.update(
+          id,
+          EventsCompanion(
+            allDay: const Value(false),
+            startAt: Value(day(-1, 9)),
+            endAt: Value(day(-1, 10)),
+          ),
+        );
+        final shown = EventRepository.expand(
+          [(await events.getEvent(id))!],
+          day(-1),
+          day(3),
+        ).map((o) => o.start);
+        expect(shown, [day(-1, 9), day(1, 9), day(2, 9)]);
+      },
+      skip: gap == null
+          ? 'this time zone has no day without a midnight'
+          : false,
+    );
 
     test('no longer repeating: nothing skipped is kept', () async {
       final id = await event(at: first, remind: null, repeat: weekly);
