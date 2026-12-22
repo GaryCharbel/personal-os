@@ -119,6 +119,16 @@ class ArchiveEntry {
   /// line can be very long).
   String get quote => kind == ArchiveKind.inbox ? inboxQuote(title) : title;
 
+  /// The most of [hoverText] a tooltip or screen reader is given.
+  static const hoverMax = 500;
+
+  /// What its tooltip and screen-reader label hold: the whole text (an
+  /// Inbox item's can be 4,000 characters), cut at [hoverMax] with "…".
+  String get hoverText {
+    final t = fullText ?? title;
+    return t.length <= hoverMax ? t : '${t.substring(0, hoverMax)}…';
+  }
+
   /// Unique across kinds (ids are only unique within one table).
   String get key => '${kind.name}:$id';
 

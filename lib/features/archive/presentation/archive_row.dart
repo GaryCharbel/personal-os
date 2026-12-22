@@ -87,7 +87,7 @@ class ArchiveRow extends StatelessWidget {
       child: Semantics(
         container: true,
         label: [
-          '${e.kind.noun} ${e.fullText ?? e.title}',
+          '${e.kind.noun} ${e.hoverText}',
           ago,
           ?e.detail,
           if (e.wasArchived) 'archived before it was deleted',
@@ -167,7 +167,7 @@ class ArchiveRow extends StatelessWidget {
           children: [
             Flexible(
               child: Tooltip(
-                message: e.fullText ?? e.title,
+                message: e.hoverText,
                 waitDuration: const Duration(milliseconds: 500),
                 child: Text(
                   e.title,

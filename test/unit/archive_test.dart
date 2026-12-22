@@ -260,6 +260,24 @@ void main() {
       );
     });
 
+    test('a long text is capped for its tooltip and screen reader', () {
+      final long = 'x' * 4000;
+      final e = archiveGroupsOf(
+        inboxItems: [_inbox('i', day(2), content: long)],
+      ).single.entries.single;
+      expect(e.hoverText, '${'x' * 500}…');
+      final short = archiveGroupsOf(
+        inboxItems: [_inbox('s', day(2), content: 'Buy stamps')],
+      ).single.entries.single;
+      expect(short.hoverText, 'Buy stamps');
+      expect(
+        archiveGroupsOf(
+          tasks: [_task('t', day(2))],
+        ).single.entries.single.hoverText,
+        'Task t',
+      );
+    });
+
     test('in words: quoted short, restored as waiting, counted', () {
       const long =
           'Ask the landlord about the boiler service and the window '

@@ -1534,7 +1534,7 @@ void main() {
       tester,
     ) async {
       final long =
-          '${'Ask the landlord about the boiler service and the window ' * 8}'
+          '${'Ask the landlord about the boiler service and the window ' * 12}'
           '\nand the second line';
       final id = await deletedItem(long, DateTime(2030, 3, 9));
       for (var i = 0; i < 15; i++) {
@@ -1549,6 +1549,17 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await open(tester, size: const Size(1100, 700));
         expect(tester.takeException(), isNull, reason: 'list at $scale');
+        // Its tooltip holds at most about 500 characters, not 4,000.
+        final tip = tester.widget<Tooltip>(
+          find
+              .ancestor(
+                of: find.byKey(ValueKey('archive-title-inbox:$id')),
+                matching: find.byType(Tooltip),
+              )
+              .first,
+        );
+        expect(tip.message!.length, lessThanOrEqualTo(501));
+        expect(tip.message, endsWith('…'));
         final button = find.byKey(ValueKey('archive-purge-inbox:$id'));
         expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
         await tester.tap(button);
