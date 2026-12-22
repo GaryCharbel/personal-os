@@ -87,6 +87,35 @@ class DateFormats {
   }
 }
 
+/// How long before [now] [then] was, in words: "just now", "5 minutes ago",
+/// "2 hours ago", "yesterday", "3 days ago", "2 weeks ago", "4 months ago",
+/// "1 year ago". Within today it counts by the clock, before that by
+/// calendar days (so 23:50 yesterday is "yesterday" at 00:10). A time
+/// after [now] is "just now".
+String relativeAgo(DateTime then, DateTime now) {
+  final a = then.toLocal(), b = now.toLocal();
+  String plural(int n, String unit) => '$n $unit${n == 1 ? '' : 's'} ago';
+  if (!a.isBefore(b)) return 'just now';
+  if (a.isSameDay(b)) {
+    final minutes = b.difference(a).inMinutes;
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return plural(minutes, 'minute');
+    return plural(minutes ~/ 60, 'hour');
+  }
+  // Calendar days compared in UTC: local midnights can be 23 or 25 hours
+  // apart across a daylight-saving change.
+  final days = DateTime.utc(
+    b.year,
+    b.month,
+    b.day,
+  ).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
+  if (days == 1) return 'yesterday';
+  if (days < 14) return plural(days, 'day');
+  if (days < 60) return plural(days ~/ 7, 'week');
+  if (days < 365) return plural(days ~/ 30, 'month');
+  return plural(days ~/ 365, 'year');
+}
+
 String formatMinutes(int minutes) {
   if (minutes < 60) return '${minutes}m';
   final h = minutes ~/ 60;

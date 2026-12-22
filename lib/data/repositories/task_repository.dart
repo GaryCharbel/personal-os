@@ -1127,16 +1127,21 @@ class TaskRepository {
 
   /// Undeletes (Undo, or from the Archive). The reminders deleting dismissed
   /// come back too; ones whose time passed meanwhile count as delivered.
-  Future<void> restore(Iterable<String> ids) => _db.transaction(() async {
+  /// Tasks that aren't deleted (already back, or deleted for good) are
+  /// skipped. True when at least one came back.
+  Future<bool> restore(Iterable<String> ids) => _db.transaction(() async {
+    var any = false;
     for (final id in ids) {
       final deletedAt = (await getTask(id))?.deletedAt;
+      if (deletedAt == null) continue;
+      any = true;
       await (_db.update(_t)..where((t) => t.id.equals(id))).write(
         TasksCompanion(
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now()),
         ),
       );
-      if (deletedAt != null) await _reminderSync?.restored(id, deletedAt);
+      await _reminderSync?.restored(id, deletedAt);
       final task = await getTask(id);
       await _activity.log(
         EntityType.task,
@@ -1146,6 +1151,7 @@ class TaskRepository {
         projectId: task?.projectId,
       );
     }
+    return any;
   });
 
   /// Permanent removal (Archive → Delete forever).

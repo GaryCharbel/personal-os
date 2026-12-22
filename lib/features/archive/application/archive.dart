@@ -1,0 +1,245 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/providers.dart';
+import '../../../data/db/app_database.dart';
+import '../../notes/application/notes.dart';
+
+/// The kinds of things the Archive holds, in the order the page shows them.
+/// A new kind (habits) is added here and to [archiveGroupsOf], with its
+/// provider in [archiveProvider] and its restore in ArchiveActions.
+enum ArchiveKind {
+  task('Tasks', 'task'),
+  project('Projects', 'project'),
+  event('Events', 'event'),
+  reminder('Reminders', 'reminder'),
+  note('Notes', 'note');
+
+  const ArchiveKind(this.label, this.noun);
+
+  /// The group's title.
+  final String label;
+
+  /// One of them, in a sentence ("this task").
+  final String noun;
+}
+
+/// One deleted thing on the Archive page.
+class ArchiveEntry {
+  const ArchiveEntry({
+    required this.kind,
+    required this.id,
+    required this.title,
+    required this.environment,
+    required this.deletedAt,
+    this.parentDeleted = false,
+    this.parentTitle,
+    this.parentId,
+  });
+
+  final ArchiveKind kind;
+  final String id;
+  final String title;
+  final LifeEnvironment environment;
+  final DateTime deletedAt;
+
+  /// A task or note whose project is deleted too: restoring it doesn't
+  /// bring the project back, so the page points to the project's own row.
+  final bool parentDeleted;
+
+  /// That project's name and id (only when [parentDeleted]).
+  final String? parentTitle;
+  final String? parentId;
+
+  /// Unique across kinds (ids are only unique within one table).
+  String get key => '${kind.name}:$id';
+
+  @override
+  bool operator ==(Object other) =>
+      other is ArchiveEntry &&
+      other.kind == kind &&
+      other.id == id &&
+      other.title == title &&
+      other.environment == environment &&
+      other.deletedAt == deletedAt &&
+      other.parentDeleted == parentDeleted &&
+      other.parentTitle == parentTitle &&
+      other.parentId == parentId;
+
+  @override
+  int get hashCode => Object.hash(
+    kind,
+    id,
+    title,
+    environment,
+    deletedAt,
+    parentDeleted,
+    parentTitle,
+    parentId,
+  );
+
+  @override
+  String toString() => 'ArchiveEntry($key, $title)';
+}
+
+/// One kind's deleted things, most recently deleted first.
+typedef ArchiveGroup = ({ArchiveKind kind, List<ArchiveEntry> entries});
+
+/// The Archive page: the deleted [tasks], [projects], [events], [reminders]
+/// and [notes], grouped by kind in [ArchiveKind] order, each group most
+/// recently deleted first; only [env]'s when given, and empty groups left
+/// out. A task or note whose project is in [projects] (deleted too) is
+/// marked [ArchiveEntry.parentDeleted]. Reminders that belong to an event
+/// are left out: they come and go with their event. Pure.
+List<ArchiveGroup> archiveGroupsOf({
+  List<Task> tasks = const [],
+  List<Project> projects = const [],
+  List<Event> events = const [],
+  List<Reminder> reminders = const [],
+  List<Note> notes = const [],
+  LifeEnvironment? env,
+}) {
+  final deletedProjects = {
+    for (final p in projects)
+      if (p.deletedAt != null) p.id: p,
+  };
+  ArchiveEntry entry(
+    ArchiveKind kind,
+    String id,
+    String title,
+    LifeEnvironment environment,
+    DateTime deletedAt, {
+    String? projectId,
+  }) {
+    final parent = projectId == null ? null : deletedProjects[projectId];
+    return ArchiveEntry(
+      kind: kind,
+      id: id,
+      title: title,
+      environment: environment,
+      deletedAt: deletedAt,
+      parentDeleted: parent != null,
+      parentTitle: parent?.name,
+      parentId: parent?.id,
+    );
+  }
+
+  final all = <ArchiveEntry>[
+    for (final t in tasks)
+      if (t.deletedAt case final at?)
+        entry(
+          ArchiveKind.task,
+          t.id,
+          t.title,
+          t.environment,
+          at,
+          projectId: t.projectId,
+        ),
+    for (final p in projects)
+      if (p.deletedAt case final at?)
+        entry(ArchiveKind.project, p.id, p.name, p.environment, at),
+    for (final e in events)
+      if (e.deletedAt case final at?)
+        entry(ArchiveKind.event, e.id, e.title, e.environment, at),
+    for (final r in reminders)
+      if (r.deletedAt case final at? when r.eventId == null)
+        entry(ArchiveKind.reminder, r.id, r.title, r.environment, at),
+    for (final n in notes)
+      if (n.deletedAt case final at?)
+        entry(
+          ArchiveKind.note,
+          n.id,
+          noteHeading(n),
+          n.environment,
+          at,
+          projectId: n.projectId,
+        ),
+  ];
+  final by = <ArchiveKind, List<ArchiveEntry>>{};
+  for (final e in all) {
+    if (env != null && e.environment != env) continue;
+    by.putIfAbsent(e.kind, () => []).add(e);
+  }
+  for (final list in by.values) {
+    list.sort((a, b) {
+      final c = b.deletedAt.compareTo(a.deletedAt);
+      return c != 0 ? c : a.id.compareTo(b.id);
+    });
+  }
+  return [
+    for (final k in ArchiveKind.values)
+      if (by[k] case final list? when list.isNotEmpty) (kind: k, entries: list),
+  ];
+}
+
+/// Deleted tasks, live.
+final deletedTasksProvider = StreamProvider.autoDispose<List<Task>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchDeleted(),
+);
+
+/// Deleted projects, live.
+final deletedProjectsProvider = StreamProvider.autoDispose<List<Project>>(
+  (ref) => ref.watch(projectRepositoryProvider).watchDeleted(),
+);
+
+/// Deleted events, live.
+final deletedEventsProvider = StreamProvider.autoDispose<List<Event>>(
+  (ref) => ref.watch(eventRepositoryProvider).watchDeleted(),
+);
+
+/// Deleted reminders, live.
+final deletedRemindersProvider = StreamProvider.autoDispose<List<Reminder>>(
+  (ref) => ref.watch(reminderRepositoryProvider).watchDeleted(),
+);
+
+/// Deleted notes, live.
+final deletedNotesProvider = StreamProvider.autoDispose<List<Note>>(
+  (ref) => ref.watch(noteRepositoryProvider).watchDeleted(),
+);
+
+/// The Archive page, live, for the Work/Personal view: loading until every
+/// kind is in, and an error in any one is the page's error.
+final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
+  ref,
+) {
+  final env = ref.watch(environmentFilterProvider).environment;
+  final tasks = ref.watch(deletedTasksProvider);
+  final projects = ref.watch(deletedProjectsProvider);
+  final events = ref.watch(deletedEventsProvider);
+  final reminders = ref.watch(deletedRemindersProvider);
+  final notes = ref.watch(deletedNotesProvider);
+  for (final v in <AsyncValue<Object>>[
+    tasks,
+    projects,
+    events,
+    reminders,
+    notes,
+  ]) {
+    if (v.hasError) return AsyncError(v.error!, v.stackTrace!);
+  }
+  if (!tasks.hasValue ||
+      !projects.hasValue ||
+      !events.hasValue ||
+      !reminders.hasValue ||
+      !notes.hasValue) {
+    return const AsyncLoading();
+  }
+  return AsyncData(
+    archiveGroupsOf(
+      tasks: tasks.value!,
+      projects: projects.value!,
+      events: events.value!,
+      reminders: reminders.value!,
+      notes: notes.value!,
+      env: env,
+    ),
+  );
+});
+
+/// Refetches every kind (the error state's Try again).
+void reloadArchive(WidgetRef ref) {
+  ref.invalidate(deletedTasksProvider);
+  ref.invalidate(deletedProjectsProvider);
+  ref.invalidate(deletedEventsProvider);
+  ref.invalidate(deletedRemindersProvider);
+  ref.invalidate(deletedNotesProvider);
+}

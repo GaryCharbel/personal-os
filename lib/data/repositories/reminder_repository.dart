@@ -404,20 +404,44 @@ class ReminderRepository {
     await syncQueue(id);
   });
 
-  Future<void> restore(String id) => _db.transaction(() async {
+  /// Undeletes reminder [id] (Undo, or from the Archive). A one-time
+  /// reminder whose moment passed counts as delivered instead of firing now
+  /// as "missed"; a snooze that ran out is dropped. False when it isn't
+  /// deleted (already back, or deleted for good). [now] is for tests.
+  Future<bool> restore(String id, {DateTime? now}) => _db.transaction(() async {
+    final r = await getReminder(id);
+    if (r == null || r.deletedAt == null) return false;
+    final at = now ?? DateTime.now();
+    final fired = r.lastFiredAt != null && !r.lastFiredAt!.isBefore(r.remindAt);
+    final snoozePassed = r.snoozedUntil != null && !r.snoozedUntil!.isAfter(at);
+    final passed =
+        r.recurrence == null &&
+        !fired &&
+        !r.remindAt.isAfter(at) &&
+        (r.snoozedUntil == null || snoozePassed);
     await (_db.update(_r)..where((r) => r.id.equals(id))).write(
       RemindersCompanion(
         deletedAt: const Value(null),
-        updatedAt: Value(DateTime.now()),
+        updatedAt: Value(at),
+        snoozedUntil: snoozePassed && r.recurrence == null
+            ? const Value(null)
+            : const Value.absent(),
+        lastFiredAt: passed ? Value(r.remindAt) : const Value.absent(),
       ),
     );
     await syncQueue(id);
+    return true;
   });
 
   Future<void> purge(String id) =>
       (_db.delete(_r)..where((r) => r.id.equals(id))).go();
+
+  /// Deleted reminders, the most recently deleted first.
   Stream<List<Reminder>> watchDeleted() =>
-      (_db.select(_r)..where((r) => r.deletedAt.isNotNull())).watch();
+      (_db.select(_r)
+            ..where((r) => r.deletedAt.isNotNull())
+            ..orderBy([(r) => OrderingTerm.desc(r.deletedAt)]))
+          .watch();
 
   /// [start] less a reminder's lead of [minutes]. Whole days count by the
   /// calendar ("1 day before" a 9:00 event is 9:00 the day before, also
