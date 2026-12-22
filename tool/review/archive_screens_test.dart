@@ -646,6 +646,72 @@ Future<void> main() async {
     },
   );
 
+  // Empty: the button, the question with its totals in All and in the Work
+  // view, ticked, the toast and the empty page afterwards.
+  final emptyButton = find.byKey(const Key('archive-empty-button'));
+  final understood = find.byKey(const Key('archive-empty-understood'));
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'empty_$name',
+      size,
+      theme: mode,
+      body: (tester, db, shot, settle) async {
+        await tabTo(tester, emptyButton);
+        await shot('button_focused');
+        await tester.tap(emptyButton);
+        await shot('confirm_all');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+        await settle();
+        await tester.tap(emptyButton);
+        await settle();
+        await tester.tap(understood);
+        await shot('confirm_work_ticked');
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await shot('done');
+        messenger(tester).clearSnackBars();
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+        await settle();
+        await tester.tap(emptyButton);
+        await settle();
+        await tester.tap(understood);
+        await settle();
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await settle();
+        messenger(tester).clearSnackBars();
+        await shot('empty_page');
+      },
+    );
+  }
+
+  // Large text at the smallest window: the question still fits.
+  frames(
+    'empty_dark_min_1100_large_text',
+    min,
+    seed: (db) async {
+      await _seed(db);
+      await _seedPurge(db);
+    },
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+      await tester.tap(emptyButton);
+      await shot('confirm');
+    },
+  );
+
   // A repeating event with a date left out: the whole series goes; an
   // occurrence changed on its own stays.
   for (final (label, size) in sizes) {
