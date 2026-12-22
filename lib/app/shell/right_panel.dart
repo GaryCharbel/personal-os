@@ -91,6 +91,12 @@ class _MiniCalendarState extends ConsumerState<MiniCalendar> {
   Widget build(BuildContext context) {
     final g = context.glass;
     final today = ref.watch(todayProvider);
+    // Showing this month when the date changes: turn to the new one.
+    ref.listen(todayProvider, (was, now) {
+      if (was != null && _month == was.startOfMonth) {
+        setState(() => _month = now.startOfMonth);
+      }
+    });
     final selected = ref.watch(selectedDayProvider);
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final gridStart = _month.startOfWeek(weekStart);
