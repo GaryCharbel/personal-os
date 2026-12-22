@@ -51,6 +51,7 @@ dependencies:
   material_ui: ^1.13.0
   screen_retriever: ^0.2.2
   hotkey_manager: ^0.4.1
+  markdown: ^7.4.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

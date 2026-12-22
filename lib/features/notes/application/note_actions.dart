@@ -1,5 +1,7 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
@@ -8,6 +10,11 @@ import '../../../data/repositories/note_repository.dart';
 import '../../../services/logger.dart';
 import 'note_draft.dart';
 import 'notes.dart';
+
+/// Opens an address outside the app (tests replace it).
+final linkOpenerProvider = Provider<Future<bool> Function(Uri)>(
+  (ref) => launchUrl,
+);
 
 /// User-facing note operations: each reports what happened (with Undo) or
 /// an actionable error. Like ProjectActions, they hold the app's container
@@ -50,19 +57,29 @@ class NoteActions {
     );
   }
 
+  /// [n]'s tag names, to open it in the editor; null when they couldn't
+  /// be read (it said why).
+  Future<List<String>?> tagsOf(Note n) => _guard(
+    'open the note',
+    () async => [for (final t in await _repo.getNoteTags(n.id)) t.name],
+  );
+
   /// Saves [draft] as a new note, or as [editing] changed. True when it was
   /// saved (the editor closes); otherwise it said why.
   Future<bool> save(NoteDraft draft, {Note? editing}) async {
     final saved = await _guard('save the note', () async {
-      if (editing == null) {
-        await _repo.create(
-          environment: draft.environment,
-          title: draft.title,
-          body: draft.body,
-        );
-        return true;
+      try {
+        return await _write(draft, editing);
+      } on NoteLinkException catch (e) {
+        // Trying again wouldn't help: say what to change.
+        if (_messenger.mounted) {
+          Toast.errorOn(
+            _messenger,
+            'Couldn’t save the note: ${e.message}. Nothing was changed.',
+          );
+        }
+        return null;
       }
-      return _repo.edit(editing.id, title: draft.title, body: draft.body);
     });
     if (saved == null) return false;
     if (!saved) {
@@ -76,6 +93,69 @@ class NoteActions {
       );
     }
     return true;
+  }
+
+  Future<bool> _write(NoteDraft draft, Note? editing) async {
+    if (editing == null) {
+      await _repo.create(
+        environment: draft.environment,
+        title: draft.title,
+        body: draft.body,
+        tags: draft.tags,
+        projectId: draft.projectId,
+        taskId: draft.taskId,
+      );
+      return true;
+    }
+    return _repo.edit(
+      editing.id,
+      title: draft.title,
+      body: draft.body,
+      tags: draft.tags,
+      projectId: Value(draft.projectId),
+      taskId: Value(draft.taskId),
+    );
+  }
+
+  /// Saves a checklist tick on [note] at once, without a message (the box
+  /// says it). True when it's saved; otherwise it said why.
+  Future<bool> saveTick(NoteDraft draft, Note note) async {
+    final ok = await _guard(
+      'save the tick',
+      () => _repo.edit(note.id, title: draft.title, body: draft.body),
+    );
+    if (ok == false) _gone('the tick wasn’t saved');
+    return ok ?? false;
+  }
+
+  /// Opens a link from a note in the browser (or mail app). Only web and
+  /// mail addresses: a note never starts a program or opens a file.
+  Future<void> openLink(String href) async {
+    final uri = Uri.tryParse(href.trim());
+    const allowed = {'http', 'https', 'mailto'};
+    if (uri == null || !allowed.contains(uri.scheme.toLowerCase())) {
+      if (_messenger.mounted) {
+        Toast.errorOn(
+          _messenger,
+          'That link wasn’t opened: notes only open web (http, https) and '
+          'mail addresses. Copy it from the note’s text if you need it.',
+        );
+      }
+      return;
+    }
+    var opened = false;
+    try {
+      opened = await _container.read(linkOpenerProvider)(uri);
+    } on Object catch (e, st) {
+      log.error('note link failed', e, st);
+    }
+    if (!opened && _messenger.mounted) {
+      Toast.errorOn(
+        _messenger,
+        'Couldn’t open $href: no app on this computer took it. Copy the '
+        'address into your browser.',
+      );
+    }
   }
 
   /// Pins [n], or unpins it. The card moving says it worked.

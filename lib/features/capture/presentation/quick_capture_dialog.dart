@@ -10,6 +10,7 @@ import '../../../core/widgets/glass.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/parsed_capture.dart';
 import '../../../domain/services/category_suggester.dart';
+import '../../notes/application/notes.dart';
 import '../../tasks/application/task_list.dart';
 import '../application/capture.dart';
 
@@ -117,9 +118,13 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
     final c = _parsed;
     if (c == null || captureTitle(c).isEmpty || _saving) return;
     setState(() => _saving = true);
-    final id = await CaptureActions.of(
-      context,
-    ).saveAsTask(c, category: _categoryFor(c, ref.read).category);
+    final actions = CaptureActions.of(context);
+    final id = c.kind == CaptureKind.note
+        ? await actions.saveAsNote(c)
+        : await actions.saveAsTask(
+            c,
+            category: _categoryFor(c, ref.read).category,
+          );
     if (!mounted) return;
     if (id != null) {
       Navigator.of(context).pop(true);
@@ -167,7 +172,8 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                     message:
                         'Write it as you would say it: "Finish Acme landing '
                         'page tomorrow at 3 PM #design !!", "call mum every '
-                        'sunday", "gym in 2 hours for 1h". Enter adds it.',
+                        'sunday", "gym in 2 hours for 1h". Start with "note:" for a '
+                        'note. Enter adds it.',
                     child: Icon(
                       Icons.info_outline_rounded,
                       size: 16,
@@ -239,8 +245,15 @@ class _QuickCaptureState extends ConsumerState<QuickCaptureDialog> {
                   FilledButton.icon(
                     key: const Key('capture-add'),
                     onPressed: canAdd ? _confirm : null,
-                    icon: const Icon(Icons.add_task_rounded, size: 18),
-                    label: const Text('Add task'),
+                    icon: Icon(
+                      c?.kind == CaptureKind.note
+                          ? Icons.sticky_note_2_outlined
+                          : Icons.add_task_rounded,
+                      size: 18,
+                    ),
+                    label: Text(
+                      c?.kind == CaptureKind.note ? 'Add note' : 'Add task',
+                    ),
                   ),
                 ],
               ),
@@ -282,11 +295,18 @@ class _Interpretation extends ConsumerWidget {
     final now = DateTime.now();
     final reminder = reminderTimeFor(capture, now);
     final when = reminder.at ?? capture.dateTime(now);
-    final title = captureTitle(capture);
+    final isNote = capture.kind == CaptureKind.note;
+    final note = isNote ? captureNote(capture) : null;
+    // (a note with no title is known by its first line)
+    final title = note == null
+        ? captureTitle(capture)
+        : note.title.isNotEmpty
+        ? note.title
+        : plainLine(note.body.split('\n').first);
 
     final rows = <(String, Widget)>[
       (
-        'Task',
+        isNote ? 'Note' : 'Task',
         Text(
           title.isEmpty ? 'Add a few words to say what it is' : title,
           key: const Key('capture-title'),
@@ -372,7 +392,18 @@ class _Interpretation extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
-      if (category != null || categories.isNotEmpty)
+      if (note != null && note.title.isNotEmpty && note.body.isNotEmpty)
+        (
+          'Text',
+          Text(
+            note.body,
+            key: const Key('capture-note-text'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      if (!isNote && (category != null || categories.isNotEmpty))
         (
           'Category',
           _CategoryPicker(
@@ -432,8 +463,7 @@ class _Interpretation extends ConsumerWidget {
                 ],
               ),
             ),
-          if (capture.kind == CaptureKind.event ||
-              capture.kind == CaptureKind.note)
+          if (capture.kind == CaptureKind.event)
             Padding(
               padding: const EdgeInsets.only(top: Insets.sm),
               child: Text(

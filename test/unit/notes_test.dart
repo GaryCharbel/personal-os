@@ -50,6 +50,61 @@ void main() {
     });
   });
 
+  group('search and tags', () {
+    Tag tag(String id, String name) => Tag(
+      id: id,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+      name: name,
+      color: 0xFF4D8DFF,
+      environment: LifeEnvironment.work,
+    );
+    final trip = note('a', title: 'Trip to Rome', body: 'Book FLIGHTS');
+    final ideas = note('b', title: 'Ideas', body: 'École de cuisine');
+    final tags = {
+      'a': [tag('t1', 'travel')],
+      'b': [tag('t2', 'Someday'), tag('t1', 'travel')],
+    };
+
+    test('every word, anywhere, whatever the capitals', () {
+      expect(noteMatches(trip, const [], 'rome flights'), isTrue);
+      expect(noteMatches(trip, const [], 'rome hotel'), isFalse);
+      expect(noteMatches(ideas, const [], 'école'), isTrue);
+      expect(noteMatches(ideas, const [], 'ÉCOLE'), isTrue);
+      expect(noteMatches(trip, const [], '   '), isTrue);
+    });
+
+    test('tag names count too, with or without the #', () {
+      expect(noteMatches(ideas, tags['b']!, 'someday'), isTrue);
+      expect(noteMatches(ideas, tags['b']!, '#some'), isTrue);
+      expect(noteMatches(trip, tags['a']!, 'someday'), isFalse);
+    });
+
+    test('the page narrowed by a search, a tag, or both', () {
+      var page = notesPageOf([trip, ideas], tags: tags, query: 'rome');
+      expect(page.others.map((n) => n.id), ['a']);
+      expect(page.hidden, 1);
+      page = notesPageOf([trip, ideas], tags: tags, tagId: 't2');
+      expect(page.others.map((n) => n.id), ['b']);
+      page = notesPageOf([trip, ideas], tags: tags, tagId: 't1', query: 'x');
+      expect(page.others, isEmpty);
+      expect(page.hidden, 2);
+      page = notesPageOf([trip, ideas], tags: tags);
+      expect(page.hidden, 0);
+    });
+
+    test('tags in use: by name, with how many notes', () {
+      final inUse = tagsInUse([trip, ideas], tags);
+      expect(inUse.map((t) => '${t.tag.name} ${t.count}'), [
+        'Someday 1',
+        'travel 2',
+      ]);
+      // A deleted note's tags don't count.
+      final gone = note('b', deletedAt: DateTime(2026));
+      expect(tagsInUse([trip, gone], tags).map((t) => t.tag.name), ['travel']);
+    });
+  });
+
   group('how a note reads on its card', () {
     test('its title is its heading; the text is the preview', () {
       final n = note('a', title: ' Trip ', body: 'Book flights\nPack');
@@ -145,6 +200,36 @@ void main() {
       expect(
         empty.copyWith(body: 'x' * (NoteDraft.maxBody + 1)).problem,
         contains('split it'),
+      );
+    });
+
+    test('tags: added once, cleaned; removed whatever the capitals', () {
+      var d = empty.withTag(' #Travel ').withTag('travel').withTag('  ');
+      expect(d.tags, ['Travel']);
+      d = d.withTag('ideas');
+      expect(d.withoutTag('TRAVEL').tags, ['ideas']);
+      // The same tags in another order aren't a change.
+      expect(d.sameAs(d.copyWith(tags: ['Ideas', 'travel'])), isTrue);
+      expect(d.sameAs(d.copyWith(tags: ['ideas'])), isFalse);
+    });
+
+    test('a tag is what follows its #s; nothing but #s is no tag', () {
+      expect(empty.withTag('# #x').tags, ['x']);
+      expect(empty.withTag('##big idea ').tags, ['big idea']);
+      expect(empty.withTag('# #').tags, isEmpty);
+      // (a # inside stays)
+      expect(empty.withTag('c#').tags, ['c#']);
+    });
+
+    test('too many tags, or one too long, says so', () {
+      final many = empty.copyWith(
+        title: 'T',
+        tags: [for (var i = 0; i < 21; i++) 'tag$i'],
+      );
+      expect(many.problem, contains('21 tags'));
+      expect(
+        empty.copyWith(title: 'T', tags: ['x' * 51]).problem,
+        contains('too long'),
       );
     });
 
