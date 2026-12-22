@@ -44,6 +44,14 @@ void main() {
     await tester.pump();
   }
 
+  /// Types [text] and waits until the search of records has come back.
+  Future<void> typeAndWait(WidgetTester tester, String text) async {
+    await tester.enterText(field, text);
+    await tester.pump();
+    await tester.pump(CommandPalette.searchDelay);
+    await settleApp(tester);
+  }
+
   String location(WidgetTester tester) => GoRouter.of(
     tester.element(find.byType(AppShell)),
   ).routerDelegate.currentConfiguration.uri.toString();
@@ -229,10 +237,9 @@ void main() {
   testWidgets('no match says so; Enter then does nothing', (tester) async {
     await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
     await ctrl(tester, LogicalKeyboardKey.keyK);
-    await tester.enterText(field, 'zebra crossing');
-    await tester.pump();
+    await typeAndWait(tester, 'zebra crossing');
     expect(find.byKey(const Key('palette-empty')), findsOneWidget);
-    expect(find.text('No page matches “zebra crossing”'), findsOneWidget);
+    expect(find.text('Nothing matches “zebra crossing”'), findsOneWidget);
     await press(tester, LogicalKeyboardKey.enter);
     await settleApp(tester);
     expect(field, findsOneWidget);
@@ -310,8 +317,7 @@ void main() {
     await tester.enterText(field, 'very long');
     await tester.pump();
     expect(tester.takeException(), isNull);
-    await tester.enterText(field, 'nothing like this at all, at all');
-    await tester.pump();
+    await typeAndWait(tester, 'nothing like this at all, at all');
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('palette-empty')), findsOneWidget);
   });
@@ -370,7 +376,11 @@ void main() {
     expect(heard.length, lessThan(word.length));
     await tester.enterText(field, 'zebra');
     await tester.pump();
-    expect(heard.last, 'No page matches “zebra”');
+    // ("nothing" only once tasks and the rest have been searched too)
+    expect(heard.last, isNot(contains('zebra')));
+    await tester.pump(CommandPalette.searchDelay);
+    await settleApp(tester);
+    expect(heard.last, 'Nothing matches “zebra”');
     await tester.enterText(field, '');
     await tester.pump();
     expect(heard.last, '${appSections.length} pages');
@@ -462,7 +472,10 @@ void main() {
       dataDir: tmp,
       location: '/settings?tab=shortcuts',
     );
-    expect(find.text('Go to a page by name'), findsOneWidget);
+    expect(
+      find.text('Find a page, task, project, note or habit'),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
         of: find.byType(ShortcutsSection),
@@ -532,8 +545,7 @@ void main() {
     expect(isSelected('section:settings'), isTrue);
     expect(row('section:settings').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.enterText(field, 'zebra');
-    await tester.pump();
+    await typeAndWait(tester, 'zebra');
     expect(find.byKey(const Key('palette-empty')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
