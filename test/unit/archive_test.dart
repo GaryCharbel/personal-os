@@ -192,6 +192,24 @@ void main() {
       );
     });
 
+    test('a deleted task that was archived: restored, still archived', () {
+      final e = archiveGroupsOf(
+        tasks: [_task('t', day(3)).copyWith(status: TaskStatus.archived)],
+      ).single.entries.single;
+      expect(e.wasArchived, isTrue);
+      expect(
+        restoredMessage(e),
+        'Restored “Task t”, still archived: it’s back among your archived '
+        'tasks.',
+      );
+      expect(
+        archiveGroupsOf(
+          tasks: [_task('u', day(3))],
+        ).single.entries.single.wasArchived,
+        isFalse,
+      );
+    });
+
     test('in words: archived, unarchived, and kept by Empty', () {
       final e = archiveGroupsOf(
         archivedTasks: [archived('a', day(1))],

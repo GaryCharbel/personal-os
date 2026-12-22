@@ -180,17 +180,20 @@ class ArchiveRow extends StatelessWidget {
                 ),
               ),
             ),
-            // A habit archived before it was deleted: not the same as the
-            // Habits page's archived ones, so it says where it goes back.
+            // A habit or task archived before it was deleted: not the same
+            // as an archived one, so it says where it goes back.
             if (e.wasArchived) ...[
               const SizedBox(width: Insets.sm),
               // (shrinks with an ellipsis when the row is short of room)
               Flexible(
                 child: Tooltip(
-                  message:
-                      'It was archived before it was deleted. Restored, it '
-                      'stays archived: Show archived habits on the Habits '
-                      'page lists it.',
+                  message: e.kind == ArchiveKind.task
+                      ? 'It was archived before it was deleted. Restored, it '
+                            'stays archived: it goes back among the archived '
+                            'tasks on this page.'
+                      : 'It was archived before it was deleted. Restored, it '
+                            'stays archived: Show archived habits on the '
+                            'Habits page lists it.',
                   child: Pill(
                     key: ValueKey('archive-was-archived-${e.key}'),
                     label: 'archived before it was deleted',
@@ -203,30 +206,26 @@ class ArchiveRow extends StatelessWidget {
           ],
         ),
         const SizedBox(height: Insets.xs),
-        Row(
+        // Wraps when short of room (large text), so the link to a deleted
+        // project or task goes onto a line of its own rather than being cut.
+        Wrap(
+          spacing: Insets.sm,
+          runSpacing: Insets.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (showEnvironment) ...[
+            if (showEnvironment)
               Pill(
                 label: e.environment.label,
                 color: AppPalette.environment(e.environment),
               ),
-              const SizedBox(width: Insets.sm),
-            ],
-            Flexible(
-              child: Text(
-                ago,
-                key: ValueKey('archive-ago-${e.key}'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: meta,
-              ),
+            Text(
+              ago,
+              key: ValueKey('archive-ago-${e.key}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: meta,
             ),
-            if (e.parentDeleted) ...[
-              const SizedBox(width: Insets.sm),
-              Flexible(
-                child: _ParentLink(entry: e, onTap: onShowParent),
-              ),
-            ],
+            if (e.parentDeleted) _ParentLink(entry: e, onTap: onShowParent),
           ],
         ),
         // A line of its own, so neither it nor when it was deleted is cut
@@ -268,7 +267,8 @@ class _ParentLink extends StatelessWidget {
         : '';
     return Tooltip(
       message:
-          'Its $what, “$name”, is deleted too. Restoring this '
+          'Its $what, “$name”, is deleted too. '
+          '${entry.kind.isDeleted ? 'Restoring' : 'Unarchiving'} this '
           "doesn't bring the $what back: go to it to restore it as well."
           '$quiet',
       child: TextButton.icon(
@@ -288,9 +288,10 @@ class _ParentLink extends StatelessWidget {
           isTask ? Icons.link_off_rounded : Icons.folder_off_rounded,
           size: 15,
         ),
+        // (on a line of its own when short of room; two lines at most)
         label: Text(
           '$what deleted too',
-          maxLines: 1,
+          maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -350,7 +351,10 @@ class _RestoreButton extends StatelessWidget {
     );
     final focus = archiveFocusOutline(context.glass.accent);
     return Tooltip(
-      message: '$verb “${entry.title}” (R)',
+      message: deleted
+          ? 'Restore “${entry.title}” (R)'
+          : 'Unarchive “${entry.title}” (R). Archived tasks aren’t deleted: '
+                'to delete one, unarchive it first.',
       child: compact
           ? IconButton.outlined(
               key: key,

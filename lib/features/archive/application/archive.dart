@@ -85,8 +85,8 @@ class ArchiveEntry {
   /// More about it on its row (a habit's schedule and logged days).
   final String? detail;
 
-  /// A habit that was archived before it was deleted: restored, it goes
-  /// back among the archived habits.
+  /// A habit or task that was archived before it was deleted: restored, it
+  /// goes back among the archived ones (a task to Archived tasks, here).
   final bool wasArchived;
 
   /// An archived task: the status unarchiving gives it back.
@@ -176,6 +176,7 @@ List<ArchiveGroup> archiveGroupsOf({
     String? taskId,
     String? detail,
     TaskStatus? backTo,
+    bool wasArchived = false,
   }) {
     final task = taskId == null ? null : deletedTasks[taskId];
     final project = projectId == null ? null : deletedProjects[projectId];
@@ -196,6 +197,7 @@ List<ArchiveGroup> archiveGroupsOf({
       parentKind: parentKind,
       detail: detail,
       backTo: backTo,
+      wasArchived: wasArchived,
     );
   }
 
@@ -209,6 +211,7 @@ List<ArchiveGroup> archiveGroupsOf({
           t.environment,
           at,
           projectId: t.projectId,
+          wasArchived: t.status == TaskStatus.archived,
         ),
     for (final p in projects)
       if (p.deletedAt case final at?)
@@ -304,8 +307,8 @@ String habitDetail(Habit h, int loggedDays) =>
     '${loggedDays == 0 ? 'no logged days' : _n(loggedDays, 'logged day', 'logged days')}';
 
 /// The message after [e] was restored; [quiet]: a reminder whose time
-/// passed while it was deleted (it won't go off). A habit that was
-/// archived before it was deleted says where it went back to; a live
+/// passed while it was deleted (it won't go off). A habit or task that
+/// was archived before it was deleted says where it went back to; a live
 /// habit, that the days it spent deleted count as missed; an unarchived
 /// task, with what status. Pure.
 String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
@@ -315,6 +318,9 @@ String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
     : [
         if (!e.wasArchived)
           'Restored “${e.title}”.'
+        else if (e.kind == ArchiveKind.task)
+          'Restored “${e.title}”, still archived: it’s back among your '
+              'archived tasks.'
         else
           'Restored “${e.title}”, still archived: Habits page → Show archived '
               'habits.',
