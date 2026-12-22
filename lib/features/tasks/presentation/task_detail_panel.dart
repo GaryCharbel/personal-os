@@ -191,6 +191,8 @@ class _Editor extends ConsumerWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: AnimatedCheck(
+                    // (the panel has no other key for this)
+                    focusable: true,
                     checked: !task.status.isOpen,
                     onChanged: (_) => actions.toggleComplete(context, task),
                     semanticLabel: task.status.isOpen ? 'Complete' : 'Reopen',
@@ -1165,6 +1167,7 @@ class _TagsEditorState extends ConsumerState<_TagsEditor> {
                     message: 'Remove #${t.name}',
                     child: Pill(
                       label: '#${t.name}  ×',
+                      semanticLabel: 'Remove tag ${t.name}',
                       color: Color(t.color),
                       onTap: () => _remove(t),
                     ),
@@ -1262,6 +1265,7 @@ class _ItemsEditorState extends ConsumerState<_ItemsEditor> {
               children: [
                 AnimatedCheck(
                   size: 18,
+                  focusable: true,
                   checked: s.isDone,
                   semanticLabel: s.title,
                   onChanged: (v) => _run(
