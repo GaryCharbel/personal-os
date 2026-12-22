@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../services/day_arithmetic.dart';
+
 part 'recurrence_rule.freezed.dart';
 part 'recurrence_rule.g.dart';
 
@@ -63,8 +65,22 @@ abstract class RecurrenceRule with _$RecurrenceRule {
   }
 
   /// Lazily yields every occurrence of the series starting at [anchor]
-  /// (respecting [until] and [count]), in chronological order.
-  Iterable<DateTime> occurrences(DateTime anchor) sync* {
+  /// (respecting [until] and [count]), in chronological order. [local]
+  /// builds local date-times (tests pass a fake time zone).
+  Iterable<DateTime> occurrences(
+    DateTime anchor, {
+    WallClock local = DateTime.new,
+  }) => _occurrences(anchor, 0, local);
+
+  /// [occurrences] from period [skip] on (whole intervals: days for daily,
+  /// weeks for weekly), always counted from [anchor] itself: re-anchoring
+  /// on a later occurrence could land on a day that starts at 01:00 (the
+  /// clocks going forward at midnight) and shift the rest by an hour.
+  Iterable<DateTime> _occurrences(
+    DateTime anchor,
+    int skip,
+    WallClock local,
+  ) sync* {
     final step = interval < 1 ? 1 : interval;
     var emitted = 0;
     bool allowed(DateTime d) =>
@@ -73,8 +89,8 @@ abstract class RecurrenceRule with _$RecurrenceRule {
 
     switch (frequency) {
       case RecurrenceFrequency.daily:
-        for (var i = 0; ; i++) {
-          final d = _addDays(anchor, i * step);
+        for (var i = skip; ; i++) {
+          final d = _addDays(anchor, i * step, local);
           if (!allowed(d)) return;
           emitted++;
           yield d;
@@ -82,10 +98,10 @@ abstract class RecurrenceRule with _$RecurrenceRule {
       case RecurrenceFrequency.weekly:
         final days = _effectiveWeekdays(anchor);
         // Monday of the anchor's week.
-        final weekStart = _addDays(anchor, -(anchor.weekday - 1));
-        for (var w = 0; ; w += step) {
+        final weekStart = _addDays(anchor, -(anchor.weekday - 1), local);
+        for (var w = skip * step; ; w += step) {
           for (final wd in days) {
-            final d = _addDays(weekStart, w * 7 + (wd - 1));
+            final d = _addDays(weekStart, w * 7 + (wd - 1), local);
             if (d.isBefore(anchor)) continue;
             if (!allowed(d)) return;
             emitted++;
@@ -94,14 +110,14 @@ abstract class RecurrenceRule with _$RecurrenceRule {
         }
       case RecurrenceFrequency.monthly:
         for (var i = 0; ; i++) {
-          final d = _addMonths(anchor, i * step);
+          final d = _addMonths(anchor, i * step, local);
           if (!allowed(d)) return;
           emitted++;
           yield d;
         }
       case RecurrenceFrequency.yearly:
         for (var i = 0; ; i++) {
-          final d = _addMonths(anchor, i * step * 12);
+          final d = _addMonths(anchor, i * step * 12, local);
           if (!allowed(d)) return;
           emitted++;
           yield d;
@@ -110,8 +126,16 @@ abstract class RecurrenceRule with _$RecurrenceRule {
   }
 
   /// First occurrence strictly after [after], or null when the series ended.
-  DateTime? nextAfter(DateTime anchor, DateTime after) {
-    for (final d in occurrences(_fastForward(anchor, after))) {
+  DateTime? nextAfter(
+    DateTime anchor,
+    DateTime after, {
+    WallClock local = DateTime.new,
+  }) {
+    for (final d in _occurrences(
+      anchor,
+      _periodsToSkip(anchor, after),
+      local,
+    )) {
       if (d.isAfter(after)) return d;
     }
     return null;
@@ -123,10 +147,11 @@ abstract class RecurrenceRule with _$RecurrenceRule {
     DateTime from,
     DateTime to, {
     int limit = 500,
+    WallClock local = DateTime.new,
   }) {
     final result = <DateTime>[];
-    final start = _fastForward(anchor, from.subtract(const Duration(days: 1)));
-    for (final d in occurrences(start)) {
+    final skip = _periodsToSkip(anchor, from.subtract(const Duration(days: 1)));
+    for (final d in _occurrences(anchor, skip, local)) {
       if (!d.isBefore(to)) break;
       if (!d.isBefore(from)) result.add(d);
       if (result.length >= limit) break;
@@ -134,30 +159,27 @@ abstract class RecurrenceRule with _$RecurrenceRule {
     return result;
   }
 
-  /// Jumps the anchor forward close to [target] without changing the series,
-  /// so long-running series don't iterate from the beginning. Disabled when a
-  /// [count] limit applies because the occurrence index then matters.
-  DateTime _fastForward(DateTime anchor, DateTime target) {
-    if (count != null || !target.isAfter(anchor)) return anchor;
+  /// Whole intervals that end before [target], so long-running series
+  /// don't iterate from the beginning. None when a [count] limit applies
+  /// because the occurrence index then matters.
+  int _periodsToSkip(DateTime anchor, DateTime target) {
+    if (count != null || !target.isAfter(anchor)) return 0;
     final step = interval < 1 ? 1 : interval;
     switch (frequency) {
       case RecurrenceFrequency.daily:
         final days = _dayDiff(anchor, target);
         final periods = days ~/ step - 1;
-        return periods > 0 ? _addDays(anchor, periods * step) : anchor;
+        return periods > 0 ? periods : 0;
       case RecurrenceFrequency.weekly:
-        // Jump whole multiples of the interval, keeping the anchor's weekday
-        // (it's the implied weekday when [weekdays] is empty). Occurrences
-        // earlier in the landing week are before `target` by construction.
+        // Skip whole multiples of the interval. Occurrences in the first
+        // week counted are before `target` by construction.
         final weeks = _dayDiff(anchor, target) ~/ 7;
         final periods = weeks ~/ step - 1;
-        if (periods <= 0) return anchor;
-        return _addDays(anchor, periods * step * 7);
+        return periods > 0 ? periods : 0;
       case RecurrenceFrequency.monthly:
       case RecurrenceFrequency.yearly:
-        // Month arithmetic clamps days, so re-anchoring would drift the
-        // day-of-month. Iteration is cheap enough (<= 12/yr).
-        return anchor;
+        // Iteration is cheap enough (<= 12/yr).
+        return 0;
     }
   }
 
@@ -190,18 +212,25 @@ abstract class RecurrenceRule with _$RecurrenceRule {
 
 String _two(int v) => v.toString().padLeft(2, '0');
 
-/// Adds calendar days in local wall-clock time (DST safe).
-DateTime _addDays(DateTime d, int days) =>
-    DateTime(d.year, d.month, d.day + days, d.hour, d.minute, d.second);
+/// Adds calendar days in local wall-clock time, keeping the hour (DST safe).
+/// Always applied to the series' own anchor, never chained: from a midnight
+/// anchor only a day whose midnight is skipped comes out at 01:00 (its
+/// start), and the next day is back at 00:00.
+///
+/// An all-day series that *starts* on such a day is stored at 01:00 and
+/// can't be told from a 01:00 time, so it stays at 01:00. Accepted: all-day
+/// items are read by their day (startOfDay, dayKey), never their hour.
+DateTime _addDays(DateTime d, int days, WallClock local) =>
+    local(d.year, d.month, d.day + days, d.hour, d.minute, d.second);
 
 /// Adds months, clamping the day to the target month's last day.
-DateTime _addMonths(DateTime d, int months) {
+DateTime _addMonths(DateTime d, int months, WallClock local) {
   final totalMonths = d.year * 12 + (d.month - 1) + months;
   final year = totalMonths ~/ 12;
   final month = totalMonths % 12 + 1;
-  final lastDay = DateTime(year, month + 1, 0).day;
+  final lastDay = DateTime.utc(year, month + 1, 0).day;
   final day = d.day > lastDay ? lastDay : d.day;
-  return DateTime(year, month, day, d.hour, d.minute, d.second);
+  return local(year, month, day, d.hour, d.minute, d.second);
 }
 
 int _dayDiff(DateTime a, DateTime b) => DateTime.utc(

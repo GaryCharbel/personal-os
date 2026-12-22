@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 
+import '../helpers/gap_zone.dart';
+
 void main() {
   group('RecurrenceRule.occurrences', () {
     test('daily with interval', () {
@@ -178,5 +180,76 @@ void main() {
       ).describe(),
       'Every day, 5 times',
     );
+  });
+
+  // A fake zone that skips midnight on Sunday 29 Mar 2026 (see gap_zone):
+  // these run the same on any machine, CI included.
+  group('across a day that starts at 01:00', () {
+    const daily = RecurrenceRule(frequency: RecurrenceFrequency.daily);
+    const weekly = RecurrenceRule(frequency: RecurrenceFrequency.weekly);
+    DateTime at(int month, int day, [int hour = 0, int minute = 0]) =>
+        DateTime.utc(2026, month, day, hour, minute);
+
+    test('a daily 01:00 series stays at 01:00 after a jump ahead', () {
+      final anchor = at(3, 1, 1);
+      expect(
+        daily.nextAfter(
+          anchor,
+          at(3, 30, 1, 0).add(const Duration(seconds: 30)),
+          local: gapAtMidnight,
+        ),
+        at(3, 31, 1),
+      );
+      expect(daily.between(anchor, at(3, 28), at(4, 2), local: gapAtMidnight), [
+        at(3, 28, 1),
+        at(3, 29, 1),
+        at(3, 30, 1),
+        at(3, 31, 1),
+        at(4, 1, 1),
+      ]);
+    });
+
+    test('a daily 01:00 series starting that day stays at 01:00', () {
+      expect(daily.occurrences(at(3, 29, 1), local: gapAtMidnight).take(3), [
+        at(3, 29, 1),
+        at(3, 30, 1),
+        at(3, 31, 1),
+      ]);
+    });
+
+    test('a weekly Sunday 01:00 series stays at 01:00', () {
+      // Starting on that Sunday (its week counted from the Monday before).
+      expect(weekly.occurrences(at(3, 29, 1), local: gapAtMidnight).take(3), [
+        at(3, 29, 1),
+        at(4, 5, 1),
+        at(4, 12, 1),
+      ]);
+      // From four weeks earlier, jumping ahead past that Sunday.
+      expect(
+        weekly.nextAfter(at(3, 1, 1), at(4, 5, 12), local: gapAtMidnight),
+        at(4, 12, 1),
+      );
+    });
+
+    test('an all-day series from midnight stays at each day\'s start', () {
+      expect(
+        daily.nextAfter(at(3, 1), at(3, 30, 12), local: gapAtMidnight),
+        at(3, 31),
+      );
+      expect(
+        daily.between(at(3, 1), at(3, 28), at(4, 1), local: gapAtMidnight),
+        [at(3, 28), at(3, 29, 1), at(3, 30), at(3, 31)],
+      );
+    });
+
+    test('an all-day series that starts that day keeps 01:00 (accepted)', () {
+      // Its start is stored at 01:00, that day's first instant, and the
+      // series can't tell it from a 01:00 time. All-day consumers read
+      // only the day (startOfDay, dayKey), so nothing shows.
+      expect(daily.occurrences(at(3, 29, 1), local: gapAtMidnight).take(2), [
+        at(3, 29, 1),
+        at(3, 30, 1),
+      ]);
+    });
   });
 }
