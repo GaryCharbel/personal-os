@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
@@ -409,6 +411,115 @@ void main() {
         reason: 'says why and what to do',
       );
       expect(find.text('Quick capture from any app'), findsNothing);
+    });
+  });
+
+  group('a note', () {
+    Future<List<Note>> notes() => db.select(db.notes).get();
+
+    testWidgets('"note:" is previewed and saved as a note, not a task', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'note: Groceries tomorrow #shopping',
+      );
+      await tester.pump();
+      final preview = find.byKey(const Key('capture-preview'));
+      expect(
+        find.descendant(of: preview, matching: find.text('Note')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('capture-title'))).data,
+        'Groceries tomorrow',
+      );
+      // (no date, category or "added as a task" for a note)
+      expect(
+        find.descendant(of: preview, matching: find.text('When')),
+        findsNothing,
+      );
+      expect(find.textContaining('added as a task'), findsNothing);
+      expect(find.text('Add note'), findsOneWidget);
+      expect(await tester.runAsync(notes), isEmpty);
+
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsNothing);
+      expect(await tester.runAsync(tasks), isEmpty);
+      final n = (await tester.runAsync(notes))!.single;
+      expect(n.title, 'Groceries tomorrow');
+      expect(n.body, '');
+      final tags = await tester.runAsync(() => db.select(db.tags).get());
+      expect(tags!.single.name, 'shopping');
+      expect(find.text('Note added: “Groceries tomorrow”.'), findsOneWidget);
+    });
+
+    testWidgets('captured from the Notes page with a search typed: Open '
+        'clears the search, field included', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/notes');
+      await tester.enterText(find.byKey(const Key('notes-search')), 'zzz');
+      await settleApp(tester);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'N: Parking is behind the venue',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Parking is behind the venue'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('notes-search')))
+            .controller!
+            .text,
+        '',
+      );
+    });
+
+    testWidgets('nothing but the prefix or tags: nothing to add yet', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      for (final text in ['note:', 'note: #idea']) {
+        await tester.enterText(find.byKey(const Key('capture-field')), text);
+        await tester.pump();
+        expect(
+          tester
+              .widget<FilledButton>(find.byKey(const Key('capture-add')))
+              .onPressed,
+          isNull,
+          reason: text,
+        );
+      }
+    });
+
+    testWidgets('Open goes to it on the Notes page, clearing what hid it', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/notes');
+      await tester.enterText(find.byKey(const Key('notes-search')), 'zzz');
+      await settleApp(tester);
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/tasks');
+      await settleApp(tester);
+      await openWithShortcut(tester);
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'n: Door code is on the fridge',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.byKey(const Key('notes-list')), findsOneWidget);
+      expect(find.text('Door code is on the fridge'), findsOneWidget);
     });
   });
 }

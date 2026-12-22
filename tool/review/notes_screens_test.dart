@@ -352,6 +352,20 @@ Future<void> main() async {
         await settle();
       }
       await shot('project_linked');
+      // A note from quick capture.
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/notes');
+      await settle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle();
+      await tester.enterText(
+        find.byKey(const Key('capture-field')),
+        'note: Call the venue about parking #launch',
+      );
+      await shot('capture_note');
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await shot('capture_added');
     });
   }
 }
