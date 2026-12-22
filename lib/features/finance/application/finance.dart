@@ -47,14 +47,17 @@ List<DayGroup> groupByDay(List<MoneyTransaction> all) {
   return groups;
 }
 
-/// A period's figures in one currency. Nothing here is ever converted.
+/// A period's figures in one currency on one side. Nothing here is ever
+/// converted, and Work and Personal are never added together.
 class CurrencySummary {
   const CurrencySummary({
+    required this.environment,
     required this.currency,
     this.income = 0,
     this.expenses = 0,
   });
 
+  final LifeEnvironment environment;
   final String currency;
   final int income;
   final int expenses;
@@ -63,29 +66,46 @@ class CurrencySummary {
   int get net => income - expenses;
 }
 
-/// One summary per currency in [totals], [first] (the default currency)
-/// leading and the rest by code. With no totals at all, one empty summary
-/// in [first], so the page shows zeros rather than nothing. Pure.
+/// One summary per side and currency in [totals], for the [sides] shown
+/// (in that order: Work before Personal). Within a side, [first] (the
+/// default currency) leads and the rest follow by code. A side with no
+/// totals gets one empty summary in [first], so it shows zeros rather than
+/// nothing. Pure.
 List<CurrencySummary> summarize(
   List<MoneyTotal> totals, {
   required String first,
+  required List<LifeEnvironment> sides,
 }) {
+  int byCode(String a, String b) {
+    if (a == first) return -1;
+    if (b == first) return 1;
+    return a.compareTo(b);
+  }
+
+  return [for (final side in sides) ..._side(totals, side, first, byCode)];
+}
+
+List<CurrencySummary> _side(
+  List<MoneyTotal> totals,
+  LifeEnvironment side,
+  String first,
+  int Function(String, String) byCode,
+) {
   final income = <String, int>{};
   final expenses = <String, int>{};
   for (final t in totals) {
+    if (t.environment != side) continue;
     final into = t.direction == MoneyDirection.income ? income : expenses;
     into[t.currency] = (into[t.currency] ?? 0) + t.totalMinor;
   }
-  final codes = {...income.keys, ...expenses.keys}.toList()
-    ..sort((a, b) {
-      if (a == first) return -1;
-      if (b == first) return 1;
-      return a.compareTo(b);
-    });
-  if (codes.isEmpty) return [CurrencySummary(currency: first)];
+  final codes = {...income.keys, ...expenses.keys}.toList()..sort(byCode);
+  if (codes.isEmpty) {
+    return [CurrencySummary(environment: side, currency: first)];
+  }
   return [
     for (final c in codes)
       CurrencySummary(
+        environment: side,
         currency: c,
         income: income[c] ?? 0,
         expenses: expenses[c] ?? 0,
@@ -209,6 +229,8 @@ class TransactionDraft {
   }
 
   /// Why it can't be saved yet, said so it can be fixed; null when it can.
+  /// What was typed is explained, never cleaned up: a pasted "-12.50" or
+  /// "1e3" is refused with the reason rather than read as something else.
   String? get problem {
     if (environment == null) return 'Choose Work or Personal for it.';
     final code = currencyCode;
@@ -217,23 +239,59 @@ class TransactionDraft {
     }
     final text = amount.trim();
     if (text.isEmpty) return 'Type how much, for example 12.50.';
-    final minor = amountMinor;
-    if (minor == null) {
-      final decimals = currencyDecimals(code);
-      final fraction = RegExp(r'^[0-9,]*\.([0-9]+)$').firstMatch(text);
-      if (fraction != null && fraction.group(1)!.length > decimals) {
-        return decimals == 0
-            ? '$code is counted in whole amounts: leave out the decimals.'
-            : '$code amounts have at most $decimals decimals.';
-      }
-      return '“$text” isn’t an amount. Type digits, for example 1,234.50.';
-    }
+    if (amountMinor == null) return _amountProblem(text, code);
     return transactionProblem(
-      amountMinor: minor,
+      amountMinor: amountMinor!,
       currency: code,
       day: dayKey(day),
       category: category,
     );
+  }
+
+  /// Why [text] can't be read as an amount of [code].
+  static String _amountProblem(String text, String code) {
+    final decimals = currencyDecimals(code);
+    if (text.startsWith('-') || text.startsWith('+')) {
+      return 'Type the amount without a sign; Expense or Income says which '
+          'way it went.';
+    }
+    final shape = RegExp(r'^([0-9,]*)(?:\.([0-9]*))?$').firstMatch(text);
+    if (shape == null) {
+      return '“$text” isn’t an amount. Type digits, for example 1,234.50.';
+    }
+    final whole = shape
+        .group(1)!
+        .replaceAll(',', '')
+        .replaceFirst(RegExp('^0+'), '');
+    final fraction = shape.group(2) ?? '';
+    if (fraction.length > decimals) {
+      return decimals == 0
+          ? '$code is counted in whole amounts: leave out the decimals.'
+          : '$code amounts have at most $decimals decimals.';
+    }
+    if (whole.length + decimals > maxMinor.toString().length) {
+      return 'That amount is too large to keep. Check the figure and type it '
+          'again.';
+    }
+    if (decimals == 3 && fraction.isEmpty && text.contains(',')) {
+      return '$code has three decimals, so “$text” could mean either. Use a '
+          'point for decimals and leave out the commas, for example 1500 or '
+          '1.500.';
+    }
+    return '“$text” isn’t an amount. Type digits, with commas between '
+        'thousands, for example 1,234.50.';
+  }
+
+  /// What will be saved, as the page will show it ("Saves as 1,500.00
+  /// USD"), so a misread is seen before saving; null while there's no
+  /// amount to save.
+  String? get preview {
+    final code = currencyCode;
+    final minor = amountMinor;
+    if (code == null || minor == null || minor <= 0 || minor > maxMinor) {
+      return null;
+    }
+    return 'Saves as ${formatAmount(minor, code)}';
   }
 
   /// Whether anything typed or chosen differs from [other] (spaces at
@@ -278,20 +336,24 @@ final financeTransactionsProvider =
           );
     });
 
-/// The shown month's figures, one summary per currency, the default
-/// currency first.
+/// The shown month's figures, one summary per side and currency: Work
+/// first, then Personal (only the side viewed, when one is); within a
+/// side the default currency first.
 final financeSummaryProvider =
     StreamProvider.autoDispose<List<CurrencySummary>>((ref) {
       final range = monthRange(ref.watch(financeMonthProvider));
       final first = ref.watch(settingsProvider.select((s) => s.currency));
+      final env = ref.watch(environmentFilterProvider).environment;
       return ref
           .watch(financeRepositoryProvider)
-          .watchTotals(
-            range.from,
-            range.to,
-            ref.watch(environmentFilterProvider).environment,
-          )
-          .map((totals) => summarize(totals, first: first));
+          .watchTotals(range.from, range.to, env)
+          .map(
+            (totals) => summarize(
+              totals,
+              first: first,
+              sides: env == null ? LifeEnvironment.values : [env],
+            ),
+          );
     });
 
 /// The categories used on [env]'s side (both when null), for suggestions.

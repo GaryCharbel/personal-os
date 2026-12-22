@@ -14,8 +14,9 @@ class FinanceException implements Exception {
 }
 
 /// One line of a period's totals: everything of one [direction] in one
-/// [currency], added up by SQLite.
+/// [currency] on one side ([environment]), added up by SQLite.
 typedef MoneyTotal = ({
+  LifeEnvironment environment,
   MoneyDirection direction,
   String currency,
   int totalMinor,
@@ -101,8 +102,9 @@ class FinanceRepository {
     return s.watch();
   }
 
-  /// The same period's totals, one line per direction and currency, added
-  /// up in SQL (never across currencies, never income with expenses).
+  /// The same period's totals, one line per side, direction and currency,
+  /// added up in SQL: never across currencies, never income with expenses,
+  /// never Work with Personal (also when both sides are shown).
   Stream<List<MoneyTotal>> watchTotals(
     String fromDay,
     String toDayExclusive,
@@ -110,13 +112,13 @@ class FinanceRepository {
   ) {
     final total = _t.amountMinor.sum();
     final q = _db.selectOnly(_t)
-      ..addColumns([_t.direction, _t.currency, total])
+      ..addColumns([_t.environment, _t.direction, _t.currency, total])
       ..where(
         _t.deletedAt.isNull() &
             _t.day.isBiggerOrEqualValue(fromDay) &
             _t.day.isSmallerThanValue(toDayExclusive),
       )
-      ..groupBy([_t.direction, _t.currency])
+      ..groupBy([_t.environment, _t.direction, _t.currency])
       ..orderBy([
         OrderingTerm.asc(_t.currency),
         OrderingTerm.asc(_t.direction),
@@ -126,6 +128,7 @@ class FinanceRepository {
       (rows) => [
         for (final r in rows)
           (
+            environment: r.readWithConverter(_t.environment)!,
             direction: r.readWithConverter(_t.direction)!,
             currency: r.read(_t.currency)!,
             totalMinor: r.read(total) ?? 0,

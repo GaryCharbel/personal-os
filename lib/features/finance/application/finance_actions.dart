@@ -119,13 +119,18 @@ class FinanceActions {
     final elsewhere = isSameMonth(draft.day, shown)
         ? ''
         : ' It’s in ${DateFormat('MMMM yyyy').format(draft.day)}.';
+    // Saved on the side that isn't on screen: say so, or it just vanishes.
+    final viewed = _container.read(environmentFilterProvider).environment;
+    final otherSide = viewed == null || viewed == env
+        ? ''
+        : ' It’s under ${env.label}.';
     final kind = draft.direction == MoneyDirection.income
         ? 'income'
         : 'expense';
     _say(
       editing == null
-          ? 'Added $kind: $what, $category.$elsewhere'
-          : 'Saved: $what, $category.$elsewhere',
+          ? 'Added $kind: $what, $category.$elsewhere$otherSide'
+          : 'Saved: $what, $category.$elsewhere$otherSide',
     );
     return true;
   }
@@ -141,7 +146,12 @@ class FinanceActions {
     _say(
       'Deleted ${describe(t)}.',
       undo: () async {
-        await _repo.restore(t.id);
+        if (!await _repo.restore(t.id)) {
+          _error(
+            'Couldn’t bring back ${describe(t)}: it has been removed for '
+            'good. Add it again with N if you still need it.',
+          );
+        }
       },
     );
   }

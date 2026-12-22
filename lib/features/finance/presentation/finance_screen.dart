@@ -54,6 +54,8 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
     final paging = ref.read(financeMonthProvider.notifier);
     final today = ref.watch(todayProvider);
     final thisMonth = isSameMonth(month, today);
+    // A filtered view says so: only that side's money is on the page.
+    final side = ref.watch(environmentFilterProvider).environment;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyN): _add,
@@ -69,11 +71,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             PageHeader(
-              title: 'Finance',
+              title: side == null ? 'Finance' : 'Finance · ${side.label}',
               info:
                   'Income and expenses for the month, by day. Each currency '
-                  'is added up on its own and never converted. Follows the '
-                  'Work/Personal view. N adds one; Enter on a row changes '
+                  'is added up on its own and never converted, and Work and '
+                  'Personal are never added together: viewing both, each '
+                  'side has its own figures. N adds one; Enter on a row changes '
                   'it, Delete removes it (with Undo). Page Up / Page Down '
                   'move a month, Home comes back to this month.',
               actions: [
@@ -160,15 +163,18 @@ class _Body extends ConsumerWidget {
     final list = transactions.value;
     if (rows == null || list == null) return const LoadingState();
     final groups = groupByDay(list);
-    final several = rows.length > 1;
     return ListView(
       key: const Key('finance-list'),
       padding: const EdgeInsets.fromLTRB(Insets.xxl, 0, Insets.xxl, Insets.xxl),
       children: [
-        for (final r in rows) ...[
-          _SummaryRow(summary: r, showCode: several),
-          const SizedBox(height: Insets.md),
-        ],
+        // A tile row per side and currency while that fits; beyond two
+        // the figures go in one table, so the entries stay on screen.
+        if (rows.length <= 2)
+          for (final r in rows) ...[
+            _SummaryRow(summary: r),
+            const SizedBox(height: Insets.md),
+          ]
+        else ...[_SummaryTable(rows: rows), const SizedBox(height: Insets.md)],
         const SizedBox(height: Insets.sm),
         if (groups.isEmpty)
           const GlassCard(
@@ -178,8 +184,8 @@ class _Body extends ConsumerWidget {
               icon: Icons.account_balance_wallet_outlined,
               title: 'Nothing this month',
               message:
-                  'Add what came in or went out with N. Other months are '
-                  'a Page Up or Page Down away.',
+                  'To add what came in or went out, press N. Other months '
+                  'are a Page Up or Page Down away.',
             ),
           )
         else
@@ -192,26 +198,26 @@ class _Body extends ConsumerWidget {
   }
 }
 
-/// One currency's month: Income, Expenses and Net, side by side.
+/// One side's month in one currency: Income, Expenses and Net, side by
+/// side. Every tile names its side and currency ("Income · Work · USD"):
+/// figures of different sides or currencies are never added together.
 class _SummaryRow extends StatelessWidget {
-  const _SummaryRow({required this.summary, required this.showCode});
+  const _SummaryRow({required this.summary});
 
   final CurrencySummary summary;
-
-  /// With several currencies, each tile names its currency.
-  final bool showCode;
 
   @override
   Widget build(BuildContext context) {
     final s = summary;
     final code = s.currency;
-    String label(String what) => showCode ? '$what · $code' : what;
+    final id = '${s.environment.name}-$code';
+    String label(String what) => '$what · ${s.environment.label} · $code';
     return Row(
-      key: ValueKey('finance-summary-$code'),
+      key: ValueKey('finance-summary-$id'),
       children: [
         Expanded(
           child: StatTile(
-            key: ValueKey('finance-income-$code'),
+            key: ValueKey('finance-income-$id'),
             label: label('Income'),
             value: formatAmount(s.income, code),
             icon: Icons.north_east_rounded,
@@ -221,7 +227,7 @@ class _SummaryRow extends StatelessWidget {
         const SizedBox(width: Insets.md),
         Expanded(
           child: StatTile(
-            key: ValueKey('finance-expenses-$code'),
+            key: ValueKey('finance-expenses-$id'),
             label: label('Expenses'),
             value: formatAmount(s.expenses, code),
             icon: Icons.south_east_rounded,
@@ -231,7 +237,7 @@ class _SummaryRow extends StatelessWidget {
         const SizedBox(width: Insets.md),
         Expanded(
           child: StatTile(
-            key: ValueKey('finance-net-$code'),
+            key: ValueKey('finance-net-$id'),
             label: label('Net'),
             value: formatAmount(s.net, code),
             icon: Icons.balance_rounded,
@@ -239,6 +245,134 @@ class _SummaryRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Many sides and currencies at once: one line each, Income / Expenses /
+/// Net in columns. Still never a combined line.
+class _SummaryTable extends StatelessWidget {
+  const _SummaryTable({required this.rows});
+
+  final List<CurrencySummary> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final head = context.text.labelLarge?.copyWith(
+      color: g.textSecondary,
+      fontWeight: FontWeight.w600,
+    );
+    Widget figure(String key, int minor, String code, {Color? color}) =>
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                formatAmount(minor, code),
+                key: ValueKey(key),
+                maxLines: 1,
+                style: context.text.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: color ?? g.textPrimary,
+                  fontFeatures: _tabular,
+                ),
+              ),
+            ),
+          ),
+        );
+    Widget columns(Widget first, List<Widget> rest) => Row(
+      children: [
+        SizedBox(width: 150, child: first),
+        for (final w in rest) ...[const SizedBox(width: Insets.md), w],
+      ],
+    );
+    return GlassCard(
+      key: const Key('finance-summary-table'),
+      padding: const EdgeInsets.fromLTRB(
+        Insets.lg,
+        Insets.md,
+        Insets.lg,
+        Insets.md,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          columns(const SizedBox.shrink(), [
+            for (final (label, icon, color) in [
+              ('Income', Icons.north_east_rounded, AppPalette.success),
+              ('Expenses', Icons.south_east_rounded, AppPalette.danger),
+              ('Net', Icons.balance_rounded, AppPalette.blue),
+            ])
+              Expanded(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        style: head,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    IconChip(icon: icon, color: color, size: 24),
+                  ],
+                ),
+              ),
+          ]),
+          const SizedBox(height: Insets.sm),
+          for (final s in rows)
+            Padding(
+              key: ValueKey(
+                'finance-summary-${s.environment.name}-${s.currency}',
+              ),
+              padding: const EdgeInsets.symmetric(vertical: Insets.xs + 2),
+              child: columns(
+                Row(
+                  children: [
+                    // The side gives way first in a tight row; the code
+                    // stays whole.
+                    Flexible(
+                      child: Pill(
+                        label: s.environment.label,
+                        color: AppPalette.environment(s.environment),
+                      ),
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    Text(
+                      s.currency,
+                      style: context.text.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: g.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                [
+                  figure(
+                    'finance-income-${s.environment.name}-${s.currency}',
+                    s.income,
+                    s.currency,
+                  ),
+                  figure(
+                    'finance-expenses-${s.environment.name}-${s.currency}',
+                    s.expenses,
+                    s.currency,
+                  ),
+                  figure(
+                    'finance-net-${s.environment.name}-${s.currency}',
+                    s.net,
+                    s.currency,
+                    color: s.net < 0 ? AppPalette.danger : null,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

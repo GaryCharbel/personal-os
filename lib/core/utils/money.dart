@@ -37,7 +37,8 @@ final _grouped = RegExp(r'^[0-9]{1,3}(,[0-9]{3})+$');
 
 /// A typed amount in minor units: "12", "12.5", "1,234.56", ".5". Null when
 /// it isn't a plain amount: empty, negative, letters, more than [decimals]
-/// decimals, commas that aren't thousands, or more than [maxMinor].
+/// decimals, commas that aren't thousands, more than [maxMinor], or (with
+/// three decimals) thousands commas without a point.
 int? parseMinor(String text, {int decimals = 2}) {
   final t = text.trim();
   if (t.isEmpty) return null;
@@ -46,6 +47,9 @@ int? parseMinor(String text, {int decimals = 2}) {
   final whole = parts[0];
   final fraction = parts.length == 2 ? parts[1] : '';
   if (whole.isEmpty && fraction.isEmpty) return null;
+  // With three decimals, "1,500" may well mean one and a half: a comma
+  // only counts as a thousands mark once a point says where decimals are.
+  if (decimals == 3 && parts.length == 1 && whole.contains(',')) return null;
   if (fraction.length > decimals) return null;
   if (fraction.isNotEmpty && !_plain.hasMatch(fraction)) return null;
   if (whole.isNotEmpty &&

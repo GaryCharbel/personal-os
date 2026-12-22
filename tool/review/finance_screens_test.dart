@@ -5,6 +5,7 @@
 //
 // Uses an in-memory database with made-up transactions (generic categories,
 // round amounts): no personal data.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -23,12 +24,14 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/finance/application/finance.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
 
-/// A fixed day, so the frames are the same whenever they're made.
-final today = DateTime(2026, 3, 15);
+/// A fixed moment, so every part of the window (the page and the side
+/// panel's clock) shows the same day whenever the frames are made.
+final now = DateTime(2026, 3, 15, 10, 30);
 
 Future<void> _loadFont(String family, List<String> files) async {
   final loader = FontLoader(family);
@@ -78,6 +81,7 @@ Future<void> _seed(AppDatabase db) async {
   await add(9, 12000, 'Office supplies', env: LifeEnvironment.work);
   await add(10, 24000, 'Travel', currency: 'EUR', note: 'Train tickets');
   await add(12, 3000, 'Software', env: LifeEnvironment.work);
+  await add(11, 4500, 'Bookshop', currency: 'GBP', note: 'Gift for a friend');
   await add(14, 500, 'Coffee');
   await add(14, 9000, 'Groceries', note: 'Weekly shop');
   await add(15, 5000, 'Dinner out', currency: 'EUR');
@@ -90,6 +94,16 @@ Future<void> _seed(AppDatabase db) async {
     note: 'Paid in one go for the whole year, covering every visit and part',
   );
   await add(20, 9000, 'Groceries', month: 2);
+  // January: currencies with no decimals and with three.
+  await add(8, 450000, 'Hotel', currency: 'JPY', month: 1);
+  await add(
+    9,
+    12500,
+    'Car hire',
+    currency: 'KWD',
+    env: LifeEnvironment.work,
+    month: 1,
+  );
 }
 
 Future<void> main() async {
@@ -119,116 +133,224 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size, theme) in [
-    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
-    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
-    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
-    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
-  ]) {
-    testWidgets('finance $name', (tester) async {
-      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
-      final db = AppDatabase(NativeDatabase.memory());
-      final tmp = Directory.systemTemp.createTempSync('pos_review');
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump(Duration.zero);
-        await db.close();
-        tmp.deleteSync(recursive: true);
-      });
-      await tester.runAsync(() => _seed(db));
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
-      final boundary = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundary,
-          child: ProviderScope(
-            overrides: [
-              databaseProvider.overrideWithValue(db),
-              initialSettingsProvider.overrideWithValue(
-                AppSettings(userName: 'Alex Doe', themeMode: theme),
-              ),
-              bootstrapConfigProvider.overrideWithValue(bootstrap!),
-              appDataDirProvider.overrideWithValue(() async => tmp),
-              todayProvider.overrideWithValue(today),
-            ],
-            child: const PersonalOsApp(),
-          ),
+  const configs = [
+    ('dark_1600', Size(1600, 1000), AppThemeMode.dark),
+    ('light_1600', Size(1600, 1000), AppThemeMode.light),
+    ('dark_min_1100', Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', Size(1100, 700), AppThemeMode.light),
+  ];
+
+  /// Pumps the app on seeded data (with [overrides]) and gives [script] a
+  /// way to take shots.
+  Future<void> run(
+    WidgetTester tester,
+    String name,
+    Size size,
+    AppThemeMode theme,
+    Future<void> Function(Shooter shoot) script, {
+    List<Object> overrides = const [],
+    double textScale = 1,
+  }) async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final db = AppDatabase(NativeDatabase.memory());
+    final tmp = Directory.systemTemp.createTempSync('pos_review');
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(Duration.zero);
+      await db.close();
+      tmp.deleteSync(recursive: true);
+    });
+    await tester.runAsync(() => _seed(db));
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+    final boundary = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundary,
+        child: ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            initialSettingsProvider.overrideWithValue(
+              AppSettings(userName: 'Alex Doe', themeMode: theme),
+            ),
+            bootstrapConfigProvider.overrideWithValue(bootstrap!),
+            appDataDirProvider.overrideWithValue(() async => tmp),
+            nowProvider.overrideWithValue(now),
+            ...overrides.cast(),
+          ],
+          child: const PersonalOsApp(),
         ),
-      );
+      ),
+    );
 
-      Future<void> settle() async {
-        for (var i = 0; i < 6; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 30)),
-          );
-          await tester.pump(const Duration(milliseconds: 60));
-        }
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 60));
       }
+    }
 
-      Future<void> shot(String suffix) async {
-        await settle();
-        expect(tester.takeException(), isNull, reason: suffix);
-        await tester.runAsync(() async {
-          final ro =
-              boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary;
-          final image = await ro.toImage(pixelRatio: 1);
-          final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          File(
-            p.join(outDir, 'finance_${name}_$suffix.png'),
-          ).writeAsBytesSync(png!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
+    Future<void> shot(String suffix) async {
+      await settle();
+      expect(tester.takeException(), isNull, reason: '$name $suffix');
+      await tester.runAsync(() async {
+        final ro =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final image = await ro.toImage(pixelRatio: 1);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        File(
+          p.join(outDir, 'finance_${name}_$suffix.png'),
+        ).writeAsBytesSync(png!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
 
+    await settle();
+    GoRouter.of(tester.element(find.byType(AppShell))).go('/finance');
+    await settle();
+    await script(
+      Shooter(
+        shot: shot,
+        settle: settle,
+        clearToasts: () async {
+          ScaffoldMessenger.of(
+            tester.element(find.byType(AppShell)),
+          ).clearSnackBars();
+          await settle();
+        },
+      ),
+    );
+  }
+
+  for (final (name, size, theme) in configs) {
+    testWidgets('finance $name', (tester) async {
       Future<void> key(LogicalKeyboardKey k) async {
         await tester.sendKeyEvent(k);
-        await settle();
       }
 
-      await settle();
-      GoRouter.of(tester.element(find.byType(AppShell))).go('/finance');
-      await shot('page');
-      // Only the work side.
-      await tester.tap(find.text('WORK').first);
-      await shot('work');
-      await tester.tap(find.text('ALL').first);
-      await settle();
-      // A new one, viewing both sides: it asks which.
-      await key(LogicalKeyboardKey.keyN);
-      await tester.enterText(find.byKey(const Key('finance-amount')), '42.50');
-      await tester.enterText(find.byKey(const Key('finance-category')), 'gr');
-      await shot('editor_new');
-      await tester.tap(find.byKey(const Key('finance-save')));
-      await shot('editor_problem');
-      await key(LogicalKeyboardKey.escape);
-      await shot('editor_discard');
-      await tester.tap(find.byKey(const Key('finance-discard-confirm')));
-      await settle();
-      // Changing one.
-      await tester.tap(find.text('Books'));
-      await shot('editor_edit');
-      await tester.tap(find.byKey(const Key('finance-cancel')));
-      await settle();
-      // Deleted, with Undo.
-      await tester.tap(find.byTooltip('Delete (Delete)').first);
-      await shot('delete_undo');
-      // Last month, and a month with nothing yet.
-      await key(LogicalKeyboardKey.pageUp);
-      await shot('previous_month');
-      await key(LogicalKeyboardKey.pageDown);
-      await key(LogicalKeyboardKey.pageDown);
-      await shot('empty_month');
-      // The default currency in Settings.
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.comma);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await settle();
-      await tester.ensureVisible(find.byKey(const Key('settings-currency')));
-      await shot('settings_currency');
+      await run(tester, name, size, theme, (s) async {
+        // Both sides, three currencies: one row of figures per side and
+        // currency.
+        await s.shot('page');
+        // Only the work side.
+        await tester.tap(find.text('WORK').first);
+        await s.shot('work');
+        await tester.tap(find.text('ALL').first);
+        await s.settle();
+        // A new one, viewing both sides: the preview of what will be saved.
+        await key(LogicalKeyboardKey.keyN);
+        await s.settle();
+        await tester.enterText(
+          find.byKey(const Key('finance-amount')),
+          '1,500',
+        );
+        await tester.enterText(find.byKey(const Key('finance-category')), 'gr');
+        await s.shot('editor_new');
+        // Saving without a side: the choice is outlined.
+        await tester.tap(find.byKey(const Key('finance-save')));
+        await s.shot('editor_side_missing');
+        await key(LogicalKeyboardKey.escape);
+        await s.shot('editor_discard');
+        await tester.tap(find.byKey(const Key('finance-discard-confirm')));
+        await s.settle();
+        // Changing one.
+        await tester.ensureVisible(find.text('Books'));
+        await s.settle();
+        await tester.tap(find.text('Books'));
+        await s.shot('editor_edit');
+        await tester.tap(find.byKey(const Key('finance-cancel')));
+        await s.settle();
+        // Deleted, with Undo.
+        await tester.ensureVisible(find.byTooltip('Delete (Delete)').first);
+        await s.settle();
+        await tester.tap(find.byTooltip('Delete (Delete)').first);
+        await s.shot('delete_undo');
+        await s.clearToasts();
+        // A month with a single entry, then whole and three-decimal
+        // currencies, then a month with nothing yet.
+        await key(LogicalKeyboardKey.pageUp);
+        await s.shot('single_entry_month');
+        await key(LogicalKeyboardKey.pageUp);
+        await s.shot('other_decimals');
+        await tester.ensureVisible(find.text('Car hire'));
+        await s.settle();
+        await tester.tap(find.text('Car hire'));
+        await s.shot('editor_three_decimals');
+        await tester.tap(find.byKey(const Key('finance-cancel')));
+        await s.settle();
+        await key(LogicalKeyboardKey.home);
+        await key(LogicalKeyboardKey.pageDown);
+        await s.shot('empty_month');
+        // The default currency in Settings.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await s.settle();
+        await tester.ensureVisible(find.byKey(const Key('settings-currency')));
+        await s.shot('settings_currency');
+      });
+    });
+
+    testWidgets('finance $name loading', (tester) async {
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) => s.shot('loading'),
+        overrides: [
+          financeTransactionsProvider.overrideWith(
+            (ref) => StreamController<List<MoneyTransaction>>().stream,
+          ),
+        ],
+      );
+    });
+
+    testWidgets('finance $name error', (tester) async {
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) => s.shot('error'),
+        overrides: [
+          financeTransactionsProvider.overrideWith(
+            (ref) => Stream<List<MoneyTransaction>>.error(
+              StateError('the database file is locked by another program'),
+            ),
+          ),
+        ],
+      );
+    });
+
+    testWidgets('finance $name large text', (tester) async {
+      await run(tester, name, size, theme, textScale: 1.5, (s) async {
+        await s.shot('large_text');
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await s.shot('large_text_editor');
+      });
     });
   }
+}
+
+/// What a frame script can do.
+class Shooter {
+  Shooter({
+    required this.shot,
+    required this.settle,
+    required this.clearToasts,
+  });
+
+  final Future<void> Function(String suffix) shot;
+  final Future<void> Function() settle;
+
+  /// Takes any toast off the screen, so the next state is seen whole.
+  final Future<void> Function() clearToasts;
 }

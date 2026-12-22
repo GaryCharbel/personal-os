@@ -61,6 +61,9 @@ void main() {
       expect(parseMinor('1.234', decimals: 3), 1234);
       expect(parseMinor('1.5', decimals: 3), 1500);
       expect(parseMinor('1.2345', decimals: 3), isNull);
+      // "1,500" could mean one and a half here: not read as either.
+      expect(parseMinor('1,500', decimals: 3), isNull);
+      expect(parseMinor('1,500.5', decimals: 3), 1500500);
     });
   });
 

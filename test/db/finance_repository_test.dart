@@ -90,17 +90,34 @@ void main() {
     await add(1);
     await add(300000, currency: 'JPY');
     await add(2000, currency: 'EUR', direction: MoneyDirection.income);
+    const p = LifeEnvironment.personal;
     expect(
       await totals(),
       unorderedEquals([
-        (direction: MoneyDirection.income, currency: 'EUR', totalMinor: 2000),
         (
+          environment: p,
+          direction: MoneyDirection.income,
+          currency: 'EUR',
+          totalMinor: 2000,
+        ),
+        (
+          environment: p,
           direction: MoneyDirection.expense,
           currency: 'JPY',
           totalMinor: 300000,
         ),
-        (direction: MoneyDirection.income, currency: 'USD', totalMinor: 15000),
-        (direction: MoneyDirection.expense, currency: 'USD', totalMinor: 2000),
+        (
+          environment: p,
+          direction: MoneyDirection.income,
+          currency: 'USD',
+          totalMinor: 15000,
+        ),
+        (
+          environment: p,
+          direction: MoneyDirection.expense,
+          currency: 'USD',
+          totalMinor: 2000,
+        ),
       ]),
     );
   });
@@ -142,7 +159,12 @@ void main() {
     await add(250);
     expect((await month(LifeEnvironment.work)).single.amountMinor, 1000);
     expect((await totals(LifeEnvironment.personal)).single.totalMinor, 250);
-    expect((await totals()).single.totalMinor, 1250);
+    // Both sides shown: still one line per side, never added together.
+    final both = await totals();
+    expect(
+      {for (final t in both) t.environment: t.totalMinor},
+      {LifeEnvironment.work: 1000, LifeEnvironment.personal: 250},
+    );
   });
 
   test('a deleted transaction leaves the list and the totals', () async {

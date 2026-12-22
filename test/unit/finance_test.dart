@@ -86,37 +86,77 @@ void main() {
   });
 
   group('summaries', () {
-    test('income, expenses and net per currency, never mixed', () {
-      final rows = summarize([
-        (direction: MoneyDirection.income, currency: 'USD', totalMinor: 500000),
-        (
-          direction: MoneyDirection.expense,
-          currency: 'USD',
-          totalMinor: 125050,
-        ),
-        (direction: MoneyDirection.expense, currency: 'EUR', totalMinor: 4000),
-      ], first: 'USD');
-      expect(rows.map((r) => r.currency), ['USD', 'EUR']);
-      expect(rows[0].income, 500000);
-      expect(rows[0].expenses, 125050);
-      expect(rows[0].net, 374950);
-      expect(rows[1].income, 0);
-      expect(rows[1].net, -4000);
+    const work = LifeEnvironment.work, personal = LifeEnvironment.personal;
+    MoneyTotal t(
+      LifeEnvironment env,
+      MoneyDirection d,
+      String currency,
+      int minor,
+    ) =>
+        (environment: env, direction: d, currency: currency, totalMinor: minor);
+    const inc = MoneyDirection.income, exp = MoneyDirection.expense;
+
+    test('income, expenses and net per side and currency, never mixed', () {
+      final rows = summarize(
+        [
+          t(personal, inc, 'USD', 500000),
+          t(personal, exp, 'USD', 125050),
+          t(work, inc, 'USD', 100000),
+          t(personal, exp, 'EUR', 4000),
+        ],
+        first: 'USD',
+        sides: const [work, personal],
+      );
+      expect(rows.map((r) => '${r.environment.label} ${r.currency}'), [
+        'Work USD',
+        'Personal USD',
+        'Personal EUR',
+      ]);
+      expect(rows[0].income, 100000);
+      expect(rows[0].net, 100000);
+      expect(rows[1].income, 500000);
+      expect(rows[1].expenses, 125050);
+      expect(rows[1].net, 374950);
+      expect(rows[2].income, 0);
+      expect(rows[2].net, -4000);
     });
 
-    test('the default currency first, the others by code', () {
-      final rows = summarize([
-        (direction: MoneyDirection.income, currency: 'USD', totalMinor: 1),
-        (direction: MoneyDirection.income, currency: 'GBP', totalMinor: 1),
-        (direction: MoneyDirection.income, currency: 'EUR', totalMinor: 1),
-      ], first: 'GBP');
+    test('within a side: the default currency first, the others by code', () {
+      final rows = summarize(
+        [
+          t(work, inc, 'USD', 1),
+          t(work, inc, 'GBP', 1),
+          t(work, inc, 'EUR', 1),
+        ],
+        first: 'GBP',
+        sides: const [work],
+      );
       expect(rows.map((r) => r.currency), ['GBP', 'EUR', 'USD']);
     });
 
-    test('nothing yet: one empty line in the default currency', () {
-      final rows = summarize([], first: 'USD');
-      expect(rows.single.currency, 'USD');
-      expect(rows.single.net, 0);
+    test('a side with nothing: one empty line in the default currency', () {
+      final both = summarize(
+        [t(personal, exp, 'EUR', 5)],
+        first: 'USD',
+        sides: const [work, personal],
+      );
+      expect(both.map((r) => '${r.environment.label} ${r.currency}'), [
+        'Work USD',
+        'Personal EUR',
+      ]);
+      expect(both.first.net, 0);
+      final one = summarize([], first: 'USD', sides: const [personal]);
+      expect(one.single.environment, personal);
+      expect(one.single.currency, 'USD');
+    });
+
+    test('a side not shown is left out', () {
+      final rows = summarize(
+        [t(work, inc, 'USD', 9), t(personal, inc, 'USD', 1)],
+        first: 'USD',
+        sides: const [personal],
+      );
+      expect(rows.single.income, 1);
     });
   });
 
@@ -185,6 +225,57 @@ void main() {
       expect(draft(amount: '0').problem, contains('above zero'));
       expect(draft(currency: 'US').problem, contains('three letters'));
       expect(draft(env: null).problem, contains('Work or Personal'));
+    });
+
+    test('pasted text is explained, not cleaned up', () {
+      expect(draft(amount: '-12.50').problem, contains('without a sign'));
+      expect(draft(amount: '+12.50').problem, contains('without a sign'));
+      expect(draft(amount: '1e3').problem, contains('isn’t an amount'));
+      expect(draft(amount: '1O0').problem, contains('isn’t an amount'));
+      expect(draft(amount: '1e3').amountMinor, isNull);
+    });
+
+    test('too many digits says it is too large', () {
+      expect(draft(amount: '1' * 16).problem, contains('too large'));
+      expect(
+        draft(amount: '10,000,000,000,000').problem,
+        contains('too large'),
+      );
+      expect(draft(amount: '${'9' * 14}.5').problem, contains('too large'));
+      expect(draft(amount: '9,999,999,999,999.99').problem, isNull);
+    });
+
+    test('a comma alone is not read as decimals where it could be', () {
+      expect(
+        draft(amount: '1,500', currency: 'KWD').problem,
+        contains('point'),
+      );
+      expect(draft(amount: '1,500.250', currency: 'KWD').problem, isNull);
+      expect(draft(amount: '1500', currency: 'KWD').amountMinor, 1500000);
+      // Two decimals: a comma between thousands is plain.
+      expect(draft(amount: '1,500').amountMinor, 150000);
+    });
+
+    test('previews what will be saved', () {
+      expect(draft(amount: '1,500').preview, 'Saves as 1,500.00 USD');
+      expect(
+        draft(amount: '1500', currency: 'jpy').preview,
+        'Saves as 1,500 JPY',
+      );
+      expect(
+        draft(amount: '1.5', currency: 'KWD').preview,
+        'Saves as 1.500 KWD',
+      );
+      expect(draft(amount: '').preview, isNull);
+      expect(draft(amount: 'abc').preview, isNull);
+      expect(draft(amount: '0').preview, isNull);
+      expect(draft(currency: 'US').preview, isNull);
+    });
+
+    test('switching currency re-reads the same text', () {
+      expect(draft(amount: '12.50', currency: 'JPY').problem, isNotNull);
+      expect(draft(amount: '1250', currency: 'JPY').amountMinor, 1250);
+      expect(draft(amount: '1250').amountMinor, 125000);
     });
 
     test('knows when something was typed', () {

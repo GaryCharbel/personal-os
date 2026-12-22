@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/money.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -98,10 +99,9 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
     if (_problem != null) _problem = _current.problem;
   });
 
-  /// After each keystroke: a problem on show follows what's typed.
-  void _typed() {
-    if (_problem != null) _set(_d);
-  }
+  /// After each keystroke: the preview, and a problem on show, follow
+  /// what's typed.
+  void _typed() => _set(_d);
 
   Future<void> _save() async {
     if (_saving) return;
@@ -145,15 +145,16 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
           ),
           content: const Text('What you typed hasn’t been saved.'),
           actions: [
+            // Keeping what was typed is the safe, prominent choice.
             TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Keep editing'),
-            ),
-            FilledButton(
               key: const Key('finance-discard-confirm'),
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text('Discard'),
+            ),
+            FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Keep editing'),
             ),
           ],
         ),
@@ -176,9 +177,18 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
   @override
   Widget build(BuildContext context) {
     final d = _d;
-    final used =
-        ref.watch(financeCategoriesProvider(d.environment)).value ?? const [];
+    final side = d.environment;
+    // Suggestions come from the chosen side only: none before one is
+    // picked, so Work and Personal categories never mix.
+    final used = side == null
+        ? const <CategoryUse>[]
+        : ref.watch(financeCategoriesProvider(side)).value ?? const [];
     final income = d.direction == MoneyDirection.income;
+    final current = _current;
+    final preview = current.preview;
+    final decimals = currencyDecimals(current.currencyCode ?? 'USD');
+    final sideMissing = _problem != null && side == null;
+    final g = context.glass;
     return PopScope(
       // Escape and Cancel go through [_leave].
       canPop: false,
@@ -200,12 +210,12 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Wrap(
-                    spacing: Insets.md,
-                    runSpacing: Insets.sm,
+                  // Segmented buttons, not the app's SegmentToggle: each
+                  // choice is a tab stop picked with Space or Enter, and
+                  // the side can show "none picked yet".
+                  FormRow(
+                    label: 'Type',
                     children: [
-                      // Segmented buttons: each choice is a tab stop,
-                      // picked with Space or Enter.
                       SegmentedButton<MoneyDirection>(
                         key: const Key('finance-direction'),
                         showSelectedIcon: false,
@@ -227,26 +237,61 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                         onSelectionChanged: (v) =>
                             _set(_d.copyWith(direction: v.first)),
                       ),
-                      // Viewing both sides, a new one starts on neither:
-                      // saving asks for one.
-                      SegmentedButton<LifeEnvironment>(
-                        key: const Key('finance-environment'),
-                        showSelectedIcon: false,
-                        emptySelectionAllowed: d.environment == null,
-                        segments: [
-                          for (final e in LifeEnvironment.values)
-                            ButtonSegment(
-                              value: e,
-                              label: Text(e.label),
-                              tooltip: '${e.label} money (kept apart)',
+                    ],
+                  ),
+                  // Viewing both sides, a new one starts on neither:
+                  // saving asks for one, outlined here.
+                  FormRow(
+                    label: 'For',
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          DecoratedBox(
+                            key: const Key('finance-environment-box'),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(Radii.xl),
+                              border: Border.all(
+                                width: 2,
+                                color: sideMissing
+                                    ? AppPalette.danger
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: SegmentedButton<LifeEnvironment>(
+                              key: const Key('finance-environment'),
+                              showSelectedIcon: false,
+                              emptySelectionAllowed: side == null,
+                              segments: [
+                                for (final e in LifeEnvironment.values)
+                                  ButtonSegment(
+                                    value: e,
+                                    label: Text(e.label),
+                                    tooltip: '${e.label} money (kept apart)',
+                                  ),
+                              ],
+                              selected: {?side},
+                              onSelectionChanged: (v) {
+                                if (v.isNotEmpty) {
+                                  _set(_d.copyWith(environment: v.first));
+                                }
+                              },
+                            ),
+                          ),
+                          if (sideMissing)
+                            Padding(
+                              padding: const EdgeInsets.only(top: Insets.xs),
+                              child: Text(
+                                _problem!,
+                                key: const Key('finance-environment-missing'),
+                                style: context.text.bodySmall?.copyWith(
+                                  color: AppPalette.danger,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                         ],
-                        selected: {?d.environment},
-                        onSelectionChanged: (v) {
-                          if (v.isNotEmpty) {
-                            _set(_d.copyWith(environment: v.first));
-                          }
-                        },
                       ),
                     ],
                   ),
@@ -263,12 +308,8 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                              RegExp('[0-9.,]'),
-                            ),
-                            LengthLimitingTextInputFormatter(24),
-                          ],
+                          // Nothing typed or pasted is dropped: what can't
+                          // be read is explained below, the text kept.
                           textInputAction: TextInputAction.done,
                           onChanged: (_) => _typed(),
                           onSubmitted: (_) => _save(),
@@ -278,13 +319,27 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                           ),
                           decoration: InputDecoration(
                             labelText: income ? 'Amount in' : 'Amount out',
-                            hintText: '0.00',
+                            hintText: decimals == 0
+                                ? '0'
+                                : '0.${'0' * decimals}',
+                            // What will be saved, before it is: a misread
+                            // ("1,500" as thousands) shows here.
+                            helperText: preview ?? ' ',
+                            helperStyle: context.text.bodySmall?.copyWith(
+                              color: g.textPrimary,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: Insets.md),
                       SizedBox(
-                        width: 96,
+                        // Room for three capitals and the label, also with
+                        // large text.
+                        width: MediaQuery.textScalerOf(context).scale(96),
                         child: Tooltip(
                           message:
                               'Three letters, such as USD or EUR. Totals '
@@ -294,9 +349,11 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                             controller: _currency,
                             maxLength: 3,
                             textCapitalization: TextCapitalization.characters,
+                            // Shown in capitals as typed (nothing dropped).
                             inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                RegExp('[A-Za-z]'),
+                              TextInputFormatter.withFunction(
+                                (_, v) =>
+                                    v.copyWith(text: v.text.toUpperCase()),
                               ),
                             ],
                             onChanged: (_) => _typed(),
@@ -362,7 +419,7 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                       counterText: '',
                     ),
                   ),
-                  if (_problem != null) ...[
+                  if (_problem != null && !sideMissing) ...[
                     const SizedBox(height: Insets.md),
                     Row(
                       key: const Key('finance-problem'),

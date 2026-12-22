@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
@@ -298,19 +299,12 @@ class StatTile extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                // One line, figures of equal width; a figure too long for
-                // the tile (a large amount) shrinks rather than wraps.
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    value,
-                    maxLines: 1,
-                    style: context.text.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: g.textPrimary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                _TileFigure(
+                  value,
+                  style: context.text.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: g.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 if (footnote != null) ...[
@@ -327,6 +321,91 @@ class StatTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// A tile's figure on one line. Too long for the tile (a large amount),
+/// it shrinks, but never below [minScale] of its size: past that it stays
+/// there and ends in an ellipsis, so it is never unreadably small. (A
+/// render object rather than a LayoutBuilder, so tiles still work inside
+/// IntrinsicHeight rows.)
+class _TileFigure extends SingleChildRenderObjectWidget {
+  _TileFigure(String value, {TextStyle? style})
+    : super(
+        child: Text(
+          value,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+      );
+
+  static const minScale = 0.75;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderTileFigure();
+}
+
+class _RenderTileFigure extends RenderProxyBox {
+  double _scale = 1;
+
+  double _scaleFor(double room, double natural) =>
+      natural <= room ? 1 : (room / natural).clamp(_TileFigure.minScale, 1);
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    final room = constraints.maxWidth;
+    child.layout(
+      constraints.loosen().copyWith(maxWidth: double.infinity),
+      parentUsesSize: true,
+    );
+    final natural = child.size.width;
+    _scale = room.isFinite ? _scaleFor(room, natural) : 1;
+    if (room.isFinite && natural * _scale > room) {
+      // At the smallest size and still too long: cut it, with an ellipsis.
+      child.layout(
+        constraints.loosen().copyWith(maxWidth: room / _scale),
+        parentUsesSize: true,
+      );
+    }
+    size = constraints.constrain(
+      Size(child.size.width * _scale, child.size.height * _scale),
+    );
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _height(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _height(width);
+
+  double _height(double width) {
+    final child = this.child!;
+    final natural = child.getMaxIntrinsicWidth(double.infinity);
+    final h = child.getMaxIntrinsicHeight(double.infinity);
+    return width.isFinite ? h * _scaleFor(width, natural) : h;
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      false;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_scale == 1) return super.paint(context, offset);
+    context.pushTransform(
+      needsCompositing,
+      offset,
+      Matrix4.diagonal3Values(_scale, _scale, 1),
+      (context, offset) => context.paintChild(child!, offset),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.scaleByDouble(_scale, _scale, 1, 1);
   }
 }
 

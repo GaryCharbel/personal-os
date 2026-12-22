@@ -78,6 +78,7 @@ void main() {
           find.descendant(
             of: find.byKey(Key(key)),
             matching: find.byType(Text),
+            matchRoot: true,
           ),
         )
         .map((t) => t.data)
@@ -101,8 +102,11 @@ void main() {
     await open(tester, settings: const AppSettings(currency: 'EUR'));
     expect(find.byKey(const Key('finance-empty')), findsOneWidget);
     expect(monthShown(tester), 'March 2026');
-    expect(tileText(tester, 'finance-income-EUR'), contains('0.00 EUR'));
-    expect(tileText(tester, 'finance-net-EUR'), contains('0.00 EUR'));
+    expect(
+      tileText(tester, 'finance-income-personal-EUR'),
+      contains('0.00 EUR'),
+    );
+    expect(tileText(tester, 'finance-net-personal-EUR'), contains('0.00 EUR'));
   });
 
   testWidgets('N adds one; viewing both sides, it asks which', (tester) async {
@@ -112,14 +116,20 @@ void main() {
     expect(find.byKey(const Key('finance-editor')), findsOneWidget);
     await tester.enterText(find.byKey(const Key('finance-amount')), '1,250.5');
     await tester.enterText(find.byKey(const Key('finance-category')), 'Rent');
+    expect(find.text('Saves as 1,250.50 USD'), findsOneWidget);
     await tester.tap(find.byKey(const Key('finance-save')));
     await settleApp(tester);
-    expect(find.byKey(const Key('finance-problem')), findsOneWidget);
+    // Asked beside the Work/Personal choice, outlined.
+    expect(
+      find.byKey(const Key('finance-environment-missing')),
+      findsOneWidget,
+    );
     expect(find.textContaining('Work or Personal'), findsOneWidget);
     expect(await live(tester), isEmpty);
 
     await tester.tap(find.text('Personal').last);
     await settleApp(tester);
+    expect(find.byKey(const Key('finance-environment-missing')), findsNothing);
     expect(find.byKey(const Key('finance-problem')), findsNothing);
     await tester.tap(find.byKey(const Key('finance-save')));
     await settleApp(tester);
@@ -133,8 +143,14 @@ void main() {
     expect(t.direction, MoneyDirection.expense);
     expect(find.textContaining('Added expense'), findsOneWidget);
     expect(find.byKey(ValueKey('finance-tx-${t.id}')), findsOneWidget);
-    expect(tileText(tester, 'finance-expenses-USD'), contains('1,250.50 USD'));
-    expect(tileText(tester, 'finance-net-USD'), contains('-1,250.50 USD'));
+    expect(
+      tileText(tester, 'finance-expenses-personal-USD'),
+      contains('1,250.50 USD'),
+    );
+    expect(
+      tileText(tester, 'finance-net-personal-USD'),
+      contains('-1,250.50 USD'),
+    );
   });
 
   testWidgets('a bad amount says what to fix', (tester) async {
@@ -167,7 +183,12 @@ void main() {
     );
     expect(find.text('Office supplies'), findsOneWidget);
     expect(find.text('Groceries'), findsNothing);
-    expect(tileText(tester, 'finance-expenses-USD'), contains('10.00 USD'));
+    expect(
+      tileText(tester, 'finance-expenses-work-USD'),
+      contains('10.00 USD'),
+    );
+    expect(find.byKey(const Key('finance-summary-personal-USD')), findsNothing);
+    expect(find.text('Finance · Work'), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await settleApp(tester);
@@ -200,7 +221,10 @@ void main() {
     expect(t.amountMinor, 2000);
     expect(t.direction, MoneyDirection.income);
     expect(t.description, 'Market');
-    expect(tileText(tester, 'finance-income-USD'), contains('20.00 USD'));
+    expect(
+      tileText(tester, 'finance-income-personal-USD'),
+      contains('20.00 USD'),
+    );
   });
 
   testWidgets('Delete removes it, with Undo; the keyboard stays useful', (
@@ -250,7 +274,10 @@ void main() {
     expect(monthShown(tester), 'February 2026');
     expect(find.text('February bill'), findsOneWidget);
     expect(find.text('March bill'), findsNothing);
-    expect(tileText(tester, 'finance-expenses-USD'), contains('7.00 USD'));
+    expect(
+      tileText(tester, 'finance-expenses-personal-USD'),
+      contains('7.00 USD'),
+    );
     expect(tester.widget<OutlinedButton>(thisMonth).onPressed, isNotNull);
 
     await tester.tap(thisMonth);
@@ -270,17 +297,35 @@ void main() {
     await add(2500);
     await add(4000, currency: 'EUR');
     await open(tester);
-    expect(find.byKey(const Key('finance-summary-USD')), findsOneWidget);
-    expect(find.byKey(const Key('finance-summary-EUR')), findsOneWidget);
-    expect(tileText(tester, 'finance-income-USD'), contains('Income · USD'));
-    expect(tileText(tester, 'finance-net-USD'), contains('75.00 USD'));
-    expect(tileText(tester, 'finance-expenses-EUR'), contains('40.00 EUR'));
-    expect(tileText(tester, 'finance-net-EUR'), contains('-40.00 EUR'));
+    expect(
+      find.byKey(const Key('finance-summary-personal-USD')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('finance-summary-personal-EUR')),
+      findsOneWidget,
+    );
+    // Three lines (Work USD, Personal USD, Personal EUR): one table.
+    expect(find.byKey(const Key('finance-summary-table')), findsOneWidget);
+    expect(tileText(tester, 'finance-income-personal-USD'), contains('100.00'));
+    expect(tileText(tester, 'finance-net-personal-USD'), contains('75.00 USD'));
+    expect(
+      tileText(tester, 'finance-expenses-personal-EUR'),
+      contains('40.00 EUR'),
+    );
+    expect(
+      tileText(tester, 'finance-net-personal-EUR'),
+      contains('-40.00 EUR'),
+    );
     // USD (the default) leads.
     expect(
-      tester.getTopLeft(find.byKey(const Key('finance-summary-USD'))).dy,
+      tester
+          .getTopLeft(find.byKey(const Key('finance-summary-personal-USD')))
+          .dy,
       lessThan(
-        tester.getTopLeft(find.byKey(const Key('finance-summary-EUR'))).dy,
+        tester
+            .getTopLeft(find.byKey(const Key('finance-summary-personal-EUR')))
+            .dy,
       ),
     );
     // No figure anywhere mixes them (100 - 25 - 40 = 35).
@@ -328,10 +373,29 @@ void main() {
     await open(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await settleApp(tester);
+    final options = find.byKey(const Key('finance-category-options'));
     await tester.enterText(find.byKey(const Key('finance-category')), 'gr');
     await settleApp(tester);
-    expect(find.text('Groceries'), findsWidgets);
-    expect(find.text('Gifts'), findsNothing);
+    // Viewing both sides, nothing is offered until a side is picked.
+    expect(options, findsNothing);
+    await tester.tap(find.text('Personal').last);
+    await settleApp(tester);
+    await tester.enterText(find.byKey(const Key('finance-category')), 'g');
+    await settleApp(tester);
+    expect(
+      find.descendant(of: options, matching: find.text('Groceries')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: options, matching: find.text('Gifts')),
+      findsOneWidget,
+    );
+    // The other side's categories aren't offered.
+    await tester.tap(find.text('Work').last);
+    await settleApp(tester);
+    await tester.enterText(find.byKey(const Key('finance-category')), 'gr');
+    await settleApp(tester);
+    expect(options, findsNothing);
   });
 
   testWidgets('the smallest window: long names, large amounts, no overflow', (
@@ -366,17 +430,23 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('finance-save')));
     await settleApp(tester);
-    expect(find.byKey(const Key('finance-problem')), findsOneWidget);
+    expect(
+      find.byKey(const Key('finance-environment-missing')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Ctrl+number opens Finance when it has a number', (tester) async {
+  testWidgets('Ctrl+number reaches Finance only through its own digit', (
+    tester,
+  ) async {
+    // The digit comes from the section order; other pages may be added
+    // before it, so it may have none.
     final main = appSections
         .where((s) => s.group != SectionGroup.system)
         .toList();
     final index = main.indexWhere((s) => s.id == 'finance');
-    expect(index, main.length - 1, reason: 'last of the main group');
-    if (index >= 9) return; // no Ctrl+number left for it
+    expect(index, isNonNegative, reason: 'Finance is in the main group');
     await pumpPersonalOs(
       tester,
       db: db,
@@ -384,12 +454,223 @@ void main() {
       location: '/tasks',
       overrides: [todayProvider.overrideWithValue(today)],
     );
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(
-      LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + index),
+    Future<void> press(int i) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(
+        LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleApp(tester);
+    }
+
+    final page = find.byKey(const Key('finance-new'));
+    if (index < 9) {
+      await press(index);
+      expect(page, findsOneWidget);
+    } else {
+      // No digit of its own: none of Ctrl+1..9 opens it.
+      for (var i = 0; i < 9; i++) {
+        await press(i);
+        expect(page, findsNothing, reason: 'Ctrl+${i + 1}');
+      }
+    }
+  });
+
+  group('typed amounts', () {
+    Future<void> newOne(WidgetTester tester) async {
+      await open(
+        tester,
+        settings: const AppSettings(
+          defaultEnvironment: EnvironmentFilter.personal,
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await settleApp(tester);
+    }
+
+    String amountText(WidgetTester tester) => tester
+        .widget<TextField>(find.byKey(const Key('finance-amount')))
+        .controller!
+        .text;
+
+    testWidgets('a paste is kept as typed and explained, never cleaned up', (
+      tester,
+    ) async {
+      await newOne(tester);
+      for (final (paste, says) in [
+        ('1e3', 'isn’t an amount'),
+        ('-12.50', 'without a sign'),
+        ('1O0', 'isn’t an amount'),
+      ]) {
+        await tester.enterText(find.byKey(const Key('finance-amount')), paste);
+        await tester.tap(find.byKey(const Key('finance-save')));
+        await settleApp(tester);
+        expect(amountText(tester), paste);
+        expect(find.textContaining(says), findsOneWidget, reason: paste);
+        expect(find.textContaining('Saves as'), findsNothing, reason: paste);
+      }
+      expect(await live(tester), isEmpty);
+    });
+
+    testWidgets('the preview shows what a comma means before saving', (
+      tester,
+    ) async {
+      await newOne(tester);
+      await tester.enterText(find.byKey(const Key('finance-amount')), '1,500');
+      await tester.pump();
+      expect(find.text('Saves as 1,500.00 USD'), findsOneWidget);
+      // With three decimals a lone comma could mean either: refused.
+      await tester.enterText(find.byKey(const Key('finance-currency')), 'kwd');
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('finance-currency')))
+            .controller!
+            .text,
+        'KWD',
+      );
+      expect(find.textContaining('Saves as'), findsNothing);
+      await tester.tap(find.byKey(const Key('finance-save')));
+      await settleApp(tester);
+      expect(find.textContaining('point for decimals'), findsOneWidget);
+      expect(await live(tester), isEmpty);
+    });
+
+    testWidgets('switching currency reads the same text in the new one', (
+      tester,
+    ) async {
+      await newOne(tester);
+      await tester.enterText(find.byKey(const Key('finance-amount')), '12.50');
+      await tester.enterText(find.byKey(const Key('finance-currency')), 'JPY');
+      await tester.tap(find.byKey(const Key('finance-save')));
+      await settleApp(tester);
+      expect(find.textContaining('whole amounts'), findsOneWidget);
+      expect(await live(tester), isEmpty);
+
+      await tester.enterText(find.byKey(const Key('finance-amount')), '1250');
+      await tester.pump();
+      expect(find.text('Saves as 1,250 JPY'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('finance-currency')), 'USD');
+      await tester.pump();
+      expect(find.text('Saves as 1,250.00 USD'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('finance-save')));
+      await settleApp(tester);
+      final t = (await live(tester)).single;
+      expect(t.amountMinor, 125000);
+      expect(t.currency, 'USD');
+    });
+
+    testWidgets('too many digits says it is too large', (tester) async {
+      await newOne(tester);
+      await tester.enterText(
+        find.byKey(const Key('finance-amount')),
+        '1234567890123456',
+      );
+      await tester.tap(find.byKey(const Key('finance-save')));
+      await settleApp(tester);
+      expect(find.textContaining('too large'), findsOneWidget);
+    });
+
+    testWidgets('a double Ctrl+Enter or double click adds one', (tester) async {
+      await newOne(tester);
+      await tester.enterText(find.byKey(const Key('finance-amount')), '5');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleApp(tester);
+      expect((await live(tester)).length, 1);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('finance-amount')), '6');
+      final save = find.byKey(const Key('finance-save'));
+      await tester.tap(save);
+      await tester.tap(save, warnIfMissed: false);
+      await settleApp(tester);
+      expect((await live(tester)).length, 2);
+    });
+
+    testWidgets('Escape while saving is ignored', (tester) async {
+      await newOne(tester);
+      await tester.enterText(find.byKey(const Key('finance-amount')), '7');
+      await tester.tap(find.byKey(const Key('finance-save')));
+      // The write is still running: Escape must neither close nor ask.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const Key('finance-discard')), findsNothing);
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-discard')), findsNothing);
+      expect(find.byKey(const Key('finance-editor')), findsNothing);
+      expect((await live(tester)).single.amountMinor, 700);
+    });
+  });
+
+  testWidgets('both sides shown: Work and Personal have their own figures', (
+    tester,
+  ) async {
+    await add(
+      100000,
+      env: LifeEnvironment.work,
+      direction: MoneyDirection.income,
     );
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await add(2500);
+    await open(tester);
+    expect(
+      tileText(tester, 'finance-income-work-USD'),
+      contains('1,000.00 USD'),
+    );
+    expect(
+      tileText(tester, 'finance-income-work-USD'),
+      contains('Income · Work · USD'),
+    );
+    expect(
+      tileText(tester, 'finance-expenses-personal-USD'),
+      contains('25.00'),
+    );
+    expect(tileText(tester, 'finance-net-work-USD'), contains('1,000.00 USD'));
+    expect(
+      tileText(tester, 'finance-net-personal-USD'),
+      contains('-25.00 USD'),
+    );
+    // Work first; and no combined 975.00 anywhere.
+    expect(
+      tester.getTopLeft(find.byKey(const Key('finance-summary-work-USD'))).dy,
+      lessThan(
+        tester
+            .getTopLeft(find.byKey(const Key('finance-summary-personal-USD')))
+            .dy,
+      ),
+    );
+    expect(find.textContaining('975.00'), findsNothing);
+    expect(find.text('Finance'), findsWidgets);
+  });
+
+  testWidgets('moved to the side not shown: the message says where', (
+    tester,
+  ) async {
+    final id = await add(1000, env: LifeEnvironment.work, category: 'Desk');
+    await open(
+      tester,
+      settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+    );
+    await tester.tap(find.text('Desk'));
     await settleApp(tester);
-    expect(find.byKey(const Key('finance-new')), findsOneWidget);
+    await tester.tap(find.text('Personal').last);
+    await tester.tap(find.byKey(const Key('finance-save')));
+    await settleApp(tester);
+    expect(find.textContaining('It’s under Personal.'), findsOneWidget);
+    expect(find.byKey(ValueKey('finance-tx-$id')), findsNothing);
+  });
+
+  testWidgets('Undo that finds it gone says so', (tester) async {
+    final id = await add(1000, category: 'Groceries');
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('finance-delete-$id')));
+    await settleApp(tester);
+    await tester.runAsync(() => finance.purge(id));
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(find.textContaining('removed for good'), findsOneWidget);
   });
 }
