@@ -6,8 +6,9 @@
 //     --dart-define=POS_DB=<path to personal_os.sqlite>
 //
 // Add `--dart-define=POS_ONLY=notes` (or `=habits`) to add only the sample
-// notes (or habits) to a database that already has the sample tasks and
-// projects. Ones whose title or name is already there are left alone.
+// notes (or habits). Notes link to the sample tasks and projects where the
+// database has them. Ones whose title or name is already there are left
+// alone.
 //
 // Uses the app's own repositories, so every rule (sort order, recurrence,
 // activity log) applies exactly as if the tasks were entered in the UI.
@@ -536,7 +537,8 @@ Future<int> seedHabits(AppDatabase db) async {
   };
 
   var added = 0;
-  // [streak]: the last days, all done. Before that, [done] decides each day
+  // [streak]: at least that many last days are done (the pattern may make
+  // the run longer). Before that, [done] decides each day
   // from how many days ago it is, so every run gives the same picture.
   Future<void> habit(
     String name,
@@ -607,7 +609,8 @@ Future<int> seedHabits(AppDatabase db) async {
     schedule: HabitSchedule.weekly,
     timesPerWeek: 5,
     streak: 2,
-    done: (d) => d % 7 < 4,
+    // Five of any seven days, with a miss now and then: most weeks reach 5.
+    done: (d) => d % 7 < 5 && d % 17 != 2,
   );
   return added;
 }
