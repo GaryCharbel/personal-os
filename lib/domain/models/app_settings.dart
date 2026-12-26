@@ -53,6 +53,11 @@ abstract class AppSettings with _$AppSettings {
     /// without its own colour takes its category's.
     @Default(<String, int>{}) Map<String, int> categoryColors,
 
+    // Finance
+    /// The currency a new transaction starts in (a three-letter code).
+    /// Others can be picked per transaction; totals are never converted.
+    @Default('USD') String currency,
+
     // Startup & system
     @Default(false) bool launchAtStartup,
     @Default(false) bool startMinimized,
