@@ -251,5 +251,24 @@ void main() {
         at(3, 30, 1),
       ]);
     });
+
+    test('a weekly series whose week starts on a day with no midnight keeps '
+        'its time', () {
+      // Here the skipped midnight is on Monday 30 Mar, the day weekly
+      // series count their weeks from.
+      final zone = clocksForwardAt(2026, 3, 30, 0);
+      const weekly = RecurrenceRule(
+        frequency: RecurrenceFrequency.weekly,
+        weekdays: [1, 3],
+      );
+      final wed = zone(2026, 4, 1); // midnight, as stored
+      expect(weekly.occurrences(wed, local: zone).take(3), [
+        zone(2026, 4, 1),
+        zone(2026, 4, 6),
+        zone(2026, 4, 8),
+      ]);
+      final wedAt0030 = zone(2026, 4, 1, 0, 30);
+      expect(weekly.occurrences(wedAt0030, local: zone).first, wedAt0030);
+    });
   });
 }

@@ -97,11 +97,13 @@ abstract class RecurrenceRule with _$RecurrenceRule {
         }
       case RecurrenceFrequency.weekly:
         final days = _effectiveWeekdays(anchor);
-        // Monday of the anchor's week.
-        final weekStart = _addDays(anchor, -(anchor.weekday - 1), local);
+        // Days counted from the anchor itself (from the Monday of its week)
+        // so a Monday whose midnight is skipped can't move every
+        // occurrence to 01:00.
+        final toMonday = -(anchor.weekday - 1);
         for (var w = skip * step; ; w += step) {
           for (final wd in days) {
-            final d = _addDays(weekStart, w * 7 + (wd - 1), local);
+            final d = _addDays(anchor, toMonday + w * 7 + (wd - 1), local);
             if (d.isBefore(anchor)) continue;
             if (!allowed(d)) return;
             emitted++;
