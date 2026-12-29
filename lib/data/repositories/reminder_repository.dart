@@ -72,6 +72,10 @@ class ReminderRepository {
   /// being rescheduled, would otherwise wait for its next check).
   Stream<void> get queueChanges => _queueChanges.stream;
 
+  /// Tells the scheduler that queued notifications went some other way
+  /// (deleted for good from the Archive).
+  void queueChanged() => _queueChanges.add(null);
+
   $RemindersTable get _r => _db.reminders;
 
   Stream<List<Reminder>> watchAll({
@@ -237,7 +241,9 @@ class ReminderRepository {
     final whenChanged = timeChanged || was != rule;
     var c = RemindersCompanion(
       title: Value(title.trim()),
-      environment: Value(environment),
+      // A task's reminder is on its task's side (the task may have moved
+      // while the editor was open).
+      environment: r.taskId != null ? const Value.absent() : Value(environment),
       notes: Value(notes),
       updatedAt: Value(DateTime.now()),
     );
@@ -466,9 +472,6 @@ class ReminderRepository {
     await syncQueue(id);
     return quiet ? ReminderRestore.restoredQuiet : ReminderRestore.restored;
   });
-
-  Future<void> purge(String id) =>
-      (_db.delete(_r)..where((r) => r.id.equals(id))).go();
 
   /// Deleted reminders, the most recently deleted first.
   Stream<List<Reminder>> watchDeleted() =>
@@ -947,7 +950,21 @@ class ReminderRepository {
   /// First makes sure every event with a reminder has it (events saved
   /// before event reminders were armed, or restored from a backup);
   /// reminders already in step are left as they are.
+  ///
+  /// A task's reminder is on its task's side: one left on the other side
+  /// (tasks moved before moves took their reminders along) follows its task.
   Future<void> resyncAll() => _db.transaction(() async {
+    for (final env in LifeEnvironment.values) {
+      final tasksThere = _db.selectOnly(_db.tasks)
+        ..addColumns([_db.tasks.id])
+        ..where(_db.tasks.environment.equalsValue(env));
+      await (_db.update(_r)..where(
+            (r) =>
+                r.taskId.isInQuery(tasksThere) &
+                r.environment.equalsValue(env).not(),
+          ))
+          .write(RemindersCompanion(environment: Value(env)));
+    }
     final withReminder =
         await (_db.select(_db.events)..where(
               (e) => e.deletedAt.isNull() & e.reminderMinutesBefore.isNotNull(),

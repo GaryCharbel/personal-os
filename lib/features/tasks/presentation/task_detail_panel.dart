@@ -472,8 +472,76 @@ class _Field extends StatelessWidget {
   final Widget child;
   final bool alignTop;
 
+  static const _labelWidth = 76.0;
+
+  /// Every field label in the panel: they share one layout, so the rows
+  /// stay aligned.
+  static const _labels = [
+    'Status',
+    'Priority',
+    'Due',
+    'Repeats',
+    'Start',
+    'Estimate',
+    'Actual',
+    'Project',
+    'Category',
+    'Tags',
+  ];
+
+  static (TextScaler, TextStyle?, bool)? _stackedMemo;
+
+  /// Whether labels go above their values: only with enlarged text, once
+  /// a label no longer fits its column (it would break mid-word).
+  static bool _stacked(BuildContext context, TextStyle? style) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(1) <= 1) return false;
+    final memo = _stackedMemo;
+    if (memo != null && memo.$1 == scaler && memo.$2 == style) return memo.$3;
+    var widest = 0.0;
+    for (final l in _labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: l, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      if (painter.width > widest) widest = painter.width;
+      painter.dispose();
+    }
+    final stacked = widest > _labelWidth;
+    _stackedMemo = (scaler, style, stacked);
+    return stacked;
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    assert(
+      _labels.contains(label),
+      'Add "$label" to _Field._labels so its width is measured.',
+    );
+    final style = context.text.labelMedium?.copyWith(
+      color: context.glass.textSecondary,
+    );
+    if (_stacked(context, style)) {
+      return Padding(
+        padding: const EdgeInsets.only(top: Insets.xs, bottom: 1),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: style),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Row(children: [Expanded(child: child)]),
+            ),
+          ],
+        ),
+      );
+    }
+    return _inline(style);
+  }
+
+  Widget _inline(TextStyle? style) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 1),
     child: ConstrainedBox(
       // Every property row the same height, whatever its control.
@@ -484,15 +552,10 @@ class _Field extends StatelessWidget {
             : CrossAxisAlignment.center,
         children: [
           SizedBox(
-            width: 76,
+            width: _labelWidth,
             child: Padding(
               padding: EdgeInsets.only(top: alignTop ? 10 : 0),
-              child: Text(
-                label,
-                style: context.text.labelMedium?.copyWith(
-                  color: context.glass.textSecondary,
-                ),
-              ),
+              child: Text(label, style: style),
             ),
           ),
           Expanded(child: child),
