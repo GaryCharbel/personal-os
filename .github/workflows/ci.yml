@@ -15,7 +15,11 @@ name: CI
 # label, the macOS job of a push to develop runs on that Mac instead, and so
 # does a run started by hand (which can be on any branch: only people with
 # write access can start one). Pull requests, main and release tags always
-# use GitHub's machines, so released installers never come from that Mac.
+# use GitHub's machines, so the installers of a versioned release never come
+# from that Mac. The development build published from develop does: its
+# macOS package is built there. Flutter and downloaded packages stay on the
+# Mac between jobs, so start a run by hand only on a branch that has been
+# reviewed.
 #
 # What keeps strangers' code off that Mac is the repository setting that
 # requires approval before any outside contributor's pull request runs

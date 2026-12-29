@@ -255,7 +255,19 @@ def gh(path):
     out = subprocess.run([GH, "api", path], capture_output=True, text=True, encoding="utf-8", timeout=30)
     if out.returncode != 0:
         raise RuntimeError((out.stderr.strip().splitlines() or ["gh failed"])[-1])
-    return json.loads(out.stdout)
+    return clean(json.loads(out.stdout))
+
+
+def clean(value):
+    """[value] with control characters taken out of its text: titles and
+    branch names are written by anyone, and a terminal obeys what it is sent."""
+    if isinstance(value, str):
+        return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", value)
+    if isinstance(value, list):
+        return [clean(v) for v in value]
+    if isinstance(value, dict):
+        return {k: clean(v) for k, v in value.items()}
+    return value
 
 
 def shared(key, max_age, fetch):
@@ -316,7 +328,7 @@ def load_history():
     except ValueError:
         # Unreadable: keep it aside rather than write over what it held.
         try:
-            os.replace(HISTORY_FILE, HISTORY_FILE + ".unreadable")
+            os.replace(HISTORY_FILE, f"{HISTORY_FILE}.{int(time.time())}.unreadable")
         except OSError:
             pass
         return {"steps": {}, "jobs": [], "tests": 0}
@@ -328,7 +340,7 @@ def remember(job, tests):
     for name, status, conclusion, took in job["steps"]:
         if status == "completed" and conclusion == "success" and took is not None:
             history["steps"][name] = (history["steps"].get(name, []) + [round(took)])[-5:]
-    # Each panel watches the job: only the first one to see it end records it.
+    # Recorded once, however often it is seen to have ended.
     if any(j.get("id") == job.get("id") for j in history["jobs"]):
         return
     history["last"] = [(n, s, c, round(t) if t is not None else None) for n, s, c, t in job["steps"] if not (c == "skipped")]
@@ -485,7 +497,8 @@ def fetch_feed():
     lines = []
     for line in text.replace("\r", "\n").split("\n")[1:]:
         line = re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", line)
-        line = re.sub(r"\033\[[0-9;]*[A-Za-z]", "", line).rstrip()
+        line = re.sub(r"\033\[[0-9;]*[A-Za-z]", "", line)
+        line = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", line).rstrip()
         # The job's own folder says nothing: show paths from the project's root.
         line = re.sub(r"(?:[A-Za-z]:)?[/\\]\S*?[/\\](test|lib|tool|integration_test)[/\\]", lambda m: m.group(1) + "/", line)
         # Lines the runner marks as secrets, and its own bookkeeping, stay out.

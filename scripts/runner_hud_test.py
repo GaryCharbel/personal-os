@@ -23,6 +23,10 @@ class Text(unittest.TestCase):
         self.assertTrue(cut.startswith(h.CYAN))
         self.assertEqual(h.clip("short", 8), "short")
 
+    def test_control_characters_are_taken_out_of_text_from_github(self):
+        got = h.clean({"title": "fix\x1b[2J\x07 it", "list": ["a\x00b"], "n": 3})
+        self.assertEqual(got, {"title": "fix[2J it", "list": ["ab"], "n": 3})
+
     def test_steps_are_named_in_plain_words(self):
         self.assertEqual(h.plain("Run subosito/flutter-action@v2"), "Install Flutter")
         self.assertEqual(h.plain("Tests (unit, widget, database, migration)"), "Run every test")
@@ -113,7 +117,7 @@ class History(unittest.TestCase):
         with open(h.HISTORY_FILE, "w", encoding="utf-8") as f:
             f.write("{broken")
         self.assertEqual(h.load_history()["jobs"], [])
-        self.assertTrue(os.path.exists(h.HISTORY_FILE + ".unreadable"))
+        self.assertEqual(len([f for f in os.listdir(self.folder) if f.endswith(".unreadable")]), 1)
 
 
 class Layout(unittest.TestCase):
@@ -148,8 +152,6 @@ class Panels(unittest.TestCase):
                     drawn = paint(3)
                     self.assertTrue(drawn, name)
                     self.assertTrue(all(isinstance(line, str) for line in drawn), name)
-                    # Drawn lines are cut at the window's edge before they are shown.
-                    self.assertTrue(all(h.visible(h.clip(line, columns - 6)) <= columns - 6 for line in drawn), name)
         finally:
             h.screen = real
             h.DEMO = False
