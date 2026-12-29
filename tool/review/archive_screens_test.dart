@@ -450,6 +450,27 @@ Future<void> main() async {
     }
   }
 
+  // The sidebar at the smallest window: Archive scrolled into view (the
+  // list's end, a fade at the top), then Overview (its top, a fade at the
+  // bottom).
+  for (final (theme, mode) in [
+    ('dark', AppThemeMode.dark),
+    ('light', AppThemeMode.light),
+  ]) {
+    frames(
+      'sidebar_${theme}_min_1100',
+      const Size(1100, 700),
+      theme: mode,
+      body: (tester, db, shot, settle) async {
+        await shot('end');
+        GoRouter.of(tester.element(find.byType(AppShell))).go('/overview');
+        // The list scrolls up, then the top fade goes: let both finish.
+        await settle();
+        await shot('top');
+      },
+    );
+  }
+
   // Sixty deleted tasks, scrolled to the end.
   for (final (label, size) in sizes) {
     frames(
