@@ -206,10 +206,24 @@ void main() {
       noEllipsis: true,
     );
     for (final label in ['Overview', 'Tasks', 'Archive', 'Settings']) {
-      expectWhole(
-        find.descendant(of: find.byType(Sidebar), matching: find.text(label)),
-        'the $label sidebar item',
+      final item = find.descendant(
+        of: find.byType(Sidebar),
+        matching: find.text(label),
       );
+      // The list of pages scrolls: one below the fold isn't built yet.
+      if (item.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          item,
+          100,
+          scrollable: find
+              .descendant(
+                of: find.byType(Sidebar),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+      }
+      expectWhole(item, 'the $label sidebar item');
     }
     expectWhole(
       find.descendant(of: find.byType(Sidebar), matching: find.text('You')),
