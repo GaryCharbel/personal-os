@@ -225,7 +225,7 @@ class _TimelineRow extends ConsumerWidget {
 
     final dates = [
       if (task.startDate != null)
-        'starts ${formats.relativeDay(task.startDate!)}',
+        'starts ${formats.relativeDay(task.startDate!, now: now)}',
       if (task.dueAt != null)
         'due ${formats.due(task.dueAt!, hasTime: task.hasDueTime, now: now)}',
     ].join(', ');

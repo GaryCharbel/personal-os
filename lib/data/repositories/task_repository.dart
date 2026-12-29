@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../../domain/services/category_suggester.dart';
+import '../../domain/services/day_arithmetic.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
 import 'attachment_repository.dart';
@@ -616,6 +617,21 @@ class TaskRepository {
                   x.ownerId.equals(id),
             ))
             .get();
+    // Links that don't touch the task row itself: a dependency either way,
+    // a note, event or focus session made for it.
+    final dependencies = await (_db.select(
+      _db.taskDependencies,
+    )..where((x) => x.taskId.equals(id) | x.dependsOnId.equals(id))).get();
+    Future<List<String>> linked<T extends HasResultSet, R>(
+      ResultSetImplementation<T, R> table,
+      Expression<String> Function(T) taskId,
+      String Function(R) idOf,
+    ) async => [
+      for (final r in await (_db.select(
+        table,
+      )..where((x) => taskId(x).equals(id))).get())
+        idOf(r),
+    ]..sort();
     return [
       t.status.name,
       t.updatedAt.toIso8601String(),
@@ -624,6 +640,10 @@ class TaskRepository {
       for (final x in reminders) '${x.id}/${x.updatedAt.toIso8601String()}',
       ...(await _tagIdsFor(id))..sort(),
       'files:${attachments.length}',
+      for (final d in dependencies) 'dep:${d.taskId}>${d.dependsOnId}',
+      'notes:${(await linked(_db.notes, (n) => n.taskId, (n) => n.id)).join(',')}',
+      'events:${(await linked(_db.events, (e) => e.taskId, (e) => e.id)).join(',')}',
+      'focus:${(await linked(_db.focusSessions, (f) => f.taskId, (f) => f.id)).join(',')}',
     ].join('|');
   }
 
@@ -866,15 +886,16 @@ class TaskRepository {
     final due = task?.dueAt?.toLocal();
     if (task == null || due == null) return false;
     if (days == 0) return true;
-    DateTime shift(DateTime d) =>
-        DateTime(d.year, d.month, d.day + days, d.hour, d.minute, d.second);
-    final newDue = shift(due);
+    final newDue = shiftDate(due, days, timed: task.hasDueTime);
     await update(
       id,
       TasksCompanion(
         dueAt: Value(newDue),
         startDate: Value(
-          task.startDate == null ? null : shift(task.startDate!.toLocal()),
+          // A date (picked without a time): its day start stays one.
+          task.startDate == null
+              ? null
+              : addCalendarDays(task.startDate!.toLocal(), days),
         ),
         seriesStart: task.recurrence != null
             ? Value(newDue)
@@ -885,6 +906,20 @@ class TaskRepository {
     await _reminderSync?.dueMoved(id, task.dueAt, newDue);
     return true;
   });
+
+  /// [d] (local) moved by [days] calendar days for [shiftDays]. Pure.
+  ///
+  /// A [timed] value keeps its time of day. A date without a time lands on
+  /// the new day's start: where a day's midnight is skipped it's stored at
+  /// 01:00, which mustn't follow it onto other days.
+  static DateTime shiftDate(
+    DateTime d,
+    int days, {
+    required bool timed,
+    WallClock local = DateTime.new,
+  }) => timed
+      ? local(d.year, d.month, d.day + days, d.hour, d.minute, d.second)
+      : addCalendarDays(d, days, local: local);
 
   /// Puts a task's dates back exactly as they were (undoing a [shiftDays]):
   /// one write, so nothing is half-restored, and the original instants, so a
