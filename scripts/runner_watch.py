@@ -123,10 +123,10 @@ def poll():
         repo = config["gitHubUrl"].rstrip("/").split("github.com/")[1]
         runner = config["agentName"]
     except (OSError, ValueError, KeyError, IndexError):
-        details["hint"] = "no runner settings here: run this from the runner's folder"
+        state["hint"] = "no runner settings here: run this from the runner's folder"
         return
     if shutil.which(GH[0]) is None:
-        details["hint"] = "install the GitHub CLI and run 'gh auth login' to see the steps"
+        state["hint"] = "install the GitHub CLI and run 'gh auth login' to see the steps"
         return
     while state["status"] != "stopped":
         if state["status"] == "running":
@@ -136,9 +136,10 @@ def poll():
                     if state["status"] == "running":
                         details.clear()
                         details.update(found)
+                        state["hint"] = None
             except Exception as e:  # no network, not signed in, a changed API
                 with lock:
-                    details["hint"] = f"couldn't ask GitHub ({cut(str(e), 50)})"
+                    state["hint"] = f"couldn't ask GitHub ({cut(str(e), 50)})"
         time.sleep(POLL_SECONDS)
 
 
@@ -186,8 +187,8 @@ def draw(tick):
             if details.get("others"):
                 out += ["", f"{BOLD}  Same run{RESET}"]
                 out += [f"    {mark(s, c, tick)} {cut(n, width - 8)}" for n, s, c in details["others"]]
-            if details.get("hint"):
-                out.append(f"    {DIM}{details['hint']}{RESET}")
+            if state.get("hint"):
+                out.append(f"    {DIM}{state['hint']}{RESET}")
         elif status == "idle":
             out.append(f"  {GREEN}●{RESET} {BOLD}Idle{RESET}      waiting for a job  {DIM}{clock(time.time() - since)}{RESET}")
         elif status == "starting":
