@@ -231,7 +231,8 @@ class ProjectRepository {
     activity: 'status → ${status.label}',
   );
 
-  /// Moves a project (and all its tasks and notes) to the other environment.
+  /// Moves a project (and all its tasks, their reminders, and its notes) to
+  /// the other environment.
   /// A note is on its task's side: a note of the project whose task is not
   /// one of the project's stays with that task and leaves the project, and
   /// a note of one of its tasks comes along and leaves any other project.
@@ -252,6 +253,11 @@ class ProjectRepository {
     final tasksOfProject = _db.selectOnly(_db.tasks)
       ..addColumns([_db.tasks.id])
       ..where(_db.tasks.projectId.equals(id));
+    // Its tasks' reminders go with them, dismissed and archived ones too
+    // (a reminder is on its task's side; the queue depends only on times).
+    await (_db.update(_db.reminders)
+          ..where((r) => r.taskId.isInQuery(tasksOfProject)))
+        .write(RemindersCompanion(environment: Value(env)));
     // A note of the project linked to a task elsewhere stays with its task.
     final staying =
         await (_db.select(_db.notes)..where(
@@ -354,9 +360,6 @@ class ProjectRepository {
     await _activity.log(EntityType.project, id, 'restored', projectId: id);
     return true;
   });
-
-  Future<void> purge(String id) =>
-      (_db.delete(_p)..where((p) => p.id.equals(id))).go();
 
   /// Deleted projects, the most recently deleted first.
   Stream<List<Project>> watchDeleted() =>

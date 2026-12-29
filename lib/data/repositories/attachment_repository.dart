@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/models/purge_impact.dart';
 import '../db/app_database.dart';
 
 /// Thrown for an attachment that can't be added, with a message that says
@@ -27,7 +28,8 @@ class AttachmentRepository {
     this._db,
     this._attachmentsDir, {
     this.maxBytes = defaultMaxBytes,
-  });
+    Future<void> Function(Directory folder)? deleteFolder,
+  }) : _deleteFolder = deleteFolder ?? _deleteRecursively;
   final AppDatabase _db;
   final Future<Directory> Function() _attachmentsDir;
 
@@ -35,6 +37,12 @@ class AttachmentRepository {
   /// and fill the disk.
   static const defaultMaxBytes = 1024 * 1024 * 1024;
   final int maxBytes;
+
+  /// Removes one attachment's folder from disk (tests make it fail).
+  final Future<void> Function(Directory folder) _deleteFolder;
+
+  static Future<void> _deleteRecursively(Directory d) =>
+      d.delete(recursive: true);
 
   Stream<List<Attachment>> watchFor(EntityType type, String ownerId) =>
       (_db.select(_db.attachments)
@@ -120,9 +128,43 @@ class AttachmentRepository {
     // directory.
     final root = (await _attachmentsDir()).path;
     if (p.isWithin(root, folder.path) && await folder.exists()) {
-      await folder.delete(recursive: true);
+      await _deleteFolder(folder);
     }
     await (_db.delete(_db.attachments)..where((x) => x.id.equals(a.id))).go();
+  }
+
+  /// Removes the copies of [gone], whose records are already deleted (after
+  /// the transaction that deleted them committed). Never throws: returns the
+  /// copies left on disk and why: one in use by another app, an old record
+  /// pointing outside the attachments folder (never touched), or all of
+  /// them, relative to that folder, when the folder can't be opened.
+  Future<List<LeftFile>> removeFiles(Iterable<Attachment> gone) async {
+    final String root;
+    try {
+      root = (await _attachmentsDir()).path;
+    } on Object catch (e) {
+      return [
+        for (final a in gone)
+          LeftFile(a.path, LeftFileReason.noFolder, error: '$e'),
+      ];
+    }
+    final left = <LeftFile>[];
+    for (final a in gone) {
+      final file = await fileOf(a);
+      final folder = file.parent;
+      if (!p.isWithin(root, folder.path)) {
+        if (await file.exists()) {
+          left.add(LeftFile(file.path, LeftFileReason.outsideFolder));
+        }
+        continue;
+      }
+      try {
+        if (await folder.exists()) await _deleteFolder(folder);
+      } on Object {
+        left.add(LeftFile(folder.path, LeftFileReason.inUse));
+      }
+    }
+    return left;
   }
 
   /// Removes every attachment of [ownerIds] (when their owners are deleted

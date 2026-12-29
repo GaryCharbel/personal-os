@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'log_redaction.dart';
+
 enum LogLevel { debug, info, warn, error }
 
 /// Structured JSON-lines logger writing to a rotating local file. Nothing
@@ -30,6 +32,11 @@ class AppLogger {
   static const _fileName = 'personal_os.log';
   static const _rotatedName = 'personal_os.1.log';
 
+  /// First line of every log file in the current format (errors reduced to
+  /// their type and codes, see log_redaction.dart). A file without it was
+  /// written before, when an error's text could repeat what was typed.
+  static const formatMarker = '{"logFormat":2}';
+
   String? get path => _path;
 
   Future<void> init(Directory dir) async {
@@ -37,10 +44,41 @@ class AppLogger {
     _dir = dir;
     try {
       await dir.create(recursive: true);
+      _clearOldFormat(dir);
       _openCurrent();
       if (_size > _maxBytes) _rotate();
     } on Object catch (e) {
       debugPrint('Logger init failed: $e');
+    }
+  }
+
+  /// Deletes this folder's two log files once, when the current one was
+  /// written before [formatMarker] existed. Only those two files; the older
+  /// first, so that if it can't go (a scanner holds it) the current one
+  /// stays unmarked and both are tried again next start. Never throws.
+  void _clearOldFormat(Directory dir) {
+    final current = File(p.join(dir.path, _fileName));
+    try {
+      if (!current.existsSync() || _startsWithMarker(current)) return;
+      final rotated = File(p.join(dir.path, _rotatedName));
+      if (FileSystemEntity.typeSync(rotated.path) !=
+          FileSystemEntityType.notFound) {
+        rotated.deleteSync();
+      }
+      current.deleteSync();
+    } on Object catch (e) {
+      debugPrint('Clearing the old log failed, trying next start: $e');
+    }
+  }
+
+  static bool _startsWithMarker(File file) {
+    final marker = utf8.encode(formatMarker);
+    final raf = file.openSync();
+    try {
+      final head = raf.readSync(marker.length);
+      return listEquals(head, marker);
+    } finally {
+      raf.closeSync();
     }
   }
 
@@ -49,10 +87,15 @@ class AppLogger {
     _path = file.path;
     _file = file.openSync(mode: FileMode.append);
     _size = _file!.lengthSync();
+    // A new file starts with the marker, so the next start keeps it.
+    if (_size == 0) _append(formatMarker);
   }
 
   /// Rolls the log over. If the rename fails, logging continues in the
   /// current file and the rotation is retried after another [_maxBytes].
+  /// A file from before [formatMarker] (its clear failed at start) is
+  /// deleted rather than kept: kept, the next start would see a marked
+  /// current file and never clear it.
   void _rotate() {
     final dir = _dir;
     if (dir == null) return;
@@ -62,7 +105,11 @@ class AppLogger {
       final current = File(p.join(dir.path, _fileName));
       final rotated = File(p.join(dir.path, _rotatedName));
       if (rotated.existsSync()) rotated.deleteSync();
-      current.renameSync(rotated.path);
+      if (_startsWithMarker(current)) {
+        current.renameSync(rotated.path);
+      } else {
+        current.deleteSync();
+      }
       _retryAt = null;
     } on Object catch (e) {
       debugPrint('Log rotation failed, continuing in place: $e');
@@ -95,14 +142,17 @@ class AppLogger {
     StackTrace? stack,
     Map<String, Object?>? data,
   ]) {
+    // Everything passes through log_redaction: the file must never hold
+    // what was typed, whatever a call site hands over.
     final entry = <String, Object?>{
       'ts': DateTime.now().toUtc().toIso8601String(),
       'level': level.name,
-      'msg': message,
-      if (error != null) 'error': error.toString(),
+      'msg': logMessage(message),
+      if (error != null) 'error': describeError(error),
       if (stack != null)
         'stack': stack.toString().split('\n').take(12).join('\n'),
-      ...?data,
+      for (final MapEntry(:key, :value) in (data ?? const {}).entries)
+        key: logValue(value),
     };
     final line = jsonEncode(entry);
     if (kDebugMode) debugPrint(line);
