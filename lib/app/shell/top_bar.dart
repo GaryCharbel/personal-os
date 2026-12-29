@@ -104,7 +104,8 @@ class _PaletteButton extends StatelessWidget {
     final keys = paletteShortcutLabel(defaultTargetPlatform);
     final showKeys = MediaQuery.sizeOf(context).width >= _keysMinWidth;
     return Tooltip(
-      message: 'Go to a page (${keys.replaceAll(' + ', '+')})',
+      message:
+          'Find a page, task, project, note or habit (${keys.replaceAll(' + ', '+')})',
       child: Material(
         color: g.surface,
         shape: RoundedRectangleBorder(

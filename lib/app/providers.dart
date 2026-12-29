@@ -21,6 +21,7 @@ import '../data/repositories/note_repository.dart';
 import '../data/repositories/planning_repository.dart';
 import '../data/repositories/project_repository.dart';
 import '../data/repositories/reminder_repository.dart';
+import '../data/repositories/search_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/tag_repository.dart';
 import '../data/repositories/task_reminder_sync.dart';
@@ -101,6 +102,12 @@ final habitRepositoryProvider = Provider(
 final planningRepositoryProvider = Provider(
   (ref) => PlanningRepository(ref.watch(databaseProvider)),
 );
+
+/// Finds tasks, projects, notes and habits by name (the command palette).
+final searchRepositoryProvider = Provider(
+  (ref) => SearchRepository(ref.watch(databaseProvider)),
+);
+
 final tagRepositoryProvider = Provider(
   (ref) => TagRepository(ref.watch(databaseProvider)),
 );
