@@ -117,18 +117,13 @@ void main() {
       'Mon 16 Mar: 3 completed (2 Work, 1 Personal)',
     );
     expect(find.byKey(const Key('analytics-empty')), findsNothing);
-    // The whole page fits the smallest window.
+    // The tiles and the chart fit the page body at the smallest window
+    // without scrolling (the habit and project cards follow below).
     expect(
-      tester
-          .state<ScrollableState>(
-            find.descendant(
-              of: find.byKey(const Key('analytics-body')),
-              matching: find.byType(Scrollable),
-            ),
-          )
-          .position
-          .maxScrollExtent,
-      0,
+      tester.getRect(find.byKey(const Key('analytics-per-day'))).bottom,
+      lessThanOrEqualTo(
+        tester.getRect(find.byKey(const Key('analytics-body'))).bottom,
+      ),
     );
     expect(tester.takeException(), isNull);
   });

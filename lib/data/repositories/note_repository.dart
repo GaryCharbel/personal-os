@@ -315,9 +315,6 @@ class NoteRepository {
     return n > 0;
   }
 
-  Future<void> purge(String id) =>
-      (_db.delete(_n)..where((n) => n.id.equals(id))).go();
-
   /// Deleted notes, the most recently deleted first.
   Stream<List<Note>> watchDeleted() =>
       (_db.select(_n)

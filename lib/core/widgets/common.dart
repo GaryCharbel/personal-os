@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -5,7 +7,37 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/enums.dart';
 import '../theme/app_theme.dart';
+import 'focus_ring.dart';
 import 'glass.dart';
+
+export 'focus_ring.dart';
+
+/// A dialog's title with, when [info] is given, an ⓘ tooltip after it
+/// (never a line of explanation under it).
+class InfoTitle extends StatelessWidget {
+  const InfoTitle(this.title, {super.key, this.info});
+
+  final String title;
+  final String? info;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
+      if (info != null) ...[
+        const SizedBox(width: Insets.sm),
+        Tooltip(
+          message: info!,
+          child: Icon(
+            Icons.info_outline_rounded,
+            size: 18,
+            color: context.glass.textSecondary,
+          ),
+        ),
+      ],
+    ],
+  );
+}
 
 /// Page title row. Explanatory copy goes in a hover tooltip, never in a
 /// subtitle paragraph under the title.
@@ -42,40 +74,88 @@ class PageHeader extends StatelessWidget {
           Row(
             children: [
               if (leading != null) ...[leading!, const SizedBox(width: 12)],
-              // The title (and its info icon) gets all the room up to the
-              // actions; it only shortens when it really doesn't fit.
-              // (A Flexible title next to a Spacer was capped at half.)
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: context.text.headlineMedium,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (info != null) ...[
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: info!,
-                        child: Icon(
-                          Icons.info_outline_rounded,
-                          size: 18,
-                          color: context.glass.textSecondary,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // The title (and its info icon) gets all the room up to
+                    // the actions; it only shortens when it really doesn't
+                    // fit. (A Flexible title next to a Spacer was capped at
+                    // half.) The actions wrap onto more lines rather than
+                    // squeeze the title below its width (or a quarter of
+                    // the row): this only happens with very large text.
+                    final titleRoom =
+                        math.min(
+                          _titleWidth(context),
+                          constraints.maxWidth / 4,
+                        ) +
+                        (info != null ? 8.0 + 18 : 0); // the info icon
+                    final actionsRoom = math.max(
+                      0.0,
+                      constraints.maxWidth - titleRoom - 8,
+                    );
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  style: context.text.headlineMedium,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (info != null) ...[
+                                const SizedBox(width: 8),
+                                Tooltip(
+                                  message: info!,
+                                  child: Icon(
+                                    Icons.info_outline_rounded,
+                                    size: 18,
+                                    color: context.glass.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
+                        if (actions.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: actionsRoom),
+                            child: Wrap(
+                              alignment: WrapAlignment.end,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: actions,
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
-              ...actions.expand((a) => [const SizedBox(width: 8), a]),
             ],
           ),
           if (bottom != null) ...[const SizedBox(height: Insets.lg), bottom!],
         ],
       ),
     );
+  }
+
+  /// The title's width on one line at the current text size.
+  double _titleWidth(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: title, style: context.text.headlineMedium),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 }
 
@@ -158,8 +238,10 @@ class SegmentToggle<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.md),
         border: Border.all(color: g.border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      // One line when it fits; with very large text it wraps rather than
+      // overflow.
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           for (final o in options)
             Tooltip(
@@ -272,6 +354,30 @@ class StatTile extends StatelessWidget {
   /// ellipsis (see [ShrinkingFigure]). Off, a long figure wraps.
   final bool shrinkFigure;
 
+  /// The tile's padding on every side.
+  static const _padding = Insets.lg;
+
+  static TextStyle? _labelStyle(BuildContext context) =>
+      context.text.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+
+  /// The narrowest tile that shows each of [labels] whole on its line
+  /// beside the icon chip, at the current text size (a narrower one cuts
+  /// its label short with "…").
+  static double minWidthFor(BuildContext context, Iterable<String> labels) {
+    var widest = 0.0;
+    for (final l in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: l, style: _labelStyle(context)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    return widest.ceilToDouble() + 2 * _padding + IconChip.defaultSize;
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
@@ -291,7 +397,7 @@ class StatTile extends StatelessWidget {
         child: GestureDetector(
           onTap: onTap,
           child: GlassSurface(
-            padding: const EdgeInsets.all(Insets.lg),
+            padding: const EdgeInsets.all(_padding),
             tint: c.withValues(alpha: 0.12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -301,10 +407,9 @@ class StatTile extends StatelessWidget {
                     Expanded(
                       child: Text(
                         label,
-                        style: context.text.labelLarge?.copyWith(
-                          color: g.textSecondary,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: _labelStyle(
+                          context,
+                        )?.copyWith(color: g.textSecondary),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -473,8 +578,10 @@ class IconChip extends StatelessWidget {
     super.key,
     required this.icon,
     required this.color,
-    this.size = 32,
+    this.size = defaultSize,
   });
+
+  static const defaultSize = 32.0;
   final IconData icon;
   final Color color;
   final double size;
@@ -574,49 +681,87 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    return Center(
-      child:
-          Padding(
-                padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconChip(
-                      icon: icon,
-                      color: g.accent,
-                      size: compact ? 36 : 52,
-                    ),
-                    SizedBox(height: compact ? 10 : 16),
-                    Text(
-                      title,
-                      style: compact
-                          ? context.text.titleSmall
-                          : context.text.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    if (message != null) ...[
-                      const SizedBox(height: 6),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 360),
-                        child: Text(
-                          message!,
-                          style: context.text.bodySmall,
-                          textAlign: TextAlign.center,
-                        ),
+    final content =
+        Padding(
+              padding: EdgeInsets.all(compact ? Insets.lg : Insets.xxl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconChip(
+                    icon: icon,
+                    color: g.accent,
+                    size: compact ? 36 : 52,
+                  ),
+                  SizedBox(height: compact ? 10 : 16),
+                  Text(
+                    title,
+                    style: compact
+                        ? context.text.titleSmall
+                        : context.text.titleMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                  if (message != null) ...[
+                    const SizedBox(height: 6),
+                    _MaxWidth(
+                      maxWidth: 360,
+                      child: Text(
+                        message!,
+                        style: context.text.bodySmall,
+                        textAlign: TextAlign.center,
                       ),
-                    ],
-                    if (action != null) ...[
-                      const SizedBox(height: 16),
-                      action!,
-                    ],
+                    ),
                   ],
-                ),
-              )
-              .animate(target: context.reduceMotion ? 1 : null)
-              .fadeIn(duration: context.motion(Motion.medium))
-              .slideY(begin: 0.04, end: 0),
-    );
+                  if (action != null) ...[const SizedBox(height: 16), action!],
+                ],
+              ),
+            )
+            .animate(target: context.reduceMotion ? 1 : null)
+            .fadeIn(duration: context.motion(Motion.medium))
+            .slideY(begin: 0.04, end: 0);
+    // In a short space (very large text, a small window) it scrolls instead
+    // of overflowing; where its height is unbounded it is as tall as its
+    // content. No LayoutBuilder: a scroll view passes a request for its
+    // height ahead of layout through to its content, so an IntrinsicHeight
+    // around it (cards made as tall as each other) still works. (Not the
+    // page's primary scroll view: it mustn't take the page's controller.)
+    return Center(child: SingleChildScrollView(primary: false, child: content));
   }
+}
+
+/// Like `ConstrainedBox(maxWidth: ...)`, except that its height is also
+/// measured at that width when asked ahead of layout. (A ConstrainedBox
+/// measures its text at the full width offered, where it takes fewer lines,
+/// so an IntrinsicHeight around an empty state came out too short.)
+class _MaxWidth extends SingleChildRenderObjectWidget {
+  const _MaxWidth({required this.maxWidth, super.child});
+
+  final double maxWidth;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMaxWidth(maxWidth);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMaxWidth renderObject) =>
+      renderObject.maxWidth = maxWidth;
+}
+
+class _RenderMaxWidth extends RenderConstrainedBox {
+  _RenderMaxWidth(double maxWidth)
+    : super(additionalConstraints: BoxConstraints(maxWidth: maxWidth));
+
+  set maxWidth(double value) =>
+      additionalConstraints = BoxConstraints(maxWidth: value);
+
+  double get _max => additionalConstraints.maxWidth;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      super.computeMinIntrinsicHeight(math.min(width, _max));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      super.computeMaxIntrinsicHeight(math.min(width, _max));
 }
 
 /// Actionable error block: what happened + what to do + retry.
@@ -803,23 +948,13 @@ class Pill extends StatelessWidget {
             },
           ),
         },
-        child: Builder(
-          builder: (context) => DecoratedBox(
-            // A ring around it (drawn over, outside its edge: a shadow
-            // would show through the pill's see-through fill).
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              border: Focus.of(context).hasPrimaryFocus
-                  ? Border.all(
-                      color: g.textPrimary,
-                      width: 2,
-                      strokeAlign: BorderSide.strokeAlignOutside,
-                    )
-                  : null,
-            ),
-            child: GestureDetector(onTap: onTap, child: pill),
+        // The shared focus outline (drawn over, outside its edge: a shadow
+        // would show through the pill's see-through fill).
+        child: FocusRing(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
           ),
+          child: GestureDetector(onTap: onTap, child: pill),
         ),
       ),
     );
@@ -869,24 +1004,9 @@ class AnimatedCheck extends StatelessWidget {
           },
         ),
       },
-      child: Builder(
-        builder: (context) => DecoratedBox(
-          // A ring around it (drawn over, outside its edge: a shadow
-          // would fill an unticked circle).
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Focus.of(context).hasPrimaryFocus
-                ? Border.all(
-                    color: g.textPrimary,
-                    width: 2,
-                    strokeAlign: BorderSide.strokeAlignOutside,
-                  )
-                : null,
-          ),
-          child: check,
-        ),
-      ),
+      // The shared focus outline (drawn over, outside its edge: a shadow
+      // would fill an unticked circle).
+      child: FocusRing(shape: const CircleBorder(), child: check),
     );
   }
 
@@ -1175,13 +1295,18 @@ class GlassIconButton extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onPressed,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Icon(
-              icon,
-              size: size * 0.5,
-              color: selected ? g.textPrimary : g.textSecondary,
+          child: FocusRing(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Icon(
+                icon,
+                size: size * 0.5,
+                color: selected ? g.textPrimary : g.textSecondary,
+              ),
             ),
           ),
         ),

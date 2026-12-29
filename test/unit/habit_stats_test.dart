@@ -1085,4 +1085,177 @@ void main() {
       expect(percentLabel(0, 0), '–');
     });
   });
+
+  group('completion over a window', () {
+    // The 7 days Thursday 5 to Wednesday 11 March.
+    final from = DateTime(2026, 3, 5);
+
+    test('the last 30 days and 4 full weeks are the Habits page figure', () {
+      final cases = <(Habit, Set<String>)>[
+        (habit(), march([9, 10, 11])),
+        (habit(), february([9, 10])),
+        (habit(added: DateTime(2026, 3, 5)), march([9, 10])),
+        (monWedFri, march([2, 3, 4, 6, 9])),
+        (twiceAWeek, twiceDone),
+        (twiceAWeek, const {}),
+        (
+          habit(archived: DateTime(2026, 2, 20, 21, 30).toUtc()),
+          span(DateTime(2026, 2, 10), DateTime(2026, 2, 20)),
+        ),
+      ];
+      for (final (h, done) in cases) {
+        final end = habitEnd(h, today);
+        expect(
+          completionOver(
+            h,
+            done,
+            end,
+            from: DateTime(end.year, end.month, end.day - 29),
+            fullWeeks: 4,
+          ),
+          recentCompletion(h, done, today),
+          reason: '${h.schedule} $done',
+        );
+      }
+    });
+
+    test('every day from the first day to today, both included', () {
+      expect(
+        completionOver(
+          habit(),
+          march([5, 6, 9, 10, 11]),
+          today,
+          from: from,
+          fullWeeks: 1,
+        ),
+        (done: 5, of: 7, inWeeks: false),
+      );
+      // A tick the day before the window isn't in it.
+      expect(
+        completionOver(
+          habit(),
+          march([4, 5, 6, 9, 10, 11]),
+          today,
+          from: from,
+          fullWeeks: 1,
+        ),
+        (done: 5, of: 7, inWeeks: false),
+      );
+    });
+
+    test('today counts only once it is done', () {
+      expect(
+        completionOver(
+          habit(),
+          march([5, 6, 7, 8, 9, 10]),
+          today,
+          from: from,
+          fullWeeks: 1,
+        ),
+        (done: 6, of: 6, inWeeks: false),
+      );
+    });
+
+    test('from the day it was added; a tick before that counts as done', () {
+      final h = habit(added: DateTime(2026, 3, 8));
+      expect(
+        completionOver(h, march([9, 11]), today, from: from, fullWeeks: 1),
+        (done: 2, of: 4, inWeeks: false),
+      );
+      expect(
+        completionOver(h, march([6, 9, 11]), today, from: from, fullWeeks: 1),
+        (done: 3, of: 5, inWeeks: false),
+      );
+    });
+
+    test('on chosen days: only those days', () {
+      // Fri 6, Mon 9 and Wed 11 (today, open); Saturday's tick isn't one.
+      expect(
+        completionOver(
+          monWedFri,
+          march([6, 7, 9]),
+          today,
+          from: from,
+          fullWeeks: 1,
+        ),
+        (done: 2, of: 2, inWeeks: false),
+      );
+    });
+
+    test('archived: up to the day it was archived, that day only if done', () {
+      final h = habit(archived: DateTime(2026, 3, 7, 21).toUtc());
+      expect(
+        completionOver(h, march([5, 6]), today, from: from, fullWeeks: 1),
+        (done: 2, of: 2, inWeeks: false),
+      );
+      expect(
+        completionOver(h, march([5, 6, 7]), today, from: from, fullWeeks: 1),
+        (done: 3, of: 3, inWeeks: false),
+      );
+      // Archived before the window: nothing in it.
+      expect(
+        completionOver(
+          habit(archived: DateTime(2026, 2, 20, 21).toUtc()),
+          february([18, 19, 20]),
+          today,
+          from: from,
+          fullWeeks: 1,
+        ),
+        (done: 0, of: 0, inWeeks: false),
+      );
+    });
+
+    test('a number of times a week: the full weeks before this one', () {
+      // Last week (2 March) had one tick of two.
+      expect(
+        completionOver(twiceAWeek, twiceDone, today, from: from, fullWeeks: 1),
+        (done: 0, of: 1, inWeeks: true),
+      );
+      // Eleven weeks back reaches 22 December; it was added on 1 January,
+      // so the weeks of 22 and 29 December aren't its own (not reached).
+      expect(
+        completionOver(twiceAWeek, twiceDone, today, from: from, fullWeeks: 11),
+        (done: 2, of: 9, inWeeks: true),
+      );
+    });
+
+    test('a number of times a week, archived: the weeks before the week it '
+        'was archived', () {
+      final h = habit(
+        schedule: HabitSchedule.weekly,
+        timesPerWeek: 2,
+        archived: DateTime(2026, 2, 25, 9).toUtc(),
+      );
+      // 2 March and 23 February aren't in it; 16 Feb reached, 9 Feb not.
+      expect(completionOver(h, twiceDone, today, from: from, fullWeeks: 4), (
+        done: 1,
+        of: 2,
+        inWeeks: true,
+      ));
+    });
+
+    test('a week through the days the clocks change has seven days', () {
+      // (Only a machine in such a zone can fail this; on UTC it passes.)
+      expect(
+        completionOver(
+          habit(),
+          span(DateTime(2026, 3, 25), DateTime(2026, 3, 31)),
+          DateTime(2026, 3, 31),
+          from: DateTime(2026, 3, 25),
+          fullWeeks: 1,
+        ),
+        (done: 7, of: 7, inWeeks: false),
+      );
+      expect(
+        completionOver(
+          habit(),
+          span(DateTime(2026, 10, 21), DateTime(2026, 10, 27)),
+          DateTime(2026, 10, 27),
+          from: DateTime(2026, 10, 21),
+          fullWeeks: 1,
+        ),
+        (done: 7, of: 7, inWeeks: false),
+      );
+    });
+  });
 }
