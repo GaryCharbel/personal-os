@@ -214,7 +214,10 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
+          # A self-hosted machine keeps Flutter between jobs. Saving a copy
+          # of about 2 GB to GitHub's cache from there can take longer than
+          # the job is allowed to run.
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Linux native dependencies
         # Tests and builds compile plugin native code (GTK 3, tray app indicator,

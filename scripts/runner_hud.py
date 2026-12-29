@@ -167,8 +167,7 @@ def fact(label, value, width=10):
     return f"{GREY}{label:<{width}}{RESET}{value}"
 
 
-MARGIN = 4  # blank columns around every panel
-MAX_WIDTH = 116  # wider than this is hard to read: the panel is centred instead
+MARGIN = 3  # blank columns around every panel
 
 
 def mark(status, conclusion, tick):
@@ -442,6 +441,32 @@ def fetch_pipeline():
     }
 
 
+def fetch_branches():
+    """main (what is released) and develop (what comes next), side by side."""
+    if DEMO:
+        return demo_branches()
+    repo, _ = runner_settings()
+    out = {}
+    for branch in ("main", "develop"):
+        commits = gh(f"repos/{repo}/commits?sha={branch}&per_page=12")
+        runs = gh(f"repos/{repo}/actions/runs?branch={branch}&per_page=8")["workflow_runs"]
+        try:
+            import base64
+            text = base64.b64decode(gh(f"repos/{repo}/contents/pubspec.yaml?ref={branch}")["content"]).decode("utf-8", "replace")
+            version = (re.search(r"^version:\s*(\S+)", text, re.M) or [None, "—"])[1]
+        except Exception:
+            version = "—"
+        out[branch] = {
+            "version": version,
+            "commits": [(c["commit"]["message"].splitlines()[0], c["commit"]["committer"]["date"], c["sha"][:7]) for c in commits],
+            "runs": [(r["status"], r.get("conclusion"), r.get("name") or "", r.get("display_title") or "", r.get("created_at"),
+                      between(r.get("run_started_at"), r.get("updated_at")) if r["status"] == "completed" else between(r.get("run_started_at"), None)) for r in runs],
+        }
+    gap = gh(f"repos/{repo}/compare/main...develop?per_page=1")
+    out["ahead"], out["behind"] = gap.get("ahead_by", 0), gap.get("behind_by", 0)
+    return out
+
+
 def fetch_systems():
     if DEMO:
         return demo_systems()
@@ -555,6 +580,16 @@ def demo_pipeline():
             "releases": [("Development build 0.8.0-dev.213", True, stamp(4300)), ("Project 0.8.0", False, stamp(10000))]}
 
 
+def demo_branches():
+    stamp = lambda m: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    main = {"version": "0.8.0+8", "commits": [("Merge pull request #171: Release 0.8.0", stamp(10000), "5a1b2c3"), ("Merge pull request #160: Release 0.7.0", stamp(19000), "9d8e7f6")],
+            "runs": [("completed", "success", "Release", "Release", stamp(10000), 95), ("completed", "success", "CI", "Merge pull request #171: Release 0.8.0", stamp(10020), 1100)]}
+    develop = {"version": "0.8.0+8", "commits": [(f"Merge pull request #{229 - i}: {t}", stamp(30 + i * 40), "abc123" + str(i)) for i, t in enumerate(
+        ["move a task's reminders with it to the other side", "keep typed text and paths out of the local log", "put details labels above their values", "let the top bar and sidebar grow with large text", "keep the side panel's day on today", "word dates from the app clock"])],
+               "runs": [("in_progress", None, "CI", "Merge pull request #229: move a task's reminders with it", stamp(4), 240), ("completed", "success", "Release", "Release", stamp(40), 95), ("completed", "failure", "CI", "Merge pull request #227: keep typed text out of the log", stamp(60), 900)]}
+    return {"main": main, "develop": develop, "ahead": 142, "behind": 0}
+
+
 def demo_systems():
     t = time.time()
     return {"cpu": 50 + 40 * math.sin(t / 5), "user": 40.0, "system": 10.0, "load": (3.2, 2.8, 2.1), "cores": 12, "mem_used": 14000 + 2000 * math.sin(t / 9), "mem_total": 32768,
@@ -563,46 +598,8 @@ def demo_systems():
 
 
 # ----------------------------------------------------------------- effects
-GLYPHS = "ｦｧｨｩｪｫｬｭｮｯｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:.=*+-<>|"
-RAIN = [colour(231), colour(121), colour(46), colour(40), colour(34), colour(28), colour(22), colour(22)]
 NOISE = "#$%&@!?/\\<>[]{}=+*^~"
 TICK = [0]
-
-
-class Rain:
-    """Falling code in the margins: decoration only, never over the figures."""
-
-    def __init__(self):
-        self.drops = {}
-
-    def rows(self, key, width, height):
-        if width <= 0:
-            return [""] * height
-        drops = self.drops.setdefault(key, {})
-        for x in list(drops):
-            if x >= width:
-                del drops[x]
-        cells = [[None] * width for _ in range(height)]
-        for x in range(width):
-            drop = drops.get(x)
-            if drop is None:
-                # Some columns stay empty for a while, so it never looks solid.
-                drops[x] = drop = {"y": -random.randint(0, height * 2), "v": random.choice((0.35, 0.5, 0.7, 1.0)), "n": random.randint(5, 22)}
-            drop["y"] += drop["v"]
-            head = int(drop["y"])
-            if head - drop["n"] > height:
-                drops[x] = None
-                continue
-            for k in range(drop["n"]):
-                y = head - k
-                if 0 <= y < height:
-                    shade = RAIN[min(len(RAIN) - 1, 0 if k == 0 else 1 + k * (len(RAIN) - 1) // drop["n"])]
-                    glyph = GLYPHS[hash((x, y, TICK[0] // 5 if k else TICK[0])) % len(GLYPHS)]
-                    cells[y][x] = shade + glyph
-        return ["".join(c if c else " " for c in row) + RESET for row in cells]
-
-
-rain = Rain()
 
 
 def ticker(width):
@@ -671,9 +668,19 @@ def screen():
 
 
 def size():
-    """The room a panel draws in: the window less its margins, capped."""
+    """The room a panel draws in: the whole window less its margins."""
     columns, lines = screen()
-    return min(MAX_WIDTH, columns - 2 * MARGIN), lines - 2
+    return columns - 2 * MARGIN, lines - 2
+
+
+def side_by_side(blocks, gap=3):
+    """Blocks of lines next to each other; each block is (lines, width)."""
+    rows = max(len(lines) for lines, _ in blocks)
+    out = []
+    for i in range(rows):
+        cells = [pad(lines[i] if i < len(lines) else "", width) for lines, width in blocks]
+        out.append((" " * gap).join(cells).rstrip())
+    return out
 
 
 def header(name, width):
@@ -703,7 +710,7 @@ def now_lines(now, history, width):
             share = min(1.0, now["passed"] / expected)
             counts += f"    {bar(share, 30)} {ICE}{int(share * 100)}%{RESET} {GREY}of about {expected:,}{RESET}"
         out.append(fact('TESTS', counts))
-        out.append(fact('TESTING', ICE + cut(now['current'], width - 16) + RESET))
+        out.append(fact('TESTING', ICE + cut(now['current'], width - 12) + RESET))
         for name in now["failures"]:
             out.append(f"{RED}✗ FAILED  {cut(name, width - 16)}{RESET}")
     else:
@@ -721,123 +728,165 @@ def mission(tick):
     running = bool(job.get("name"))
     left, progress = forecast(job, history) if running else (None, 0.0)
     elapsed = between(job.get("started"), None) if running else 0
-    radius = 9 if height >= 44 else 7
+    radius = 10 if height >= 50 else (8 if height >= 40 else 6)
     gauge = ring(progress, tick, radius, running)
     centre = f"{int(progress * 100):3d}%" if running else "IDLE"
     mid, span = len(gauge) // 2, radius * 4 + 1
     start = (span - len(centre)) // 2
     bare = re.sub(r"\033\[[0-9;]*m", "", gauge[mid])
     gauge[mid] = f"{DEEP}{bare[:start]}{RESET}{BOLD}{WHITE}{centre}{RESET}{DEEP}{bare[start + len(centre):]}{RESET}"
+
+    recent_width = max(40, min(64, width // 3))
+    room = max(30, width - span - recent_width - 6)
     side = [fact("UNIT", ICE + str(job.get("runner", "—")) + RESET)]
+    steps = []
     if running:
-        room = width - span - 22
         steps = [s for s in job["steps"] if not (s[1] == "completed" and s[2] == "skipped")]
         done = len([s for s in steps if s[1] == "completed"])
         side.append(fact("STATUS", f"{GREEN}◉ ENGAGED{RESET}"))
         side.append("")
-        side.append(fact("JOB", f"{BOLD}{WHITE}{cut(job['name'], room)}{RESET}"))
-        side.append(fact("CHANGE", cut(job["title"], room)))
-        side.append(fact("SOURCE", f"{ICE}{job['branch']}{RESET} {GREY}·{RESET} {job['sha']} {GREY}· started by {job.get('by') or '—'} · attempt {job.get('attempt', 1)}{RESET}"))
+        side.append(fact("JOB", f"{BOLD}{WHITE}{cut(job['name'], room - 10)}{RESET}"))
+        side.append(fact("CHANGE", cut(short(job["title"]), room - 10)))
+        side.append(fact("SOURCE", f"{ICE}{job['branch']}{RESET} {GREY}·{RESET} {job['sha']}"))
+        side.append(fact("STARTED", f"{GREY}by {job.get('by') or '—'} · attempt {job.get('attempt', 1)}{RESET}"))
         side.append("")
         side.append(f"{GREY}ELAPSED{RESET}")
         side += [f"{CYAN}{row}{RESET}" for row in big(clock(elapsed))]
         side.append("")
         if left is None:
-            side.append(fact("FINISH", f"{GREY}first run on this machine: learning how long each step takes{RESET}"))
+            side.append(fact("FINISH", f"{GREY}first run here: learning the timings{RESET}"))
         else:
             side.append(fact("FINISH", f"{BOLD}{WHITE}about {time.strftime('%H:%M', time.localtime(time.time() + left))}{RESET}  {GREY}({clock(left)} left){RESET}"))
-        side.append(fact("STEPS", f"{bar(done / max(1, len(steps)), 30)} {ICE}{done} of {len(steps)} done{RESET}"))
+        side.append(fact("STEPS", f"{bar(done / max(1, len(steps)), min(30, room - 26))} {ICE}{done} of {len(steps)}{RESET}"))
     else:
-        last = (history.get("jobs") or [None])[-1]
         side.append(fact("STATUS", f"{BLUE}◎ STANDBY{RESET}  waiting for the next merge"))
-        side.append("")
-        if last:
-            tone = GREEN if last["result"] == "success" else RED
-            side.append(fact("LAST JOB", f"{tone}{last['result']}{RESET} {GREY}at {last['at'][11:]} in {clock(last['seconds'])}{RESET}"))
-            side.append(fact("", cut(last["title"], width - span - 22)))
         side += ["", f"{DIM}All systems nominal.{RESET}"]
-    top = (len(gauge) - len(side)) // 2
-    for i, row in enumerate(gauge):
-        extra = side[i - top] if 0 <= i - top < len(side) else ""
-        out.append(f"{row}    {extra}")
+
+    recent = [f"{BLUE}▌{RESET} {BOLD}{ICE}JOBS ON THIS MAC{RESET}", f"{DEEP}{'─' * recent_width}{RESET}"]
+    past = history.get("jobs", [])
+    if not past:
+        recent.append(f"{GREY}none finished yet{RESET}")
+    for j in past[-(len(gauge) - 6):][::-1]:
+        tone = GREEN if j["result"] == "success" else RED
+        sign = "✓" if j["result"] == "success" else "✗"
+        recent.append(f"{tone}{sign}{RESET} {GREY}{j['at'][5:]}  {clock(j['seconds']):>7}{RESET}  {cut(short(j['title']), recent_width - 24)}")
+    if past:
+        good = len([j for j in past if j["result"] == "success"])
+        times = [j["seconds"] for j in past if j["result"] == "success"]
+        recent += ["", fact("PASSED", f"{ICE}{good} of {len(past)}{RESET}")]
+        if times:
+            recent.append(fact("USUALLY", f"{ICE}{clock(statistics.median(times))}{RESET} {GREY}a job{RESET}"))
+        if history.get("tests"):
+            recent.append(fact("TESTS", f"{ICE}{history['tests']:,}{RESET} {GREY}in the last passing job{RESET}"))
+
+    def centred(lines):
+        top = max(0, (len(gauge) - len(lines)) // 2)
+        return [""] * top + lines
+
+    out += side_by_side([(gauge, span), (centred(side), room), (centred(recent), recent_width)])
     out.append("")
     if not running:
         return out
-    out.append(heading("STEPS", width))
-    out.append(f"{GREY}  {'':<44} {'TOOK':>8}   {'USUALLY':>8}{RESET}")
+
+    left_width = max(50, min(74, width * 2 // 5))
+    right_width = width - left_width - 3
+    name_width = left_width - 24
+    col_left = [heading("STEPS", left_width), f"{GREY}  {'':<{name_width}} {'TOOK':>8}  {'USUALLY':>8}{RESET}"]
     for name, status, conclusion, took in steps:
         if name.startswith("Post ") and status != "in_progress":
             continue
         if status not in ("completed", "in_progress") and other_platform(name):
             continue
-        took_text = clock(took) if took is not None and status != "queued" else ""
+        took_text = clock(took) if took is not None and status in ("completed", "in_progress") else ""
         expect = usual(history, name)
         style = f"{BOLD}{WHITE}" if status == "in_progress" else (GREY if status != "completed" else ICE)
-        slow = AMBER if expect and took and status != "queued" and took > expect * 1.5 + 20 else GREY
-        out.append(f"{mark(status, conclusion, tick)} {style}{pad(cut(plain(name), 44), 44)}{RESET} {slow}{took_text:>8}{RESET}   {GREY}{clock(expect) if expect else '—':>8}{RESET}")
-    out.append("")
+        slow = AMBER if expect and took and status in ("completed", "in_progress") and took > expect * 1.5 + 20 else GREY
+        col_left.append(f"{mark(status, conclusion, tick)} {style}{pad(cut(plain(name), name_width), name_width)}{RESET} {slow}{took_text:>8}{RESET}  {GREY}{clock(expect) if expect else '—':>8}{RESET}")
+
     feed = data.get("feed") or {"lines": [], "now": None}
     current = next((s[0] for s in steps if s[1] == "in_progress"), "")
-    out.append(heading(f"NOW  {plain(current)}" if current else "NOW", width))
-    out += now_lines(feed.get("now"), history, width) or [f"{GREY}working…{RESET}"]
-    out.append("")
-    out.append(heading("LIVE OUTPUT", width))
-    room = max(3, height - len(out) - 2)
-    for line in feed["lines"][-room:]:
+    col_right = [heading(f"NOW  {plain(current)}" if current else "NOW", right_width)]
+    col_right += now_lines(feed.get("now"), history, right_width) or [f"{GREY}working…{RESET}"]
+    col_right += ["", heading("LIVE OUTPUT", right_width)]
+    lines_room = max(3, height - len(out) - len(col_right) - 3)
+    for line in feed["lines"][-lines_room:]:
         tone = RED if line.rstrip().endswith("[E]") or "error" in line.lower() else BLUE
-        out.append(f"{DEEP}│{RESET} {tone}{cut(line, width - 8)}{RESET}")
+        col_right.append(f"{DEEP}│{RESET} {tone}{cut(line, right_width - 3)}{RESET}")
+    out += side_by_side([(col_left, left_width), (col_right, right_width)])
+    return out
+
+
+def short(title):
+    """'Merge pull request #222: keep the day' -> '#222 keep the day'."""
+    m = re.match(r"Merge pull request #(\d+)(?: from \S+)?:?\s*(.*)", title)
+    return f"#{m.group(1)} {m.group(2)}".strip() if m else title
+
+
+def branch_column(name, role, info, releases, width, tick, extra):
+    """Everything about one branch, as lines no wider than [width]."""
+    tone = GREEN if name == "main" else CYAN
+    out = [f"{tone}▌{RESET} {BOLD}{WHITE}{name.upper()}{RESET}  {GREY}{role}{RESET}", f"{DEEP}{'─' * width}{RESET}"]
+    if not info:
+        return out + [f"{DIM}reading…{RESET}"]
+    runs = info["runs"]
+    ci = next((r for r in runs if r[2] == "CI"), None)
+    if ci:
+        state = f"{mark(ci[0], ci[1], tick)} {WHITE if ci[0] != 'completed' else (GREEN if ci[1] == 'success' else RED)}checks {word(ci[0], ci[1])}{RESET} {GREY}{ago(ci[4])} ago{RESET}"
+    else:
+        state = f"{GREY}no runs yet{RESET}"
+    out.append(fact("VERSION", f"{BOLD}{WHITE}{info['version']}{RESET}"))
+    out.append(fact("STATE", state))
+    for label, text in extra:
+        out.append(fact(label, text))
+    wanted = [r for r in releases if r[1] == (name != "main")][:1]
+    for title, pre, published in wanted:
+        out.append(fact("PUBLISHED", f"{ICE}{cut(title, width - 24)}{RESET} {GREY}{ago(published)} ago{RESET}"))
+    out.append("")
+    out.append(f"{GREY}LATEST CHANGES{RESET}")
+    for title, date, sha in info["commits"][:9]:
+        out.append(f"{GREY}{ago(date):>4}{RESET}  {cut(short(title), width - 6)}")
+    out.append("")
+    out.append(f"{GREY}LATEST RUNS{RESET}")
+    for status, conclusion, kind, title, created, took in runs[:5]:
+        out.append(f"{mark(status, conclusion, tick)} {GREY}{ago(created):>4}{RESET} {BLUE}{pad(cut(kind, 8), 8)}{RESET} {pad(cut(short(title), width - 34), width - 34)} {GREY}{word(status, conclusion):<9}{clock(took) if took else '':>6}{RESET}")
     return out
 
 
 def pipeline(tick):
     width, height = size()
     out = header("PIPELINE", width)
-    out += note("job", "pipeline")
+    out += note("job", "pipeline", "branches")
     job = data.get("job") or {}
     pipe = data.get("pipeline") or {}
-    if job.get("name"):
-        out.append(heading("THIS RUN", width))
-        out.append(fact('CHANGE', cut(job['title'], width - 16)))
-        out.append(fact('SOURCE', ICE + job['branch'] + RESET + GREY + ' · ' + job['event'] + ' · ' + RESET + job['sha']))
-        out.append("")
-        out.append(f"{GREY}  {'JOB':<32} {'STATE':<10} {'TIME':>8}   NOW{RESET}")
-        mine = next((plain(s[0]) for s in job["steps"] if s[1] == "in_progress"), "")
-        rows = [(job["name"] + "  ◀ this Mac", "in_progress", None, mine, between(job.get("started"), None))]
-        rows += [(n, s, c, plain(step) if step else "", took) for n, s, c, step, took in job.get("others", [])]
-        for name, status, conclusion, step, took in rows:
-            tone = RED if conclusion == "failure" else (WHITE if status == "in_progress" else ICE)
-            out.append(f"{mark(status, conclusion, tick)} {tone}{pad(cut(name, 32), 32)}{RESET} {GREY}{word(status, conclusion):<10}{RESET} {GREY}{clock(took) if took else '':>8}{RESET}   {cut(step, width - 62)}")
-        out.append("")
-    runs = pipe.get("runs", [])
-    ci = [r for r in runs if r[2] == "CI" and r[0] == "completed"]
-    if ci:
-        passed = len([r for r in ci if r[1] == "success"])
-        failed = len([r for r in ci if r[1] == "failure"])
-        cancelled = len([r for r in ci if r[1] == "cancelled"])
-        times = [r[7] for r in ci if r[1] == "success" and r[7]]
-        out.append(heading("HEALTH", width))
-        out.append(fact('LAST ' + str(len(ci)), f'{GREEN}{passed} passed{RESET}   {RED if failed else GREY}{failed} failed{RESET}   {AMBER if cancelled else GREY}{cancelled} cancelled{RESET}   {bar(passed / len(ci), 24, GREEN)} {ICE}{int(passed / len(ci) * 100)}%{RESET}'))
-        if times:
-            out.append(fact('USUALLY', ICE + clock(statistics.median(times)) + RESET + GREY + ' for a full run' + RESET))
-        for name, pre, published in pipe.get("releases", [])[:2]:
-            out.append(fact('PREVIEW' if pre else 'RELEASE', ICE + cut(name, 50) + RESET + GREY + '  ' + ago(published) + ' ago' + RESET))
-        out.append("")
-    out.append(heading(f"RECENT RUNS  {pipe.get('repo', '')}", width))
-    pulls = pipe.get("pulls", [])
-    room = max(4, height - len(out) - 5 - min(8, len(pulls) + 1))
-    title_room = max(10, width - 82)
-    out.append(f"{GREY}  {'AGO':>4} {'WHAT':<9} {'BRANCH':<34} {pad('CHANGE', title_room)} {'STATE':<10} {'TIME':>8}{RESET}")
-    for status, conclusion, name, branch, title, event, created, took in runs[:room]:
-        tone = RED if conclusion == "failure" else GREY
-        out.append(f"{mark(status, conclusion, tick)} {GREY}{ago(created):>4}{RESET} {BLUE}{pad(cut(name, 9), 9)}{RESET} {ICE}{pad(cut(branch, 34), 34)}{RESET} "
-                   f"{pad(cut(title, title_room), title_room)} {tone}{word(status, conclusion):<10}{RESET} {GREY}{clock(took) if took else '':>8}{RESET}")
+    branches = data.get("branches") or {}
+    half = (width - 5) // 2
+    ahead = branches.get("ahead")
+    waiting = f"{BOLD}{WHITE}{ahead}{RESET} {GREY}changes not released yet{RESET}" if ahead is not None else f"{GREY}…{RESET}"
+    left = branch_column("main", "what is released", branches.get("main"), pipe.get("releases", []), half, tick, [("NEXT", f"{GREY}moves when a release is made from develop{RESET}")])
+    right = branch_column("develop", "what comes next", branches.get("develop"), pipe.get("releases", []), half, tick, [("AHEAD", waiting)])
+    for i in range(max(len(left), len(right))):
+        a = left[i] if i < len(left) else ""
+        b = right[i] if i < len(right) else ""
+        out.append(f"{pad(a, half)}  {DEEP}│{RESET}  {b}")
     out.append("")
-    out.append(heading(f"OPEN PULL REQUESTS  {len(pulls)}", width))
+    if job.get("name"):
+        mine = next((plain(s[0]) for s in job["steps"] if s[1] == "in_progress"), "")
+        rows = [(job["name"] + " ◀ this Mac", "in_progress", None, mine, between(job.get("started"), None))]
+        rows += [(n, s, c, plain(step) if step else "", took) for n, s, c, step, took in job.get("others", [])]
+        out.append(heading(f"RUNNING NOW  {job['branch']} · {cut(short(job['title']), width - 50)}", width))
+        cells = []
+        for name, status, conclusion, step, took in rows:
+            cells.append(f"{mark(status, conclusion, tick)} {pad(cut(name, 30), 30)} {GREY}{word(status, conclusion):<9}{clock(took) if took else '':>6}{RESET}  {cut(step, max(4, half - 54))}")
+        for i in range(0, len(cells), 2):
+            out.append(f"{pad(cells[i], half)}  {DEEP}│{RESET}  {cells[i + 1] if i + 1 < len(cells) else ''}")
+        out.append("")
+    pulls = pipe.get("pulls", [])
+    out.append(heading(f"WAITING TO GO INTO DEVELOP  {len(pulls)} open pull requests", width))
     if not pulls and "pipeline" in data:
         out.append(f"{DIM}none{RESET}")
-    for number, title, ref, user, created, draft in pulls[:8]:
-        room = max(10, width - 78)
-        out.append(f"{CYAN}#{number:<5}{RESET} {pad(cut(title, room), room)} {GREY}{pad(cut(user, 16), 16)} {ago(created):>4} old{'  draft' if draft else ''}{RESET}")
+    room = max(2, height - len(out) - 2)
+    for number, title, ref, user, created, draft in pulls[:room]:
+        out.append(f"{CYAN}#{number:<5}{RESET} {pad(cut(title, width - 40), width - 40)} {GREY}{pad(cut(user, 16), 16)} {ago(created):>4} old{RESET}")
     return out
 
 
@@ -937,6 +986,8 @@ PANELS = {"mission": mission, "pipeline": pipeline, "systems": systems}
 
 def run_panel(name):
     paint = PANELS[name]
+    if name == "pipeline":
+        every(45, "branches", fetch_branches)
     every(6, "job", fetch_job)
     every(15, "history", load_history)
     if name == "mission":
@@ -958,25 +1009,17 @@ def run_panel(name):
                     lines = paint(tick)
             except Exception as e:  # a drawing error must not end the panel
                 lines = [f"  the panel couldn't draw: {type(e).__name__}: {e}"]
-            columns, rows = screen()
-            inner = size()[0]
-            left = max(MARGIN, (columns - inner) // 2)
-            right = max(0, columns - left - inner - 1)
+            _, rows = screen()
             body_rows = rows - 1
             lines = ([""] + lines)[: body_rows - 1]
-            lines += [""] * (body_rows - 1 - len(lines)) + [ticker(inner)]
-            # Code rain down both sides, two blank columns away from the panel.
-            falls_left = rain.rows("left", left - 2, body_rows)
-            falls_right = rain.rows("right", right - 2, body_rows)
-            body = "\n".join(
-                falls_left[i] + "  " + pad(line, inner) + "  " + falls_right[i] + "\033[K" for i, line in enumerate(lines)
-            )
+            lines += [""] * (body_rows - 1 - len(lines)) + [ticker(size()[0])]
+            body = "\n".join(" " * MARGIN + line + "\033[K" for line in lines)
             sys.stdout.write("\033[H" + body + "\033[J")
             sys.stdout.flush()
             if ONCE and tick >= 25:
                 break
             tick += 1
-            time.sleep(0.09)
+            time.sleep(0.16)
     except KeyboardInterrupt:
         pass
     finally:
@@ -1024,6 +1067,11 @@ def launch():
             "delay 0.8",
             f'set bounds of (first window whose name contains "JARVIS {name}") to {{{left}, {top}, {right}, {bottom}}}',
         ]
+    script.append("delay 2")
+    for name, f in zip(names, by_size):
+        left, top = int(f[0]), int(primary_height - (f[1] + f[3]))
+        right, bottom = int(f[0] + f[2]), int(top + f[3])
+        script.append(f'set bounds of (first window whose name contains "JARVIS {name}") to {{{left}, {top}, {right}, {bottom}}}')
     script.append("end tell")
     result = subprocess.run(["osascript", "-"], input="\n".join(script), capture_output=True, text=True)
     if result.returncode != 0:
