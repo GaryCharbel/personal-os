@@ -294,12 +294,15 @@ def load_history():
 def remember(job, tests):
     """Records a finished job: how long each step took, and how it ended."""
     history = load_history()
-    history["last"] = [(n, s, c, round(t) if t is not None else None) for n, s, c, t in job["steps"] if not (c == "skipped")]
     for name, status, conclusion, took in job["steps"]:
         if status == "completed" and conclusion == "success" and took is not None:
             history["steps"][name] = (history["steps"].get(name, []) + [round(took)])[-5:]
+    # Each panel watches the job: only the first one to see it end records it.
+    if any(j.get("id") == job.get("id") for j in history["jobs"]):
+        return
+    history["last"] = [(n, s, c, round(t) if t is not None else None) for n, s, c, t in job["steps"] if not (c == "skipped")]
     history["jobs"] = (history["jobs"] + [{
-        "name": job["name"], "result": job.get("conclusion") or "unknown", "seconds": round(between(job.get("started"), job.get("completed")) or 0),
+        "id": job.get("id"), "name": job["name"], "result": job.get("conclusion") or "unknown", "seconds": round(between(job.get("started"), job.get("completed")) or 0),
         "at": time.strftime("%Y-%m-%d %H:%M"), "sha": job["sha"], "title": job["title"], "tests": tests,
     }])[-40:]
     if tests and job.get("conclusion") == "success":
@@ -1326,6 +1329,17 @@ def launch():
     if result.returncode != 0:
         sys.exit(f"Terminal didn't open the panels ({result.stderr.strip()}). Start one yourself: python3 runner_hud.py mission")
     print(f"{len(frames)} screen(s): " + ", ".join(f"{n} at {l},{t} to {r},{b}" for n, l, t, r, b, _ in places))
+    # True full screen (no menu bar) needs macOS's permission to control windows.
+    full = subprocess.run(["osascript", "-"], capture_output=True, text=True, input="""
+tell application "System Events" to tell process "Terminal"
+  repeat with w in (every window whose name contains "JARVIS ")
+    set value of attribute "AXFullScreen" of w to true
+    delay 1.2
+  end repeat
+end tell""")
+    if full.returncode != 0:
+        print("The panels fill their screens below the menu bar. For true full screen, run this command in Terminal on the Mac itself,")
+        print("allow Terminal under System Settings > Privacy & Security > Accessibility when macOS asks, then run it again.")
 
 
 if __name__ == "__main__":
