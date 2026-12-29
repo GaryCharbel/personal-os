@@ -236,6 +236,7 @@ jobs:
               sudo apt-get install -y ./dist/*.deb xvfb
               test -x /usr/bin/personal-os
               test -f /opt/personal-os/LICENSE
+              test -f /usr/share/doc/personal-os/copyright
               tar -tzf dist/*.tar.gz ./LICENSE
               test -f /usr/share/applications/com.garycharbel.personal_os.desktop
               # Every shared library resolves, and the app starts and keeps
@@ -244,7 +245,9 @@ jobs:
               set +e; timeout 15 xvfb-run -a personal-os; code=$?; set -e
               [ "$code" = 124 ] || { echo "::error::The installed app exited early (code $code)"; exit 1; }
               sudo apt-get remove -y personal-os
-              test ! -e /opt/personal-os/personal_os ;;
+              test ! -e /opt/personal-os/personal_os
+              test ! -e /opt/personal-os/LICENSE
+              test ! -e /usr/share/doc/personal-os/copyright ;;
             windows)
               dir="$RUNNER_TEMP/pos-install"
               MSYS2_ARG_CONV_EXCL="*" ./dist/*-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$dir")"
@@ -252,8 +255,9 @@ jobs:
               test -f "$dir/LICENSE"
               unzip -l dist/*-windows-x64.zip LICENSE
               MSYS2_ARG_CONV_EXCL="*" "$dir/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-              for i in $(seq 1 30); do [ ! -f "$dir/personal_os.exe" ] && break; sleep 1; done
-              test ! -f "$dir/personal_os.exe" ;;
+              for i in $(seq 1 30); do [ ! -f "$dir/personal_os.exe" ] && [ ! -f "$dir/LICENSE" ] && break; sleep 1; done
+              test ! -f "$dir/personal_os.exe"
+              test ! -f "$dir/LICENSE" ;;
             macos)
               hdiutil verify dist/*.dmg
               mnt=$(hdiutil attach -nobrowse -readonly dist/*.dmg | tail -1 | cut -f3)

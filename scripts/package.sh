@@ -84,6 +84,8 @@ case "$target" in
     install -m 644 installer/linux/com.garycharbel.personal_os.desktop \
       "$root/usr/share/applications/"
     install -m 644 assets/brand/icon_1024.png "$root/usr/share/pixmaps/personal-os.png"
+    # Where Debian looks for a package's licence.
+    install -D -m 644 LICENSE "$root/usr/share/doc/personal-os/copyright"
     size=$(du -sk "$root/opt" | cut -f1)
 
     # Shared-library dependencies (with minimum versions, e.g. glibc) come from
