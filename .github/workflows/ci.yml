@@ -10,6 +10,27 @@ name: CI
 # platform). Labels don't trigger runs: the PR metadata workflow adds labels
 # automatically and would otherwise restart CI.
 #
+# GitHub's shared Macs are sometimes unavailable, and it then cancels the
+# job. When the repository variable MACOS_RUNNER names a self-hosted runner's
+# label, the macOS job of a push to develop runs on that Mac instead, and so
+# does a run started by hand (which can be on any branch: only people with
+# write access can start one). Pull requests, main and release tags always
+# use GitHub's machines, so the installers of a versioned release never come
+# from that Mac. The development build published from develop does: its
+# macOS package is built there. Flutter and downloaded packages stay on the
+# Mac between jobs, so start a run by hand only on a branch that has been
+# reviewed.
+#
+# What keeps strangers' code off that Mac is the repository setting that
+# requires approval before any outside contributor's pull request runs
+# (Settings > Actions > General): a fork can edit its copy of this file.
+# Never approve such a run when it changes .github/. The runner should have
+# its own macOS user account, without access to anything personal.
+#
+# When that Mac is off, its job waits for up to 24 hours, and develop's later
+# runs wait behind it: clear the variable to go back to GitHub's Macs.
+# scripts/runner_hud.py shows what the runner is doing, on the Mac's screens.
+#
 # Every platform job also packages the installers and test-installs them.
 # Pushes to develop/main keep them as artifacts that release.yml publishes
 # (a rolling pre-release for develop, a versioned release for main), so what
@@ -90,6 +111,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           MACOS_LABEL: "${{ contains(github.event.pull_request.labels.*.name, 'ci: macos') }}"
           MACOS_INPUT: ${{ inputs.macos }}
+          REF: ${{ github.ref }}
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
         run: |
           macos=true
           if [ "$EVENT" = "pull_request" ] && [ "$BASE_REF" != "main" ] && [ "$MACOS_LABEL" != "true" ]; then
@@ -100,7 +123,16 @@ jobs:
           fi
           targets='{"target":"linux","os":"ubuntu-latest"},{"target":"windows","os":"windows-latest"}'
           if [ "$macos" = "true" ]; then
-            targets="$targets"',{"target":"macos","os":"macos-latest"}'
+            mac=macos-latest
+            # A label is letters, digits, dots, dashes and underscores.
+            use_own=false
+            if [ "$EVENT" = "workflow_dispatch" ]; then use_own=true; fi
+            if [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/develop" ]; then use_own=true; fi
+            if [ "$use_own" = true ] && [[ "$MACOS_RUNNER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              mac=$MACOS_RUNNER
+            fi
+            targets="$targets"',{"target":"macos","os":"'"$mac"'"}'
+            echo "macOS runs on: \`$mac\`" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "matrix={\"include\":[$targets]}" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
@@ -151,6 +183,9 @@ jobs:
       - name: Static analysis
         run: flutter analyze
 
+      - name: Runner display tests
+        run: python3 -m unittest scripts/runner_hud_test.py
+
       - name: No local databases or secrets files committed
         run: |
           bad=$(git ls-files | grep -E -i '\.(sqlite3?|db|db-wal|db-shm|sqlite-wal|sqlite-shm)$|(^|/)\.env(\.|$)|\.(pem|p12|pfx|keystore|jks)$' || true)
@@ -186,7 +221,10 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
+          # A self-hosted machine keeps Flutter between jobs. Saving a copy
+          # of about 2 GB to GitHub's cache from there can take longer than
+          # the job is allowed to run.
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Linux native dependencies
         # Tests and builds compile plugin native code (GTK 3, tray app indicator,
@@ -204,7 +242,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .dart_tool/hooks_runner
-          key: hooks-${{ matrix.target }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          key: hooks-${{ matrix.target }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
 
       - run: flutter pub get --enforce-lockfile
 
@@ -253,9 +291,18 @@ jobs:
             macos)
               hdiutil verify dist/*.dmg
               mnt=$(hdiutil attach -nobrowse -readonly dist/*.dmg | tail -1 | cut -f3)
+              # Unmount whatever happens next: a self-hosted Mac keeps a
+              # mounted image for the jobs after this one.
+              trap 'hdiutil detach "$mnt" || hdiutil detach -force "$mnt"' EXIT
               test -x "$mnt/Personal OS.app/Contents/MacOS/personal_os"
               test -L "$mnt/Applications"
-              hdiutil detach "$mnt" || hdiutil detach -force "$mnt" ;;
+              # The app must run on Intel and Apple Silicon Macs, whichever
+              # kind of Mac built it.
+              archs=$(lipo -archs "$mnt/Personal OS.app/Contents/MacOS/personal_os")
+              echo "Built for: $archs"
+              for a in x86_64 arm64; do
+                [[ " $archs " == *" $a "* ]] || { echo "::error::The macOS app isn't built for $a (only: $archs)"; exit 1; }
+              done ;;
           esac
           echo "✅ ${{ matrix.target }} packages install cleanly" >> "$GITHUB_STEP_SUMMARY"
 

@@ -1,11 +1,15 @@
 import 'package:intl/intl.dart';
 
+import '../../domain/services/day_arithmetic.dart';
+
 /// Local-time date helpers. All "day" logic uses the device's local timezone.
 extension DateX on DateTime {
   DateTime get startOfDay => DateTime(year, month, day);
   DateTime get endOfDay => DateTime(year, month, day + 1);
-  DateTime addDays(int n) =>
-      DateTime(year, month, day + n, hour, minute, second);
+
+  /// [n] calendar days on, at the same time of day; a start of day gives
+  /// the start of that day (see [addCalendarDays]).
+  DateTime addDays(int n) => addCalendarDays(this, n);
 
   /// Monday (or [weekStart]) of this date's week, at midnight.
   DateTime startOfWeek([int weekStart = DateTime.monday]) {
