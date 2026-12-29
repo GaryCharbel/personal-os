@@ -1,7 +1,9 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
 
 import '../helpers/test_db.dart';
 
@@ -166,5 +168,125 @@ void main() {
         ),
       ),
     );
+  });
+
+  group('organising an item', () {
+    late NoteRepository notes;
+    setUp(() => notes = NoteRepository(db, ActivityRepository(db)));
+
+    Future<List<Note>> liveNotes() =>
+        (db.select(db.notes)..where((n) => n.deletedAt.isNull())).get();
+
+    test('creates what it becomes and marks the item processed, linked '
+        'to it', () async {
+      final id = await inbox.add('Plan the offsite');
+      final made = await inbox.organise(
+        id,
+        EntityType.note,
+        () => notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Plan the offsite',
+        ),
+      );
+      expect(made, isNotNull);
+      final item = (await inbox.getItem(id))!;
+      expect(item.processedAt, isNotNull);
+      expect(item.resultType, EntityType.note);
+      expect(item.resultId, made);
+      expect((await liveNotes()).single.id, made);
+      expect(await open(), isEmpty);
+      expect(await inbox.watchOpenCount().first, 0);
+    });
+
+    test('when creating fails, nothing is created and the item still '
+        'waits', () async {
+      final id = await inbox.add('Plan the offsite');
+      await expectLater(
+        inbox.organise(id, EntityType.note, () async {
+          await notes.create(environment: LifeEnvironment.work, title: 'x');
+          throw StateError('disk full');
+        }),
+        throwsA(isA<StateError>()),
+      );
+      expect(await liveNotes(), isEmpty);
+      final item = (await inbox.getItem(id))!;
+      expect(item.processedAt, isNull);
+      expect(item.resultId, isNull);
+      expect(await open(), ['Plan the offsite']);
+    });
+
+    test('an item already organised or deleted makes nothing: null', () async {
+      final done = await inbox.add('Done once');
+      await inbox.organise(
+        done,
+        EntityType.note,
+        () => notes.create(environment: LifeEnvironment.work, title: 'A'),
+      );
+      final gone = await inbox.add('Deleted');
+      await inbox.softDelete(gone);
+      var calls = 0;
+      Future<String> create() async {
+        calls++;
+        return notes.create(environment: LifeEnvironment.work, title: 'B');
+      }
+
+      expect(await inbox.organise(done, EntityType.note, create), isNull);
+      expect(await inbox.organise(gone, EntityType.note, create), isNull);
+      expect(await inbox.organise('nope', EntityType.note, create), isNull);
+      expect(calls, 0);
+      expect((await liveNotes()).single.title, 'A');
+    });
+
+    test('undo puts the item back and removes what it became, '
+        'together', () async {
+      final id = await inbox.add('Plan the offsite');
+      final made = (await inbox.organise(
+        id,
+        EntityType.note,
+        () => notes.create(environment: LifeEnvironment.work, title: 'P'),
+      ))!;
+      final removed = <(EntityType, String)>[];
+      final back = await inbox.unorganise(id, (type, resultId) async {
+        removed.add((type, resultId));
+        await notes.softDelete(resultId);
+      });
+      expect(back, isTrue);
+      expect(removed, [(EntityType.note, made)]);
+      expect(await liveNotes(), isEmpty);
+      final item = (await inbox.getItem(id))!;
+      expect(item.processedAt, isNull);
+      expect(item.resultType, isNull);
+      expect(item.resultId, isNull);
+      expect(await open(), ['Plan the offsite']);
+    });
+
+    test('when removing fails, undo changes nothing', () async {
+      final id = await inbox.add('Plan the offsite');
+      await inbox.organise(
+        id,
+        EntityType.note,
+        () => notes.create(environment: LifeEnvironment.work, title: 'P'),
+      );
+      await expectLater(
+        inbox.unorganise(id, (type, resultId) async {
+          await notes.softDelete(resultId);
+          throw StateError('locked');
+        }),
+        throwsA(isA<StateError>()),
+      );
+      expect(await liveNotes(), hasLength(1));
+      expect((await inbox.getItem(id))!.processedAt, isNotNull);
+      expect(await open(), isEmpty);
+    });
+
+    test('undo on an item that is not organised does nothing: false', () async {
+      final id = await inbox.add('Waiting');
+      var calls = 0;
+      Future<void> remove(EntityType t, String r) async => calls++;
+      expect(await inbox.unorganise(id, remove), isFalse);
+      expect(await inbox.unorganise('nope', remove), isFalse);
+      expect(calls, 0);
+      expect(await open(), ['Waiting']);
+    });
   });
 }

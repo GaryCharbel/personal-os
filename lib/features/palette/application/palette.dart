@@ -6,17 +6,28 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/sections.dart';
+import '../../../domain/models/enums.dart';
+import '../../../domain/services/text_match.dart';
 
-/// What a palette entry is. The order here is the order ties are broken in,
-/// so later kinds (commands, tasks, projects, notes, events, reminders) are
-/// added in the order they should rank.
+export '../../../domain/services/text_match.dart' show foldText;
+
+/// What a palette entry is. The order here is the order ties are broken in
+/// and the order the groups are listed in, so later kinds (commands,
+/// events, reminders) are added where they should rank.
 enum PaletteKind {
-  section('Page');
+  section('Page', 'Pages'),
+  task('Task', 'Tasks'),
+  project('Project', 'Projects'),
+  note('Note', 'Notes'),
+  habit('Habit', 'Habits');
 
-  const PaletteKind(this.label);
+  const PaletteKind(this.label, this.plural);
 
   /// Shown on the row, so the kind isn't told by its icon alone.
   final String label;
+
+  /// The heading of this kind's group.
+  final String plural;
 }
 
 /// Where an entry runs: the app shell that opened the palette, after the
@@ -39,8 +50,11 @@ class PaletteItem {
     required this.icon,
     required this.run,
     this.detail,
+    this.side,
     this.keywords = const [],
     this.shortcut,
+    this.done = false,
+    this.changedAt,
   }) : foldedLabel = foldText(label),
        foldedWithKeywords = foldText('$label ${keywords.join(' ')}');
 
@@ -53,11 +67,22 @@ class PaletteItem {
   /// A second line (a date, a project); none for a page.
   final String? detail;
 
+  /// The side a task, project, note or habit is on; none for a page.
+  final LifeEnvironment? side;
+
   /// Other words that find it, ranked below a match on [label].
   final List<String> keywords;
 
   /// The key combination that does the same, e.g. 'Ctrl + 3'.
   final String? shortcut;
+
+  /// Finished (a completed task): listed after open ones that match as
+  /// well.
+  final bool done;
+
+  /// When it was last changed: of equal matches, the latest comes first.
+  /// None for a page.
+  final DateTime? changedAt;
   final void Function(PaletteContext ctx) run;
 
   /// [label] through [foldText].
@@ -77,14 +102,10 @@ class PaletteItem {
 /// anything with 0. With [lettersInOrder] false, only runs count.
 int? fuzzyScore(String query, String text, {bool lettersInOrder = true}) =>
     _scoreFolded(
-      _queryWords(query),
+      foldedWords(query),
       foldText(text),
       lettersInOrder: lettersInOrder,
     );
-
-/// The folded, non-empty words of [query].
-List<String> _queryWords(String query) =>
-    foldText(query).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
 
 /// [fuzzyScore] for words and text that are already folded.
 int? _scoreFolded(
@@ -144,7 +165,11 @@ final _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
 /// A blank query keeps [items] in their given order. Otherwise a match on
 /// the label ranks above one found only through the keywords, where each
 /// word must appear as a substring (letters scattered across several
-/// keywords find too much). Ties go by kind order, then label, then id, so
+/// keywords find too much). A page's label may also match by letters in
+/// order; a task's, project's, note's or habit's only by each word
+/// unbroken (letters scattered over a long title find too much). Finished
+/// entries come after all open ones, however well they match. Ties go by
+/// kind order, then the most recently changed, then label, then id, so
 /// equal entries never swap places between keystrokes.
 List<PaletteItem> rankItems(
   String query,
@@ -153,10 +178,14 @@ List<PaletteItem> rankItems(
 }) {
   if (query.trim().isEmpty) return items.take(limit).toList();
   // The query is folded once; each item was folded when it was made.
-  final words = _queryWords(query);
+  final words = foldedWords(query);
   final scored = <(PaletteItem, int)>[];
   for (final item in items) {
-    var s = _scoreFolded(words, item.foldedLabel, lettersInOrder: true);
+    var s = _scoreFolded(
+      words,
+      item.foldedLabel,
+      lettersInOrder: item.kind == PaletteKind.section,
+    );
     if (s == null && item.keywords.isNotEmpty) {
       final viaKeywords = _scoreFolded(
         words,
@@ -168,10 +197,15 @@ List<PaletteItem> rankItems(
     if (s != null) scored.add((item, s));
   }
   scored.sort((a, b) {
+    // Finished ones after every open one (a group is one kind): a task
+    // done many times never buries an open one.
+    if (a.$1.done != b.$1.done) return a.$1.done ? 1 : -1;
     final byScore = b.$2.compareTo(a.$2);
     if (byScore != 0) return byScore;
     final byKind = a.$1.kind.index.compareTo(b.$1.kind.index);
     if (byKind != 0) return byKind;
+    final (ta, tb) = (a.$1.changedAt, b.$1.changedAt);
+    if (ta != null && tb != null && ta != tb) return tb.compareTo(ta);
     final byLabel = a.$1.label.toLowerCase().compareTo(
       b.$1.label.toLowerCase(),
     );
@@ -180,47 +214,6 @@ List<PaletteItem> rankItems(
   });
   return [for (final (item, _) in scored.take(limit)) item];
 }
-
-/// [text] in lower case without common Latin accents ("Été" becomes "ete",
-/// "Straße" becomes "strasse"), for matching what was typed without them.
-String foldText(String text) {
-  final out = StringBuffer();
-  for (final rune in text.toLowerCase().runes) {
-    // Combining marks (a decomposed accent, the dot of a lower-cased İ).
-    if (rune >= 0x300 && rune <= 0x36f) continue;
-    final ch = String.fromCharCode(rune);
-    out.write(_unaccented[ch] ?? ch);
-  }
-  return out.toString();
-}
-
-final Map<String, String> _unaccented = {
-  for (final (from, to) in const [
-    ('àáâãäåāăą', 'a'),
-    ('çćĉċč', 'c'),
-    ('ďđ', 'd'),
-    ('èéêëēĕėęě', 'e'),
-    ('ĝğġģ', 'g'),
-    ('ĥħ', 'h'),
-    ('ìíîïĩīĭįı', 'i'),
-    ('ĵ', 'j'),
-    ('ķ', 'k'),
-    ('ĺļľŀł', 'l'),
-    ('ñńņňŉ', 'n'),
-    ('òóôõöøōŏő', 'o'),
-    ('ŕŗř', 'r'),
-    ('śŝşšș', 's'),
-    ('ţťŧț', 't'),
-    ('ùúûüũūŭůűų', 'u'),
-    ('ŵ', 'w'),
-    ('ýÿŷ', 'y'),
-    ('źżž', 'z'),
-  ])
-    for (final ch in from.split('')) ch: to,
-  'ß': 'ss',
-  'æ': 'ae',
-  'œ': 'oe',
-};
 
 /// The key that opens the palette: Cmd+K on macOS (Ctrl+K edits text
 /// there), Ctrl+K elsewhere (Win+K belongs to Windows).
@@ -233,20 +226,58 @@ SingleActivator paletteActivator(TargetPlatform platform) =>
 String paletteShortcutLabel(TargetPlatform platform) =>
     platform == TargetPlatform.macOS ? '⌘ + K' : 'Ctrl + K';
 
-/// What a screen reader says after the query changes.
-String resultsAnnouncement(int count, String query) => switch (count) {
-  0 => 'No page matches “${query.trim()}”',
-  1 => '1 page',
-  _ => '$count pages',
-};
+/// What a screen reader says after the query changes: how many [count]
+/// rows there are, as pages when [pagesOnly], else as results.
+String resultsAnnouncement(int count, String query, {bool pagesOnly = true}) =>
+    switch (count) {
+      0 => 'Nothing matches “${query.trim()}”',
+      1 => pagesOnly ? '1 page' : '1 result',
+      _ => pagesOnly ? '$count pages' : '$count results',
+    };
+
+/// One kind's results, under its heading.
+typedef PaletteGroup = ({PaletteKind kind, List<PaletteItem> items});
+
+/// What the palette lists for [query]: the matching [pages] (best first),
+/// then for each other kind, in [PaletteKind] order, its best [perGroup]
+/// among [records]. A kind with no match is left out. A blank query lists
+/// the pages alone, in their given order.
+List<PaletteGroup> paletteGroups(
+  String query,
+  List<PaletteItem> pages,
+  List<PaletteItem> records, {
+  int perGroup = 5,
+}) {
+  final shownPages = rankItems(query, pages);
+  if (query.trim().isEmpty) {
+    return [(kind: PaletteKind.section, items: shownPages)];
+  }
+  return [
+    if (shownPages.isNotEmpty) (kind: PaletteKind.section, items: shownPages),
+    for (final kind in PaletteKind.values)
+      if (kind != PaletteKind.section)
+        if (rankItems(query, [
+              for (final r in records)
+                if (r.kind == kind) r,
+            ], limit: perGroup)
+            case final items when items.isNotEmpty)
+          (kind: kind, items: items),
+  ];
+}
 
 /// What a screen reader says when [item], at [index] of [count], is chosen.
 String selectionAnnouncement(PaletteItem item, int index, int count) =>
     '${item.label}, ${item.kind.label}, ${index + 1} of $count';
 
-/// A row's spoken label: name, kind and shortcut.
-String rowLabel(PaletteItem item) =>
-    [item.label, item.kind.label, ?item.shortcut].join(', ');
+/// A row's spoken label: name, kind, side, its line of context and
+/// shortcut.
+String rowLabel(PaletteItem item) => [
+  item.label,
+  item.kind.label,
+  ?item.side?.label,
+  ?item.detail,
+  ?item.shortcut,
+].join(', ');
 
 /// One entry per page, in sidebar order, with the shortcut that opens it.
 List<PaletteItem> sectionItems(List<AppSection> sections) {

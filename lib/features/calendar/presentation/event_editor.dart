@@ -38,7 +38,7 @@ Future<void> showEventEditor(
   ThemeData? theme,
 }) {
   final container = ProviderScope.containerOf(context, listen: false);
-  final now = DateTime.now();
+  final now = container.read(nowProvider);
   final env =
       forTask?.environment ??
       container.read(environmentFilterProvider).environment ??
@@ -124,6 +124,10 @@ class EventEditor extends ConsumerStatefulWidget {
     required this.initial,
     this.event,
     this.occurrence,
+    this.heading,
+    this.headingInfo,
+    this.onSave,
+    this.askBeforeDiscard = false,
   });
 
   final EventDraft initial;
@@ -133,6 +137,21 @@ class EventEditor extends ConsumerStatefulWidget {
 
   /// The occurrence of a repeating [event] being edited (its start).
   final DateTime? occurrence;
+
+  /// A new event's title in the box ('New event' when null).
+  final String? heading;
+
+  /// Shown as an ⓘ tooltip after a new one's [heading] (where it came from).
+  final String? headingInfo;
+
+  /// Leaving with something changed (Esc, Cancel, a click outside) asks
+  /// first instead of losing it (a box filled in from the Inbox).
+  final bool askBeforeDiscard;
+
+  /// Saves a new event instead of [EventActions] (e.g. made from an Inbox
+  /// item): true when it was saved and the box can close; otherwise it
+  /// said why.
+  final Future<bool> Function(EventDraft draft)? onSave;
 
   @override
   ConsumerState<EventEditor> createState() => _EventEditorState();
@@ -154,6 +173,18 @@ class _EventEditorState extends ConsumerState<EventEditor> {
 
   bool get _editing => widget.event != null;
 
+  final _scroll = ScrollController();
+
+  bool get _dirty => _edited;
+
+  /// Closes when nothing would be lost, or once the person says to
+  /// discard it.
+  Future<void> _leave() async {
+    if (_saving) return;
+    if (_dirty && !await confirmDiscard(context)) return;
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -172,6 +203,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
     _location.dispose();
     _category.dispose();
     _notes.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -219,7 +251,9 @@ class _EventEditorState extends ConsumerState<EventEditor> {
       if (scope == null || !mounted) return;
     }
     setState(() => _saving = true);
+    final onSave = widget.onSave;
     final ok = switch (scope) {
+      null when onSave != null && series == null => await onSave(draft),
       OccurrenceScope.one => await actions.saveOccurrence(
         series!,
         occurrence!,
@@ -274,325 +308,365 @@ class _EventEditorState extends ConsumerState<EventEditor> {
     String day(DateTime x) => DateFormat('EEE d MMM yyyy').format(x);
     String time(int h, int m) => formats.time(DateTime(2000, 1, 1, h, m));
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+    return PopScope(
+      // With [askBeforeDiscard], Esc, Cancel and a click outside go
+      // through [_leave].
+      canPop: !widget.askBeforeDiscard,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
       },
-      child: AlertDialog(
-        key: const Key('event-editor'),
-        title: Row(
-          children: [
-            Expanded(child: Text(_editing ? 'Edit event' : 'New event')),
-            if (repeating)
-              Tooltip(
-                message:
-                    'A repeating event: changes apply to every time it '
-                    'repeats. Ctrl+Enter saves.',
-                child: Icon(
-                  Icons.repeat_rounded,
-                  size: 18,
-                  color: g.textSecondary,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+          // (a box a click outside doesn't close ignores Escape on its own)
+          if (widget.askBeforeDiscard)
+            const SingleActivator(LogicalKeyboardKey.escape): _leave,
+        },
+        child: AlertDialog(
+          key: const Key('event-editor'),
+          title: Row(
+            children: [
+              Expanded(
+                child: InfoTitle(
+                  _editing ? 'Edit event' : widget.heading ?? 'New event',
+                  info: _editing ? null : widget.headingInfo,
                 ),
               ),
-          ],
-        ),
-        content: SizedBox(
-          width: 540,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  key: const Key('event-title'),
-                  controller: _title,
-                  autofocus: true,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _save(),
-                  onChanged: (_) {
-                    if (_problem != null) {
-                      setState(() => _problem = _current.validate());
-                    }
-                  },
-                  style: context.text.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+              if (repeating)
+                Tooltip(
+                  message:
+                      'A repeating event: changes apply to every time it '
+                      'repeats. Ctrl+Enter saves.',
+                  child: Icon(
+                    Icons.repeat_rounded,
+                    size: 18,
+                    color: g.textSecondary,
                   ),
-                  decoration: const InputDecoration(hintText: 'What is it?'),
                 ),
-                const SizedBox(height: Insets.md),
-                Row(
+            ],
+          ),
+          content: SizedBox(
+            width: 540,
+            // (a scrollbar shows while it doesn't all fit: a short window)
+            child: Scrollbar(
+              controller: _scroll,
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                padding: const EdgeInsets.only(right: Insets.md),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SegmentToggle<LifeEnvironment>(
-                      value: d.environment,
-                      options: [
-                        for (final e in LifeEnvironment.values)
-                          SegmentOption(e, e.label.toUpperCase()),
+                    TextField(
+                      key: const Key('event-title'),
+                      controller: _title,
+                      autofocus: true,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _save(),
+                      onChanged: (_) {
+                        if (_problem != null) {
+                          setState(() => _problem = _current.validate());
+                        }
+                      },
+                      style: context.text.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: const InputDecoration(
+                        hintText: 'What is it?',
+                      ),
+                    ),
+                    const SizedBox(height: Insets.md),
+                    Row(
+                      children: [
+                        SegmentToggle<LifeEnvironment>(
+                          value: d.environment,
+                          options: [
+                            for (final e in LifeEnvironment.values)
+                              SegmentOption(e, e.label.toUpperCase()),
+                          ],
+                          // A project or task belongs to one side: switching
+                          // sides drops the link.
+                          onChanged: (e) => e == d.environment
+                              ? null
+                              : _set(
+                                  d.copyWith(
+                                    environment: e,
+                                    projectId: () => null,
+                                    taskId: () => null,
+                                  ),
+                                ),
+                        ),
+                        const Spacer(),
+                        Text('All day', style: context.text.labelLarge),
+                        const SizedBox(width: Insets.sm),
+                        Switch(
+                          key: const Key('event-all-day'),
+                          value: d.allDay,
+                          onChanged: (v) {
+                            var next = d.withAllDay(v);
+                            // A new event made all-day drops the default
+                            // reminder (minutes before midnight mean nothing).
+                            if (v &&
+                                !_editing &&
+                                next.reminderMinutes ==
+                                    widget.initial.reminderMinutes) {
+                              next = next.copyWith(reminderMinutes: () => null);
+                            }
+                            _set(next);
+                          },
+                        ),
                       ],
-                      // A project or task belongs to one side: switching
-                      // sides drops the link.
-                      onChanged: (e) => e == d.environment
-                          ? null
-                          : _set(
-                              d.copyWith(
-                                environment: e,
-                                projectId: () => null,
-                                taskId: () => null,
+                    ),
+                    const SizedBox(height: Insets.sm),
+                    FormRow(
+                      label: 'Starts',
+                      children: [
+                        ValueButton(
+                          key: const Key('event-start-date'),
+                          tooltip: 'Pick the start date',
+                          label: day(d.startDay),
+                          onPressed: () async {
+                            final p = await _pickDay(d.startDay);
+                            if (p != null) {
+                              _set(d.withStart(p, d.startHour, d.startMinute));
+                            }
+                          },
+                        ),
+                        if (!d.allDay)
+                          ValueButton(
+                            key: const Key('event-start-time'),
+                            tooltip:
+                                'Pick the start time (the end moves with it)',
+                            label: time(d.startHour, d.startMinute),
+                            onPressed: () async {
+                              final p = await _pickTime(
+                                d.startHour,
+                                d.startMinute,
+                              );
+                              if (p != null) {
+                                _set(d.withStart(d.startDay, p.hour, p.minute));
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                    FormRow(
+                      label: d.allDay ? 'Last day' : 'Ends',
+                      children: [
+                        ValueButton(
+                          key: const Key('event-end-date'),
+                          tooltip: d.allDay
+                              ? 'Pick the last day it covers'
+                              : 'Pick the end date',
+                          label: day(d.endDay),
+                          onPressed: () async {
+                            final p = await _pickDay(d.endDay);
+                            if (p != null) _set(d.copyWith(endDay: p));
+                          },
+                        ),
+                        if (!d.allDay)
+                          ValueButton(
+                            key: const Key('event-end-time'),
+                            tooltip: 'Pick the end time',
+                            label: time(d.endHour, d.endMinute),
+                            onPressed: () async {
+                              final p = await _pickTime(d.endHour, d.endMinute);
+                              if (p != null) {
+                                _set(
+                                  d.copyWith(
+                                    endHour: p.hour,
+                                    endMinute: p.minute,
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                    FormRow(
+                      label: 'Repeats',
+                      children: [
+                        ValueButton(
+                          key: const Key('event-repeat'),
+                          tooltip: 'How often it repeats, and until when',
+                          label: d.recurrence?.describe() ?? "Doesn't repeat",
+                          onPressed: () async {
+                            final r = await showDialog<RepeatResult>(
+                              context: context,
+                              builder: (_) => RepeatDialog(
+                                initial: d.recurrence,
+                                starts: d.start,
+                              ),
+                            );
+                            if (r != null) {
+                              _set(d.copyWith(recurrence: () => r.rule));
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    FormRow(
+                      label: 'Reminder',
+                      children: [
+                        DropdownButton<int?>(
+                          key: const Key('event-reminder'),
+                          value: d.reminderMinutes,
+                          underline: const SizedBox(),
+                          items: [
+                            for (final m in {
+                              ...reminderChoices,
+                              // An unusual saved value stays selectable.
+                              d.reminderMinutes,
+                            })
+                              DropdownMenuItem(
+                                value: m,
+                                child: Text(reminderLabel(m)),
+                              ),
+                          ],
+                          onChanged: (m) =>
+                              _set(d.copyWith(reminderMinutes: () => m)),
+                        ),
+                      ],
+                    ),
+                    FormRow(
+                      label: 'Colour',
+                      children: [
+                        // (the dots are shorter than the fields: the same gap
+                        // around them as around the other lines)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: Insets.xs,
+                          ),
+                          child: _ColorChoice(
+                            draft: d,
+                            category: _category.text,
+                            onChanged: _set,
+                          ),
+                        ),
+                      ],
+                    ),
+                    _CategoryColorOffer(
+                      category: _category.text,
+                      draft: d,
+                      onSaved: () => _set(d.copyWith(color: () => null)),
+                    ),
+                    FormRow(
+                      label: 'Where',
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('event-location'),
+                            controller: _location,
+                            decoration: const InputDecoration(
+                              hintText: 'Place or link',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    FormRow(
+                      label: 'Category',
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('event-category'),
+                            controller: _category,
+                            // Its colour (if it has one) shows as you type.
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              hintText: 'e.g. Meeting, Travel',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    FormRow(
+                      label: 'Project',
+                      children: [
+                        Expanded(
+                          child: _ProjectChoice(draft: d, onChanged: _set),
+                        ),
+                      ],
+                    ),
+                    FormRow(
+                      label: 'Task',
+                      children: [
+                        Expanded(
+                          child: _TaskChoice(
+                            draft: d,
+                            onChanged: _set,
+                            edited: _edited,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: Insets.sm),
+                    TextField(
+                      key: const Key('event-notes'),
+                      controller: _notes,
+                      minLines: 2,
+                      maxLines: 6,
+                      decoration: const InputDecoration(hintText: 'Notes'),
+                    ),
+                    if (_problem != null) ...[
+                      const SizedBox(height: Insets.md),
+                      Row(
+                        key: const Key('event-problem'),
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 18,
+                            color: AppPalette.danger,
+                          ),
+                          const SizedBox(width: Insets.sm),
+                          Expanded(
+                            child: Text(
+                              _problem!,
+                              style: context.text.bodyMedium?.copyWith(
+                                color: AppPalette.danger,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                    ),
-                    const Spacer(),
-                    Text('All day', style: context.text.labelLarge),
-                    const SizedBox(width: Insets.sm),
-                    Switch(
-                      key: const Key('event-all-day'),
-                      value: d.allDay,
-                      onChanged: (v) {
-                        var next = d.withAllDay(v);
-                        // A new event made all-day drops the default
-                        // reminder (minutes before midnight mean nothing).
-                        if (v &&
-                            !_editing &&
-                            next.reminderMinutes ==
-                                widget.initial.reminderMinutes) {
-                          next = next.copyWith(reminderMinutes: () => null);
-                        }
-                        _set(next);
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Insets.sm),
-                FormRow(
-                  label: 'Starts',
-                  children: [
-                    ValueButton(
-                      key: const Key('event-start-date'),
-                      tooltip: 'Pick the start date',
-                      label: day(d.startDay),
-                      onPressed: () async {
-                        final p = await _pickDay(d.startDay);
-                        if (p != null) {
-                          _set(d.withStart(p, d.startHour, d.startMinute));
-                        }
-                      },
-                    ),
-                    if (!d.allDay)
-                      ValueButton(
-                        key: const Key('event-start-time'),
-                        tooltip: 'Pick the start time (the end moves with it)',
-                        label: time(d.startHour, d.startMinute),
-                        onPressed: () async {
-                          final p = await _pickTime(d.startHour, d.startMinute);
-                          if (p != null) {
-                            _set(d.withStart(d.startDay, p.hour, p.minute));
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                FormRow(
-                  label: d.allDay ? 'Last day' : 'Ends',
-                  children: [
-                    ValueButton(
-                      key: const Key('event-end-date'),
-                      tooltip: d.allDay
-                          ? 'Pick the last day it covers'
-                          : 'Pick the end date',
-                      label: day(d.endDay),
-                      onPressed: () async {
-                        final p = await _pickDay(d.endDay);
-                        if (p != null) _set(d.copyWith(endDay: p));
-                      },
-                    ),
-                    if (!d.allDay)
-                      ValueButton(
-                        key: const Key('event-end-time'),
-                        tooltip: 'Pick the end time',
-                        label: time(d.endHour, d.endMinute),
-                        onPressed: () async {
-                          final p = await _pickTime(d.endHour, d.endMinute);
-                          if (p != null) {
-                            _set(
-                              d.copyWith(endHour: p.hour, endMinute: p.minute),
-                            );
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                FormRow(
-                  label: 'Repeats',
-                  children: [
-                    ValueButton(
-                      key: const Key('event-repeat'),
-                      tooltip: 'How often it repeats, and until when',
-                      label: d.recurrence?.describe() ?? "Doesn't repeat",
-                      onPressed: () async {
-                        final r = await showDialog<RepeatResult>(
-                          context: context,
-                          builder: (_) => RepeatDialog(
-                            initial: d.recurrence,
-                            starts: d.start,
                           ),
-                        );
-                        if (r != null) {
-                          _set(d.copyWith(recurrence: () => r.rule));
-                        }
-                      },
-                    ),
-                  ],
-                ),
-                FormRow(
-                  label: 'Reminder',
-                  children: [
-                    DropdownButton<int?>(
-                      key: const Key('event-reminder'),
-                      value: d.reminderMinutes,
-                      underline: const SizedBox(),
-                      items: [
-                        for (final m in {
-                          ...reminderChoices,
-                          // An unusual saved value stays selectable.
-                          d.reminderMinutes,
-                        })
-                          DropdownMenuItem(
-                            value: m,
-                            child: Text(reminderLabel(m)),
-                          ),
-                      ],
-                      onChanged: (m) =>
-                          _set(d.copyWith(reminderMinutes: () => m)),
-                    ),
-                  ],
-                ),
-                FormRow(
-                  label: 'Colour',
-                  children: [
-                    _ColorChoice(
-                      draft: d,
-                      category: _category.text,
-                      onChanged: _set,
-                    ),
-                  ],
-                ),
-                _CategoryColorOffer(
-                  category: _category.text,
-                  draft: d,
-                  onSaved: () => _set(d.copyWith(color: () => null)),
-                ),
-                FormRow(
-                  label: 'Where',
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const Key('event-location'),
-                        controller: _location,
-                        decoration: const InputDecoration(
-                          hintText: 'Place or link',
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                FormRow(
-                  label: 'Category',
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const Key('event-category'),
-                        controller: _category,
-                        // Its colour (if it has one) shows as you type.
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          hintText: 'e.g. Meeting, Travel',
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                FormRow(
-                  label: 'Project',
-                  children: [
-                    Expanded(
-                      child: _ProjectChoice(draft: d, onChanged: _set),
-                    ),
-                  ],
-                ),
-                FormRow(
-                  label: 'Task',
-                  children: [
-                    Expanded(
-                      child: _TaskChoice(
-                        draft: d,
-                        onChanged: _set,
-                        edited: _edited,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Insets.sm),
-                TextField(
-                  key: const Key('event-notes'),
-                  controller: _notes,
-                  minLines: 2,
-                  maxLines: 6,
-                  decoration: const InputDecoration(hintText: 'Notes'),
-                ),
-                if (_problem != null) ...[
-                  const SizedBox(height: Insets.md),
-                  Row(
-                    key: const Key('event-problem'),
-                    children: [
-                      const Icon(
-                        Icons.error_outline_rounded,
-                        size: 18,
-                        color: AppPalette.danger,
-                      ),
-                      const SizedBox(width: Insets.sm),
-                      Expanded(
-                        child: Text(
-                          _problem!,
-                          style: context.text.bodyMedium?.copyWith(
-                            color: AppPalette.danger,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        ],
                       ),
                     ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          if (_editing)
-            TextButton.icon(
-              key: const Key('event-delete'),
-              onPressed: _delete,
-              style: TextButton.styleFrom(foregroundColor: AppPalette.danger),
-              icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              label: Text(
-                repeating && widget.occurrence == null
-                    ? 'Delete series'
-                    : 'Delete',
+                  ],
+                ),
               ),
             ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
           ),
-          Tooltip(
-            message: 'Save (Ctrl+Enter)',
-            child: FilledButton(
-              key: const Key('event-save'),
-              onPressed: _saving ? null : _save,
-              child: Text(_editing ? 'Save' : 'Add event'),
+          actions: [
+            if (_editing)
+              TextButton.icon(
+                key: const Key('event-delete'),
+                onPressed: _delete,
+                style: TextButton.styleFrom(foregroundColor: AppPalette.danger),
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                label: Text(
+                  repeating && widget.occurrence == null
+                      ? 'Delete series'
+                      : 'Delete',
+                ),
+              ),
+            TextButton(
+              key: const Key('event-cancel'),
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: const Text('Cancel'),
             ),
-          ),
-        ],
+            Tooltip(
+              message: 'Save (Ctrl+Enter)',
+              child: FilledButton(
+                key: const Key('event-save'),
+                onPressed: _saving ? null : _save,
+                child: Text(_editing ? 'Save' : 'Add event'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

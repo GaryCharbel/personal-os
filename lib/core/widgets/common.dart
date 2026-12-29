@@ -7,7 +7,37 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/enums.dart';
 import '../theme/app_theme.dart';
+import 'focus_ring.dart';
 import 'glass.dart';
+
+export 'focus_ring.dart';
+
+/// A dialog's title with, when [info] is given, an ⓘ tooltip after it
+/// (never a line of explanation under it).
+class InfoTitle extends StatelessWidget {
+  const InfoTitle(this.title, {super.key, this.info});
+
+  final String title;
+  final String? info;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
+      if (info != null) ...[
+        const SizedBox(width: Insets.sm),
+        Tooltip(
+          message: info!,
+          child: Icon(
+            Icons.info_outline_rounded,
+            size: 18,
+            color: context.glass.textSecondary,
+          ),
+        ),
+      ],
+    ],
+  );
+}
 
 /// Page title row. Explanatory copy goes in a hover tooltip, never in a
 /// subtitle paragraph under the title.
@@ -918,23 +948,13 @@ class Pill extends StatelessWidget {
             },
           ),
         },
-        child: Builder(
-          builder: (context) => DecoratedBox(
-            // A ring around it (drawn over, outside its edge: a shadow
-            // would show through the pill's see-through fill).
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              border: Focus.of(context).hasPrimaryFocus
-                  ? Border.all(
-                      color: g.textPrimary,
-                      width: 2,
-                      strokeAlign: BorderSide.strokeAlignOutside,
-                    )
-                  : null,
-            ),
-            child: GestureDetector(onTap: onTap, child: pill),
+        // The shared focus outline (drawn over, outside its edge: a shadow
+        // would show through the pill's see-through fill).
+        child: FocusRing(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
           ),
+          child: GestureDetector(onTap: onTap, child: pill),
         ),
       ),
     );
@@ -984,24 +1004,9 @@ class AnimatedCheck extends StatelessWidget {
           },
         ),
       },
-      child: Builder(
-        builder: (context) => DecoratedBox(
-          // A ring around it (drawn over, outside its edge: a shadow
-          // would fill an unticked circle).
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Focus.of(context).hasPrimaryFocus
-                ? Border.all(
-                    color: g.textPrimary,
-                    width: 2,
-                    strokeAlign: BorderSide.strokeAlignOutside,
-                  )
-                : null,
-          ),
-          child: check,
-        ),
-      ),
+      // The shared focus outline (drawn over, outside its edge: a shadow
+      // would fill an unticked circle).
+      child: FocusRing(shape: const CircleBorder(), child: check),
     );
   }
 
@@ -1290,13 +1295,18 @@ class GlassIconButton extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: onPressed,
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Icon(
-              icon,
-              size: size * 0.5,
-              color: selected ? g.textPrimary : g.textSecondary,
+          child: FocusRing(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Icon(
+                icon,
+                size: size * 0.5,
+                color: selected ? g.textPrimary : g.textSecondary,
+              ),
             ),
           ),
         ),

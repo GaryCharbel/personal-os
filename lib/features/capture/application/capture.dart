@@ -61,8 +61,8 @@ String textForInbox(String text) {
 ///
 /// The text is taken before saving, so a second quit while this one saves
 /// finds nothing (one copy); it's put back when saving fails. Bounded in
-/// time. A failure is logged with the error's type only: an error's text can
-/// repeat what was typed.
+/// time. A failure is logged without its text (the logger keeps only the
+/// error's type and codes): an error's text can repeat what was typed.
 Future<bool> keepUnsavedCapture(ProviderContainer container) async {
   final text = container.read(unsavedCaptureProvider);
   if (text == null) return false;
@@ -76,10 +76,7 @@ Future<bool> keepUnsavedCapture(ProviderContainer container) async {
     return true;
   } on Object catch (e) {
     if (container.read(unsavedCaptureProvider) == null) unsaved.set(text);
-    log.error(
-      'keeping unsaved capture text on quit failed',
-      e.runtimeType.toString(),
-    );
+    log.error('keeping unsaved capture text on quit failed', e);
     return false;
   }
 }
