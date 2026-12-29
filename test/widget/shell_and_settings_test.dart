@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -65,6 +66,37 @@ void main() {
       expect(saved!.themeMode, AppThemeMode.light);
     },
   );
+
+  test('settings saved before there was a currency still load', () async {
+    // As an older version stored them: no `currency` field.
+    final old = const AppSettings(userName: 'Alex Doe').toJson()
+      ..remove('currency');
+    await db
+        .into(db.settings)
+        .insert(SettingsCompanion.insert(key: 'app', value: jsonEncode(old)));
+    final loaded = await SettingsRepository(db).load();
+    expect(loaded.userName, 'Alex Doe');
+    expect(loaded.currency, 'USD');
+  });
+
+  testWidgets('the default currency is saved once it is a code', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final field = find.byKey(const Key('settings-currency'));
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'e');
+    await tester.pump();
+    expect(find.text('Three letters'), findsOneWidget);
+    var saved = await tester.runAsync(() => SettingsRepository(db).load());
+    expect(saved!.currency, 'USD');
+    await tester.enterText(field, 'eur');
+    await settleApp(tester);
+    expect(find.text('Three letters'), findsNothing);
+    saved = await tester.runAsync(() => SettingsRepository(db).load());
+    expect(saved!.currency, 'EUR');
+  });
 
   testWidgets('Ctrl+B collapses the sidebar', (tester) async {
     await pumpApp(tester);
