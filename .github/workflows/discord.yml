@@ -1,0 +1,68 @@
+name: Discord
+
+# Posts to a Discord channel, as JARVIS: a merge into develop, a failed CI
+# run, a new version (or one that failed to publish), and a daily summary
+# (nothing on a day without changes).
+# Add the channel's webhook URL as the DISCORD_WEBHOOK_URL secret; without it
+# nothing is sent. The wording is in scripts/discord_updates.py.
+#
+# GitHub starts everything except the merge message from this file on the
+# default branch only. No code from a pull request that isn't merged runs here.
+on:
+  pull_request:
+    types: [closed]
+    branches: [develop]
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+  schedule:
+    - cron: '7 18 * * *'
+  workflow_dispatch:
+    inputs:
+      message:
+        description: What to send
+        type: choice
+        options: [hello, recap]
+        default: hello
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  post:
+    name: Tell Discord
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged) ||
+      (github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.name == 'Release' ||
+          github.event.workflow_run.conclusion != 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Post
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          case "$EVENT:$WORKFLOW" in
+            pull_request:*) what=merged ;;
+            workflow_run:Release) what=released ;;
+            workflow_run:*) what=ci-failed ;;
+            workflow_dispatch:*) what=$MESSAGE ;;
+            *) what=recap ;;
+          esac
+          python3 scripts/discord_updates.py "$what"
