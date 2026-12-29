@@ -116,20 +116,29 @@ class _PaletteButton extends StatelessWidget {
           key: const Key('open-palette'),
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: () => showCommandPalette(context),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.search_rounded, size: 18, color: g.textSecondary),
-                  if (showKeys) ...[
-                    const SizedBox(width: 2),
-                    KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+          child: FocusRing(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      size: 18,
+                      color: g.textSecondary,
+                    ),
+                    if (showKeys) ...[
+                      const SizedBox(width: 2),
+                      KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

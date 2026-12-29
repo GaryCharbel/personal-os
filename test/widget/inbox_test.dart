@@ -231,6 +231,20 @@ void main() {
     expect(row(second), findsNothing);
   });
 
+  testWidgets('a click on an unpicked row’s bin: the next row is not given '
+      'the keyboard (so it isn’t outlined)', (tester) async {
+    final first = await add('First', ago: const Duration(minutes: 5));
+    final second = await add('Second', ago: const Duration(minutes: 10));
+    await open(tester);
+    final before = focused();
+    await tester.tap(find.byKey(ValueKey('inbox-delete-$first')));
+    await settleApp(tester);
+    expect(row(first), findsNothing);
+    expect(row(second), findsOneWidget);
+    expect(focused()?.debugLabel, isNot('inbox $second'));
+    expect(focused(), before);
+  });
+
   testWidgets('Tab reaches the rows; the focused one is outlined', (
     tester,
   ) async {

@@ -144,6 +144,13 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
   /// over content (dialogs, menus, tooltips, floating panels), so nothing
   /// behind reads through.
   Color get solid => Color.alphaBlend(surfaceStrong, background);
+
+  /// The keyboard focus outline round buttons, pills and glass buttons: the
+  /// text colour, 16 to 18:1 on the page in both themes. Not the accent: the
+  /// user picks it (blue, violet, cyan, green, amber, rose), and several of
+  /// those fall to 1.5 to 3:1 on the light page and vanish round a button
+  /// filled in the accent.
+  Color get focusRing => textPrimary;
   final bool isDark;
 
   factory GlassTokens.build({

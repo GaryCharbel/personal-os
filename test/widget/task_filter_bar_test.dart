@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/theme/app_theme.dart';
+import 'package:personal_os/core/widgets/focus_ring.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -230,6 +231,66 @@ void main() {
       );
     });
   }
+
+  testWidgets('a focused filter pill shows the focus outline round its '
+      'rounded shape', (tester) async {
+    await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+    final g = tester.element(completed).glass;
+    final priority = find.widgetWithText(PopupMenuButton<Object>, 'Priority');
+    final pills = {
+      'Completed': find.descendant(
+        of: completed,
+        matching: find.byType(InkWell),
+      ),
+      'Priority': find.descendant(of: priority, matching: find.byType(InkWell)),
+    };
+    // What the pill's shared FocusRing draws over it.
+    Decoration ring(Finder inkWell) => tester
+        .widget<DecoratedBox>(
+          find
+              .descendant(
+                of: find.descendant(
+                  of: inkWell,
+                  matching: find.byType(FocusRing),
+                ),
+                matching: find.byType(DecoratedBox),
+              )
+              .first,
+        )
+        .decoration;
+    const atRest = BoxDecoration();
+
+    for (final MapEntry(key: name, value: inkWell) in pills.entries) {
+      // The highlight follows the pill's corners, not a square.
+      expect(
+        tester.widget<InkWell>(inkWell).borderRadius,
+        BorderRadius.circular(Radii.sm),
+        reason: name,
+      );
+      expect(ring(inkWell), atRest, reason: '$name at rest');
+      Focus.of(
+        tester.element(
+          find.descendant(of: inkWell, matching: find.byType(Container)).first,
+        ),
+      ).requestFocus();
+      // Focus moves in a microtask after this frame; the pill redraws in
+      // the next.
+      await tester.pump();
+      await tester.pump();
+      expect(
+        ring(inkWell),
+        ShapeDecoration(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Radii.sm),
+            side: AppTheme.focusRingSide(g),
+          ),
+        ),
+        reason: '$name focused',
+      );
+    }
+    // Focus moved on: the first pill is back at rest.
+    expect(ring(pills['Completed']!), atRest);
+  });
 
   testWidgets('Space and Enter toggle the focused Completed filter', (
     tester,
