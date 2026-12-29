@@ -354,6 +354,30 @@ class StatTile extends StatelessWidget {
   /// ellipsis (see [ShrinkingFigure]). Off, a long figure wraps.
   final bool shrinkFigure;
 
+  /// The tile's padding on every side.
+  static const _padding = Insets.lg;
+
+  static TextStyle? _labelStyle(BuildContext context) =>
+      context.text.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+
+  /// The narrowest tile that shows each of [labels] whole on its line
+  /// beside the icon chip, at the current text size (a narrower one cuts
+  /// its label short with "…").
+  static double minWidthFor(BuildContext context, Iterable<String> labels) {
+    var widest = 0.0;
+    for (final l in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: l, style: _labelStyle(context)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    return widest.ceilToDouble() + 2 * _padding + IconChip.defaultSize;
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
@@ -373,7 +397,7 @@ class StatTile extends StatelessWidget {
         child: GestureDetector(
           onTap: onTap,
           child: GlassSurface(
-            padding: const EdgeInsets.all(Insets.lg),
+            padding: const EdgeInsets.all(_padding),
             tint: c.withValues(alpha: 0.12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -383,10 +407,9 @@ class StatTile extends StatelessWidget {
                     Expanded(
                       child: Text(
                         label,
-                        style: context.text.labelLarge?.copyWith(
-                          color: g.textSecondary,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: _labelStyle(
+                          context,
+                        )?.copyWith(color: g.textSecondary),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -555,8 +578,10 @@ class IconChip extends StatelessWidget {
     super.key,
     required this.icon,
     required this.color,
-    this.size = 32,
+    this.size = defaultSize,
   });
+
+  static const defaultSize = 32.0;
   final IconData icon;
   final Color color;
   final double size;
