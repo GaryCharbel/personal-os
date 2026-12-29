@@ -634,7 +634,7 @@ def status_bar(width):
     def light(ok, label, value):
         return f"{GREEN if ok else RED}●{RESET} {GREY}{label}{RESET} {ICE if ok else RED}{value}{RESET}"
 
-    parts = [light(link["ok"], "GITHUB LINK", f"connected · answers in {link['ms']:.0f} ms" if link["ok"] else "NO ANSWER")]
+    parts = [light(link["ok"], "GITHUB LINK", "connected" if link["ok"] else "NO ANSWER")]
     parts.append(light(link["listener"], "RUNNER", "online" if link["listener"] else "NOT RUNNING"))
     if link.get("left") is not None:
         parts.append(light(link["left"] > 500, "GITHUB ALLOWANCE", f"{link['left']:,} of {link['limit']:,} questions left this hour"))
@@ -643,7 +643,8 @@ def status_bar(width):
     newest = max([data.get(k + "_at", 0) for k in ("job", "systems", "pipeline", "branches")] or [0])
     if newest:
         age = time.time() - newest
-        parts.append(light(age < 90, "DATA", f"{int(age)} s old"))
+        # A steady word, not a counter: the line should not flicker.
+        parts.append(light(age < 90, "DATA", "live" if age < 90 else "no update since " + time.strftime("%H:%M", time.localtime(newest))))
     line = "   ".join(parts)
     while visible(line) > width and len(parts) > 1:
         parts.pop()
