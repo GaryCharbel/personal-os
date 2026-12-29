@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../features/analytics/presentation/analytics_screen.dart';
 import '../features/archive/presentation/archive_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
+import '../features/finance/presentation/finance_screen.dart';
+import '../features/focus/presentation/focus_screen.dart';
 import '../features/habits/presentation/habit_details_screen.dart';
 import '../features/habits/presentation/habits_screen.dart';
 import '../features/inbox/application/inbox.dart';
@@ -72,7 +74,7 @@ final List<AppSection> appSections = [
     label: 'My Day',
     icon: Icons.wb_sunny_rounded,
     path: '/my-day',
-    keywords: ['today', 'plan', 'focus'],
+    keywords: ['today', 'plan'],
     usesEnvironment: true,
     builder: (context, state) => const MyDayScreen(),
   ),
@@ -124,7 +126,9 @@ final List<AppSection> appSections = [
     path: '/notes',
     keywords: ['notebook', 'memo', 'write'],
     usesEnvironment: true,
-    builder: (context, state) => const NotesScreen(),
+    // One note opens to read with `?id=` (the palette's links).
+    builder: (context, state) =>
+        NotesScreen(openNoteId: state.uri.queryParameters['id']),
   ),
   AppSection(
     id: 'habits',
@@ -157,6 +161,24 @@ final List<AppSection> appSections = [
     usesEnvironment: true,
     badge: inboxCountProvider,
     builder: (context, state) => const InboxScreen(),
+  ),
+  AppSection(
+    id: 'finance',
+    label: 'Finance',
+    icon: Icons.account_balance_wallet_rounded,
+    path: '/finance',
+    keywords: ['money', 'expenses', 'income', 'budget'],
+    usesEnvironment: true,
+    builder: (context, state) => const FinanceScreen(),
+  ),
+  AppSection(
+    id: 'focus',
+    label: 'Focus',
+    icon: Icons.center_focus_strong_rounded,
+    path: '/focus',
+    keywords: ['timer', 'pomodoro', 'session', 'concentrate'],
+    usesEnvironment: true,
+    builder: (context, state) => const FocusScreen(),
   ),
   AppSection(
     id: 'archive',

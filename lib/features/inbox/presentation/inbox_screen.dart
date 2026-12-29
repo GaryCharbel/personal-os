@@ -89,12 +89,15 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     });
   }
 
-  /// Deletes [item] (with Undo) and moves the keyboard to the row that
-  /// takes its place, or the page when it was the last.
+  /// Deletes [item] (with Undo). When the keyboard was on its row (or its
+  /// Delete button), it moves to the row that takes its place, or the page
+  /// when it was the last. A click on an unpicked row's Delete leaves focus
+  /// where it was: moving it would draw the outline round another row.
   Future<void> _delete(InboxItem item, List<InboxItem> items) async {
+    final hadFocus = _focusOf(item.id).hasFocus;
     final next = _after(item, items);
     final deleted = await InboxActions.of(context).delete(item);
-    if (!deleted || !mounted) return;
+    if (!deleted || !hadFocus || !mounted) return;
     _focusAfter(next);
   }
 

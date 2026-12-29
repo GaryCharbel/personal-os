@@ -41,6 +41,7 @@ class DayTasksCard extends ConsumerWidget {
     final g = context.glass;
     final day = ref.watch(selectedDayProvider);
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final both = ref.watch(environmentFilterProvider).environment == null;
     final tasks = ref.watch(dayTasksProvider(day.startOfDay));
     final open = tasks.value?.where((t) => t.status.isOpen).length ?? 0;
@@ -53,7 +54,7 @@ class DayTasksCard extends ConsumerWidget {
           children: [
             Expanded(
               child: Text(
-                formats.relativeDay(day),
+                formats.relativeDay(day, now: today),
                 style: context.text.titleSmall?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),

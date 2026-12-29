@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../domain/models/recurrence_rule.dart';
+import '../../domain/services/day_arithmetic.dart' show WallClock;
 import '../db/app_database.dart';
 import 'activity_repository.dart';
 import 'reminder_repository.dart';
@@ -106,16 +107,35 @@ class EventRepository {
     }
   }
 
-  /// [raw] skipped occurrences moved by [days] calendar days and
-  /// [minutes] of the clock (the series moved). Pure.
-  static String? shiftSkipped(String? raw, int days, int minutes) {
+  /// [raw] skipped occurrences of a series that moved from [from] to [to]
+  /// (local starts). Pure.
+  ///
+  /// A key moves by the calendar days the series moved and is rebuilt where
+  /// the moved series has its occurrence on that day: at [to]'s clock time
+  /// (see [RecurrenceRule.occurrences]), or an hour later where that time
+  /// doesn't exist (a day whose midnight is skipped starts at 01:00). The
+  /// key's own time isn't kept: in a skipped hour it isn't the series' time,
+  /// and elsewhere it is [from]'s, so moving it gives [to]'s anyway.
+  static String? shiftSkipped(
+    String? raw,
+    DateTime from,
+    DateTime to, {
+    WallClock local = DateTime.new,
+  }) {
+    final days = DateTime.utc(
+      to.year,
+      to.month,
+      to.day,
+    ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
     final keys = <String>{};
     for (final k in _decodeSkipped(raw)) {
-      final t = DateTime.tryParse(k);
+      // Read as written ('Z'): parsed as local time, a key in this
+      // machine's skipped hour would come back an hour later.
+      final t = DateTime.tryParse('${k}Z');
       if (t == null) continue;
       keys.add(
         occurrenceKey(
-          DateTime(t.year, t.month, t.day + days, t.hour, t.minute + minutes),
+          local(t.year, t.month, t.day + days, to.hour, to.minute, to.second),
         ),
       );
     }
@@ -321,16 +341,9 @@ class EventRepository {
         !changes.skipped.present &&
         e.skipped != null) {
       final from = e.startAt.toLocal(), to = start.toLocal();
-      final days = DateTime.utc(
-        to.year,
-        to.month,
-        to.day,
-      ).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
-      final minutes =
-          (to.hour * 60 + to.minute) - (from.hour * 60 + from.minute);
-      if (days != 0 || minutes != 0) {
+      if (from != to) {
         write = write.copyWith(
-          skipped: Value(shiftSkipped(e.skipped, days, minutes)),
+          skipped: Value(shiftSkipped(e.skipped, from, to)),
         );
       }
     }
