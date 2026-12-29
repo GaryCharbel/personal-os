@@ -9,6 +9,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
+import '../../planner/presentation/day_plan_bar.dart';
 import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
@@ -72,7 +73,9 @@ class _MyDayScreenState extends ConsumerState<MyDayScreen>
               info:
                   'Your list for today. Add tasks here (Ctrl+N), or right-'
                   'click any task and choose Add to My Day. Each day starts '
-                  'with an empty list; unfinished tasks stay in Tasks.',
+                  'with an empty list; unfinished tasks stay in Tasks. Plan '
+                  'today and Review day are for the whole day: Work and '
+                  'Personal share one plan and one review.',
               actions: [
                 Pill(
                   key: const Key('my-day-date'),
@@ -81,6 +84,7 @@ class _MyDayScreenState extends ConsumerState<MyDayScreen>
                 ),
               ],
             ),
+            const DayPlanBar(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xxl),
               child: AddTaskBar(focusNode: _addFocus, myDay: true),
