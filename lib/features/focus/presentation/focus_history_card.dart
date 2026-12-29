@@ -417,10 +417,13 @@ class _SharesState extends State<_Shares> {
     final stored = s.name?.trim() ?? '';
     final name = switch (s.kind) {
       FocusShareKind.named => stored,
-      FocusShareKind.deleted =>
-        stored.isEmpty ? widget.deleted : '$stored (deleted)',
+      FocusShareKind.deleted => stored.isEmpty ? widget.deleted : stored,
       FocusShareKind.none => widget.none,
     };
+    final style = context.text.bodyLarge!.copyWith(
+      fontWeight: FontWeight.w700,
+      color: named ? g.textPrimary : g.textSecondary,
+    );
     return MergeSemantics(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -433,12 +436,13 @@ class _SharesState extends State<_Shares> {
             ),
             const SizedBox(width: Insets.md),
             Expanded(
-              child: _Name(
-                name,
-                style: context.text.bodyLarge!.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: named ? g.textPrimary : g.textSecondary,
-                ),
+              child: Row(
+                children: [
+                  Flexible(child: _Name(name, style: style)),
+                  // On its own, so a long name never cuts the mark off.
+                  if (s.kind == FocusShareKind.deleted && stored.isNotEmpty)
+                    Text(' (deleted)', maxLines: 1, style: style),
+                ],
               ),
             ),
             const SizedBox(width: Insets.md),
@@ -476,7 +480,8 @@ class _Name extends StatelessWidget {
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout();
-      final cut = painter.width > box.maxWidth;
+      // Too wide, or with a line break in it.
+      final cut = painter.width > box.maxWidth || painter.didExceedMaxLines;
       painter.dispose();
       final text = Text(
         name,

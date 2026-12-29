@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -332,16 +333,16 @@ void main() {
     await projects.softDelete(p);
     await open(tester);
     const list = 'focus-history-tasks';
-    expect(inside(list, 'Old draft (deleted)'), findsOneWidget);
-    expect(inside(list, 'Older draft (deleted)'), findsOneWidget);
+    expect(inside(list, 'Old draft'), findsOneWidget);
+    expect(inside(list, 'Older draft'), findsOneWidget);
+    expect(inside(list, ' (deleted)'), findsNWidgets(2));
     expect(inside(list, 'Filed away'), findsOneWidget);
-    expect(
-      inside('focus-history-projects', 'Spring fair (deleted)'),
-      findsOneWidget,
-    );
+    expect(inside('focus-history-projects', 'Spring fair'), findsOneWidget);
+    expect(inside('focus-history-projects', ' (deleted)'), findsOneWidget);
     await tester.runAsync(() => tasks.purge([a]));
     await settleApp(tester);
-    expect(inside(list, 'Old draft (deleted)'), findsNothing);
+    expect(inside(list, 'Old draft'), findsNothing);
+    expect(inside(list, ' (deleted)'), findsOneWidget);
     expect(inside(list, 'No task'), findsOneWidget);
     expect(inside('focus-history-total', '1h 15m'), findsOneWidget);
   });
@@ -372,6 +373,24 @@ void main() {
     expect(node.label, '${long.trim()}\n25m');
     expect(node.tooltip, isEmpty);
     handle.dispose();
+  });
+
+  testWidgets('a name with a line break shows its first line, and all of it '
+      'in a tooltip', (tester) async {
+    const title = 'Write the FAQ\nand the glossary';
+    final t = await tasks.create(
+      title: title,
+      environment: LifeEnvironment.work,
+    );
+    await session(DateTime(2026, 5, 4, 9), 25, taskId: t);
+    await open(tester);
+    final tooltip = tester.widget<Tooltip>(
+      find.descendant(
+        of: find.byKey(const Key('focus-history-tasks')),
+        matching: find.byType(Tooltip),
+      ),
+    );
+    expect(tooltip.message, title);
   });
 
   testWidgets('empty: this week, this day', (tester) async {
@@ -509,6 +528,39 @@ void main() {
       final r = tester.getRect(find.byKey(const Key('focus-history')));
       expect(r.top, greaterThan(0));
       expect(r.bottom, lessThanOrEqualTo(700));
+    });
+
+    testWidgets('a long deleted name is shortened, never its mark; both are '
+        'read once', (tester) async {
+      final handle = tester.ensureSemantics();
+      final t = await tasks.create(
+        title: long,
+        environment: LifeEnvironment.work,
+      );
+      await session(DateTime(2026, 5, 4, 9), 25, taskId: t);
+      await tasks.softDelete([t]);
+      await open(tester, size: small);
+      await press(tester, LogicalKeyboardKey.keyD);
+      expect(tester.takeException(), isNull);
+      const list = 'focus-history-tasks';
+      final mark = inside(list, ' (deleted)');
+      final markBox = tester.renderObject<RenderParagraph>(mark);
+      expect(markBox.didExceedMaxLines, isFalse);
+      expect(
+        markBox.size.width,
+        moreOrLessEquals(markBox.getMaxIntrinsicWidth(double.infinity)),
+        reason: 'whole',
+      );
+      final name = tester.getRect(inside(list, long));
+      expect(name.right, lessThanOrEqualTo(tester.getRect(mark).left));
+      expect(
+        tester.getRect(mark).right,
+        lessThan(tester.getRect(inside(list, '25m')).left),
+      );
+      final node = tester.getSemantics(mark);
+      expect(node.label, '$long\n (deleted)\n25m');
+      expect(node.tooltip, isEmpty);
+      handle.dispose();
     });
 
     for (final scale in [1.0, 2.0]) {
