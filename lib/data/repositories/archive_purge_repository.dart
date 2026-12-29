@@ -27,6 +27,8 @@ import 'reminder_repository.dart';
 /// - a reminder: its queued notification and history. A reminder that
 ///   belongs to an event isn't in the Archive: it goes with its event.
 /// - a note: its tag links and history; its task and project stay.
+/// - a habit: its logged days (and any attachments and history, though
+///   habits keep none today). Nothing else points at a habit.
 ///
 /// Every row that goes is deleted, and every link cleared, by the purge
 /// itself rather than by the foreign keys' cascades. Tags themselves always
@@ -60,9 +62,9 @@ class ArchivePurgeRepository {
     EntityType.event => _eventImpact(id),
     EntityType.reminder => _reminderImpact(id),
     EntityType.note => _noteImpact(id),
-    EntityType.habit => throw UnsupportedError(
-      'Habits are not in the Archive yet.',
-    ),
+    EntityType.habit => _habitImpact(id),
+    // Nothing belongs to an Inbox item.
+    EntityType.inbox => _ownImpact(EntityType.inbox, id),
   };
 
   /// Deletes [type] [id] for good, with what [impactOf] says goes with it,
@@ -88,9 +90,8 @@ class ArchivePurgeRepository {
         EntityType.event => _purgeEvent(id),
         EntityType.reminder => _purgeReminders([id]),
         EntityType.note => _purgeNote(id),
-        EntityType.habit => throw UnsupportedError(
-          'Habits are not in the Archive yet.',
-        ),
+        EntityType.habit => _purgeHabits([id]),
+        EntityType.inbox => _purgeInbox([id]),
       };
     });
     if (done == null) return null;
@@ -99,13 +100,248 @@ class ArchivePurgeRepository {
     return PurgeOutcome(leftFiles: await _attachments.removeFiles(done.files));
   }
 
+  /// What emptying the Archive deletes for good: every item the Archive
+  /// page shows, or only [env]'s (the Work/Personal view), with what goes
+  /// with them and what stays, each counted once. The same rules as one
+  /// item's [purge]: a project's tasks that aren't among them stay, an
+  /// event's reminder goes with it, an occurrence changed on its own stays.
+  /// One difference, in a side view: a task's reminder from the other side
+  /// (a moved task's) that is in the Archive itself isn't that side's to
+  /// delete, so it stays there, without its task
+  /// ([PurgePart.otherSideReminder]); a live one goes with its task.
+  /// Moving a task now takes its reminders along and start-up repairs
+  /// stranded ones, so this is a guard: it applies only if such a reminder
+  /// exists anyway (older data not yet repaired).
+  Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) =>
+      _db.transaction(() => _emptyImpact(_Sets(env)));
+
+  /// Empties the Archive (only [env]'s items when given): every item
+  /// [emptyImpactOf] counts, with what goes with each, in one transaction;
+  /// then removes their attachment files. When [shown] (what the person
+  /// was asked about) isn't what would go now, nothing changes and the
+  /// outcome is [PurgeOutcome.changed]. A file that can't be removed
+  /// doesn't fail it: [PurgeOutcome.leftFiles] says where it is. A failure
+  /// in the database part throws and changes nothing, files included.
+  Future<PurgeOutcome> empty({
+    LifeEnvironment? env,
+    required EmptyImpact shown,
+  }) async {
+    final sets = _Sets(env);
+    final done = await _db.transaction<_Purged>(() async {
+      if (await _emptyImpact(sets) != shown) {
+        return const _Purged(changed: true);
+      }
+      // Reminders first (a task's own go with it), then tasks before
+      // projects, so a project only unlinks tasks that stay.
+      var done = const _Purged();
+      for (final ids in _chunks(await _select(sets.reminders))) {
+        done += await _purgeReminders(ids);
+      }
+      // In a side view, a task's reminder left on the other side (older
+      // data only) that is in the Archive itself stays there, without its
+      // task. A live one goes with its task, as with one item's delete.
+      if (sets.keptReminder case final kept?) {
+        await _db.customUpdate(
+          'UPDATE reminders SET task_id = NULL, updated_at = ? '
+          'WHERE task_id IN (${sets.tasks}) AND $kept',
+          variables: [Variable.withDateTime(DateTime.now())],
+          updates: {_db.reminders},
+        );
+      }
+      for (final ids in _chunks(await _select(sets.tasks))) {
+        done += await _purgeTasks(ids);
+      }
+      for (final id in await _select(sets.projects)) {
+        done += await _purgeProject(id);
+      }
+      for (final id in await _select(sets.events)) {
+        done += await _purgeEvent(id);
+      }
+      for (final id in await _select(sets.notes)) {
+        done += await _purgeNote(id);
+      }
+      for (final ids in _chunks(await _select(sets.habits))) {
+        done += await _purgeHabits(ids);
+      }
+      for (final ids in _chunks(await _select(sets.inbox))) {
+        done += await _purgeInbox(ids);
+      }
+      return done;
+    });
+    if (done.changed) return const PurgeOutcome.changed();
+    if (done.queued > 0) _reminders?.queueChanged();
+    return PurgeOutcome(leftFiles: await _attachments.removeFiles(done.files));
+  }
+
+  /// [ids] in lists short enough for one statement's variables.
+  static Iterable<List<String>> _chunks(List<String> ids) sync* {
+    const size = 400;
+    for (var i = 0; i < ids.length; i += size) {
+      yield ids.sublist(i, i + size > ids.length ? ids.length : i + size);
+    }
+  }
+
+  Future<EmptyImpact> _emptyImpact(_Sets s) async {
+    Future<int> n(String sql) => _count(sql, const []);
+    // Every reminder that goes: the Archive's own, and those of its tasks
+    // and events.
+    final allReminders =
+        'SELECT id FROM reminders WHERE id IN (${s.reminders}) '
+        'OR (task_id IN (${s.tasks})'
+        '${s.keptReminder == null ? '' : ' AND NOT (${s.keptReminder})'}) '
+        'OR event_id IN (${s.events})';
+    String owned(EntityType type, String ids) =>
+        "(owner_type = '${type.name}' AND owner_id IN ($ids))";
+    String logged(EntityType type, String ids) =>
+        "(entity_type = '${type.name}' AND entity_id IN ($ids))";
+    final kinds = [
+      (EntityType.task, s.tasks),
+      (EntityType.project, s.projects),
+      (EntityType.event, s.events),
+      (EntityType.reminder, allReminders),
+      (EntityType.note, s.notes),
+      (EntityType.habit, s.habits),
+      (EntityType.inbox, s.inbox),
+    ];
+    final keys = <String>{};
+    final items = <EntityType, int>{};
+    for (final (type, sql) in [
+      (EntityType.task, s.tasks),
+      (EntityType.project, s.projects),
+      (EntityType.event, s.events),
+      (EntityType.reminder, s.reminders),
+      (EntityType.note, s.notes),
+      (EntityType.habit, s.habits),
+      (EntityType.inbox, s.inbox),
+    ]) {
+      final ids = await _select(sql);
+      items[type] = ids.length;
+      keys.addAll([for (final id in ids) '${type.name}:$id']);
+    }
+    final series = await _db
+        .customSelect(
+          'SELECT * FROM events WHERE id IN (${s.events}) '
+          'AND recurrence IS NOT NULL',
+          readsFrom: {_db.events},
+        )
+        .map((r) => _db.events.map(r.data))
+        .get();
+    final linked = 'task_id IN (${s.tasks}) OR project_id IN (${s.projects})';
+    return EmptyImpact(
+      items: _nonZeroBy(items),
+      keys: keys,
+      noSide: s.side.isEmpty
+          ? 0
+          : await n(
+              'inbox_items WHERE id IN (${s.inbox}) '
+              'AND environment IS NULL',
+            ),
+      repeating: series.length,
+      goes: _nonZero({
+        PurgePart.milestone: await n(
+          'milestones WHERE project_id IN (${s.projects})',
+        ),
+        PurgePart.habitLog: await n(
+          'habit_logs WHERE habit_id IN (${s.habits})',
+        ),
+        PurgePart.subtask: await n(
+          "subtasks WHERE kind = 'subtask' AND task_id IN (${s.tasks})",
+        ),
+        PurgePart.checklistItem: await n(
+          "subtasks WHERE kind = 'checklist' AND task_id IN (${s.tasks})",
+        ),
+        // Those not on the page themselves (an event's, say).
+        PurgePart.reminder: await n(
+          'reminders WHERE id IN ($allReminders) '
+          'AND id NOT IN (${s.reminders})',
+        ),
+        PurgePart.queuedNotification: await n(
+          "notification_queue WHERE status = 'pending' "
+          'AND reminder_id IN ($allReminders)',
+        ),
+        PurgePart.attachment: await n(
+          'attachments WHERE '
+          '${kinds.map((k) => owned(k.$1, k.$2)).join(' OR ')}',
+        ),
+        PurgePart.dependency: await n(
+          'task_dependencies WHERE task_id IN (${s.tasks}) '
+          'OR depends_on_id IN (${s.tasks})',
+        ),
+        PurgePart.tag:
+            await n('task_tags WHERE task_id IN (${s.tasks})') +
+            await n('project_tags WHERE project_id IN (${s.projects})') +
+            await n('note_tags WHERE note_id IN (${s.notes})'),
+        PurgePart.history: await n(
+          'activity_logs WHERE '
+          '${kinds.map((k) => logged(k.$1, k.$2)).join(' OR ')}',
+        ),
+      }),
+      kept: _nonZero({
+        PurgePart.liveTask: await n(
+          'tasks WHERE project_id IN (${s.projects}) AND deleted_at IS NULL',
+        ),
+        // In the Archive but not in this view: they stay there.
+        PurgePart.deletedTask: await n(
+          'tasks WHERE project_id IN (${s.projects}) '
+          'AND deleted_at IS NOT NULL AND id NOT IN (${s.tasks})',
+        ),
+        PurgePart.note: await n(
+          'notes WHERE ($linked) AND id NOT IN (${s.notes})',
+        ),
+        PurgePart.event: await n(
+          'events WHERE ($linked) AND id NOT IN (${s.events})',
+        ),
+        PurgePart.focusSession: await n('focus_sessions WHERE $linked'),
+        PurgePart.skippedOccurrence: series.fold(
+          0,
+          (sum, e) => sum + EventRepository.skippedOf(e).length,
+        ),
+        // The notes' own tasks and projects that don't go with them.
+        PurgePart.ownTask: await n(
+          'tasks WHERE id IN (SELECT task_id FROM notes '
+          'WHERE id IN (${s.notes})) AND id NOT IN (${s.tasks})',
+        ),
+        PurgePart.ownProject: await n(
+          'projects WHERE id IN (SELECT project_id FROM notes '
+          'WHERE id IN (${s.notes})) AND id NOT IN (${s.projects})',
+        ),
+        // On the page, but archived, not deleted: Empty leaves them.
+        PurgePart.archivedTask: await n(
+          "tasks WHERE status = 'archived' AND deleted_at IS NULL"
+          '${s.side}',
+        ),
+        PurgePart.otherSideReminder: s.keptReminder == null
+            ? 0
+            : await n(
+                'reminders WHERE task_id IN (${s.tasks}) '
+                'AND ${s.keptReminder}',
+              ),
+      }),
+    );
+  }
+
+  /// The ids [sql] (a whole `SELECT id …`) gives.
+  Future<List<String>> _select(String sql) async => [
+    for (final r in await _db.customSelect(sql).get()) r.read<String>('id'),
+  ];
+
+  static Map<EntityType, int> _nonZeroBy(Map<EntityType, int> m) => {
+    for (final e in m.entries)
+      if (e.value > 0) e.key: e.value,
+  };
+
   // ------------------------------------------------------------- reading
 
   Future<bool> _inArchive(EntityType type, String id) async {
     final row = await _db
         .customSelect(
           'SELECT deleted_at FROM ${_table(type)} WHERE id = ?'
-          '${type == EntityType.reminder ? ' AND event_id IS NULL' : ''}',
+          '${switch (type) {
+            EntityType.reminder => ' AND event_id IS NULL',
+            // (a processed item isn't a deleted one)
+            EntityType.inbox => ' AND processed_at IS NULL',
+            _ => '',
+          }}',
           variables: [Variable.withString(id)],
         )
         .getSingleOrNull();
@@ -119,6 +355,7 @@ class ArchivePurgeRepository {
     EntityType.reminder => 'reminders',
     EntityType.note => 'notes',
     EntityType.habit => 'habits',
+    EntityType.inbox => 'inbox_items',
   };
 
   /// `(?, ?, …)` for [ids], with their variables.
@@ -299,6 +536,24 @@ class ArchivePurgeRepository {
     );
   }
 
+  /// Only [type] [id]'s own attachments and history (an Inbox item has
+  /// none today, so nothing).
+  Future<PurgeImpact> _ownImpact(EntityType type, String id) async =>
+      PurgeImpact(
+        goes: _nonZero({
+          PurgePart.attachment: await _attachmentsOf(type, [id]),
+          PurgePart.history: await _history(type, [id]),
+        }),
+      );
+
+  Future<PurgeImpact> _habitImpact(String id) async => PurgeImpact(
+    goes: _nonZero({
+      PurgePart.habitLog: await _countIn('habit_logs', 'habit_id', [id]),
+      PurgePart.attachment: await _attachmentsOf(EntityType.habit, [id]),
+      PurgePart.history: await _history(EntityType.habit, [id]),
+    }),
+  );
+
   // ------------------------------------------------------------- purging
 
   /// Deletes the attachment records of [type] [ids] and returns them, so
@@ -406,6 +661,68 @@ class ArchivePurgeRepository {
     await (_db.delete(_db.notes)..where((n) => n.id.equals(id))).go();
     return _Purged(files: files);
   }
+
+  Future<_Purged> _purgeHabits(List<String> ids) async {
+    if (ids.isEmpty) return const _Purged();
+    await (_db.delete(_db.habitLogs)..where((l) => l.habitId.isIn(ids))).go();
+    final files = await _takeAttachments(EntityType.habit, ids);
+    await _dropHistory(EntityType.habit, ids);
+    await (_db.delete(_db.habits)..where((h) => h.id.isIn(ids))).go();
+    return _Purged(files: files);
+  }
+
+  Future<_Purged> _purgeInbox(List<String> ids) async {
+    if (ids.isEmpty) return const _Purged();
+    final files = await _takeAttachments(EntityType.inbox, ids);
+    await _dropHistory(EntityType.inbox, ids);
+    await (_db.delete(_db.inboxItems)..where((i) => i.id.isIn(ids))).go();
+    return _Purged(files: files);
+  }
+}
+
+/// The Archive's items as subqueries (`SELECT id FROM …`), all of them or
+/// only [env]'s, as the Archive page shows them: deleted, and for reminders
+/// only those not belonging to an event (those come and go with it). The
+/// view is written into the SQL: it's one of a fixed set of names, never
+/// typed text.
+class _Sets {
+  _Sets(LifeEnvironment? env)
+    : _env = env == null ? '' : " AND environment = '${env.name}'",
+      _orNone = env == null
+          ? ''
+          : " AND (environment = '${env.name}' OR environment IS NULL)";
+
+  final String _env;
+
+  /// [_env] for Inbox items: one with no side belongs to both views.
+  final String _orNone;
+
+  /// In a side view, which of its tasks' reminders stay (unlinked)
+  /// rather than go with them: those from the other side that are in the
+  /// Archive themselves. Null in All (they all go).
+  String? get keptReminder => _env.isEmpty
+      ? null
+      : '${_env.replaceFirst(' AND ', '').replaceFirst(' = ', ' <> ')} '
+            'AND deleted_at IS NOT NULL';
+
+  /// ` AND environment = '…'` in a side view, else nothing.
+  String get side => _env;
+
+  String _of(String table, [String more = '']) =>
+      'SELECT id FROM $table WHERE deleted_at IS NOT NULL$more$_env';
+
+  String get tasks => _of('tasks');
+  String get projects => _of('projects');
+  String get events => _of('events');
+  String get reminders => _of('reminders', ' AND event_id IS NULL');
+  String get notes => _of('notes');
+  String get habits => _of('habits');
+
+  /// Deleted Inbox items that weren't processed (a processed one isn't a
+  /// deleted item), that side's and those with no side.
+  String get inbox =>
+      'SELECT id FROM inbox_items WHERE deleted_at IS NOT NULL '
+      'AND processed_at IS NULL$_orNone';
 }
 
 /// What a purge's transaction took: attachment records whose files are

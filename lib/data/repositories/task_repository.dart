@@ -617,6 +617,21 @@ class TaskRepository {
                   x.ownerId.equals(id),
             ))
             .get();
+    // Links that don't touch the task row itself: a dependency either way,
+    // a note, event or focus session made for it.
+    final dependencies = await (_db.select(
+      _db.taskDependencies,
+    )..where((x) => x.taskId.equals(id) | x.dependsOnId.equals(id))).get();
+    Future<List<String>> linked<T extends HasResultSet, R>(
+      ResultSetImplementation<T, R> table,
+      Expression<String> Function(T) taskId,
+      String Function(R) idOf,
+    ) async => [
+      for (final r in await (_db.select(
+        table,
+      )..where((x) => taskId(x).equals(id))).get())
+        idOf(r),
+    ]..sort();
     return [
       t.status.name,
       t.updatedAt.toIso8601String(),
@@ -625,6 +640,10 @@ class TaskRepository {
       for (final x in reminders) '${x.id}/${x.updatedAt.toIso8601String()}',
       ...(await _tagIdsFor(id))..sort(),
       'files:${attachments.length}',
+      for (final d in dependencies) 'dep:${d.taskId}>${d.dependsOnId}',
+      'notes:${(await linked(_db.notes, (n) => n.taskId, (n) => n.id)).join(',')}',
+      'events:${(await linked(_db.events, (e) => e.taskId, (e) => e.id)).join(',')}',
+      'focus:${(await linked(_db.focusSessions, (f) => f.taskId, (f) => f.id)).join(',')}',
     ].join('|');
   }
 
@@ -1191,19 +1210,49 @@ class TaskRepository {
   Future<void> archive(Iterable<String> ids) =>
       setStatusMany(ids, TaskStatus.archived);
 
-  /// Brings tasks back with the status they had when archived (a finished
-  /// task stays finished). Tasks archived before that was recorded come back
-  /// finished if they have a completion date, otherwise To Do.
-  Future<void> unarchive(Iterable<String> ids) => _db.transaction(() async {
+  /// The status archived task [t] comes back with: the one it had when it
+  /// was archived (a finished task stays finished). One archived before
+  /// that was recorded comes back finished if it has a completion date,
+  /// otherwise To Do. Pure.
+  static TaskStatus unarchivedStatusOf(Task t) {
+    final back =
+        t.archivedFrom ??
+        (t.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
+    return back == TaskStatus.archived ? TaskStatus.todo : back;
+  }
+
+  /// Brings archived tasks back with [unarchivedStatusOf]. Tasks that
+  /// aren't archived, or are deleted (those are restored from the Archive's
+  /// Tasks group first), are skipped. True when at least one came back.
+  Future<bool> unarchive(Iterable<String> ids) => _db.transaction(() async {
+    var any = false;
     for (final id in ids) {
       final task = await getTask(id);
-      if (task == null || task.status != TaskStatus.archived) continue;
-      final back =
-          task.archivedFrom ??
-          (task.completedAt != null ? TaskStatus.completed : TaskStatus.todo);
-      await setStatus(id, back == TaskStatus.archived ? TaskStatus.todo : back);
+      if (task == null ||
+          task.deletedAt != null ||
+          task.status != TaskStatus.archived) {
+        continue;
+      }
+      any = true;
+      await setStatus(id, unarchivedStatusOf(task));
     }
+    return any;
   });
+
+  /// Archived tasks that aren't deleted, the most recently archived first,
+  /// live (the Archive page's Archived tasks).
+  Stream<List<Task>> watchArchived() =>
+      (_db.select(_t)
+            ..where(
+              (t) =>
+                  t.deletedAt.isNull() &
+                  t.status.equalsValue(TaskStatus.archived),
+            )
+            ..orderBy([
+              (t) => OrderingTerm.desc(t.archivedAt),
+              (t) => OrderingTerm.asc(t.id),
+            ]))
+          .watch();
 
   /// Soft delete: hidden everywhere, restorable from Archive.
   Future<void> softDelete(Iterable<String> ids) => _db.transaction(() async {

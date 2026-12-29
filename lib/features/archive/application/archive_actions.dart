@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/repositories/reminder_repository.dart';
+import '../../../domain/models/enums.dart';
 import '../../../domain/models/purge_impact.dart';
 import '../../../services/logger.dart';
 import 'archive.dart';
@@ -69,10 +70,20 @@ class ArchiveActions {
       ArchiveKind.note => back(
         _container.read(noteRepositoryProvider).restore(e.id),
       ),
+      ArchiveKind.habit => back(
+        _container.read(habitRepositoryProvider).restore(e.id),
+      ),
+      ArchiveKind.inbox => back(
+        _container.read(inboxRepositoryProvider).restore(e.id),
+      ),
+      ArchiveKind.archivedTask => back(
+        _container.read(taskRepositoryProvider).unarchive([e.id]),
+      ),
     };
   }
 
-  /// Deletes [e] again (Undo of a restore).
+  /// Deletes [e] again (Undo of a restore); archives an unarchived task
+  /// again.
   Future<void> _delete(ArchiveEntry e) async {
     switch (e.kind) {
       case ArchiveKind.task:
@@ -85,18 +96,25 @@ class ArchiveActions {
         await _container.read(reminderRepositoryProvider).softDelete(e.id);
       case ArchiveKind.note:
         await _container.read(noteRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.habit:
+        await _container.read(habitRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.inbox:
+        await _container.read(inboxRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.archivedTask:
+        await _container.read(taskRepositoryProvider).archive([e.id]);
     }
   }
 
-  /// Restores [e], with Undo (which deletes it again). True when it came
-  /// back; otherwise it said why.
+  /// Restores [e] (unarchives an archived task), with Undo (which deletes
+  /// or archives it again). True when it came back; otherwise it said why.
   Future<bool> restore(ArchiveEntry e) async {
     // A one-time reminder whose time passed while it was deleted comes back
     // as delivered: the message says so (the restore itself decides).
+    final verb = e.kind.isDeleted ? 'restore' : 'unarchive';
     final outcome = await _guard(
-      'restore “${e.title}”',
+      '$verb “${e.quote}”',
       () => _restore(e),
-      logAs: 'restore',
+      logAs: verb,
       entry: e,
     );
     if (outcome == null) return false;
@@ -109,10 +127,7 @@ class ArchiveActions {
     }
     Toast.successOn(
       _messenger,
-      quiet
-          ? 'Restored “${e.title}”. Its time passed while it was deleted, '
-                "so it won't go off."
-          : 'Restored “${e.title}”.',
+      restoredMessage(e, quiet: quiet),
       undo: true,
       action: SnackBarAction(
         label: 'Undo',
@@ -127,9 +142,13 @@ class ArchiveActions {
 
   void _gone(ArchiveEntry e) => Toast.errorOn(
     _messenger,
-    '“${e.title}” is no longer in the Archive: it was restored or '
-    'deleted for good elsewhere, so nothing was changed. Look for it '
-    'on its page.',
+    e.kind.isDeleted
+        ? '“${e.quote}” is no longer in the Archive: it was restored or '
+              'deleted for good elsewhere, so nothing was changed. Look for '
+              'it on its page.'
+        : '“${e.quote}” is no longer archived: it was unarchived or '
+              'deleted elsewhere, so nothing was changed. Look for it on the '
+              'Tasks page, or among the deleted tasks here.',
   );
 
   /// Deletes [e] for good, once [confirm] (shown what goes with it and
@@ -142,7 +161,7 @@ class ArchiveActions {
   }) async {
     final repo = _container.read(archivePurgeRepositoryProvider);
     final found = await _guard(
-      'check what goes with “${e.title}”',
+      'check what goes with “${e.quote}”',
       () async => (impact: await repo.impactOf(e.kind.type, e.id)),
       logAs: 'check what goes with it',
       entry: e,
@@ -155,7 +174,7 @@ class ArchiveActions {
     }
     if (!await confirm(impact)) return false;
     final done = await _guard(
-      'delete “${e.title}” forever',
+      'delete “${e.quote}” forever',
       () async => (outcome: await repo.purge(e.kind.type, e.id, shown: impact)),
       logAs: 'delete forever',
       entry: e,
@@ -169,7 +188,7 @@ class ArchiveActions {
     if (outcome.changed) {
       Toast.errorOn(
         _messenger,
-        'What goes with “${e.title}” changed while you were deciding '
+        'What goes with “${e.quote}” changed while you were deciding '
         '(something was added, restored or deleted), so nothing was '
         'deleted. Use Delete forever again to see the new list.',
       );
@@ -184,9 +203,65 @@ class ArchiveActions {
       });
     }
     if (left.isEmpty) {
-      Toast.successOn(_messenger, 'Deleted “${e.title}” forever.');
+      Toast.successOn(_messenger, 'Deleted “${e.quote}” forever.');
     } else {
-      Toast.errorOn(_messenger, leftFilesMessage(e.title, left));
+      Toast.errorOn(_messenger, leftFilesMessage(e.quote, left));
+    }
+    return true;
+  }
+
+  /// Empties the Archive, or only [env]'s items (the Work/Personal view),
+  /// once [confirm] (shown the totals, what goes with them and what stays)
+  /// says yes. There's no Undo. True when they went; otherwise it was
+  /// cancelled or it said why. Attachment files that couldn't be removed
+  /// don't stop it: the message says where they are.
+  Future<bool> emptyArchive(
+    LifeEnvironment? env, {
+    required Future<bool> Function(EmptyImpact impact) confirm,
+  }) async {
+    final repo = _container.read(archivePurgeRepositoryProvider);
+    final impact = await _guard(
+      'count what’s in the Archive',
+      () => repo.emptyImpactOf(env: env),
+    );
+    if (impact == null) return false;
+    if (impact.isEmpty) {
+      Toast.errorOn(
+        _messenger,
+        'There’s nothing ${env == null ? '' : 'from ${env.label} '}in the '
+        'Archive any more (it was restored or deleted elsewhere), so '
+        'nothing was changed.',
+      );
+      return false;
+    }
+    if (!await confirm(impact)) return false;
+    final outcome = await _guard(
+      'empty the Archive',
+      () => repo.empty(env: env, shown: impact),
+    );
+    if (outcome == null) return false;
+    if (outcome.changed) {
+      Toast.errorOn(
+        _messenger,
+        'The Archive changed while you were deciding (something was '
+        'deleted, restored or added), so nothing was deleted. Use Empty '
+        'again to see the new totals.',
+      );
+      return false;
+    }
+    final left = outcome.leftFiles;
+    for (final f in left) {
+      log.warn('archive empty left an attachment on disk', null, {
+        'path': f.path,
+        'reason': f.reason.name,
+        'error': ?f.error,
+      });
+    }
+    final done = emptyDone(impact.total, env, noSide: impact.noSide);
+    if (left.isEmpty) {
+      Toast.successOn(_messenger, done);
+    } else {
+      Toast.errorOn(_messenger, leftFilesMessage('', left, done: done));
     }
     return true;
   }

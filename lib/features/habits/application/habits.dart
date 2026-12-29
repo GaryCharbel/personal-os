@@ -159,6 +159,19 @@ int doneThisWeek(
   return n;
 }
 
+/// What deleting a habit with [days] days done does, for the question
+/// asked first: it moves to the Archive with those days (they are kept)
+/// and can be restored from there. Pure.
+String habitDeleteMessage(int days) => switch (days) {
+  0 => 'It moves to the Archive, where you can restore it.',
+  1 =>
+    'It moves to the Archive with the day you ticked, where you can '
+        'restore it.',
+  _ =>
+    'It moves to the Archive with the $days days you ticked, where you can '
+        'restore it.',
+};
+
 /// Whether [h] is archived: off the list and out of the figures, with
 /// what it has done kept.
 bool isArchived(Habit h) => h.archivedAt != null;

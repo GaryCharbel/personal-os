@@ -42,9 +42,18 @@ UninstallDisplayName=Personal OS
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; The licence as information: nothing to accept (LicenseFile would ask), and
+; silent installs skip the page.
+InfoBeforeFile=..\..\LICENSE
 ; Close a running copy (it may be in the tray) before replacing its files.
 CloseApplications=force
 RestartApplications=no
+
+[Messages]
+; The page with InfoBeforeFile. Above the text Inno adds its own "When you are
+; ready to continue with Setup, click Next." (InfoBeforeClickLabel).
+WizardInfoBefore=Licence
+InfoBeforeLabel=Personal OS is free under the MIT License. There is nothing to accept.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

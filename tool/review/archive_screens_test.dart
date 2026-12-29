@@ -26,11 +26,14 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/purge_impact.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_row.dart';
@@ -238,6 +241,191 @@ Future<void> _seedPurge(AppDatabase db) async {
   );
   await tasks.softDelete([invoice]);
   await projects.softDelete(site);
+}
+
+/// Deleted habits: one archived before it was deleted, different
+/// schedules, one on each side, a long name; and a deleted task.
+Future<void> _seedHabits(AppDatabase db) async {
+  final habits = HabitRepository(db);
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  const work = LifeEnvironment.work, home = LifeEnvironment.personal;
+
+  Future<void> habit(
+    String name,
+    Duration ago, {
+    LifeEnvironment env = home,
+    HabitSchedule schedule = HabitSchedule.daily,
+    int weekdayMask = 127,
+    int days = 0,
+    bool archived = false,
+  }) async {
+    final id = await habits.create(
+      name: name,
+      environment: env,
+      schedule: schedule,
+      weekdayMask: weekdayMask,
+    );
+    for (var i = 0; i < days; i++) {
+      await habits.setDone(
+        id,
+        today.subtract(Duration(days: i * 2)),
+        true,
+        today: today,
+      );
+    }
+    if (archived) await habits.setArchived(id, archived: true);
+    await habits.softDelete(id);
+    await db.customUpdate(
+      'UPDATE habits SET deleted_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  await habit('Read 20 pages', const Duration(hours: 2), days: 24);
+  await habit(
+    'Morning stretch',
+    const Duration(days: 1),
+    days: 9,
+    archived: true,
+  );
+  await habit(
+    'Inbox zero before lunch',
+    const Duration(days: 3),
+    env: work,
+    schedule: HabitSchedule.custom,
+    weekdayMask: 31,
+    days: 1,
+  );
+  await habit(
+    'Practise the piano scales and arpeggios for half an hour, slowly, '
+    'with the metronome on',
+    const Duration(days: 12),
+    schedule: HabitSchedule.weekly,
+  );
+  final t = await tasks.create(title: 'Book the dentist', environment: home);
+  await tasks.softDelete([t]);
+}
+
+/// Archived tasks (put away from various statuses, one whose project is
+/// deleted, a long title) beside a few deleted things.
+Future<void> _seedArchivedTasks(AppDatabase db) async {
+  final activity = ActivityRepository(db);
+  final tasks = TaskRepository(db, activity);
+  final projects = ProjectRepository(db, activity);
+  final now = DateTime.now();
+  const work = LifeEnvironment.work, home = LifeEnvironment.personal;
+
+  Future<void> archived(
+    String title,
+    Duration ago, {
+    TaskStatus from = TaskStatus.todo,
+    LifeEnvironment env = work,
+    String? projectId,
+  }) async {
+    final id = await tasks.create(
+      title: title,
+      environment: env,
+      projectId: projectId,
+    );
+    if (from != TaskStatus.todo) await tasks.setStatus(id, from);
+    await tasks.archive([id]);
+    await db.customUpdate(
+      'UPDATE tasks SET archived_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  final site = await projects.create(
+    name: 'Website relaunch',
+    environment: work,
+  );
+  await archived(
+    'Pick a font',
+    const Duration(hours: 5),
+    from: TaskStatus.inProgress,
+    projectId: site,
+  );
+  await archived(
+    'Ask the printer for a quote',
+    const Duration(days: 2),
+    from: TaskStatus.waiting,
+  );
+  await archived(
+    'Plan the summer trip',
+    const Duration(days: 8),
+    from: TaskStatus.completed,
+    env: home,
+  );
+  await archived(
+    'Collect the signed contracts from the three suppliers, check the '
+    'delivery terms against the quote and send the summary to finance',
+    const Duration(days: 30),
+  );
+  await projects.softDelete(site);
+  final gone = await tasks.create(title: 'Book the dentist', environment: home);
+  await tasks.softDelete([gone]);
+}
+
+/// Deleted Inbox items of each kind, on a side or none, one with several
+/// lines and a long one; and a deleted note.
+Future<void> _seedInbox(AppDatabase db) async {
+  final inbox = InboxRepository(db);
+  final notes = NoteRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+
+  Future<void> item(
+    String text,
+    Duration ago, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async {
+    final id = await inbox.add(text, kind: kind, env: env);
+    await inbox.softDelete(id);
+    await db.customUpdate(
+      'UPDATE inbox_items SET deleted_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  await item(
+    'Call the plumber about the kitchen tap',
+    const Duration(minutes: 20),
+    env: LifeEnvironment.personal,
+  );
+  await item(
+    'Buy stamps\nand envelopes for the cards',
+    const Duration(hours: 4),
+    kind: InboxKind.idea,
+  );
+  await item(
+    'Ask the printer whether the new paper stock arrives before the '
+    'brochure deadline, and if not which of the two backup papers they '
+    'would recommend for the cover',
+    const Duration(days: 2),
+    kind: InboxKind.reminder,
+    env: LifeEnvironment.work,
+  );
+  await item(
+    'Dentist on Thursday',
+    const Duration(days: 6),
+    kind: InboxKind.event,
+  );
+  final n = await notes.create(
+    environment: LifeEnvironment.work,
+    title: 'Homepage ideas',
+  );
+  await notes.softDelete(n);
 }
 
 Future<void> main() async {
@@ -667,6 +855,424 @@ Future<void> main() async {
     },
   );
 
+  // Empty: the button, the question with its totals in All and in the Work
+  // view, ticked, the toast and the empty page afterwards.
+  final emptyButton = find.byKey(const Key('archive-empty-button'));
+  final understood = find.byKey(const Key('archive-empty-understood'));
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    frames(
+      'empty_$name',
+      size,
+      theme: mode,
+      body: (tester, db, shot, settle) async {
+        await tabTo(tester, emptyButton);
+        await shot('button_focused');
+        await tester.tap(emptyButton);
+        await shot('confirm_all');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+        await settle();
+        await tester.tap(emptyButton);
+        await settle();
+        await tester.tap(understood);
+        await shot('confirm_work_ticked');
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await shot('done');
+        messenger(tester).clearSnackBars();
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+        await settle();
+        await tester.tap(emptyButton);
+        await settle();
+        await tester.tap(understood);
+        await settle();
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await settle();
+        messenger(tester).clearSnackBars();
+        await shot('empty_page');
+      },
+    );
+  }
+
+  // Large text at the smallest window: the question still fits.
+  frames(
+    'empty_dark_min_1100_large_text',
+    min,
+    seed: (db) async {
+      await _seed(db);
+      await _seedPurge(db);
+    },
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+      await tester.tap(emptyButton);
+      await shot('confirm');
+      // Scrolled to the end, ticked.
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('archive-empty-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await settle();
+      await tester.tap(understood);
+      await shot('confirm_bottom_ticked');
+    },
+  );
+
+  // The Personal view's question.
+  frames(
+    'empty_dark_1600_personal',
+    const Size(1600, 1000),
+    body: (tester, db, shot, settle) async {
+      container(tester)
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.personal);
+      await settle();
+      await tester.tap(emptyButton);
+      await shot('confirm');
+    },
+  );
+
+  // Counting (or deleting): the button says it's working.
+  final never = Completer<void>();
+  tearDownAll(() {
+    if (!never.isCompleted) never.complete();
+  });
+  frames(
+    'empty_dark_1600_busy',
+    const Size(1600, 1000),
+    overrides: [
+      archivePurgeRepositoryProvider.overrideWith(
+        (ref) => _SlowCount(
+          ref.watch(databaseProvider),
+          AttachmentRepository(ref.watch(databaseProvider), () async => store),
+          never.future,
+        ),
+      ),
+    ],
+    body: (tester, db, shot, settle) async {
+      await tester.tap(emptyButton);
+      await tester.pump();
+      await shot('emptying');
+    },
+  );
+
+  // Something restored while the question was open: nothing deleted.
+  frames(
+    'empty_dark_1600_changed',
+    const Size(1600, 1000),
+    body: (tester, db, shot, settle) async {
+      await tester.tap(emptyButton);
+      await settle();
+      await tester.runAsync(
+        () => db.customUpdate(
+          'UPDATE tasks SET deleted_at = NULL WHERE id = '
+          '(SELECT id FROM tasks WHERE deleted_at IS NOT NULL LIMIT 1)',
+        ),
+      );
+      await tester.tap(understood);
+      await settle();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await shot('toast');
+    },
+  );
+
+  // Attached files that can't be removed: emptied anyway, says where.
+  frames(
+    'empty_dark_1600_files_left',
+    const Size(1600, 1000),
+    seed: _seedPurge,
+    overrides: [
+      archivePurgeRepositoryProvider.overrideWith(
+        (ref) => ArchivePurgeRepository(
+          ref.watch(databaseProvider),
+          AttachmentRepository(
+            ref.watch(databaseProvider),
+            () async => store,
+            deleteFolder: (d) async =>
+                throw FileSystemException('in use', d.path),
+          ),
+        ),
+      ),
+    ],
+    body: (tester, db, shot, settle) async {
+      await tester.runAsync(() async {
+        for (final f in ['a1', 'a2']) {
+          Directory(p.join(store.path, f)).createSync(recursive: true);
+        }
+      });
+      await tester.tap(emptyButton);
+      await settle();
+      await tester.tap(understood);
+      await settle();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await shot('toast');
+    },
+  );
+
+  // Deleted habits: the group, Restore of one that was archived first,
+  // Delete forever with its logged days, and Empty's totals.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'habits_$name',
+      size,
+      theme: mode,
+      seed: _seedHabits,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        await tester.tap(purgeButton('Read 20 pages'));
+        await shot('purge_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settle();
+        await tester.tap(emptyButton);
+        await shot('empty_confirm');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        final restore = find.descendant(
+          of: find.ancestor(
+            of: find.text('Morning stretch'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tester.tap(restore);
+        await shot('restored_archived');
+      },
+    );
+  }
+
+  // Large text at the smallest window.
+  frames(
+    'habits_dark_min_1100_large_text',
+    min,
+    seed: _seedHabits,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+    },
+  );
+
+  // Nothing deleted: the empty page names what the Archive holds.
+  frames(
+    'habits_dark_1600_nothing',
+    const Size(1600, 1000),
+    seed: (db) async {},
+    body: (tester, db, shot, settle) async {
+      await shot('empty_page');
+    },
+  );
+
+  // Archived tasks: their own group, Unarchive from the keyboard, the
+  // toast, and Empty leaving them.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'archived_tasks_$name',
+      size,
+      theme: mode,
+      seed: _seedArchivedTasks,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        final unarchive = find.descendant(
+          of: find.ancestor(
+            of: find.text('Ask the printer for a quote'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tabTo(tester, unarchive);
+        await shot('focus_unarchive');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await shot('unarchived');
+        messenger(tester).clearSnackBars();
+        await settle();
+        await tester.tap(emptyButton);
+        await shot('empty_confirm');
+      },
+    );
+  }
+
+  // Only archived tasks: nothing deleted, so no Empty button.
+  frames(
+    'archived_tasks_dark_1600_only',
+    const Size(1600, 1000),
+    seed: (db) async {
+      final tasks = TaskRepository(db, ActivityRepository(db));
+      for (final title in ['Pick a font', 'Ask the printer for a quote']) {
+        final id = await tasks.create(
+          title: title,
+          environment: LifeEnvironment.work,
+        );
+        await tasks.archive([id]);
+      }
+    },
+    body: (tester, db, shot, settle) async {
+      await shot('page');
+    },
+  );
+
+  frames(
+    'archived_tasks_dark_min_1100_large_text',
+    min,
+    seed: _seedArchivedTasks,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      final link = find.text('project deleted too');
+      await tester.ensureVisible(link);
+      await shot('link');
+      final list = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('archive-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      list.position.jumpTo(list.position.maxScrollExtent);
+      await shot('end');
+    },
+  );
+
+  // Deleted Inbox items: the group, Delete forever, Empty, Restore.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'inbox_$name',
+      size,
+      theme: mode,
+      seed: _seedInbox,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        await tester.tap(purgeButton('Call the plumber about the kitchen tap'));
+        await shot('purge_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+        await settle();
+        await shot('work_view');
+        await tester.tap(emptyButton);
+        await shot('empty_work_confirm');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+        await settle();
+        final restore = find.descendant(
+          of: find.ancestor(
+            of: find.text('Buy stamps'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tester.tap(restore);
+        await shot('restored');
+      },
+    );
+  }
+
+  // The Personal view's Empty: its own items and those with no side.
+  for (final (label, size) in sizes) {
+    frames(
+      'inbox_dark_${label}_personal',
+      size,
+      seed: _seedInbox,
+      body: (tester, db, shot, settle) async {
+        container(tester)
+            .read(environmentFilterProvider.notifier)
+            .set(EnvironmentFilter.personal);
+        await settle();
+        await shot('page');
+        await tester.tap(emptyButton);
+        await shot('empty_confirm');
+        await tester.tap(understood);
+        await settle();
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await shot('emptied');
+      },
+    );
+  }
+
+  // Every group at once, in order: a tall render.
+  frames(
+    'all_groups_dark_1600_tall',
+    const Size(1600, 3400),
+    seed: (db) async {
+      await _seed(db);
+      await _seedHabits(db);
+      await _seedInbox(db);
+      await _seedArchivedTasks(db);
+    },
+    body: (tester, db, shot, settle) async {
+      await shot('page');
+    },
+  );
+
+  frames(
+    'inbox_dark_min_1100_large_text',
+    min,
+    seed: _seedInbox,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+    },
+  );
+
   // A repeating event with a date left out: the whole series goes; an
   // occurrence changed on its own stays.
   for (final (label, size) in sizes) {
@@ -698,5 +1304,18 @@ Future<void> main() async {
         await shot('confirm');
       },
     );
+  }
+}
+
+/// Counting that waits for [until]: the busy state, held still.
+class _SlowCount extends ArchivePurgeRepository {
+  _SlowCount(super.db, super.attachments, this.until);
+
+  final Future<void> until;
+
+  @override
+  Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) async {
+    await until;
+    return super.emptyImpactOf(env: env);
   }
 }

@@ -19,11 +19,16 @@ class PersonalOsApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(settingsProvider);
+    // Reduce motion: the setting, or the OS asking for less animation.
+    final reduceMotion =
+        s.reduceMotion ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     ThemeData theme(bool dark) => AppTheme.build(
       dark: dark,
       accent: Color(s.accentColor),
       glassIntensity: s.glassIntensity,
       blurIntensity: s.blurIntensity,
+      reduceMotion: reduceMotion,
     );
     return MaterialApp.router(
       title: 'Personal OS',
@@ -35,7 +40,7 @@ class PersonalOsApp extends ConsumerWidget {
         AppThemeMode.light => ThemeMode.light,
         AppThemeMode.system => ThemeMode.system,
       },
-      themeAnimationDuration: s.reduceMotion ? Duration.zero : Motion.medium,
+      themeAnimationDuration: reduceMotion ? Duration.zero : Motion.medium,
       routerConfig: ref.watch(routerProvider),
       builder: (context, child) {
         // Reduced motion: disable implicit animations app-wide.
