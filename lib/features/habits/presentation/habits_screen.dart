@@ -389,11 +389,7 @@ class _HabitRow extends ConsumerWidget {
         builder: (context) => AlertDialog(
           key: const Key('habit-delete-confirm'),
           title: Text('Delete “${habit.name}”?'),
-          content: Text(
-            n == 1
-                ? 'The day you ticked goes with it.'
-                : 'The $n days you ticked go with it.',
-          ),
+          content: Text(habitDeleteMessage(n)),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
