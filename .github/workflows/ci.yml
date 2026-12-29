@@ -16,6 +16,7 @@ name: CI
 # hand (to try the Mac out). Pull requests, main and release tags never do: a self-hosted machine only runs code already merged
 # here, and released installers always come from GitHub's machines. Clear the
 # variable to go back to GitHub's Macs (when that Mac is off, its jobs wait).
+# scripts/runner_watch.py shows what that runner is doing, on the Mac itself.
 #
 # Every platform job also packages the installers and test-installs them.
 # Pushes to develop/main keep them as artifacts that release.yml publishes
