@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../domain/services/focus_clock.dart';
+import '../../domain/services/focus_totals.dart';
 import '../db/app_database.dart';
 
 /// A focus session with what the screens show beside it: its task's title
@@ -21,7 +22,7 @@ class FocusEntry {
   /// The linked task's title; null when the session has no task.
   final String? taskTitle;
 
-  /// The linked task is in the archive (soft-deleted).
+  /// The linked task was deleted (not yet for good).
   final bool taskDeleted;
 
   /// When the open session was paused; null while it runs (or once ended).
@@ -212,6 +213,63 @@ class FocusRepository {
     return _withTaskAndPause(
       s,
     ).watch().map((rows) => [for (final r in rows) _entry(r)]);
+  }
+
+  /// Finished sessions started in [from] (inclusive) to [to] (exclusive),
+  /// for adding up: a session crossing [to] counts whole, as in [watchDay].
+  /// Only [environment]'s when given. A deleted task or project is marked so;
+  /// once deleted for good it is null.
+  Stream<List<FocusSlice>> watchBetween(
+    DateTime from,
+    DateTime to, {
+    LifeEnvironment? environment,
+  }) {
+    final t = _db.tasks;
+    final p = _db.projects;
+    final q =
+        _db.selectOnly(_f).join([
+            leftOuterJoin(t, t.id.equalsExp(_f.taskId), useColumns: false),
+            leftOuterJoin(p, p.id.equalsExp(_f.projectId), useColumns: false),
+          ])
+          ..addColumns([
+            _f.startedAt,
+            _f.endedAt,
+            _f.pausedSeconds,
+            _f.environment,
+            t.id,
+            t.title,
+            t.deletedAt,
+            p.id,
+            p.name,
+            p.deletedAt,
+          ])
+          ..where(
+            _f.endedAt.isNotNull() &
+                _f.startedAt.isBiggerOrEqualValue(from) &
+                _f.startedAt.isSmallerThanValue(to),
+          )
+          ..orderBy([OrderingTerm.asc(_f.startedAt)]);
+    if (environment != null) q.where(_f.environment.equalsValue(environment));
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          FocusSlice(
+            focused: focusedTime(
+              startedAt: r.read(_f.startedAt)!,
+              endedAt: r.read(_f.endedAt),
+              pausedSeconds: r.read(_f.pausedSeconds)!,
+              now: r.read(_f.endedAt)!,
+            ),
+            environment: r.readWithConverter(_f.environment)!,
+            taskId: r.read(t.id),
+            taskTitle: r.read(t.title),
+            taskDeleted: r.read(t.deletedAt) != null,
+            projectId: r.read(p.id),
+            projectName: r.read(p.name),
+            projectDeleted: r.read(p.deletedAt) != null,
+          ),
+      ],
+    );
   }
 
   Future<FocusSession?> _openSession(String id) => (_db.select(

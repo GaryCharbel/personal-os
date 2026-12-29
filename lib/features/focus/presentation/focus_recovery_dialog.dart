@@ -95,100 +95,108 @@ class FocusRecoveryDialog extends ConsumerWidget {
 
     return PopScope(
       canPop: false,
-      child: AlertDialog(
-        key: const Key('focus-recovery'),
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                prompt.afterGap
-                    ? 'Focus went quiet for $gap'
-                    : 'A focus session was left open',
+      // The page keys scroll it while a button has the keyboard. (On a
+      // desktop a scroll view only takes them when told to.)
+      child: PrimaryScrollController(
+        controller: PrimaryScrollController.of(context),
+        automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
+        child: AlertDialog(
+          key: const Key('focus-recovery'),
+          // With very large text it is taller than a small window.
+          scrollable: true,
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  prompt.afterGap
+                      ? 'Focus went quiet for $gap'
+                      : 'A focus session was left open',
+                ),
+              ),
+              const SizedBox(width: Insets.sm),
+              Tooltip(
+                message: prompt.afterGap
+                    ? 'Nothing happened in Personal OS for a while (the PC '
+                          'probably slept), so the session is held at its last '
+                          'activity until you choose.'
+                    : 'Personal OS was closed (or stopped) while this session '
+                          'ran. It is held at its last activity until you '
+                          'choose.',
+                child: Icon(
+                  Icons.info_outline_rounded,
+                  size: 18,
+                  color: g.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  consequence,
+                  key: const Key('focus-recovery-consequence'),
+                  style: context.text.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: g.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: Insets.md),
+                fact(Icons.task_alt_rounded, 'Task', task),
+                fact(
+                  Icons.schedule_rounded,
+                  'Started',
+                  '${at(s.startedAt)} · ${s.mode.label}',
+                ),
+                fact(
+                  entry.paused && !prompt.held
+                      ? Icons.pause_rounded
+                      : Icons.bolt_rounded,
+                  entry.paused && !prompt.held ? 'Paused at' : 'Last active',
+                  '${at(last)} · $saves focused',
+                  key: const Key('focus-recovery-last'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            Tooltip(
+              message: 'Throw this session away (you can undo it)',
+              child: TextButton(
+                key: const Key('focus-recovery-discard'),
+                style: TextButton.styleFrom(foregroundColor: AppPalette.danger),
+                onPressed: () =>
+                    Navigator.of(context).pop(FocusRecoveryChoice.discard),
+                child: const Text('Discard'),
               ),
             ),
-            const SizedBox(width: Insets.sm),
             Tooltip(
-              message: prompt.afterGap
-                  ? 'Nothing happened in Personal OS for a while (the PC '
-                        'probably slept), so the session is held at its last '
-                        'activity until you choose.'
-                  : 'Personal OS was closed (or stopped) while this session '
-                        'ran. It is held at its last activity until you '
-                        'choose.',
-              child: Icon(
-                Icons.info_outline_rounded,
-                size: 18,
-                color: g.textSecondary,
+              message: prompt.held
+                  ? 'Carry on: the $gap since count as focused'
+                  : 'Leave it paused, as it was',
+              child: OutlinedButton(
+                key: const Key('focus-recovery-keep'),
+                onPressed: () =>
+                    Navigator.of(context).pop(FocusRecoveryChoice.keepRunning),
+                child: Text(keepLabel),
+              ),
+            ),
+            Tooltip(
+              message: 'Save it, ending when it was last active',
+              child: FilledButton(
+                key: const Key('focus-recovery-end'),
+                autofocus: true,
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop(FocusRecoveryChoice.endAtLastActivity),
+                child: Text('End at last activity (${formats.time(last)})'),
               ),
             ),
           ],
         ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                consequence,
-                key: const Key('focus-recovery-consequence'),
-                style: context.text.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: g.textPrimary,
-                ),
-              ),
-              const SizedBox(height: Insets.md),
-              fact(Icons.task_alt_rounded, 'Task', task),
-              fact(
-                Icons.schedule_rounded,
-                'Started',
-                '${at(s.startedAt)} · ${s.mode.label}',
-              ),
-              fact(
-                entry.paused && !prompt.held
-                    ? Icons.pause_rounded
-                    : Icons.bolt_rounded,
-                entry.paused && !prompt.held ? 'Paused at' : 'Last active',
-                '${at(last)} · $saves focused',
-                key: const Key('focus-recovery-last'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          Tooltip(
-            message: 'Throw this session away (you can undo it)',
-            child: TextButton(
-              key: const Key('focus-recovery-discard'),
-              style: TextButton.styleFrom(foregroundColor: AppPalette.danger),
-              onPressed: () =>
-                  Navigator.of(context).pop(FocusRecoveryChoice.discard),
-              child: const Text('Discard'),
-            ),
-          ),
-          Tooltip(
-            message: prompt.held
-                ? 'Carry on: the $gap since count as focused'
-                : 'Leave it paused, as it was',
-            child: OutlinedButton(
-              key: const Key('focus-recovery-keep'),
-              onPressed: () =>
-                  Navigator.of(context).pop(FocusRecoveryChoice.keepRunning),
-              child: Text(keepLabel),
-            ),
-          ),
-          Tooltip(
-            message: 'Save it, ending when it was last active',
-            child: FilledButton(
-              key: const Key('focus-recovery-end'),
-              autofocus: true,
-              onPressed: () => Navigator.of(
-                context,
-              ).pop(FocusRecoveryChoice.endAtLastActivity),
-              child: Text('End at last activity (${formats.time(last)})'),
-            ),
-          ),
-        ],
       ),
     );
   }
