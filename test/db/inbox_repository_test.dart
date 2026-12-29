@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 
@@ -101,7 +105,7 @@ void main() {
   });
 
   test(
-    'delete, restore and purge; deleted ones newest-deleted first',
+    'delete, restore and delete forever; deleted ones newest-deleted first',
     () async {
       final a = await inbox.add('A');
       final b = await inbox.add('B');
@@ -119,7 +123,12 @@ void main() {
 
       expect(await inbox.restore(a), isTrue);
       expect(await open(), ['A']);
-      await inbox.purge(a);
+      // (Delete forever is the Archive's)
+      await inbox.softDelete(a);
+      await ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => Directory.systemTemp),
+      ).purge(EntityType.inbox, a);
       expect(await inbox.getItem(a), isNull);
       expect(await inbox.restore(a), isFalse, reason: 'gone for good');
       expect(await inbox.softDelete('no-such-id'), isFalse);

@@ -86,7 +86,8 @@ class InboxResults {
           for (final r in reminders) '${r.id}/${r.updatedAt.toIso8601String()}',
           'files:${await _files(type, id)}',
         ].join('|');
-      case EntityType.project || EntityType.habit:
+      // (never the result of organising an Inbox item)
+      case EntityType.project || EntityType.habit || EntityType.inbox:
         return '';
     }
   }
@@ -112,7 +113,7 @@ class InboxResults {
             await _reminders.softDelete(id);
           case EntityType.event:
             await _events.softDelete(id);
-          case EntityType.project || EntityType.habit:
+          case EntityType.project || EntityType.habit || EntityType.inbox:
             throw StateError('an Inbox item never becomes a ${type.code}');
         }
         // (an untouched one has no files, so none are left to remove after

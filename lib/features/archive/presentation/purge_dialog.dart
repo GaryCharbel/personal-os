@@ -49,7 +49,7 @@ class PurgeDialog extends StatelessWidget {
       title: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: maxWidth),
         child: Tooltip(
-          message: entry.title,
+          message: entry.hoverText,
           waitDuration: const Duration(milliseconds: 500),
           child: Text(
             'Delete “${entry.title}” forever?',
@@ -220,7 +220,7 @@ class _EmptyArchiveDialogState extends State<EmptyArchiveDialog> {
                   key: const Key('archive-empty-items'),
                   style: strong,
                 ),
-                for (final line in emptyItems(impact))
+                for (final line in emptyItems(impact, widget.env))
                   _Line(text: line, color: danger),
                 if (goes.isNotEmpty) ...[
                   const SizedBox(height: Insets.md),

@@ -269,7 +269,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 'first. An archived habit isn’t here at all: it stays on the '
                 'Habits page, under Show archived habits; a deleted habit '
                 'that was archived first comes back archived. Follows the '
-                'Work/Personal view.',
+                'Work/Personal view; an Inbox item kept without a side '
+                'shows in both.',
           ),
           Expanded(
             child: page.when(
@@ -433,7 +434,7 @@ class _EmptyButton extends StatelessWidget {
           : env == null
           ? 'Delete every deleted item shown here forever, asking first; '
                 'archived tasks stay'
-          : 'Delete every deleted ${env.label} item shown here forever, '
+          : 'Delete every deleted item shown in ${env.label} forever, '
                 'asking first; archived tasks stay',
       child: OutlinedButton.icon(
         key: const Key('archive-empty-button'),

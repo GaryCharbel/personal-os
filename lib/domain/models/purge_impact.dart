@@ -100,6 +100,7 @@ class EmptyImpact {
     this.kept = const {},
     this.repeating = 0,
     this.keys = const {},
+    this.noSide = 0,
   });
 
   final Map<EntityType, int> items;
@@ -110,6 +111,10 @@ class EmptyImpact {
   final int repeating;
   final Set<String> keys;
 
+  /// In a Work or Personal view: how many of the Inbox items have no side.
+  /// They show in both views and go, so the question says so.
+  final int noSide;
+
   /// How many archived items go.
   int get total => items.values.fold(0, (a, b) => a + b);
 
@@ -119,6 +124,7 @@ class EmptyImpact {
   bool operator ==(Object other) =>
       other is EmptyImpact &&
       other.repeating == repeating &&
+      other.noSide == noSide &&
       _sameMap(other.items, items) &&
       _sameMap(other.goes, goes) &&
       _sameMap(other.kept, kept) &&
@@ -128,6 +134,7 @@ class EmptyImpact {
   @override
   int get hashCode => Object.hash(
     repeating,
+    noSide,
     Object.hashAllUnordered(
       items.entries.map((e) => Object.hash(e.key, e.value)),
     ),
@@ -143,7 +150,7 @@ class EmptyImpact {
   @override
   String toString() =>
       'EmptyImpact(items: $items, goes: $goes, kept: $kept, '
-      'repeating: $repeating)';
+      'repeating: $repeating, noSide: $noSide)';
 }
 
 /// Why an attachment file was left on disk by a purge.
