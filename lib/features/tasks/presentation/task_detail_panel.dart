@@ -511,7 +511,11 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Row(
+      // Title left, the trailing widget right; with very large text the
+      // trailing widget goes on the next line instead of overflowing.
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             title.toUpperCase(),
@@ -521,7 +525,7 @@ class _Section extends StatelessWidget {
               color: context.glass.textSecondary,
             ),
           ),
-          if (trailing != null) ...[const Spacer(), trailing!],
+          ?trailing,
         ],
       ),
       const SizedBox(height: Insets.xs),
@@ -629,7 +633,9 @@ class _InlineTextState extends State<InlineText> {
     controller: _controller,
     focusNode: _focus,
     style: widget.style,
-    maxLines: widget.multiline ? null : 3,
+    // As many lines as the text needs: no word is hidden (titles wrap more
+    // with very large text).
+    maxLines: null,
     minLines: widget.multiline ? 2 : 1,
     maxLength: widget.maxLength,
     keyboardType: widget.multiline
@@ -729,38 +735,39 @@ class _DueEditor extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final formats = ref.watch(dateFormatsProvider);
     final due = task.dueAt?.toLocal();
-    return Row(
+    // One line when it fits; with very large text the time and clear
+    // buttons go on the next line instead of overflowing.
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Flexible(
-          child: TextButton(
-            key: const Key('due-date'),
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                builder: _withAppTheme,
-                initialDate: due ?? DateTime.now(),
-                firstDate: DateTime(2000),
-                lastDate: DateTime(2100),
-              );
-              if (picked == null || !context.mounted) return;
-              final at = task.hasDueTime && due != null
-                  ? DateTime(
-                      picked.year,
-                      picked.month,
-                      picked.day,
-                      due.hour,
-                      due.minute,
-                    )
-                  : picked;
-              await _set(context, ref, at, task.hasDueTime);
-            },
-            child: Text(
-              due == null ? 'Add due date' : formats.relativeDay(due),
-              overflow: TextOverflow.ellipsis,
-              style: due == null
-                  ? TextStyle(color: context.glass.textSecondary)
-                  : null,
-            ),
+        TextButton(
+          key: const Key('due-date'),
+          onPressed: () async {
+            final picked = await showDatePicker(
+              context: context,
+              builder: _withAppTheme,
+              initialDate: due ?? DateTime.now(),
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+            );
+            if (picked == null || !context.mounted) return;
+            final at = task.hasDueTime && due != null
+                ? DateTime(
+                    picked.year,
+                    picked.month,
+                    picked.day,
+                    due.hour,
+                    due.minute,
+                  )
+                : picked;
+            await _set(context, ref, at, task.hasDueTime);
+          },
+          child: Text(
+            due == null ? 'Add due date' : formats.relativeDay(due),
+            overflow: TextOverflow.ellipsis,
+            style: due == null
+                ? TextStyle(color: context.glass.textSecondary)
+                : null,
           ),
         ),
         if (due != null)
@@ -1916,10 +1923,12 @@ class _RemindersEditor extends ConsumerWidget {
                     color: g.textSecondary,
                   ),
                   const SizedBox(width: Insets.sm),
-                  Text(
-                    'Add a reminder',
-                    style: context.text.bodyMedium?.copyWith(
-                      color: g.textSecondary,
+                  Flexible(
+                    child: Text(
+                      'Add a reminder',
+                      style: context.text.bodyMedium?.copyWith(
+                        color: g.textSecondary,
+                      ),
                     ),
                   ),
                 ],
