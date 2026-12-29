@@ -13,10 +13,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -124,8 +126,9 @@ Future<void> _seed(AppDatabase db) async {
 
 Future<void> main() async {
   var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
-  while (!Directory(p.join(root.path, 'bin', 'cache', 'artifacts'))
-          .existsSync() &&
+  while (!Directory(
+        p.join(root.path, 'bin', 'cache', 'artifacts'),
+      ).existsSync() &&
       root.parent.path != root.path) {
     root = root.parent;
   }
@@ -148,12 +151,30 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size, theme) in [
-    ('dark_1440', const Size(1440, 900), AppThemeMode.dark),
-    ('light_1440', const Size(1440, 900), AppThemeMode.light),
-    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+  // (name, window, theme, text scale, with sample tasks)
+  for (final (name, size, theme, scale, seeded) in [
+    ('dark_1440', const Size(1440, 900), AppThemeMode.dark, 1.0, true),
+    ('light_1440', const Size(1440, 900), AppThemeMode.light, 1.0, true),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark, 1.0, true),
+    // Double text size (an accessibility setting) at the smallest window.
+    (
+      'dark_min_1100_text2x',
+      const Size(1100, 700),
+      AppThemeMode.dark,
+      2.0,
+      true,
+    ),
+    (
+      'empty_min_1100_text2x',
+      const Size(1100, 700),
+      AppThemeMode.dark,
+      2.0,
+      false,
+    ),
   ]) {
     testWidgets('tasks $name', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       final db = AppDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('pos_review');
@@ -163,7 +184,7 @@ Future<void> main() async {
         await db.close();
         tmp.deleteSync(recursive: true);
       });
-      await tester.runAsync(() => _seed(db));
+      if (seeded) await tester.runAsync(() => _seed(db));
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -203,13 +224,30 @@ Future<void> main() async {
                   as RenderRepaintBoundary;
           final image = await ro.toImage(pixelRatio: 1);
           final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          File(p.join(outDir, 'tasks_${name}_$suffix.png'))
-              .writeAsBytesSync(png!.buffer.asUint8List());
+          File(
+            p.join(outDir, 'tasks_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
           image.dispose();
         });
       }
 
+      // The app opens on Overview.
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/tasks');
       await shot('list');
+      if (!seeded) {
+        expect(tester.takeException(), isNull);
+        return;
+      }
+      if (scale != 1) {
+        // The details panel (of the first task shown), top and bottom.
+        await tester.tap(find.text('Send Northwind POS invoice').first);
+        await shot('details');
+        await tester.drag(find.text('Status').last, const Offset(0, -2000));
+        await shot('details_end');
+        expect(tester.takeException(), isNull);
+        return;
+      }
       // Completing says so, with Undo (then undone, so the rest is as
       // before).
       final check = find.byType(AnimatedCheck);
