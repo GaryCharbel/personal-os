@@ -664,7 +664,7 @@ class TaskRepository {
       await _db.dismissRemindersWhere((r) => r.taskId.equals(copy));
     }
     if (remove.isNotEmpty) {
-      await purge(remove);
+      await _removeUntouchedCopies(remove);
       await (_db.delete(_db.activityLogs)..where(
             (a) =>
                 a.entityType.equalsValue(EntityType.task) &
@@ -1058,7 +1058,8 @@ class TaskRepository {
     return row?.id;
   }
 
-  /// Moves tasks to the other environment, with the notes linked to them.
+  /// Moves tasks to the other environment, with their reminders and the
+  /// notes linked to them.
   /// Project links and tags that belong to the old environment are dropped
   /// (environments never share them).
   Future<void> moveToEnvironment(
@@ -1097,6 +1098,11 @@ class TaskRepository {
                 (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
           ))
           .go();
+      // Its reminders go with it, dismissed and archived ones too (a
+      // reminder is on its task's side). Not an edit of the reminder, and
+      // its delivery depends only on its time, so the queue stays as is.
+      await (_db.update(_db.reminders)..where((r) => r.taskId.equals(id)))
+          .write(RemindersCompanion(environment: Value(env)));
       // Its notes go with it (a note is on its task's side): without
       // the project and tags that stay on the other side. Each project a
       // note leaves says so in its history.
@@ -1261,8 +1267,11 @@ class TaskRepository {
     return any;
   });
 
-  /// Permanent removal (Archive → Delete forever).
-  Future<void> purge(Iterable<String> ids) async {
+  /// Removes the repeating copies [ids] that completing spawned, when the
+  /// completion is undone and they're untouched ([undoComplete]), with
+  /// their attachments. (Archive → Delete forever is
+  /// ArchivePurgeRepository.)
+  Future<void> _removeUntouchedCopies(Iterable<String> ids) async {
     final list = ids.toList();
     await (_db.delete(_t)..where((t) => t.id.isIn(list))).go();
     // Attachments aren't linked by a foreign key (they can belong to several

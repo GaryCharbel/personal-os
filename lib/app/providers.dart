@@ -10,6 +10,7 @@ import '../core/utils/dates.dart';
 import '../data/backup/backup_service.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
+import '../data/repositories/archive_purge_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
 import '../data/repositories/finance_repository.dart';
@@ -130,6 +131,15 @@ final attachmentRepositoryProvider = Provider((ref) {
     () async => Directory(p.join((await root()).path, 'attachments')),
   );
 });
+
+/// Delete forever, from the Archive.
+final archivePurgeRepositoryProvider = Provider(
+  (ref) => ArchivePurgeRepository(
+    ref.watch(databaseProvider),
+    ref.watch(attachmentRepositoryProvider),
+    reminders: ref.watch(reminderRepositoryProvider),
+  ),
+);
 final backupServiceProvider = Provider((ref) {
   final root = ref.watch(appDataDirProvider);
   return BackupService(
@@ -225,10 +235,19 @@ final todayProvider = Provider<DateTime>((ref) {
 
 // ================================================================= shell
 
-/// Day selected in the mini calendar (modules such as Calendar follow it).
+/// Day selected in the side panel's mini calendar, listed by its day card;
+/// the Tasks calendar highlights and sets it too.
+/// A selection on today moves to the new day at midnight; any other day
+/// stays where the user put it.
 class SelectedDayController extends Notifier<DateTime> {
   @override
-  DateTime build() => ref.read(todayProvider);
+  DateTime build() {
+    // Listened, not watched: a rebuild would drop a day picked by hand.
+    ref.listen(todayProvider, (was, today) {
+      if (was != null && state.isSameDay(was)) state = today;
+    });
+    return ref.read(todayProvider);
+  }
 
   void set(DateTime day) => state = DateTime(day.year, day.month, day.day);
 }
