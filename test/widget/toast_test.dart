@@ -86,4 +86,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Undo'), findsOneWidget);
   });
+
+  testWidgets('a box opening takes down a plain toast, never one with an '
+      'action', (tester) async {
+    final context = await host(tester);
+    final messenger = ScaffoldMessenger.of(context);
+    Toast.successOn(messenger, 'Saved.');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    Toast.hidePlain(messenger);
+    await tester.pumpAndSettle();
+    expect(find.text('Saved.'), findsNothing);
+
+    Toast.successOn(messenger, 'Deleted.', action: undo());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    Toast.hidePlain(messenger);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Deleted.'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+  });
 }
