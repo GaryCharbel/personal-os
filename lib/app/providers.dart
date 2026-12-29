@@ -218,10 +218,19 @@ final todayProvider = Provider<DateTime>((ref) {
 
 // ================================================================= shell
 
-/// Day selected in the mini calendar (modules such as Calendar follow it).
+/// Day selected in the side panel's mini calendar, listed by its day card;
+/// the Tasks calendar highlights and sets it too.
+/// A selection on today moves to the new day at midnight; any other day
+/// stays where the user put it.
 class SelectedDayController extends Notifier<DateTime> {
   @override
-  DateTime build() => ref.read(todayProvider);
+  DateTime build() {
+    // Listened, not watched: a rebuild would drop a day picked by hand.
+    ref.listen(todayProvider, (was, today) {
+      if (was != null && state.isSameDay(was)) state = today;
+    });
+    return ref.read(todayProvider);
+  }
 
   void set(DateTime day) => state = DateTime(day.year, day.month, day.day);
 }
