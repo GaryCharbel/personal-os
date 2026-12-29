@@ -456,7 +456,7 @@ class _LicenceTextState extends State<_LicenceText> {
       foregroundDecoration: _focus.hasFocus
           ? BoxDecoration(
               borderRadius: BorderRadius.circular(Radii.lg),
-              border: Border.all(color: context.glass.accent, width: 2),
+              border: Border.all(color: context.glass.textPrimary, width: 2),
             )
           : null,
       child: child,
