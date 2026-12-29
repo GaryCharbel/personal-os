@@ -41,6 +41,7 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
       ) ??
       const <String, int>{},
   currency: json['currency'] as String? ?? 'USD',
+  pomodoroMinutes: (json['pomodoroMinutes'] as num?)?.toInt() ?? 25,
   launchAtStartup: json['launchAtStartup'] as bool? ?? false,
   startMinimized: json['startMinimized'] as bool? ?? false,
   minimizeToTray: json['minimizeToTray'] as bool? ?? true,
@@ -75,6 +76,7 @@ Map<String, dynamic> _$AppSettingsToJson(_AppSettings instance) =>
       'defaultEventReminder': instance.defaultEventReminder,
       'categoryColors': instance.categoryColors,
       'currency': instance.currency,
+      'pomodoroMinutes': instance.pomodoroMinutes,
       'launchAtStartup': instance.launchAtStartup,
       'startMinimized': instance.startMinimized,
       'minimizeToTray': instance.minimizeToTray,

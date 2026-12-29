@@ -185,20 +185,22 @@ class _SetupState extends ConsumerState<_Setup> {
             SegmentToggle<FocusMode>(
               key: const Key('focus-mode'),
               value: setup.mode,
-              options: const [
+              options: [
                 SegmentOption(
                   FocusMode.pomodoro,
-                  'Pomodoro 25',
+                  'Pomodoro ${setup.pomodoroMinutes}',
                   icon: Icons.timer_rounded,
-                  tooltip: 'A 25-minute block',
+                  tooltip:
+                      'A ${setup.pomodoroMinutes}-minute block (change the '
+                      'length in Settings)',
                 ),
-                SegmentOption(
+                const SegmentOption(
                   FocusMode.custom,
                   'Custom',
                   icon: Icons.hourglass_top_rounded,
                   tooltip: 'A block of the length you choose',
                 ),
-                SegmentOption(
+                const SegmentOption(
                   FocusMode.stopwatch,
                   'Stopwatch',
                   icon: Icons.av_timer_rounded,

@@ -58,6 +58,11 @@ abstract class AppSettings with _$AppSettings {
     /// Others can be picked per transaction; totals are never converted.
     @Default('USD') String currency,
 
+    // Focus
+    /// The length of a Pomodoro block in whole minutes (5 to 120; see
+    /// pomodoroLength for a stored value outside that range).
+    @Default(25) int pomodoroMinutes,
+
     // Startup & system
     @Default(false) bool launchAtStartup,
     @Default(false) bool startMinimized,

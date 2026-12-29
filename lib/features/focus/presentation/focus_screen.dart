@@ -69,13 +69,15 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const PageHeader(
+              PageHeader(
                 title: 'Focus',
                 info:
                     'Focus on one thing at a time. Pick a task (or none), '
-                    'choose a 25-minute Pomodoro, a custom length or a '
-                    'stopwatch, and start. Space pauses and resumes; a pause '
-                    'is not an interruption. Ctrl+Shift+F starts or stops '
+                    'choose a ${ref.watch(focusSetupProvider.select((s) => s.pomodoroMinutes))}-minute '
+                    'Pomodoro (its length is set in Settings), a custom '
+                    'length or a stopwatch, and start. Space pauses and '
+                    'resumes; a pause is not an interruption. Ctrl+Shift+F '
+                    'starts or stops '
                     'from any page. Sessions under a minute are not saved. '
                     'A session still running when Personal OS closes is '
                     'offered back at the next start. Today’s list follows '
