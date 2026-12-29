@@ -22,7 +22,7 @@ class FocusEntry {
   /// The linked task's title; null when the session has no task.
   final String? taskTitle;
 
-  /// The linked task is in the archive (soft-deleted).
+  /// The linked task was deleted (not yet for good).
   final bool taskDeleted;
 
   /// When the open session was paused; null while it runs (or once ended).
@@ -217,8 +217,8 @@ class FocusRepository {
 
   /// Finished sessions started in [from] (inclusive) to [to] (exclusive),
   /// for adding up: a session crossing [to] counts whole, as in [watchDay].
-  /// Only [environment]'s when given. A task or project deleted for good is
-  /// null; one in the archive is marked deleted.
+  /// Only [environment]'s when given. A deleted task or project is marked so;
+  /// once deleted for good it is null.
   Stream<List<FocusSlice>> watchBetween(
     DateTime from,
     DateTime to, {
@@ -254,7 +254,6 @@ class FocusRepository {
       (rows) => [
         for (final r in rows)
           FocusSlice(
-            startedAt: r.read(_f.startedAt)!,
             focused: focusedTime(
               startedAt: r.read(_f.startedAt)!,
               endedAt: r.read(_f.endedAt),

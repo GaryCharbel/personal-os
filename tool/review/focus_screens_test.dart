@@ -68,8 +68,11 @@ class _World {
   late final FocusRepository focus;
   DateTime clock = _at(8);
 
-  Future<String> task(String title, LifeEnvironment env) =>
-      tasks.create(title: title, environment: env);
+  /// The project most of the sample work is in (see [seedDay]).
+  late String site;
+
+  Future<String> task(String title, LifeEnvironment env, {String? project}) =>
+      tasks.create(title: title, environment: env, projectId: project);
 
   Future<String> session(
     DateTime start,
@@ -97,13 +100,19 @@ class _World {
   /// A believable morning; [deletedTask] adds a session whose task is
   /// then deleted.
   Future<String> seedDay({bool deletedTask = false}) async {
+    site = await projects.create(
+      name: 'Website relaunch',
+      environment: LifeEnvironment.work,
+    );
     final launch = await task(
       'Website relaunch: write the new pricing page copy and FAQ',
       LifeEnvironment.work,
+      project: site,
     );
     final review = await task(
       'Review the onboarding survey results',
       LifeEnvironment.work,
+      project: site,
     );
     final reading = await task(
       'Read two chapters of the novel',
@@ -139,13 +148,10 @@ class _World {
   }
 
   /// The week before (27 April to 3 May): more tasks than the history
-  /// lists at first, in and out of projects, one of them very long.
+  /// lists at first, in and out of projects, one of them very long. After
+  /// [seedDay].
   Future<void> seedLastWeek() async {
     const work = LifeEnvironment.work, personal = LifeEnvironment.personal;
-    final site = await projects.create(
-      name: 'Website relaunch',
-      environment: work,
-    );
     final event = await projects.create(
       name: 'Autumn customer event',
       environment: work,
@@ -395,18 +401,20 @@ Future<void> main() async {
       switch (scene) {
         case _Scene.loading:
           await shot('loading');
-          await press(LogicalKeyboardKey.home);
+          await press(LogicalKeyboardKey.pageUp);
           await shot('history_loading');
         case _Scene.error:
           await shot('error');
-          await press(LogicalKeyboardKey.home);
+          await press(LogicalKeyboardKey.pageUp);
           await shot('history_error');
         case _Scene.empty:
           await shot('empty_today');
           await press(LogicalKeyboardKey.keyD);
           await shot('history_empty_day');
         case _Scene.history:
-          await press(LogicalKeyboardKey.home);
+          await press(LogicalKeyboardKey.keyD);
+          await shot('history_day');
+          await press(LogicalKeyboardKey.keyW);
           await shot('history_this_week');
           await press(LogicalKeyboardKey.pageUp);
           await shot('history_last_week');
@@ -415,12 +423,17 @@ Future<void> main() async {
           await tester.ensureVisible(more);
           await settle();
           await tester.tap(more);
+          // (Until the tap's ripple is gone.)
+          for (var i = 0; i < 20; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
           await shot('history_all_tasks');
           ProviderScope.containerOf(tester.element(find.byType(AppShell)))
               .read(environmentFilterProvider.notifier)
               .set(EnvironmentFilter.personal);
           await settle();
-          await press(LogicalKeyboardKey.keyW);
+          await press(LogicalKeyboardKey.pageDown);
+          await press(LogicalKeyboardKey.pageUp);
           await shot('history_personal');
         case _Scene.main:
           await shot('setup');

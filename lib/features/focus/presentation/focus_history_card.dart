@@ -43,7 +43,8 @@ const focusHistoryShortcuts = <ShortcutActivator, Intent>{
 
 /// Carries out a [FocusHistoryIntent] and scrolls the history card (the one
 /// with [card] as its key) into view, so a key never changes something off
-/// screen. Steps aside while a text field has the keyboard.
+/// screen; a key that changes nothing doesn't scroll. Steps aside while a
+/// text field has the keyboard.
 class FocusHistoryAction extends Action<FocusHistoryIntent> {
   FocusHistoryAction(this.ref, this.card);
 
@@ -62,6 +63,7 @@ class FocusHistoryAction extends Action<FocusHistoryIntent> {
   Object? invoke(FocusHistoryIntent intent) {
     final anchor = ref.read(focusHistoryAnchorProvider.notifier);
     final span = ref.read(focusHistorySpanProvider.notifier);
+    final before = ref.read(focusHistoryRangeProvider);
     switch (intent.move) {
       case FocusHistoryMove.previous:
         anchor.previous();
@@ -74,6 +76,7 @@ class FocusHistoryAction extends Action<FocusHistoryIntent> {
       case FocusHistoryMove.week:
         span.set(FocusHistorySpan.week);
     }
+    if (ref.read(focusHistoryRangeProvider) == before) return null;
     _reveal();
     // Again once the new figures are on screen: they may be taller.
     unawaited(
@@ -140,8 +143,10 @@ class FocusHistoryCard extends ConsumerWidget {
           'day it started. It keeps the side and project it started with, '
           'even if its task has moved since. Once a task or project is '
           'deleted for good, its time shows under “No task” or “No '
-          'project”. Page Up / Page Down move, Home comes back to now, D '
-          'and W switch between day and week.',
+          'project”. Every figure is cut to whole minutes, so figures can '
+          'add up to a little less than the total. Page Up / Page Down '
+          'move, Home comes back to now, D and W switch between day and '
+          'week.',
       trailing: SegmentToggle<FocusHistorySpan>(
         key: const Key('focus-history-span'),
         value: span,
@@ -366,7 +371,8 @@ class _Shares extends StatefulWidget {
   final String title;
   final IconData icon;
 
-  /// What time without one, and with a deleted one, is listed as.
+  /// What time without one is listed as, and time with a deleted one that
+  /// has no name.
   final String none;
   final String deleted;
   final List<FocusShare> shares;
@@ -408,9 +414,11 @@ class _SharesState extends State<_Shares> {
   Widget _row(BuildContext context, FocusShare s) {
     final g = context.glass;
     final named = s.kind == FocusShareKind.named;
+    final stored = s.name?.trim() ?? '';
     final name = switch (s.kind) {
-      FocusShareKind.named => s.name!,
-      FocusShareKind.deleted => widget.deleted,
+      FocusShareKind.named => stored,
+      FocusShareKind.deleted =>
+        stored.isEmpty ? widget.deleted : '$stored (deleted)',
       FocusShareKind.none => widget.none,
     };
     return MergeSemantics(
@@ -425,11 +433,9 @@ class _SharesState extends State<_Shares> {
             ),
             const SizedBox(width: Insets.md),
             Expanded(
-              child: Text(
+              child: _Name(
                 name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.bodyLarge?.copyWith(
+                style: context.text.bodyLarge!.copyWith(
                   fontWeight: FontWeight.w700,
                   color: named ? g.textPrimary : g.textSecondary,
                 ),
@@ -449,4 +455,38 @@ class _SharesState extends State<_Shares> {
       ),
     );
   }
+}
+
+/// A name on one line; where it's cut off, the whole of it in a tooltip.
+class _Name extends StatelessWidget {
+  const _Name(this.name, {required this.style});
+
+  final String name;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: name,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        maxLines: 1,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final cut = painter.width > box.maxWidth;
+      painter.dispose();
+      final text = Text(
+        name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+      if (!cut) return text;
+      // Screen readers read the whole name from the text itself.
+      return Tooltip(message: name, excludeFromSemantics: true, child: text);
+    },
+  );
 }

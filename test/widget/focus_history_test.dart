@@ -268,6 +268,21 @@ void main() {
     expect(period(tester), '4 – 10 May 2026');
   });
 
+  testWidgets('back to yesterday by day, then Week: it is this week, and '
+      'moves on when the week ends', (tester) async {
+    day = DateTime(2026, 5, 10); // Sunday
+    await open(tester);
+    await press(tester, LogicalKeyboardKey.keyD);
+    await press(tester, LogicalKeyboardKey.pageUp);
+    expect(period(tester), 'Sat 9 May 2026');
+    await press(tester, LogicalKeyboardKey.keyW);
+    expect(period(tester), '4 – 10 May 2026');
+    day = DateTime(2026, 5, 11);
+    container(tester).invalidate(todayProvider);
+    await settleApp(tester);
+    expect(period(tester), '11 – 17 May 2026');
+  });
+
   testWidgets('the top six, then the others behind "N more"', (tester) async {
     for (var i = 1; i <= 9; i++) {
       final t = await tasks.create(
@@ -292,20 +307,71 @@ void main() {
     expect(inside('focus-history-tasks', 'Task 1'), findsNothing);
   });
 
-  testWidgets('deleted tasks: named as such in the archive, "No task" once '
-      'gone for good', (tester) async {
-    final t = await tasks.create(
-      title: 'Old draft',
+  testWidgets('deleted tasks and projects keep a row and a name each, "No '
+      'task" once gone for good; an Archived task is not deleted', (
+    tester,
+  ) async {
+    Future<String> task(String title, int hour, {String? projectId}) async {
+      final t = await tasks.create(
+        title: title,
+        environment: LifeEnvironment.work,
+        projectId: projectId,
+      );
+      await session(DateTime(2026, 5, 4, hour), 25, taskId: t);
+      return t;
+    }
+
+    final p = await projects.create(
+      name: 'Spring fair',
       environment: LifeEnvironment.work,
     );
-    await session(DateTime(2026, 5, 4, 9), 25, taskId: t);
-    await tasks.softDelete([t]);
+    final a = await task('Old draft', 9, projectId: p);
+    final b = await task('Older draft', 10);
+    await tasks.setStatus(await task('Filed away', 11), TaskStatus.archived);
+    await tasks.softDelete([a, b]);
+    await projects.softDelete(p);
     await open(tester);
-    expect(inside('focus-history-tasks', '(deleted task)'), findsOneWidget);
-    await tester.runAsync(() => tasks.purge([t]));
+    const list = 'focus-history-tasks';
+    expect(inside(list, 'Old draft (deleted)'), findsOneWidget);
+    expect(inside(list, 'Older draft (deleted)'), findsOneWidget);
+    expect(inside(list, 'Filed away'), findsOneWidget);
+    expect(
+      inside('focus-history-projects', 'Spring fair (deleted)'),
+      findsOneWidget,
+    );
+    await tester.runAsync(() => tasks.purge([a]));
     await settleApp(tester);
-    expect(inside('focus-history-tasks', 'No task'), findsOneWidget);
-    expect(inside('focus-history-total', '25m'), findsOneWidget);
+    expect(inside(list, 'Old draft (deleted)'), findsNothing);
+    expect(inside(list, 'No task'), findsOneWidget);
+    expect(inside('focus-history-total', '1h 15m'), findsOneWidget);
+  });
+
+  testWidgets('a cut-off name has a tooltip with all of it, read once', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final long = 'Prepare the planning workshop ' * 6;
+    for (final (i, title) in [long.trim(), 'Short one'].indexed) {
+      final t = await tasks.create(
+        title: title,
+        environment: LifeEnvironment.work,
+      );
+      await session(DateTime(2026, 5, 4, 9 + i), 25, taskId: t);
+    }
+    await open(tester);
+    const list = 'focus-history-tasks';
+    // (One: a name that fits needs none.)
+    final tooltip = tester.widget<Tooltip>(
+      find.descendant(
+        of: find.byKey(const Key(list)),
+        matching: find.byType(Tooltip),
+      ),
+    );
+    expect(tooltip.message, long.trim());
+    final node = tester.getSemantics(inside(list, long.trim()));
+    expect(node.label, '${long.trim()}\n25m');
+    expect(node.tooltip, isEmpty);
+    handle.dispose();
   });
 
   testWidgets('empty: this week, this day', (tester) async {
@@ -325,9 +391,8 @@ void main() {
               ? Stream.error(StateError('the database is busy'))
               : Stream.value(
                   focusTotals([
-                    FocusSlice(
-                      startedAt: DateTime(2026, 5, 4, 9),
-                      focused: const Duration(minutes: 25),
+                    const FocusSlice(
+                      focused: Duration(minutes: 25),
                       environment: LifeEnvironment.work,
                     ),
                   ]),
@@ -411,8 +476,18 @@ void main() {
         const Key('focus-history-period'),
         skipOffstage: false,
       );
-      expect(tester.getRect(title).top, greaterThan(700));
-      await press(tester, LogicalKeyboardKey.home);
+      final top = tester.getRect(title).top;
+      expect(top, greaterThan(700));
+      // Already on this week: nothing changes, so nothing moves.
+      for (final key in [
+        LogicalKeyboardKey.home,
+        LogicalKeyboardKey.pageDown,
+        LogicalKeyboardKey.keyW,
+      ]) {
+        await press(tester, key);
+        expect(tester.getRect(title).top, top);
+      }
+      await press(tester, LogicalKeyboardKey.keyD);
       final r = tester.getRect(title);
       expect(r.top, greaterThan(0));
       expect(r.bottom, lessThan(700));
@@ -439,15 +514,11 @@ void main() {
     for (final scale in [1.0, 2.0]) {
       testWidgets('long names and many of them, text at ${scale}x: nothing '
           'overflows', (tester) async {
-        await busyWeek();
-        await open(tester, size: small);
-        // Larger text only once a session runs: the timer's mode switch is
-        // too wide for this window at 2x, which this doesn't look at.
-        await tap(tester, 'focus-start');
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        await settleApp(tester);
-        await press(tester, LogicalKeyboardKey.home);
+        await busyWeek();
+        await open(tester, size: small);
+        await press(tester, LogicalKeyboardKey.keyD);
         expect(find.byKey(const Key('focus-history-total')), findsOneWidget);
         expect(tester.takeException(), isNull);
         final more = find.text('4 more').first;
@@ -457,7 +528,7 @@ void main() {
         await settleApp(tester);
         expect(tester.takeException(), isNull);
         await press(tester, LogicalKeyboardKey.pageUp);
-        expect(find.text('No focus time this week'), findsOneWidget);
+        expect(find.text('No focus time this day'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

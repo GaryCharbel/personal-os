@@ -80,7 +80,31 @@ final focusHistorySpanProvider =
 /// stays put.
 class FocusHistoryAnchorController extends Notifier<DateTime?> {
   @override
-  DateTime? build() => null;
+  DateTime? build() {
+    // Day on a past day, then Week: that week may be this one, and then
+    // it is "This week", which moves on, not a past week that stays.
+    ref.listen(focusHistorySpanProvider, (_, _) => _followNow());
+    ref.listen(
+      settingsProvider.select((s) => s.weekStart),
+      (_, _) => _followNow(),
+    );
+    return null;
+  }
+
+  /// Lets go of the chosen day when the period shown is the one today is in.
+  void _followNow() {
+    final day = state;
+    if (day != null) _show(day);
+  }
+
+  void _show(DateTime day) {
+    final range = historyRange(
+      ref.read(focusHistorySpanProvider),
+      day,
+      ref.read(settingsProvider).weekStart,
+    );
+    state = range.to.isAfter(ref.read(todayProvider)) ? null : day;
+  }
 
   void previous() => _step(-1);
 
@@ -91,12 +115,10 @@ class FocusHistoryAnchorController extends Notifier<DateTime?> {
   void now() => state = null;
 
   void _step(int n) {
-    final today = ref.read(todayProvider);
     final span = ref.read(focusHistorySpanProvider);
     final days = span == FocusHistorySpan.day ? n : 7 * n;
-    final day = (state ?? today).addDays(days);
-    final range = historyRange(span, day, ref.read(settingsProvider).weekStart);
-    state = range.to.isAfter(today) ? null : day;
+    final today = ref.read(todayProvider);
+    _show((state ?? today).addDays(days));
   }
 }
 

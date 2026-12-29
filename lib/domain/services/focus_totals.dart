@@ -1,4 +1,4 @@
-/// Focus time added up: in all, by side, by day, by task and by project.
+/// Focus time added up: in all, by side, by task and by project.
 /// Pure: it only looks at the sessions it is given.
 library;
 
@@ -7,7 +7,6 @@ import '../models/enums.dart';
 /// One finished focus session, with only what adding it up needs.
 class FocusSlice {
   const FocusSlice({
-    required this.startedAt,
     required this.focused,
     required this.environment,
     this.taskId,
@@ -17,8 +16,6 @@ class FocusSlice {
     this.projectName,
     this.projectDeleted = false,
   });
-
-  final DateTime startedAt;
 
   /// Focused time, pauses left out.
   final Duration focused;
@@ -31,7 +28,9 @@ class FocusSlice {
   final String? taskId;
   final String? taskTitle;
 
-  /// The task is in the archive (soft-deleted).
+  /// The task was deleted, not yet for good: the Archive page can restore
+  /// it. (Nothing to do with the Archived status, which changes nothing
+  /// here.)
   final bool taskDeleted;
 
   /// The project its task was in when it started, as for the task.
@@ -45,15 +44,15 @@ enum FocusShareKind {
   /// One task or project.
   named,
 
-  /// Everything whose task or project is in the archive.
+  /// One deleted task or project that can still be restored.
   deleted,
 
   /// Everything without a task or project.
   none,
 }
 
-/// The time that went to one task or project ([name] is null unless
-/// [kind] is [FocusShareKind.named]).
+/// The time that went to one task or project, with its [name] (null for
+/// [FocusShareKind.none]).
 typedef FocusShare = ({FocusShareKind kind, String? name, Duration focused});
 
 /// What a day or a week of focus adds up to.
@@ -62,7 +61,6 @@ class FocusTotals {
     required this.total,
     required this.work,
     required this.personal,
-    required this.byDay,
     required this.byTask,
     required this.byProject,
   });
@@ -70,9 +68,6 @@ class FocusTotals {
   final Duration total;
   final Duration work;
   final Duration personal;
-
-  /// Time per local day (its midnight), only days with a session.
-  final Map<DateTime, Duration> byDay;
 
   /// Most time first.
   final List<FocusShare> byTask;
@@ -82,29 +77,21 @@ class FocusTotals {
 }
 
 /// Adds [slices] up. The sums are exact: cutting to whole minutes is left
-/// to whoever shows them, so three sessions of 1m 40s make 5m, not 3m. A
-/// session counts for the local day it started, also when it crosses
-/// midnight.
+/// to whoever shows them, so three sessions of 1m 40s make 5m, not 3m.
 FocusTotals focusTotals(List<FocusSlice> slices) {
   var work = Duration.zero;
   var personal = Duration.zero;
-  final byDay = <DateTime, Duration>{};
   for (final s in slices) {
     if (s.environment == LifeEnvironment.work) {
       work += s.focused;
     } else {
       personal += s.focused;
     }
-    // By calendar date: a day with a clock change isn't 24 hours long.
-    final at = s.startedAt.toLocal();
-    final day = DateTime(at.year, at.month, at.day);
-    byDay[day] = (byDay[day] ?? Duration.zero) + s.focused;
   }
   return FocusTotals(
     total: work + personal,
     work: work,
     personal: personal,
-    byDay: byDay,
     byTask: _shares(slices, (s) => (s.taskId, s.taskTitle, s.taskDeleted)),
     byProject: _shares(
       slices,
@@ -120,20 +107,17 @@ List<FocusShare> _shares(
   List<FocusSlice> slices,
   (String?, String?, bool) Function(FocusSlice) of,
 ) {
-  final groups = <(FocusShareKind, String?), FocusShare>{};
+  final groups = <String?, FocusShare>{};
   for (final s in slices) {
     final (id, name, deleted) = of(s);
-    final kind = id == null || name == null
-        ? FocusShareKind.none
-        : deleted
-        ? FocusShareKind.deleted
-        : FocusShareKind.named;
-    final named = kind == FocusShareKind.named;
-    final key = (kind, named ? id : null);
-    groups[key] = (
-      kind: kind,
-      name: named ? name : null,
-      focused: (groups[key]?.focused ?? Duration.zero) + s.focused,
+    groups[id] = (
+      kind: id == null
+          ? FocusShareKind.none
+          : deleted
+          ? FocusShareKind.deleted
+          : FocusShareKind.named,
+      name: name,
+      focused: (groups[id]?.focused ?? Duration.zero) + s.focused,
     );
   }
   return groups.values.toList()..sort((a, b) {

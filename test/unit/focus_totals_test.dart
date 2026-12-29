@@ -9,14 +9,12 @@ import '../helpers/gap_zone.dart';
 void main() {
   FocusSlice slice(
     Duration focused, {
-    DateTime? at,
     LifeEnvironment env = LifeEnvironment.work,
     (String, String)? task,
     bool taskDeleted = false,
     (String, String)? project,
     bool projectDeleted = false,
   }) => FocusSlice(
-    startedAt: at ?? DateTime(2026, 5, 4, 9),
     focused: focused,
     environment: env,
     taskId: task?.$1,
@@ -35,7 +33,6 @@ void main() {
       expect(t.total, Duration.zero);
       expect(t.byTask, isEmpty);
       expect(t.byProject, isEmpty);
-      expect(t.byDay, isEmpty);
     });
 
     test('seconds are summed before any rounding', () {
@@ -79,8 +76,8 @@ void main() {
       );
     });
 
-    test('no task (or one deleted for good) is one row; tasks in the '
-        'archive are another', () {
+    test('no task (or one deleted for good) is one row; deleted '
+        'tasks keep a row and a name each', () {
       final t = focusTotals([
         slice(m * 5),
         slice(m * 6),
@@ -93,23 +90,10 @@ void main() {
         [
           (FocusShareKind.none, null, 11),
           (FocusShareKind.named, 'Kept', 5),
-          (FocusShareKind.deleted, null, 5),
+          (FocusShareKind.deleted, 'Older', 3),
+          (FocusShareKind.deleted, 'Old', 2),
         ],
       );
-    });
-
-    test('by the local day a session started, also across a clock change', () {
-      // (The clocks go forward on 29 March 2026 in many zones; on a UTC
-      // machine this is a plain week.)
-      final t = focusTotals([
-        for (var d = 23; d <= 29; d++) ...[
-          slice(m * d, at: DateTime(2026, 3, d, 12)),
-          slice(m, at: DateTime(2026, 3, d, 23, 50)),
-        ],
-      ]);
-      expect(t.byDay, {
-        for (var d = 23; d <= 29; d++) DateTime(2026, 3, d): m * (d + 1),
-      });
     });
   });
 
