@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Value, Variable;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
@@ -17,6 +19,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
@@ -24,6 +27,7 @@ import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/purge_impact.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_screen.dart';
+import 'package:personal_os/services/logger.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -35,6 +39,7 @@ void main() {
   late ProjectRepository projects;
   late NoteRepository notes;
   late HabitRepository habits;
+  late InboxRepository inbox;
 
   setUp(() async {
     db = newTestDatabase();
@@ -43,6 +48,7 @@ void main() {
     projects = ProjectRepository(db, activity);
     notes = NoteRepository(db, activity);
     habits = HabitRepository(db);
+    inbox = InboxRepository(db);
     tmp = await Directory.systemTemp.createTemp('pos_archive_test');
   });
   tearDown(() async {
@@ -103,8 +109,8 @@ void main() {
     expect(find.text('Nothing deleted'), findsOneWidget);
     expect(
       find.text(
-        'Deleted tasks, projects, events, reminders, notes and habits land '
-        'here, ready to restore.',
+        'Deleted tasks, projects, events, reminders, notes, habits and Inbox '
+        'items land here, ready to restore.',
       ),
       findsOneWidget,
     );
@@ -165,6 +171,37 @@ void main() {
     await settleApp(tester);
     expect(find.textContaining('is no longer in the Archive'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a failed restore logs the kind and id, never the title', (
+    tester,
+  ) async {
+    final logs = Directory(p.join(tmp.path, 'logs'));
+    await tester.runAsync(() => log.init(logs));
+    addTearDown(log.close);
+    final id = await deletedTask('Call Alex Doe', DateTime(2030, 3, 7));
+    // Every task update fails, the way a full disk would.
+    await db.customStatement(
+      'CREATE TRIGGER refuse_tasks BEFORE UPDATE ON tasks '
+      "BEGIN SELECT RAISE(ABORT, 'refused by test'); END",
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('archive-restore-task:$id')));
+    await settleApp(tester);
+    expect(
+      find.textContaining('Couldn\'t restore “Call Alex Doe”'),
+      findsOneWidget,
+      reason: 'the toast still names it',
+    );
+
+    await log.flush();
+    final written = File(
+      p.join(logs.path, 'personal_os.log'),
+    ).readAsStringSync();
+    expect(written, contains('archive action failed: restore'));
+    expect(written, contains('"kind":"task"'));
+    expect(written, contains('"id":"$id"'));
+    expect(written, isNot(contains('Alex Doe')));
   });
 
   testWidgets('R on a focused row restores it; the next row gets the keys', (
@@ -701,9 +738,11 @@ void main() {
       expect((await task(tester, id)).deletedAt, isNull);
     });
 
-    testWidgets('a failure says nothing changed and what to do', (
-      tester,
-    ) async {
+    testWidgets('a failure says nothing changed and what to do; the log gets '
+        'the kind and id, never the title', (tester) async {
+      final logs = Directory(p.join(tmp.path, 'logs'));
+      await tester.runAsync(() => log.init(logs));
+      addTearDown(log.close);
       final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
       await open(
         tester,
@@ -725,6 +764,15 @@ void main() {
         findsOneWidget,
       );
       expect(row('task:$id'), findsOneWidget);
+
+      await log.flush();
+      final written = File(
+        p.join(logs.path, 'personal_os.log'),
+      ).readAsStringSync();
+      expect(written, contains('archive action failed: delete forever'));
+      expect(written, contains('"kind":"task"'));
+      expect(written, contains('"id":"$id"'));
+      expect(written, isNot(contains('invoice')));
     });
 
     testWidgets('a file that can’t be removed: gone anyway, says where it is', (
@@ -1376,6 +1424,430 @@ void main() {
         await tester.tap(find.byKey(const Key('archive-purge-cancel')));
         await settleApp(tester);
       }
+    });
+  });
+
+  group('deleted Inbox items', () {
+    /// A deleted Inbox item, deleted at [at].
+    Future<String> deletedItem(
+      String text,
+      DateTime at, {
+      LifeEnvironment? env,
+      InboxKind kind = InboxKind.task,
+    }) async {
+      final id = await inbox.add(text, env: env, kind: kind);
+      await inbox.softDelete(id);
+      await deletedAt('inbox_items', id, at);
+      return id;
+    }
+
+    Future<InboxItem?> item(WidgetTester tester, String id) =>
+        tester.runAsync<InboxItem?>(() => inbox.getItem(id));
+
+    testWidgets('a group of their own: first line, kind and side; the whole '
+        'text on hover', (tester) async {
+      final id = await deletedItem(
+        'Buy stamps\nand envelopes for the cards',
+        DateTime(2030, 3, 9),
+        kind: InboxKind.idea,
+      );
+      final work = await deletedItem(
+        'Call the plumber',
+        DateTime(2030, 3, 8),
+        env: LifeEnvironment.work,
+      );
+      // Organised, not deleted: never here.
+      final done = await deletedItem('Book a table', DateTime(2030, 3, 7));
+      await (db.update(db.inboxItems)..where((i) => i.id.equals(done))).write(
+        InboxItemsCompanion(processedAt: Value(DateTime(2030, 3, 7))),
+      );
+      await open(tester);
+      expect(find.byKey(const Key('archive-group-inbox')), findsOneWidget);
+      expect(find.text('Buy stamps'), findsOneWidget);
+      expect(
+        find.byTooltip('Buy stamps\nand envelopes for the cards'),
+        findsOneWidget,
+      );
+      expect(find.text('Idea · no side, so in both views'), findsOneWidget);
+      expect(find.text('Task'), findsOneWidget);
+      expect(row('inbox:$work'), findsOneWidget);
+      expect(row('inbox:$done'), findsNothing);
+      expect(row('inbox:$id'), findsOneWidget);
+
+      // In the Personal view, the one with no side is still there.
+      ProviderScope.containerOf(tester.element(find.byType(ArchiveScreen)))
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.personal);
+      await settleApp(tester);
+      expect(row('inbox:$id'), findsOneWidget);
+      expect(row('inbox:$work'), findsNothing);
+    });
+
+    testWidgets('Restore puts it back in the Inbox, waiting; Undo deletes it '
+        'again', (tester) async {
+      final id = await deletedItem('Call the plumber', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-restore-inbox:$id')));
+      await settleApp(tester);
+      final back = (await item(tester, id))!;
+      expect(back.deletedAt, isNull);
+      expect(back.processedAt, isNull);
+      expect(
+        find.text(
+          'Restored “Call the plumber”. It’s back in your Inbox, '
+          'waiting.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('inbox:$id'), findsNothing);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await item(tester, id))!.deletedAt, isNotNull);
+      expect(row('inbox:$id'), findsOneWidget);
+    });
+
+    testWidgets('Delete forever: only it goes; the next row gets the keys', (
+      tester,
+    ) async {
+      final first = await deletedItem('Call the plumber', DateTime(2030, 3, 9));
+      final second = await deletedItem('Buy stamps', DateTime(2030, 3, 8));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-title-inbox:$first')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(find.text('Delete “Call the plumber” forever?'), findsOneWidget);
+      expect(find.text('Only this Inbox item goes.'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('archive-purge-confirm')));
+      await settleApp(tester);
+      expect(await item(tester, first), isNull);
+      expect(find.text('Deleted “Call the plumber” forever.'), findsOneWidget);
+      expect(focused(), 'archive-inbox:$second');
+    });
+
+    testWidgets('Empty in the Work view: Work’s and the ones with no side', (
+      tester,
+    ) async {
+      final mine = await deletedItem(
+        'Call the plumber',
+        DateTime(2030, 3, 9),
+        env: LifeEnvironment.work,
+      );
+      final none = await deletedItem('Buy stamps', DateTime(2030, 3, 8));
+      final theirs = await deletedItem(
+        'Water the plants',
+        DateTime(2030, 3, 8),
+        env: LifeEnvironment.personal,
+      );
+      await open(tester);
+      ProviderScope.containerOf(
+        tester.element(find.byType(ArchiveScreen)),
+      ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('archive-empty-button')));
+      await settleApp(tester);
+      expect(
+        find.text('Delete all 2 items shown in Work forever?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('2 Inbox items, 1 with no side (also shown in Personal)'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Everything else deleted in Personal stays in the Archive'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('archive-empty-understood')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await settleApp(tester);
+      expect(
+        find.text(
+          'Deleted 2 items shown in Work forever, 1 of them with no side. '
+          'Nothing shown in Work is left in the Archive.',
+        ),
+        findsOneWidget,
+      );
+      expect(await item(tester, mine), isNull);
+      expect(await item(tester, none), isNull);
+      expect((await item(tester, theirs))!.deletedAt, isNotNull);
+    });
+
+    testWidgets('fits the smallest window with long text and many rows', (
+      tester,
+    ) async {
+      final long =
+          '${'Ask the landlord about the boiler service and the window ' * 12}'
+          '\nand the second line';
+      final id = await deletedItem(long, DateTime(2030, 3, 9));
+      for (var i = 0; i < 15; i++) {
+        await deletedItem(
+          'Inbox thought number $i',
+          DateTime(2030, 3, 1 + i % 9),
+          env: i.isEven ? LifeEnvironment.work : null,
+        );
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        // Its tooltip holds at most about 500 characters, not 4,000.
+        final tip = tester.widget<Tooltip>(
+          find
+              .ancestor(
+                of: find.byKey(ValueKey('archive-title-inbox:$id')),
+                matching: find.byType(Tooltip),
+              )
+              .first,
+        );
+        expect(tip.message!.length, lessThanOrEqualTo(501));
+        expect(tip.message, endsWith('…'));
+        final button = find.byKey(ValueKey('archive-purge-inbox:$id'));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+        await tester.tap(button);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'dialog at $scale');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settleApp(tester);
+      }
+    });
+  });
+
+  group('archived tasks', () {
+    /// A Work task archived from [from] at [at].
+    Future<String> archivedTask(
+      String title,
+      DateTime at, {
+      TaskStatus from = TaskStatus.inProgress,
+    }) async {
+      final id = await tasks.create(title: title, environment: work);
+      await tasks.setStatus(id, from);
+      await tasks.archive([id]);
+      await db.customUpdate(
+        'UPDATE tasks SET archived_at = ? WHERE id = ?',
+        variables: [Variable.withDateTime(at), Variable.withString(id)],
+      );
+      return id;
+    }
+
+    testWidgets('a group of their own, apart from deleted tasks; no Delete '
+        'forever', (tester) async {
+      final gone = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      final id = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      expect(find.byKey(const Key('archive-group-task')), findsOneWidget);
+      expect(
+        find.byKey(const Key('archive-group-archivedTask')),
+        findsOneWidget,
+      );
+      expect(find.text('Archived tasks'), findsOneWidget);
+      expect(row('task:$gone'), findsOneWidget);
+      expect(row('archivedTask:$id'), findsOneWidget);
+      expect(find.text('archived yesterday'), findsOneWidget);
+      expect(
+        find.text('Unarchived, it goes back to In Progress'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+        findsOneWidget,
+      );
+      expect(find.text('Unarchive'), findsOneWidget);
+      expect(
+        find.byKey(ValueKey('archive-purge-archivedTask:$id')),
+        findsNothing,
+      );
+      // Delete on its row does nothing: it isn't deleted.
+      await tester.tap(find.byKey(ValueKey('archive-title-archivedTask:$id')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(find.byKey(const Key('archive-purge-dialog')), findsNothing);
+      expect((await task(tester, id)).status, TaskStatus.archived);
+    });
+
+    testWidgets('Unarchive puts it back as it was; Undo archives it again', (
+      tester,
+    ) async {
+      final id = await archivedTask(
+        'Pick a font',
+        DateTime(2030, 3, 9),
+        from: TaskStatus.waiting,
+      );
+      await open(tester);
+      await tester.tap(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+      );
+      await settleApp(tester);
+      expect((await task(tester, id)).status, TaskStatus.waiting);
+      expect(
+        find.text(
+          'Unarchived “Pick a font”: it’s back in your tasks, Waiting.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('archivedTask:$id'), findsNothing);
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await task(tester, id)).status, TaskStatus.archived);
+      expect(row('archivedTask:$id'), findsOneWidget);
+    });
+
+    testWidgets('R on a focused row unarchives; the next row gets the keys', (
+      tester,
+    ) async {
+      final first = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      final second = await archivedTask('Old idea', DateTime(2030, 3, 2));
+      await open(tester);
+      await tester.tap(
+        find.byKey(ValueKey('archive-title-archivedTask:$first')),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await settleApp(tester);
+      expect((await task(tester, first)).status, TaskStatus.inProgress);
+      expect(focused(), 'archive-archivedTask:$second');
+    });
+
+    testWidgets('unarchived elsewhere meanwhile: says so', (tester) async {
+      final id = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.runAsync(() => tasks.unarchive([id]));
+      await tester.tap(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+      );
+      await settleApp(tester);
+      expect(find.textContaining('is no longer archived'), findsOneWidget);
+    });
+
+    testWidgets('only archived tasks: no Empty button', (tester) async {
+      await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      expect(find.byKey(const Key('archive-empty-button')), findsNothing);
+    });
+
+    testWidgets('Empty leaves them and says so', (tester) async {
+      final gone = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      final id = await archivedTask('Pick a font', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.tap(find.byKey(const Key('archive-empty-button')));
+      await settleApp(tester);
+      expect(
+        find.text('1 archived task stays: it isn’t deleted'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('archive-empty-understood')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await settleApp(tester);
+      expect(await tester.runAsync(() => tasks.getTask(gone)), isNull);
+      expect((await task(tester, id)).status, TaskStatus.archived);
+      expect(row('archivedTask:$id'), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window with long titles and many rows', (
+      tester,
+    ) async {
+      final long = ('Collect the signed contracts from the suppliers ' * 6)
+          .trim();
+      final id = await archivedTask(long, DateTime(2030, 3, 9));
+      for (var i = 0; i < 15; i++) {
+        await archivedTask('Task number $i', DateTime(2030, 3, 1 + i % 9));
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        final button = find.byKey(ValueKey('archive-restore-archivedTask:$id'));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+      }
+    });
+
+    testWidgets('the tooltips say what Unarchive, its project link and Empty '
+        'do', (tester) async {
+      final project = await projects.create(
+        name: 'Website relaunch',
+        environment: work,
+      );
+      final id = await tasks.create(
+        title: 'Pick a font',
+        environment: work,
+        projectId: project,
+      );
+      await tasks.archive([id]);
+      await projects.softDelete(project);
+      await open(tester);
+      expect(
+        find.byTooltip(
+          'Unarchive “Pick a font” (R). Archived tasks aren’t deleted: to '
+          'delete one, unarchive it first.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip(
+          'Its project, “Website relaunch”, is deleted too. Unarchiving this '
+          "doesn't bring the project back: go to it to restore it as well.",
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip(
+          'Delete every deleted item shown here forever, asking first; '
+          'archived tasks stay',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('large text: the project link wraps rather than being cut', (
+      tester,
+    ) async {
+      final project = await projects.create(
+        name: 'Website relaunch',
+        environment: work,
+      );
+      final id = await tasks.create(
+        title: 'Pick a font for the new homepage',
+        environment: work,
+        projectId: project,
+      );
+      await tasks.archive([id]);
+      await projects.softDelete(project);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await open(tester, size: const Size(1100, 700));
+      expect(tester.takeException(), isNull);
+      final link = tester.renderObject<RenderParagraph>(
+        find.text('project deleted too'),
+      );
+      expect(link.didExceedMaxLines, isFalse);
+    });
+
+    testWidgets('restoring a deleted task that was archived says where it '
+        'went', (tester) async {
+      final id = await tasks.create(title: 'Old idea', environment: work);
+      await tasks.archive([id]);
+      await tasks.softDelete([id]);
+      await open(tester);
+      expect(
+        find.byKey(ValueKey('archive-was-archived-task:$id')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(ValueKey('archive-restore-task:$id')));
+      await settleApp(tester);
+      expect(
+        find.text(
+          'Restored “Old idea”, still archived: it’s back among your archived '
+          'tasks.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('archivedTask:$id'), findsOneWidget);
     });
   });
 }

@@ -24,9 +24,13 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/analytics/application/analytics.dart';
+import 'package:personal_os/features/analytics/application/breakdowns.dart';
+import 'package:personal_os/features/habits/application/habits.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -79,7 +83,129 @@ Future<void> _seed(AppDatabase db) async {
     title: 'Still open: plan the team offsite',
     environment: LifeEnvironment.work,
   );
+  await _seedHabitsAndProjects(db);
 }
+
+/// Made-up habits (one archived ten days ago, one added last week) ticked
+/// in a steady rhythm, and active projects at different stages.
+Future<void> _seedHabitsAndProjects(
+  AppDatabase db, {
+  bool long = false,
+  bool withProjects = true,
+}) async {
+  final today = DateTime(_now.year, _now.month, _now.day);
+  final habits = HabitRepository(db);
+  String name(String s) =>
+      long ? '$s, every single day without fail, whatever happens' : s;
+  final habitSpecs = [
+    ('Read 20 pages', HabitSchedule.daily, LifeEnvironment.personal, 9, 0),
+    ('Morning walk', HabitSchedule.daily, LifeEnvironment.personal, 5, 0),
+    ('Stretch', HabitSchedule.weekly, LifeEnvironment.personal, 3, 0),
+    ('Practise guitar', HabitSchedule.custom, LifeEnvironment.personal, 4, 0),
+    ('Drink water', HabitSchedule.daily, LifeEnvironment.personal, 7, 0),
+    ('Inbox zero', HabitSchedule.daily, LifeEnvironment.work, 3, 0),
+    ('Plan the week', HabitSchedule.weekly, LifeEnvironment.work, 8, 0),
+    ('Journal', HabitSchedule.daily, LifeEnvironment.personal, 8, 10),
+    ('Learn Spanish', HabitSchedule.daily, LifeEnvironment.personal, 6, -1),
+  ];
+  for (final (i, (title, schedule, env, rhythm, archivedAgo))
+      in habitSpecs.indexed) {
+    final id = await habits.create(
+      name: name(title),
+      environment: env,
+      schedule: schedule,
+      timesPerWeek: schedule == HabitSchedule.weekly ? 2 + i % 2 : 3,
+      weekdayMask: schedule == HabitSchedule.custom ? 1 | 4 | 16 : 127,
+      color: [
+        0xFF4D8DFF,
+        0xFF34C38F,
+        0xFFF5A524,
+        0xFFA78BFA,
+        0xFF22D3EE,
+        0xFFF472B6,
+      ][i % 6],
+    );
+    // Done on the days the rhythm hits: [rhythm] out of every 10 (since
+    // it was added).
+    for (var d = 0; d < (archivedAgo < 0 ? 7 : 100); d++) {
+      if ((d * 7 + i) % 10 < rhythm) {
+        await habits.setDone(
+          id,
+          DateTime(today.year, today.month, today.day - d),
+          true,
+          today: today,
+        );
+      }
+    }
+    final added = archivedAgo < 0
+        ? DateTime(today.year, today.month, today.day - 6)
+        : DateTime(today.year - 1, today.month, today.day);
+    await habits.update(
+      id,
+      HabitsCompanion(
+        createdAt: Value(added),
+        archivedAt: Value(
+          archivedAgo > 0
+              ? DateTime(today.year, today.month, today.day - archivedAgo, 20)
+              : null,
+        ),
+      ),
+    );
+  }
+
+  if (!withProjects) return;
+  final projects = ProjectRepository(db, ActivityRepository(db));
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  final projectSpecs = [
+    ('Website relaunch', LifeEnvironment.work, 12, 8, 0xFF4D8DFF),
+    ('Quarterly plan', LifeEnvironment.work, 3, 6, 0xFF34C38F),
+    ('Workshop with Alex Doe', LifeEnvironment.work, 2, 2, 0xFFF5A524),
+    ('Garden beds', LifeEnvironment.personal, 5, 1, 0xFF22D3EE),
+    ('Kitchen repaint', LifeEnvironment.personal, 0, 4, 0xFFF472B6),
+    ('Team offsite', LifeEnvironment.work, 1, 6, 0xFFA78BFA),
+    ('Reading list', LifeEnvironment.personal, 8, 22, 0xFF34C38F),
+    ('Photo archive', LifeEnvironment.personal, 0, 0, 0xFF4D8DFF),
+  ];
+  for (final (i, (title, env, done, open, color)) in projectSpecs.indexed) {
+    final id = await projects.create(
+      name: name(title),
+      environment: env,
+      color: color,
+    );
+    for (var n = 0; n < done + open; n++) {
+      final t = await tasks.create(
+        title: '${_titles[n % _titles.length]} ($title)',
+        environment: env,
+        projectId: id,
+      );
+      if (n < done) {
+        await tasks.update(
+          t,
+          TasksCompanion(
+            status: const Value(TaskStatus.completed),
+            // Spread over the last ten weeks.
+            completedAt: Value(
+              DateTime(_now.year, _now.month, _now.day - (n * 9 + i) % 70, 15),
+            ),
+          ),
+        );
+      }
+    }
+  }
+  await projects.create(
+    name: 'Someday: a boat',
+    environment: LifeEnvironment.personal,
+    status: ProjectStatus.planning,
+  );
+}
+
+/// Habits only: the Projects card is empty.
+Future<void> _seedHabitsOnly(AppDatabase db) =>
+    _seedHabitsAndProjects(db, withProjects: false);
+
+/// Habits and projects with very long names, nothing else.
+Future<void> _seedLong(AppDatabase db) =>
+    _seedHabitsAndProjects(db, long: true);
 
 /// One task finished today, nothing else.
 Future<void> _seedOne(AppDatabase db) async {
@@ -277,6 +403,144 @@ Future<void> main() async {
           await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
           await tester.tap(find.text('PERSONAL').first);
           await shot('04_30days_personal');
+        },
+      );
+    });
+
+    Future<void> toCards(WidgetTester tester) async {
+      final scrollable = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('analytics-body')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      // (the list learns its full length as it builds: jump until it stays)
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      }
+      await tester.pump();
+    }
+
+    testWidgets('analytics $combo: habits and projects', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        steps: (shot) async {
+          await shot('10_page_7days');
+          await toCards(tester);
+          await shot('11_cards_7days');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+          await toCards(tester);
+          await shot('12_cards_30days');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+          await toCards(tester);
+          await shot('13_cards_12weeks');
+          // The keyboard cursor on the habits list, one row down.
+          for (
+            var n = 0;
+            n < 60 &&
+                FocusManager.instance.primaryFocus?.debugLabel != 'MeterList';
+            n++
+          ) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await toCards(tester);
+          await shot('14_cards_keyboard');
+          await tester.tap(find.text('WORK').first);
+          await toCards(tester);
+          await shot('15_cards_work');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: cards, empty', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('16_cards_empty');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: cards, long names, large text', (
+      tester,
+    ) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedLong,
+        textScale: 1.5,
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('17_cards_long_large_text');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: cards loading', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        overrides: [
+          analyticsHabitsProvider.overrideWith((ref) => const AsyncLoading()),
+          analyticsProjectsProvider.overrideWith((ref) => const AsyncLoading()),
+        ],
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('18_cards_loading');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: a card error', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seed,
+        overrides: [
+          habitDoneDaysProvider.overrideWith(
+            (ref) => Stream<Map<String, Set<String>>>.error(
+              StateError('database is locked'),
+            ),
+          ),
+        ],
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('19_cards_error');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: Personal, one card empty', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedHabitsOnly,
+        steps: (shot) async {
+          await tester.tap(find.text('PERSONAL').first);
+          await toCards(tester);
+          await shot('20_personal_one_empty');
         },
       );
     });

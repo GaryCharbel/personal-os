@@ -24,11 +24,17 @@ class ProjectActions {
 
   ProjectRepository get _repo => _container.read(projectRepositoryProvider);
 
-  Future<T?> _guard<T>(String what, Future<T> Function() op) async {
+  /// [what] is for the person and may quote a name; the log gets [logAs]
+  /// instead when given.
+  Future<T?> _guard<T>(
+    String what,
+    Future<T> Function() op, {
+    String? logAs,
+  }) async {
     try {
       return await op();
     } on Object catch (e, st) {
-      log.error('project action failed: $what', e, st);
+      log.error('project action failed: ${logAs ?? what}', e, st);
       if (_messenger.mounted) {
         Toast.errorOn(
           _messenger,
@@ -122,8 +128,11 @@ class ProjectActions {
   }
 
   /// Takes [tag] off project [id].
-  Future<void> removeTag(String id, Tag tag) =>
-      _guard('remove #${tag.name}', () => _repo.removeTag(id, tag.id));
+  Future<void> removeTag(String id, Tag tag) => _guard(
+    'remove #${tag.name}',
+    () => _repo.removeTag(id, tag.id),
+    logAs: 'remove the tag',
+  );
 
   /// Saves project [id]'s notes. True when they're saved; otherwise it
   /// said why (and what was typed stays). [quiet]: a project that's gone

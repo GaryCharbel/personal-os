@@ -373,6 +373,19 @@ void main() {
     expect(find.byKey(const Key('habit-editor')), findsOneWidget);
   });
 
+  testWidgets('archived with a click: focus stays put, no other habit’s '
+      'Archive is focused (so none shows the focus outline)', (tester) async {
+    final gym = await add('Gym');
+    final reading = await add('Reading');
+    await open(tester);
+    final before = FocusManager.instance.primaryFocus;
+    await tester.tap(find.byKey(ValueKey('habit-archive-$gym')));
+    await settleApp(tester);
+    expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
+    expect(focusOf(tester, 'habit-archive-$reading').hasFocus, isFalse);
+    expect(FocusManager.instance.primaryFocus, before);
+  });
+
   testWidgets('a double click on Archive archives it once, quietly', (
     tester,
   ) async {

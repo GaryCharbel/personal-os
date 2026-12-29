@@ -14,12 +14,15 @@ IconData archiveKindIcon(ArchiveKind k) => switch (k) {
   ArchiveKind.reminder => Icons.notifications_rounded,
   ArchiveKind.note => Icons.sticky_note_2_rounded,
   ArchiveKind.habit => Icons.repeat_rounded,
+  ArchiveKind.inbox => Icons.inbox_rounded,
+  ArchiveKind.archivedTask => Icons.inventory_2_rounded,
 };
 
 /// One deleted thing: what it is, when it was deleted, Restore and Delete
 /// forever. The row is a tab stop of its own (R restores it, Delete deletes
 /// it forever, asking first); [focusNode] lets the page move the keyboard
-/// to it. When the row is narrow (a small window, large text) the buttons
+/// to it. An archived task (not deleted) has Unarchive (R) only. When the
+/// row is narrow (a small window, large text) the buttons
 /// show only their icons, with tooltips.
 class ArchiveRow extends StatelessWidget {
   const ArchiveRow({
@@ -29,7 +32,7 @@ class ArchiveRow extends StatelessWidget {
     required this.now,
     required this.showEnvironment,
     required this.onRestore,
-    required this.onDeleteForever,
+    this.onDeleteForever,
     required this.onShowParent,
   });
 
@@ -41,8 +44,9 @@ class ArchiveRow extends StatelessWidget {
   final bool showEnvironment;
   final VoidCallback onRestore;
 
-  /// Asks, then deletes it for good.
-  final VoidCallback onDeleteForever;
+  /// Asks, then deletes it for good; null for an archived task (no such
+  /// button, and Delete does nothing).
+  final VoidCallback? onDeleteForever;
 
   /// Goes to the row of the project or task that's deleted too.
   final VoidCallback onShowParent;
@@ -55,7 +59,9 @@ class ArchiveRow extends StatelessWidget {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.keyR && key != LogicalKeyboardKey.delete) {
+    final delete = onDeleteForever;
+    if (key != LogicalKeyboardKey.keyR &&
+        (key != LogicalKeyboardKey.delete || delete == null)) {
       return KeyEventResult.ignored;
     }
     final keys = HardwareKeyboard.instance;
@@ -65,7 +71,7 @@ class ArchiveRow extends StatelessWidget {
         keys.isShiftPressed) {
       return KeyEventResult.ignored;
     }
-    key == LogicalKeyboardKey.delete ? onDeleteForever() : onRestore();
+    key == LogicalKeyboardKey.delete ? delete!() : onRestore();
     return KeyEventResult.handled;
   }
 
@@ -73,7 +79,7 @@ class ArchiveRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final e = entry;
-    final ago = 'deleted ${timeAgo(e.deletedAt, now)}';
+    final ago = '${archiveVerb(e)} ${timeAgo(e.deletedAt, now)}';
     final shape = BorderRadius.circular(Radii.md);
     return Focus(
       focusNode: focusNode,
@@ -81,7 +87,7 @@ class ArchiveRow extends StatelessWidget {
       child: Semantics(
         container: true,
         label: [
-          '${e.kind.noun} ${e.title}',
+          '${e.kind.noun} ${e.hoverText}',
           ago,
           ?e.detail,
           if (e.wasArchived) 'archived before it was deleted',
@@ -128,12 +134,14 @@ class ArchiveRow extends StatelessWidget {
                         compact: narrow(restoreCompactBelow),
                         onPressed: onRestore,
                       ),
-                      const SizedBox(width: Insets.sm),
-                      _DeleteForeverButton(
-                        entry: e,
-                        compact: narrow(purgeCompactBelow),
-                        onPressed: onDeleteForever,
-                      ),
+                      if (onDeleteForever case final purge?) ...[
+                        const SizedBox(width: Insets.sm),
+                        _DeleteForeverButton(
+                          entry: e,
+                          compact: narrow(purgeCompactBelow),
+                          onPressed: purge,
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -159,7 +167,7 @@ class ArchiveRow extends StatelessWidget {
           children: [
             Flexible(
               child: Tooltip(
-                message: e.title,
+                message: e.hoverText,
                 waitDuration: const Duration(milliseconds: 500),
                 child: Text(
                   e.title,
@@ -173,17 +181,20 @@ class ArchiveRow extends StatelessWidget {
                 ),
               ),
             ),
-            // A habit archived before it was deleted: not the same as the
-            // Habits page's archived ones, so it says where it goes back.
+            // A habit or task archived before it was deleted: not the same
+            // as an archived one, so it says where it goes back.
             if (e.wasArchived) ...[
               const SizedBox(width: Insets.sm),
               // (shrinks with an ellipsis when the row is short of room)
               Flexible(
                 child: Tooltip(
-                  message:
-                      'It was archived before it was deleted. Restored, it '
-                      'stays archived: Show archived habits on the Habits '
-                      'page lists it.',
+                  message: e.kind == ArchiveKind.task
+                      ? 'It was archived before it was deleted. Restored, it '
+                            'stays archived: it goes back among the archived '
+                            'tasks on this page.'
+                      : 'It was archived before it was deleted. Restored, it '
+                            'stays archived: Show archived habits on the '
+                            'Habits page lists it.',
                   child: Pill(
                     key: ValueKey('archive-was-archived-${e.key}'),
                     label: 'archived before it was deleted',
@@ -196,30 +207,27 @@ class ArchiveRow extends StatelessWidget {
           ],
         ),
         const SizedBox(height: Insets.xs),
-        Row(
+        // Wraps when short of room (large text), so the link to a deleted
+        // project or task goes onto a line of its own rather than being cut.
+        Wrap(
+          spacing: Insets.sm,
+          runSpacing: Insets.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (showEnvironment) ...[
+            // (an Inbox item with no side has none; its detail says so)
+            if (showEnvironment && e.environment != null)
               Pill(
-                label: e.environment.label,
-                color: AppPalette.environment(e.environment),
+                label: e.environment!.label,
+                color: AppPalette.environment(e.environment!),
               ),
-              const SizedBox(width: Insets.sm),
-            ],
-            Flexible(
-              child: Text(
-                ago,
-                key: ValueKey('archive-ago-${e.key}'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: meta,
-              ),
+            Text(
+              ago,
+              key: ValueKey('archive-ago-${e.key}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: meta,
             ),
-            if (e.parentDeleted) ...[
-              const SizedBox(width: Insets.sm),
-              Flexible(
-                child: _ParentLink(entry: e, onTap: onShowParent),
-              ),
-            ],
+            if (e.parentDeleted) _ParentLink(entry: e, onTap: onShowParent),
           ],
         ),
         // A line of its own, so neither it nor when it was deleted is cut
@@ -261,7 +269,8 @@ class _ParentLink extends StatelessWidget {
         : '';
     return Tooltip(
       message:
-          'Its $what, “$name”, is deleted too. Restoring this '
+          'Its $what, “$name”, is deleted too. '
+          '${entry.kind.isDeleted ? 'Restoring' : 'Unarchiving'} this '
           "doesn't bring the $what back: go to it to restore it as well."
           '$quiet',
       child: TextButton.icon(
@@ -281,9 +290,10 @@ class _ParentLink extends StatelessWidget {
           isTask ? Icons.link_off_rounded : Icons.folder_off_rounded,
           size: 15,
         ),
+        // (on a line of its own when short of room; two lines at most)
         label: Text(
           '$what deleted too',
-          maxLines: 1,
+          maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -319,7 +329,8 @@ ButtonStyle archiveFocusOutline(Color color, {BorderSide? side, Color? tint}) =>
       }),
     );
 
-/// Restore: outlined, with its label unless [compact].
+/// Restore (Unarchive for an archived task): outlined, with its label
+/// unless [compact].
 class _RestoreButton extends StatelessWidget {
   const _RestoreButton({
     required this.entry,
@@ -334,10 +345,18 @@ class _RestoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final key = ValueKey('archive-restore-${entry.key}');
-    const icon = Icon(Icons.restore_rounded, size: 18);
+    final deleted = entry.kind.isDeleted;
+    final verb = deleted ? 'Restore' : 'Unarchive';
+    final icon = Icon(
+      deleted ? Icons.restore_rounded : Icons.unarchive_rounded,
+      size: 18,
+    );
     final focus = archiveFocusOutline(context.glass.accent);
     return Tooltip(
-      message: 'Restore “${entry.title}” (R)',
+      message: deleted
+          ? 'Restore “${entry.quote}” (R)'
+          : 'Unarchive “${entry.quote}” (R). Archived tasks aren’t deleted: '
+                'to delete one, unarchive it first.',
       child: compact
           ? IconButton.outlined(
               key: key,
@@ -349,7 +368,7 @@ class _RestoreButton extends StatelessWidget {
               key: key,
               onPressed: onPressed,
               icon: icon,
-              label: const Text('Restore'),
+              label: Text(verb),
               style: focus,
             ),
     );
@@ -376,7 +395,7 @@ class _DeleteForeverButton extends StatelessWidget {
     final side = BorderSide(color: danger.withValues(alpha: 0.7), width: 1.5);
     const icon = Icon(Icons.delete_forever_rounded, size: 18);
     return Tooltip(
-      message: 'Delete “${entry.title}” forever, asking first (Delete)',
+      message: 'Delete “${entry.quote}” forever, asking first (Delete)',
       child: compact
           ? IconButton.outlined(
               key: key,

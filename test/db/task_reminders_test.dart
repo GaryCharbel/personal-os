@@ -667,6 +667,31 @@ void main() {
       expect(replans, 0);
     });
 
+    test(
+      'saving an editor opened before the move keeps the new side',
+      () async {
+        final t = await workTaskWithThree();
+        // The editor's draft was filled while the task was still on Work.
+        final draft = (await reminders.getReminder(t.active))!;
+        await tasks.moveToEnvironment([t.task], LifeEnvironment.personal);
+        expect(
+          await reminders.edit(
+            t.active,
+            title: 'Send the brief',
+            environment: draft.environment,
+            remindAt: draft.remindAt,
+            recurrence: null,
+            notes: 'Ask Alex Doe',
+          ),
+          isTrue,
+        );
+        final r = (await reminders.getReminder(t.active))!;
+        expect(r.environment, LifeEnvironment.personal, reason: "its task's");
+        expect(r.title, 'Send the brief');
+        expect(r.notes, 'Ask Alex Doe');
+      },
+    );
+
     test('a project move takes its tasks\' reminders', () async {
       final projects = ProjectRepository(db, ActivityRepository(db));
       final project = await projects.create(

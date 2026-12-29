@@ -12,8 +12,9 @@ import 'archive_row.dart';
 import 'purge_dialog.dart';
 
 /// Everything deleted, by kind, most recently deleted first, each with
-/// Restore and Delete forever; Empty deletes everything shown forever.
-/// Follows the Work/Personal view.
+/// Restore and Delete forever; then the archived tasks (not deleted), each
+/// with Unarchive only. Empty deletes every deleted item shown forever;
+/// archived tasks stay. Follows the Work/Personal view.
 class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
 
@@ -241,7 +242,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
           PageHeader(
             title: 'Archive',
             actions: [
-              if (page.value?.isNotEmpty ?? false)
+              // (only archived tasks: nothing for Empty to delete)
+              if (page.value?.any((g) => g.kind.isDeleted) ?? false)
                 _EmptyButton(
                   focusNode: _emptyFocus,
                   busy: _emptying,
@@ -250,19 +252,25 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 ),
             ],
             info:
-                'What you delete lands here: ${archiveKindsInWords()}, the '
-                'most recently deleted first. An archived habit isn’t here: it stays on the '
-                'Habits page, under Show archived habits; a deleted one '
-                'that was archived first comes back archived. '
-                'Follows the Work/Personal view. Restore one with its '
-                'button, or with R on its row (Tab moves between rows); '
-                'Undo deletes it again. Something whose project or task is '
-                'deleted too comes back without it: restore that as well to '
-                'put it back in. Delete forever (or Delete on its row) asks '
-                'first, saying what goes with it; that has no Undo. Empty '
-                'deletes everything on the page forever (in the Work or '
-                'Personal view, only that view’s), asking first with the '
-                'totals.',
+                'Two kinds of groups. Deleted things land here: '
+                '${archiveKindsInWords()}, the most recently deleted first. '
+                'Restore one with its button, or with R on its row (Tab '
+                'moves between rows); Undo deletes it again. Something whose '
+                'project or task is deleted too comes back without it: '
+                'restore that as well to put it back in. Delete forever (or '
+                'Delete on its row) asks first, saying what goes with it; '
+                'that has no Undo. Empty deletes every deleted thing on the '
+                'page forever (in the Work or Personal view, only that '
+                'view’s), asking first with the totals. '
+                'Archived tasks are a group of their own: they aren’t '
+                'deleted, just put away from the Tasks page. Unarchive one '
+                '(or R) to put it back with the status it had; Empty leaves '
+                'them, and to delete one for good, unarchive and delete it '
+                'first. An archived habit isn’t here at all: it stays on the '
+                'Habits page, under Show archived habits; a deleted habit '
+                'that was archived first comes back archived. Follows the '
+                'Work/Personal view; an Inbox item kept without a side '
+                'shows in both.',
           ),
           Expanded(
             child: page.when(
@@ -357,7 +365,9 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                                 now: now,
                                 showEnvironment: allShown,
                                 onRestore: () => _restore(e),
-                                onDeleteForever: () => _deleteForever(e),
+                                onDeleteForever: e.kind.isDeleted
+                                    ? () => _deleteForever(e)
+                                    : null,
                                 onShowParent: () => _showParent(e),
                               ),
                             );
@@ -422,9 +432,10 @@ class _EmptyButton extends StatelessWidget {
       message: busy
           ? 'Emptying the Archive…'
           : env == null
-          ? 'Delete everything in the Archive forever, asking first'
-          : 'Delete every ${env.label} item in the Archive forever, asking '
-                'first',
+          ? 'Delete every deleted item shown here forever, asking first; '
+                'archived tasks stay'
+          : 'Delete every deleted item shown in ${env.label} forever, '
+                'asking first; archived tasks stay',
       child: OutlinedButton.icon(
         key: const Key('archive-empty-button'),
         focusNode: focusNode,

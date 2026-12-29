@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -128,8 +129,290 @@ Habit _habit(
   archivedAt: archivedAt,
 );
 
+InboxItem _inbox(
+  String id,
+  DateTime? deletedAt, {
+  String content = 'Call the plumber',
+  InboxKind kind = InboxKind.task,
+  LifeEnvironment? env,
+  DateTime? processedAt,
+}) => InboxItem(
+  id: id,
+  createdAt: _made,
+  updatedAt: _made,
+  deletedAt: deletedAt,
+  content: content,
+  kind: kind,
+  environment: env,
+  processedAt: processedAt,
+);
+
 void main() {
   DateTime day(int d, [int hour = 9]) => DateTime(2026, 12, d, hour);
+
+  group('deleted Inbox items', () {
+    test('a group after habits, before archived tasks, newest first', () {
+      final groups = archiveGroupsOf(
+        habits: [(habit: _habit('h', day(2)), loggedDays: 1)],
+        archivedTasks: [_task('a', null).copyWith(status: TaskStatus.archived)],
+        inboxItems: [
+          _inbox('old', day(1), env: _work, kind: InboxKind.idea),
+          _inbox('live', null),
+          _inbox('new', day(5), content: 'Buy stamps\nand envelopes'),
+        ],
+      );
+      expect(groups.map((g) => g.kind), [
+        ArchiveKind.habit,
+        ArchiveKind.inbox,
+        ArchiveKind.archivedTask,
+      ]);
+      final rows = groups[1].entries;
+      expect(rows.map((e) => e.key), ['inbox:new', 'inbox:old']);
+      // The first line as its title, the whole text in its tooltip.
+      expect(rows.first.title, 'Buy stamps');
+      expect(rows.first.fullText, 'Buy stamps\nand envelopes');
+      expect(rows.first.environment, isNull);
+      expect(rows.first.detail, 'Task · no side, so in both views');
+      expect(rows.last.detail, 'Idea');
+      expect(rows.last.environment, _work);
+      expect(ArchiveKind.inbox.label, 'Inbox');
+    });
+
+    test('a processed item is not a deleted one: left out', () {
+      final groups = archiveGroupsOf(
+        inboxItems: [_inbox('p', day(3), processedAt: day(2))],
+      );
+      expect(groups, isEmpty);
+    });
+
+    test('one with no side shows in both views', () {
+      final items = [
+        _inbox('w', day(2), env: _work),
+        _inbox('p', day(2), env: _personal),
+        _inbox('n', day(2)),
+      ];
+      List<String> ids(LifeEnvironment? env) => [
+        for (final g in archiveGroupsOf(inboxItems: items, env: env))
+          for (final e in g.entries) e.id,
+      ];
+      expect(ids(null), unorderedEquals(['w', 'p', 'n']));
+      expect(ids(_work), unorderedEquals(['w', 'n']));
+      expect(ids(_personal), unorderedEquals(['p', 'n']));
+    });
+
+    test('emptying one view with no-side Inbox items: every text true', () {
+      // In the Work view: 1 note, and 3 Inbox items of which 2 have no side
+      // (they show in Personal too, and go).
+      const impact = EmptyImpact(
+        items: {EntityType.note: 1, EntityType.inbox: 3},
+        noSide: 2,
+      );
+      const work = LifeEnvironment.work;
+      expect(
+        emptyTitle(impact, work),
+        'Delete all 4 items shown in Work forever?',
+      );
+      expect(emptyItems(impact, work), [
+        '1 note',
+        '3 Inbox items, 2 with no side (also shown in Personal)',
+      ]);
+      expect(emptyKept(impact, work), [
+        'Everything else deleted in Personal stays in the Archive',
+      ]);
+      expect(
+        emptyDone(4, work, noSide: 2),
+        'Deleted 4 items shown in Work forever, 2 of them with no side. '
+        'Nothing shown in Work is left in the Archive.',
+      );
+      const one = EmptyImpact(items: {EntityType.inbox: 1}, noSide: 1);
+      expect(
+        emptyTitle(one, LifeEnvironment.personal),
+        'Delete the item shown in Personal forever?',
+      );
+      expect(emptyItems(one, LifeEnvironment.personal), [
+        '1 Inbox item, with no side (also shown in Work)',
+      ]);
+      expect(
+        emptyDone(1, LifeEnvironment.personal, noSide: 1),
+        'Deleted 1 item shown in Personal forever, with no side. Nothing '
+        'shown in Personal is left in the Archive.',
+      );
+      // None without a side: the wording as before.
+      const plain = EmptyImpact(items: {EntityType.inbox: 2});
+      expect(
+        emptyTitle(plain, work),
+        'Delete all 2 Work items in the Archive forever?',
+      );
+      expect(emptyItems(plain, work), ['2 Inbox items']);
+      expect(emptyKept(plain, work), [
+        'Everything deleted in Personal stays in the Archive',
+      ]);
+      expect(
+        emptyDone(2, work),
+        'Deleted 2 Work items forever. Nothing in Work is left in the '
+        'Archive.',
+      );
+      // A no-side count is a change too.
+      expect(
+        impact ==
+            const EmptyImpact(items: {EntityType.note: 1, EntityType.inbox: 3}),
+        isFalse,
+      );
+    });
+
+    test('a long text is capped for its tooltip and screen reader', () {
+      final long = 'x' * 4000;
+      final e = archiveGroupsOf(
+        inboxItems: [_inbox('i', day(2), content: long)],
+      ).single.entries.single;
+      expect(e.hoverText, '${'x' * 500}…');
+      final short = archiveGroupsOf(
+        inboxItems: [_inbox('s', day(2), content: 'Buy stamps')],
+      ).single.entries.single;
+      expect(short.hoverText, 'Buy stamps');
+      expect(
+        archiveGroupsOf(
+          tasks: [_task('t', day(2))],
+        ).single.entries.single.hoverText,
+        'Task t',
+      );
+    });
+
+    test('in words: quoted short, restored as waiting, counted', () {
+      const long =
+          'Ask the landlord about the boiler service and the window '
+          'in the back room';
+      final e = archiveGroupsOf(
+        inboxItems: [_inbox('i', day(2), content: long)],
+      ).single.entries.single;
+      expect(e.quote, 'Ask the landlord about the boiler servi…');
+      expect(
+        restoredMessage(e),
+        'Restored “Ask the landlord about the boiler servi…”. It’s back in '
+        'your Inbox, waiting.',
+      );
+      expect(
+        emptyItems(
+          const EmptyImpact(items: {EntityType.inbox: 2, EntityType.note: 1}),
+        ),
+        ['1 note', '2 Inbox items'],
+      );
+      expect(emptyItems(const EmptyImpact(items: {EntityType.inbox: 1})), [
+        '1 Inbox item',
+      ]);
+    });
+  });
+
+  group('archived tasks', () {
+    Task archived(
+      String id,
+      DateTime at, {
+      TaskStatus from = TaskStatus.inProgress,
+      LifeEnvironment env = _work,
+      String? projectId,
+    }) => _task(id, null, env: env, projectId: projectId).copyWith(
+      status: TaskStatus.archived,
+      archivedAt: Value(at),
+      archivedFrom: Value(from),
+    );
+
+    test('their own group, last, apart from deleted tasks', () {
+      final groups = archiveGroupsOf(
+        tasks: [_task('gone', day(3))],
+        habits: [(habit: _habit('h', day(2)), loggedDays: 1)],
+        archivedTasks: [
+          archived('old', day(1), from: TaskStatus.waiting),
+          archived('new', day(5)),
+        ],
+      );
+      expect(groups.map((g) => g.kind), [
+        ArchiveKind.task,
+        ArchiveKind.habit,
+        ArchiveKind.archivedTask,
+      ]);
+      final rows = groups.last.entries;
+      expect(rows.map((e) => e.key), ['archivedTask:new', 'archivedTask:old']);
+      expect(rows.first.deletedAt, day(5));
+      expect(rows.first.detail, 'Unarchived, it goes back to In Progress');
+      expect(rows.last.detail, 'Unarchived, it goes back to Waiting');
+      expect(ArchiveKind.archivedTask.label, 'Archived tasks');
+      expect(ArchiveKind.archivedTask.isDeleted, isFalse);
+      expect(ArchiveKind.task.isDeleted, isTrue);
+    });
+
+    test('one whose project is deleted says so', () {
+      final e = archiveGroupsOf(
+        projects: [_project('p', day(2))],
+        archivedTasks: [archived('a', day(1), projectId: 'p')],
+      ).last.entries.single;
+      expect(e.parentDeleted, isTrue);
+      expect(e.parentKey, 'project:p');
+    });
+
+    test('follows the Work/Personal view', () {
+      final list = [
+        archived('w', day(1)),
+        archived('p', day(1), env: _personal),
+      ];
+      expect(
+        archiveGroupsOf(
+          archivedTasks: list,
+          env: _personal,
+        ).single.entries.single.id,
+        'p',
+      );
+    });
+
+    test('a deleted task that was archived: restored, still archived', () {
+      final e = archiveGroupsOf(
+        tasks: [_task('t', day(3)).copyWith(status: TaskStatus.archived)],
+      ).single.entries.single;
+      expect(e.wasArchived, isTrue);
+      expect(
+        restoredMessage(e),
+        'Restored “Task t”, still archived: it’s back among your archived '
+        'tasks.',
+      );
+      expect(
+        archiveGroupsOf(
+          tasks: [_task('u', day(3))],
+        ).single.entries.single.wasArchived,
+        isFalse,
+      );
+    });
+
+    test('in words: archived, unarchived, and kept by Empty', () {
+      final e = archiveGroupsOf(
+        archivedTasks: [archived('a', day(1))],
+      ).single.entries.single;
+      expect(archiveVerb(e), 'archived');
+      expect(
+        restoredMessage(e),
+        'Unarchived “Task a”: it’s back in your tasks, In Progress.',
+      );
+      expect(
+        archiveKindsInWords(),
+        'tasks, projects, events, reminders, notes, habits and Inbox items',
+      );
+      expect(
+        emptyItems(
+          const EmptyImpact(
+            items: {EntityType.task: 2},
+            kept: {PurgePart.archivedTask: 3},
+          ),
+        ),
+        ['2 tasks'],
+      );
+      expect(
+        emptyKept(const EmptyImpact(kept: {PurgePart.archivedTask: 3}), null),
+        ['3 archived tasks stay: they aren’t deleted'],
+      );
+      expect(
+        emptyKept(const EmptyImpact(kept: {PurgePart.archivedTask: 1}), null),
+        ['1 archived task stays: it isn’t deleted'],
+      );
+    });
+  });
 
   group('deleted habits', () {
     test('a group of their own, last, newest first, with their details', () {
@@ -216,7 +499,7 @@ void main() {
     test('the kinds the Archive holds, in words', () {
       expect(
         archiveKindsInWords(),
-        'tasks, projects, events, reminders, notes and habits',
+        'tasks, projects, events, reminders, notes, habits and Inbox items',
       );
     });
 
@@ -590,15 +873,22 @@ void main() {
       );
     });
 
-    test('each kind maps to its own entity type', () {
-      expect(ArchiveKind.values.map((k) => k.type), [
-        EntityType.task,
-        EntityType.project,
-        EntityType.event,
-        EntityType.reminder,
-        EntityType.note,
-        EntityType.habit,
-      ]);
+    test('each deleted kind maps to its own entity type', () {
+      expect(
+        [
+          for (final k in ArchiveKind.values)
+            if (k.isDeleted) k.type,
+        ],
+        [
+          EntityType.task,
+          EntityType.project,
+          EntityType.event,
+          EntityType.reminder,
+          EntityType.note,
+          EntityType.habit,
+          EntityType.inbox,
+        ],
+      );
     });
   });
 }

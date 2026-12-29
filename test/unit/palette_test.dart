@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/sections.dart';
+import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/domain/models/enums.dart';
 import 'package:personal_os/features/palette/application/palette.dart';
+import 'package:personal_os/features/palette/application/palette_records.dart';
 
 PaletteItem _item(
   String label, {
@@ -9,9 +12,13 @@ PaletteItem _item(
   PaletteKind kind = PaletteKind.section,
   List<String> keywords = const [],
   String? shortcut,
+  bool done = false,
+  DateTime? changedAt,
 }) => PaletteItem(
   id: id ?? label,
   shortcut: shortcut,
+  done: done,
+  changedAt: changedAt,
   kind: kind,
   label: label,
   icon: Icons.circle,
@@ -168,7 +175,10 @@ void main() {
     test('the number of results, or that nothing matches', () {
       expect(resultsAnnouncement(8, 'set'), '8 pages');
       expect(resultsAnnouncement(1, 'cal'), '1 page');
-      expect(resultsAnnouncement(0, ' zebra '), 'No page matches “zebra”');
+      expect(resultsAnnouncement(0, ' zebra '), 'Nothing matches “zebra”');
+      // With tasks, notes and the rest among them: results.
+      expect(resultsAnnouncement(1, 'web', pagesOnly: false), '1 result');
+      expect(resultsAnnouncement(6, 'web', pagesOnly: false), '6 results');
     });
 
     test('the chosen row, with its place in the list', () {
@@ -176,6 +186,205 @@ void main() {
       expect(selectionAnnouncement(item, 1, 2), 'Calendar, Page, 2 of 2');
       expect(rowLabel(item), 'Calendar, Page, Ctrl + 4');
       expect(rowLabel(_item('Somewhere')), 'Somewhere, Page');
+    });
+
+    test('a task, project, note or habit says its side and its line of '
+        'context', () {
+      final item = PaletteItem(
+        id: 'task:1',
+        kind: PaletteKind.task,
+        label: 'Send the invoice',
+        icon: Icons.circle,
+        side: LifeEnvironment.work,
+        detail: 'Website relaunch · Due Tomorrow',
+        run: (_) {},
+      );
+      expect(
+        rowLabel(item),
+        'Send the invoice, Task, Work, Website relaunch · Due Tomorrow',
+      );
+    });
+  });
+
+  group('ranking tasks, projects, notes and habits', () {
+    test('equal matches: open before finished, then the most recently '
+        'changed, whatever the ids', () {
+      // A repeating task: six finished copies (older ids first) and the
+      // open one, all called the same.
+      final copies = [
+        for (var i = 0; i < 6; i++)
+          _item(
+            'Weekly review',
+            id: 'task:0$i',
+            kind: PaletteKind.task,
+            done: true,
+            changedAt: DateTime(2026, 1, 1 + i),
+          ),
+        _item(
+          'Weekly review',
+          id: 'task:99',
+          kind: PaletteKind.task,
+          changedAt: DateTime(2025, 12, 1),
+        ),
+      ];
+      final ranked = rankItems('weekly review', copies, limit: 5);
+      expect(ranked.first.id, 'task:99', reason: 'the open one');
+      expect(ranked.skip(1).map((i) => i.id), [
+        'task:05',
+        'task:04',
+        'task:03',
+        'task:02',
+      ]);
+      final groups = paletteGroups('weekly', const [], copies);
+      expect(groups.single.items.first.id, 'task:99');
+    });
+
+    test('finished ones always come after open ones, even when their names '
+        'match better', () {
+      // A daily task finished many times, its name starting with the word,
+      // and an open one that only contains it.
+      final items = [
+        for (var i = 0; i < 60; i++)
+          _item(
+            'Review inbox',
+            id: 'task:a$i',
+            kind: PaletteKind.task,
+            done: true,
+            changedAt: DateTime(2026, 1, 1).add(Duration(days: i)),
+          ),
+        _item(
+          'Weekly review',
+          id: 'task:open',
+          kind: PaletteKind.task,
+          changedAt: DateTime(2025, 1, 1),
+        ),
+      ];
+      final group = paletteGroups('review', const [], items).single.items;
+      expect(group, hasLength(5));
+      expect(group.first.id, 'task:open');
+      expect(group.where((i) => i.done), hasLength(4));
+      expect(rankItems('review', items).first.id, 'task:open');
+    });
+
+    test('each word must appear unbroken; letters in order find pages '
+        'only', () {
+      final invoice = _item(
+        'Send the invoice to Alex Doe',
+        id: 'task:1',
+        kind: PaletteKind.task,
+      );
+      final calendar = _item('Calendar');
+      expect(rankItems('cal', [invoice, calendar]), [calendar]);
+      expect(rankItems('cldr', [invoice, calendar]), [calendar]);
+      expect(rankItems('voice ALEX', [invoice]), [invoice]);
+      expect(rankItems('invoce', [invoice]), isEmpty);
+      // Case and accents still don't matter.
+      final cafe = _item('Café order', id: 'note:1', kind: PaletteKind.note);
+      expect(rankItems('CAFE ord', [cafe]), [cafe]);
+    });
+  });
+
+  group('paletteGroups', () {
+    PaletteItem rec(String label, PaletteKind kind) =>
+        _item(label, id: '${kind.name}:$label', kind: kind);
+    final pages = [_item('Tasks'), _item('Notes'), _item('Settings')];
+    final records = [
+      rec('Note on tasks', PaletteKind.note),
+      for (var i = 1; i <= 8; i++) rec('Task list $i', PaletteKind.task),
+      rec('Old task', PaletteKind.task),
+      rec('Taskforce', PaletteKind.project),
+      rec('Morning run', PaletteKind.habit),
+    ];
+
+    test('a blank query: the pages alone, in their order, records left '
+        'out', () {
+      final groups = paletteGroups('  ', pages, records);
+      expect(groups, hasLength(1));
+      expect(groups.single.kind, PaletteKind.section);
+      expect(groups.single.items.map((i) => i.label), [
+        'Tasks',
+        'Notes',
+        'Settings',
+      ]);
+    });
+
+    test('pages first, then each kind in order, best first, at most '
+        '[perGroup] each; kinds with no match are left out', () {
+      final groups = paletteGroups('task', pages, records, perGroup: 5);
+      expect(groups.map((g) => g.kind), [
+        PaletteKind.section,
+        PaletteKind.task,
+        PaletteKind.project,
+        PaletteKind.note,
+      ]);
+      expect(groups[0].items.map((i) => i.label), ['Tasks']);
+      final tasks = groups[1].items.map((i) => i.label).toList();
+      // Names that start with it beat one where it starts a later word;
+      // equals go by name.
+      expect(tasks, [for (var i = 1; i <= 5; i++) 'Task list $i']);
+      expect(
+        paletteGroups('task', pages, records, perGroup: 10)[1].items.last.label,
+        'Old task',
+      );
+      expect(groups[2].items.single.label, 'Taskforce');
+      expect(groups[3].items.single.label, 'Note on tasks');
+    });
+
+    test('no page matches: the groups of records alone', () {
+      final groups = paletteGroups('morning', pages, records);
+      expect(groups.map((g) => g.kind), [PaletteKind.habit]);
+    });
+  });
+
+  group('record details', () {
+    const formats = DateFormats();
+    final today = DateTime(2026, 3, 11);
+
+    test('a task: its project and when it is due, or that it is done', () {
+      expect(
+        taskDetail(
+          status: TaskStatus.todo,
+          projectName: 'Website relaunch',
+          dueAt: DateTime(2026, 3, 12),
+          formats: formats,
+          today: today,
+        ),
+        'Website relaunch · Due Tomorrow',
+      );
+      expect(
+        taskDetail(
+          status: TaskStatus.completed,
+          projectName: 'Website relaunch',
+          dueAt: DateTime(2026, 3, 12),
+          formats: formats,
+          today: today,
+        ),
+        'Website relaunch · Done',
+      );
+      expect(
+        taskDetail(status: TaskStatus.inbox, formats: formats, today: today),
+        'Inbox · No due date',
+      );
+    });
+
+    test('a project: its status and deadline', () {
+      expect(
+        projectDetail(
+          status: ProjectStatus.active,
+          deadline: DateTime(2026, 4, 2),
+          formats: formats,
+          today: today,
+        ),
+        'Active · Due 2 Apr',
+      );
+      expect(
+        projectDetail(
+          status: ProjectStatus.onHold,
+          formats: formats,
+          today: today,
+        ),
+        'On Hold',
+      );
     });
   });
 
