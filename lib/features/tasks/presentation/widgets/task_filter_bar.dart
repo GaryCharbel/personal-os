@@ -250,12 +250,12 @@ class _TaskFilterBarState extends ConsumerState<TaskFilterBar> {
             onSelected: (s) => ctrl.update((x) => x.copyWith(sort: s)),
           ),
         if (!board)
-          FilterChip(
+          _ToggleFilter(
             key: const Key('show-completed'),
-            label: const Text('Completed'),
+            label: 'Completed',
             tooltip: 'Also show finished tasks',
-            selected: f.showCompleted,
-            onSelected: (v) => ctrl.update((x) => x.copyWith(showCompleted: v)),
+            on: f.showCompleted,
+            onChanged: (v) => ctrl.update((x) => x.copyWith(showCompleted: v)),
           ),
         if (narrowed)
           TextButton.icon(
@@ -299,49 +299,129 @@ class _MenuFilter<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final g = context.glass;
-    final color = active ? g.accent : g.textSecondary;
     return PopupMenuButton<T>(
       tooltip: tooltip,
       enabled: enabled,
       itemBuilder: (_) => items,
       onSelected: onSelected,
-      child: Container(
-        height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: Insets.md),
-        decoration: BoxDecoration(
-          color: active ? g.accent.withValues(alpha: 0.14) : g.surface,
-          borderRadius: BorderRadius.circular(Radii.sm),
-          border: Border.all(
-            color: active ? g.accent.withValues(alpha: 0.4) : g.border,
+      child: _FilterPill(
+        icon: icon,
+        label: label,
+        active: active,
+        enabled: enabled,
+        trailing: Icons.expand_more_rounded,
+      ),
+    );
+  }
+}
+
+/// A filter that is simply on or off (e.g. "Completed"): the same pill as
+/// the menus beside it, with a tick when on. Space or Enter toggles it.
+class _ToggleFilter extends StatelessWidget {
+  const _ToggleFilter({
+    super.key,
+    required this.label,
+    required this.tooltip,
+    required this.on,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String tooltip;
+  final bool on;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    void toggle() => onChanged(!on);
+    return Tooltip(
+      message: tooltip,
+      // One node: a button that is toggled on or off, named by its label,
+      // with the InkWell's tap and focus.
+      child: Semantics(
+        container: true,
+        button: true,
+        toggled: on,
+        // The same InkWell focus and hover as the menu pills (a
+        // PopupMenuButton is an InkWell round its child).
+        child: InkWell(
+          onTap: toggle,
+          child: _FilterPill(
+            icon: on ? Icons.check_circle_rounded : Icons.circle_outlined,
+            label: label,
+            active: on,
+            // The label stays in the text colour: the tick, tint and border
+            // say it's on, and accent text on the tint is hard to read.
+            accentLabel: false,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: enabled ? color : g.textSecondary.withValues(alpha: 0.5),
-            ),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.labelLarge?.copyWith(
-                  color: enabled
-                      ? (active ? g.accent : g.textPrimary)
-                      : g.textSecondary.withValues(alpha: 0.5),
-                  fontWeight: FontWeight.w600,
-                ),
+      ),
+    );
+  }
+}
+
+/// The look shared by the filter controls: a glass pill with an icon and a
+/// label, tinted and outlined in the accent when the filter is active.
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.icon,
+    required this.label,
+    required this.active,
+    this.enabled = true,
+    this.trailing,
+    this.accentLabel = true,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final bool enabled;
+  final IconData? trailing;
+
+  /// Whether an active pill shows its label in the accent too.
+  final bool accentLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final color = active ? g.accent : g.textSecondary;
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: Insets.md),
+      decoration: BoxDecoration(
+        color: active ? g.accent.withValues(alpha: 0.14) : g.surface,
+        borderRadius: BorderRadius.circular(Radii.sm),
+        border: Border.all(
+          color: active ? g.accent.withValues(alpha: 0.4) : g.border,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 16,
+            color: enabled ? color : g.textSecondary.withValues(alpha: 0.5),
+          ),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: context.text.labelLarge?.copyWith(
+                color: enabled
+                    ? (active && accentLabel ? g.accent : g.textPrimary)
+                    : g.textSecondary.withValues(alpha: 0.5),
+                fontWeight: FontWeight.w600,
               ),
             ),
+          ),
+          if (trailing != null) ...[
             const SizedBox(width: 2),
-            Icon(Icons.expand_more_rounded, size: 16, color: color),
+            Icon(trailing, size: 16, color: color),
           ],
-        ),
+        ],
       ),
     );
   }

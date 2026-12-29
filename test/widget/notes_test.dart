@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -581,6 +582,19 @@ void main() {
       await settleApp(tester);
       expect(find.text('Ideas'), findsOneWidget);
       expect(find.text('Trip to Rome'), findsNothing);
+      // A picked tag keeps its own fill over the theme's chip colours.
+      final chip = find.byKey(ValueKey('notes-tag-${someday.id}'));
+      final fill =
+          tester
+                  .widget<Ink>(
+                    find.descendant(of: chip, matching: find.byType(Ink)),
+                  )
+                  .decoration!
+              as ShapeDecoration;
+      expect(
+        fill.color,
+        tester.element(chip).glass.accent.withValues(alpha: 0.35),
+      );
       await tester.tap(find.byKey(ValueKey('notes-tag-${someday.id}')));
       await settleApp(tester);
       expect(find.text('Trip to Rome'), findsOneWidget);
