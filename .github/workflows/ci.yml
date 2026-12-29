@@ -193,6 +193,9 @@ jobs:
             echo "::error::These files must never be committed:"; echo "$bad"; exit 1
           fi
 
+      - name: Script tests
+        run: python3 -m unittest scripts/discord_updates_test.py
+
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v3
         env:
