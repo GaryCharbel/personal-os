@@ -692,11 +692,14 @@ def fetch_facts():
         return {"macos": "15.8", "xcode": "Xcode 26.1", "flutter": "3.50.2", "chip": "Intel Core i7", "runner": "2.339.1", "work": 6.4e9, "tools": 4.1e9, "up": 86400 * 2.2,
                 "listening": True, "listener_up": "3:12:40", "watts": 87, "cycles": 212, "condition": "Normal", "screens": 3, "link": "Wi-Fi", "address": "10.0.0.12", "memory_gb": 32}
     boot = re.search(r"sec = (\d+)", sh("sysctl", "-n", "kern.boottime"))
-    tools = glob.glob(os.path.join(HOME, "_work", "_tool", "flutter", "*", "flutter", "version"))
+    tools = glob.glob(os.path.join(HOME, "_work", "_tool", "flutter", "*", "flutter", "bin", "cache", "flutter.version.json"))
     flutter = "not installed yet"
     if tools:
-        with open(tools[0], encoding="utf-8") as f:
-            flutter = f.read().strip()
+        try:
+            with open(tools[0], encoding="utf-8") as f:
+                flutter = json.load(f).get("frameworkVersion", "installed")
+        except (OSError, ValueError):
+            flutter = "installed"
     listener = sh("pgrep", "-f", "Runner.Listener").split()
     power = sh("system_profiler", "SPPowerDataType", timeout=60)
     watts = re.search(r"Wattage \(W\): (\d+)", power)
