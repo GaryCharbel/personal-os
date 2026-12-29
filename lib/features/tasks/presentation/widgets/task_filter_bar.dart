@@ -350,9 +350,6 @@ class _ToggleFilter extends StatelessWidget {
             icon: on ? Icons.check_circle_rounded : Icons.circle_outlined,
             label: label,
             active: on,
-            // The label stays in the text colour: the tick, tint and border
-            // say it's on, and accent text on the tint is hard to read.
-            accentLabel: false,
           ),
         ),
       ),
@@ -362,6 +359,12 @@ class _ToggleFilter extends StatelessWidget {
 
 /// The look shared by the filter controls: a glass pill with an icon and a
 /// label, tinted and outlined in the accent when the filter is active.
+///
+/// The label, icons and dot stay in the text colour: accent on the accent
+/// tint is hard to read (pale blue on pale blue in the light theme, and
+/// worse for a cyan or amber accent). An active menu says it's on by its
+/// label (the chosen value in place of the filter's name) and a dot before
+/// its chevron; a toggle by its tick. The tint and border only add to that.
 class _FilterPill extends StatelessWidget {
   const _FilterPill({
     required this.icon,
@@ -369,22 +372,21 @@ class _FilterPill extends StatelessWidget {
     required this.active,
     this.enabled = true,
     this.trailing,
-    this.accentLabel = true,
   });
 
   final IconData icon;
   final String label;
   final bool active;
   final bool enabled;
-  final IconData? trailing;
 
-  /// Whether an active pill shows its label in the accent too.
-  final bool accentLabel;
+  /// The menu chevron; null for a toggle.
+  final IconData? trailing;
 
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    final color = active ? g.accent : g.textSecondary;
+    // Icons, dot and chevron: the label's colour when on, muted when off.
+    final color = active ? g.textPrimary : g.textSecondary;
     return Container(
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: Insets.md),
@@ -411,12 +413,21 @@ class _FilterPill extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: context.text.labelLarge?.copyWith(
                 color: enabled
-                    ? (active && accentLabel ? g.accent : g.textPrimary)
+                    ? g.textPrimary
                     : g.textSecondary.withValues(alpha: 0.5),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
+          if (trailing != null && active) ...[
+            const SizedBox(width: 6),
+            Container(
+              key: const Key('filter-active-dot'),
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+          ],
           if (trailing != null) ...[
             const SizedBox(width: 2),
             Icon(trailing, size: 16, color: color),

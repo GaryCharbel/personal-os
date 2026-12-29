@@ -128,6 +128,109 @@ void main() {
     });
   }
 
+  for (final mode in [AppThemeMode.dark, AppThemeMode.light]) {
+    testWidgets('an active filter menu keeps its label in the text colour and '
+        'shows a dot (${mode.name} theme)', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: AppSettings(themeMode: mode),
+        location: '/tasks',
+      );
+      final g = tester.element(completed).glass;
+      Finder menu(String label) =>
+          find.widgetWithText(PopupMenuButton<Object>, label);
+      Color? menuLabel(String label) => tester
+          .renderObject<RenderParagraph>(
+            find.descendant(of: menu(label), matching: find.text(label)),
+          )
+          .text
+          .style
+          ?.color;
+      Finder dot(String label) => find.descendant(
+        of: menu(label),
+        matching: find.byKey(const Key('filter-active-dot')),
+      );
+
+      // Off: the field's name, no dot; its icons muted.
+      expect(menuLabel('Priority'), g.textPrimary);
+      expect(dot('Priority'), findsNothing);
+      for (final i in [Icons.flag_rounded, Icons.expand_more_rounded]) {
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(of: menu('Priority'), matching: find.byIcon(i)),
+              )
+              .color,
+          g.textSecondary,
+          reason: 'off: $i',
+        );
+      }
+
+      await tester.tap(menu('Priority'));
+      await settleApp(tester);
+      await tester.tap(find.text('High').last);
+      await settleApp(tester);
+
+      // On: the label shows the chosen value and a dot sits before the
+      // chevron; label, icons and dot are in the text colour (accent on the
+      // accent tint is hard to read), the tint and border add to that.
+      final box = pill(tester, menu('High'));
+      expect(box.color, g.accent.withValues(alpha: 0.14));
+      expect(
+        (box.border! as Border).top.color,
+        g.accent.withValues(alpha: 0.4),
+      );
+      expect(menuLabel('High'), g.textPrimary);
+      expect(dot('High'), findsOneWidget);
+      expect(
+        (tester.widget<Container>(dot('High')).decoration! as BoxDecoration)
+            .color,
+        g.textPrimary,
+      );
+      for (final i in [Icons.flag_rounded, Icons.expand_more_rounded]) {
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(of: menu('High'), matching: find.byIcon(i)),
+              )
+              .color,
+          g.textPrimary,
+          reason: '$i',
+        );
+      }
+
+      // The Sort menu is never a filter, and Completed has its tick: no dot.
+      final sort = find.widgetWithText(
+        PopupMenuButton<TaskSort>,
+        'Sort: Manual',
+      );
+      expect(
+        find.descendant(
+          of: sort,
+          matching: find.byKey(const Key('filter-active-dot')),
+        ),
+        findsNothing,
+      );
+      await tester.tap(completed);
+      await settleApp(tester);
+      expect(icon(Icons.check_circle_rounded), findsOneWidget);
+      expect(
+        tester.widget<Icon>(icon(Icons.check_circle_rounded)).color,
+        g.textPrimary,
+        reason: 'the tick is in the label colour',
+      );
+      expect(
+        find.descendant(
+          of: completed,
+          matching: find.byKey(const Key('filter-active-dot')),
+        ),
+        findsNothing,
+      );
+    });
+  }
+
   testWidgets('Space and Enter toggle the focused Completed filter', (
     tester,
   ) async {
