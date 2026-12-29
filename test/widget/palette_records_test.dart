@@ -404,6 +404,16 @@ void main() {
             ),
           );
         }
+        // The palette lists the most recently changed first. Give each habit
+        // its own time: created in a loop they share a second on a fast
+        // machine and straddle two on a slow one, which changed the order.
+        for (var i = 0; i < habits.length; i++) {
+          await (db.update(
+            db.habits,
+          )..where((h) => h.id.equals(habits[i]))).write(
+            HabitsCompanion(updatedAt: Value(DateTime(2026, 1, 1, i))),
+          );
+        }
       });
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -414,13 +424,13 @@ void main() {
       await open(tester);
       await typeAndWait(tester, 'relaunch');
       expect(tester.takeException(), isNull);
-      // Up wraps to the last row: the fifth habit (five of a kind at
-      // most), scrolled into view.
+      // Up wraps to the last row: the fifth most recent habit (five of a
+      // kind at most), scrolled into view.
       await press(tester, LogicalKeyboardKey.arrowUp);
       await tester.pump();
-      expect(isSelected('habit:${habits[4]}'), isTrue);
-      expect(row('habit:${habits[4]}').hitTestable(), findsOneWidget);
-      expect(row('habit:${habits[5]}'), findsNothing);
+      expect(isSelected('habit:${habits[3]}'), isTrue);
+      expect(row('habit:${habits[3]}').hitTestable(), findsOneWidget);
+      expect(row('habit:${habits[2]}'), findsNothing);
       expect(tester.takeException(), isNull);
       // And back down to the first, at the top again.
       await press(tester, LogicalKeyboardKey.arrowDown);
