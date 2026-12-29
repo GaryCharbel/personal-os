@@ -76,6 +76,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icons/
+    # Shown in Settings, About, Licences.
+    - assets/fonts/Inter-LICENSE.txt
+    - assets/fonts/MaterialIcons-LICENSE.txt
   fonts:
     - family: Inter
       fonts:

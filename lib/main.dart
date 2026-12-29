@@ -16,6 +16,7 @@ import 'app/startup/startup_tasks.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
 import 'features/capture/application/capture.dart';
+import 'features/settings/application/licences.dart';
 import 'services/bootstrap_config.dart';
 import 'services/desktop/autostart_service.dart';
 import 'services/desktop/hotkey_service.dart';
@@ -26,6 +27,7 @@ import 'services/notification_service.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerBundledLicences();
   final appDir = await getApplicationSupportDirectory();
   await log.init(Directory(p.join(appDir.path, 'logs')));
   _installCrashHandlers();
