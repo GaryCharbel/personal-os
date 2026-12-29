@@ -256,6 +256,7 @@ def every(seconds, key, fetch):
                 value = fetch()
                 with lock:
                     data[key] = value
+                    data[key + "_at"] = time.time()
                     data.pop(key + "_error", None)
             except Exception as e:  # no network, not signed in, a missing tool
                 with lock:
@@ -448,7 +449,7 @@ def fetch_branches():
     repo, _ = runner_settings()
     out = {}
     for branch in ("main", "develop"):
-        commits = gh(f"repos/{repo}/commits?sha={branch}&per_page=12")
+        commits = gh(f"repos/{repo}/commits?sha={branch}&per_page=30")
         runs = gh(f"repos/{repo}/actions/runs?branch={branch}&per_page=8")["workflow_runs"]
         try:
             import base64
@@ -458,7 +459,8 @@ def fetch_branches():
             version = "—"
         out[branch] = {
             "version": version,
-            "commits": [(c["commit"]["message"].splitlines()[0], c["commit"]["committer"]["date"], c["sha"][:7]) for c in commits],
+            "commits": [(c["commit"]["message"].splitlines()[0], c["commit"]["committer"]["date"], c["sha"][:7]) for c in commits
+                        if not c["commit"]["message"].startswith(("Merge remote-tracking branch", "Merge branch"))],
             "runs": [(r["status"], r.get("conclusion"), r.get("name") or "", r.get("display_title") or "", r.get("created_at"),
                       between(r.get("run_started_at"), r.get("updated_at")) if r["status"] == "completed" else between(r.get("run_started_at"), None)) for r in runs],
         }
@@ -602,17 +604,51 @@ NOISE = "#$%&@!?/\\<>[]{}=+*^~"
 TICK = [0]
 
 
-def ticker(width):
-    """A line of scrolling hex, with a real word now and then."""
-    random.seed(TICK[0] // 2)
-    words = ["LINK STABLE", "UPLINK OK", "ENCRYPTED", "TRACE CLEAR", "NODE SYNC", "CHANNEL 7", "HANDSHAKE OK"]
-    text = ""
-    while len(text) < width + 40:
-        text += " ".join(f"{random.randint(0, 65535):04X}" for _ in range(6))
-        text += f"  // {random.choice(words)} //  "
-    random.seed()
-    shift = TICK[0] % 40
-    return f"{colour(28)}{text[shift:shift + width]}{RESET}"
+def fetch_link():
+    """Is GitHub reachable, how fast, how much of the hourly allowance is left,
+    and is the runner program itself alive."""
+    if DEMO:
+        return {"ok": True, "ms": 48.0, "left": 4812, "limit": 5000, "listener": True, "mains": True, "battery": 82}
+    out = {"ok": False, "ms": None, "left": None, "limit": None}
+    try:
+        started = time.time()
+        core = gh("rate_limit")["resources"]["core"]  # asking this is free
+        out.update(ok=True, ms=(time.time() - started) * 1000, left=core["remaining"], limit=core["limit"])
+    except Exception:
+        pass
+    out["listener"] = bool(sh("pgrep", "-f", "Runner.Listener").strip())
+    power = sh("pmset", "-g", "batt")
+    level = re.search(r"(\d+)%;", power)
+    out["mains"] = "AC Power" in power
+    out["battery"] = int(level.group(1)) if level else None
+    return out
+
+
+def status_bar(width):
+    """One fixed line of real readings: the link to GitHub, the runner, the
+    hourly allowance of questions to GitHub, power, and how old the data is."""
+    link = data.get("link")
+    if not link:
+        return f"{GREY}checking the link to GitHub…{RESET}"
+
+    def light(ok, label, value):
+        return f"{GREEN if ok else RED}●{RESET} {GREY}{label}{RESET} {ICE if ok else RED}{value}{RESET}"
+
+    parts = [light(link["ok"], "GITHUB LINK", f"connected · answers in {link['ms']:.0f} ms" if link["ok"] else "NO ANSWER")]
+    parts.append(light(link["listener"], "RUNNER", "online" if link["listener"] else "NOT RUNNING"))
+    if link.get("left") is not None:
+        parts.append(light(link["left"] > 500, "GITHUB ALLOWANCE", f"{link['left']:,} of {link['limit']:,} questions left this hour"))
+    if link.get("battery") is not None:
+        parts.append(light(link["mains"], "POWER", ("mains" if link["mains"] else "ON BATTERY") + f" · {link['battery']}%"))
+    newest = max([data.get(k + "_at", 0) for k in ("job", "systems", "pipeline", "branches")] or [0])
+    if newest:
+        age = time.time() - newest
+        parts.append(light(age < 90, "DATA", f"{int(age)} s old"))
+    line = "   ".join(parts)
+    while visible(line) > width and len(parts) > 1:
+        parts.pop()
+        line = "   ".join(parts)
+    return line
 
 
 def glitch(text):
@@ -990,6 +1026,7 @@ def run_panel(name):
         every(45, "branches", fetch_branches)
     every(6, "job", fetch_job)
     every(15, "history", load_history)
+    every(20, "link", fetch_link)
     if name == "mission":
         every(1, "feed", fetch_feed)
     if name == "pipeline":
@@ -1011,8 +1048,8 @@ def run_panel(name):
                 lines = [f"  the panel couldn't draw: {type(e).__name__}: {e}"]
             _, rows = screen()
             body_rows = rows - 1
-            lines = ([""] + lines)[: body_rows - 1]
-            lines += [""] * (body_rows - 1 - len(lines)) + [ticker(size()[0])]
+            lines = ([""] + lines)[: body_rows - 2]
+            lines += [""] * (body_rows - 2 - len(lines)) + [f"{DEEP}{'─' * size()[0]}{RESET}", status_bar(size()[0])]
             body = "\n".join(" " * MARGIN + line + "\033[K" for line in lines)
             sys.stdout.write("\033[H" + body + "\033[J")
             sys.stdout.flush()
