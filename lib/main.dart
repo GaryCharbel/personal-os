@@ -91,6 +91,8 @@ Future<void> _start(List<String> args, Directory appDir) async {
   );
 
   final tray = TrayService();
+  // A focus session still running is left open: the next launch offers
+  // it for recovery. (Closing the window to the tray keeps it running.)
   Future<void> quit() async {
     log.info('quitting');
     container.read(reminderSchedulerProvider).stop();
@@ -153,12 +155,9 @@ Future<void> _revealWindow() async {
 
 void _installCrashHandlers() {
   FlutterError.onError = (details) {
-    // Keep the diagnostic header (it names the widget and source line) but
-    // not the full render tree dump.
-    final diagnostic = details.toString().split('\n').take(14).join('\n');
-    log.error('flutter error', details.exception, details.stack, {
-      'diagnostic': diagnostic,
-    });
+    // Type and stack only: the diagnostic text describes widgets, and a
+    // Text widget's description is what it shows.
+    log.error('flutter error', details.exception, details.stack);
     FlutterError.presentError(details);
   };
   PlatformDispatcher.instance.onError = (error, stack) {
