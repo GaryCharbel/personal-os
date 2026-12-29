@@ -6,39 +6,59 @@ import '../../../data/db/app_database.dart';
 import '../../tasks/application/task_list.dart';
 import 'suggestions.dart';
 
-/// Today's My Day list in the current environment view. Follows the clock:
-/// at midnight it becomes the new (empty) day's list.
-final myDayTasksProvider = StreamProvider<List<Task>>((ref) {
-  final day = dayKey(ref.watch(todayProvider));
-  final env = ref.watch(environmentFilterProvider).environment;
-  return ref
-      .watch(taskRepositoryProvider)
-      .watchMyDay(day)
-      .map(
-        (list) => env == null
-            ? list
-            : list.where((t) => t.environment == env).toList(),
-      );
-});
+/// A day's My Day list (`yyyy-MM-dd`) in a Work/Personal view (null: both).
+typedef MyDayKey = ({String day, LifeEnvironment? environment});
 
-/// What to suggest for today (overdue, due today, carried over, high
-/// priority), in the current environment view.
-final myDaySuggestionsProvider = StreamProvider<List<MyDaySuggestion>>((ref) {
-  final today = ref.watch(todayProvider);
-  final env = ref.watch(environmentFilterProvider).environment;
+Stream<List<Task>> _myDayList(Ref ref, MyDayKey k) => ref
+    .watch(taskRepositoryProvider)
+    .watchMyDay(k.day)
+    .map(
+      (list) => k.environment == null
+          ? list
+          : list.where((t) => t.environment == k.environment).toList(),
+    );
+
+Stream<List<MyDaySuggestion>> _suggestions(Ref ref, MyDayKey k) {
   // Blocked tasks (waiting on an unfinished dependency) can't be started.
   final blocked = ref.watch(blockedIdsProvider).value ?? const <String>{};
+  final env = k.environment;
   return ref
       .watch(taskRepositoryProvider)
-      .watchMyDayCandidates(dayKey(today))
+      .watchMyDayCandidates(k.day)
       .map(
         (list) => suggestForMyDay(
           env == null ? list : list.where((t) => t.environment == env).toList(),
-          today,
+          parseDayKey(k.day),
           blocked: blocked,
         ),
       );
-});
+}
+
+MyDayKey _todayKey(Ref ref) => (
+  day: dayKey(ref.watch(todayProvider)),
+  environment: ref.watch(environmentFilterProvider).environment,
+);
+
+/// Today's My Day list in the current environment view. Follows the clock:
+/// at midnight it becomes the new (empty) day's list.
+final myDayTasksProvider = StreamProvider<List<Task>>(
+  (ref) => _myDayList(ref, _todayKey(ref)),
+);
+
+/// One day's My Day list in one view, whatever the clock says: what a
+/// sheet opened on that day keeps working on after midnight.
+final myDayTasksForProvider = StreamProvider.autoDispose
+    .family<List<Task>, MyDayKey>(_myDayList);
+
+/// What to suggest for today (overdue, due today, carried over, high
+/// priority), in the current environment view.
+final myDaySuggestionsProvider = StreamProvider<List<MyDaySuggestion>>(
+  (ref) => _suggestions(ref, _todayKey(ref)),
+);
+
+/// The suggestions for one day in one view, whatever the clock says.
+final myDaySuggestionsForProvider = StreamProvider.autoDispose
+    .family<List<MyDaySuggestion>, MyDayKey>(_suggestions);
 
 /// How today is going: [done] of [total] tasks on the list, and the
 /// estimated minutes left on the unfinished ones you can work on (Waiting

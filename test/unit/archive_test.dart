@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/domain/models/purge_impact.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 
 final _made = DateTime(2026, 11, 1);
@@ -267,6 +268,208 @@ void main() {
       expect(days(360), '11 months ago');
       expect(days(364), '11 months ago');
       expect(days(365), '1 year ago');
+    });
+  });
+
+  group('what a purge takes, in words', () {
+    test('a task: what goes, in a fixed order, one or many', () {
+      const impact = PurgeImpact(
+        goes: {
+          PurgePart.history: 4,
+          PurgePart.attachment: 1,
+          PurgePart.subtask: 2,
+          PurgePart.checklistItem: 1,
+          PurgePart.reminder: 1,
+          PurgePart.tag: 2,
+          PurgePart.dependency: 1,
+        },
+        kept: {
+          PurgePart.note: 1,
+          PurgePart.event: 2,
+          PurgePart.focusSession: 3,
+        },
+      );
+      expect(purgeGoes(impact), [
+        '2 subtasks',
+        '1 checklist item',
+        '1 reminder',
+        '1 attached file, removed from disk',
+        '1 dependency link',
+        '2 tags taken off (the tags themselves stay)',
+        '4 history entries',
+      ]);
+      expect(purgeKept(impact), [
+        '1 linked note stays, without the link',
+        '2 linked events stay, without the link',
+        '3 focus sessions stay in your stats, without the link',
+      ]);
+    });
+
+    test('a project: its tasks stay, deleted ones in the Archive', () {
+      const impact = PurgeImpact(
+        goes: {PurgePart.milestone: 1},
+        kept: {PurgePart.liveTask: 1, PurgePart.deletedTask: 3},
+      );
+      expect(purgeGoes(impact), ['1 milestone']);
+      expect(purgeKept(impact), [
+        '1 task stays, without a project',
+        '3 deleted tasks stay in the Archive, without a project',
+      ]);
+      expect(purgeKept(const PurgeImpact(kept: {PurgePart.deletedTask: 1})), [
+        '1 deleted task stays in the Archive, without a project',
+      ]);
+    });
+
+    test('a repeating event: the whole series first', () {
+      const impact = PurgeImpact(
+        repeats: true,
+        goes: {PurgePart.queuedNotification: 1},
+        kept: {PurgePart.skippedOccurrence: 2},
+      );
+      expect(purgeGoes(impact), [
+        'every occurrence of the series',
+        '1 queued notification',
+      ]);
+      expect(purgeKept(impact), [
+        'Any occurrence changed on its own stays, as a separate event',
+      ]);
+      // No dates left out: nothing can have been changed on its own.
+      expect(purgeKept(const PurgeImpact(repeats: true)), isEmpty);
+    });
+
+    test('a note: its task and project stay', () {
+      const impact = PurgeImpact(
+        kept: {PurgePart.ownTask: 1, PurgePart.ownProject: 1},
+      );
+      expect(purgeGoes(impact), isEmpty);
+      expect(purgeKept(impact), ['Its task stays', 'Its project stays']);
+    });
+
+    test('files left on disk: where, and what to do for each reason', () {
+      expect(
+        leftFilesMessage('Invoice', const [
+          LeftFile(r'C:\data\attachments\a1', LeftFileReason.inUse),
+        ]),
+        'Deleted “Invoice” forever. 1 attached file couldn’t be removed from '
+        r'disk (open in another app?): C:\data\attachments\a1. Close the '
+        'app using it, then delete that folder by hand.',
+      );
+      final outside = leftFilesMessage('Invoice', const [
+        LeftFile(r'D:\old\scan.pdf', LeftFileReason.outsideFolder),
+      ]);
+      expect(outside, contains('outside Personal OS’s attachments folder'));
+      expect(outside, contains('was left alone'));
+      expect(outside, isNot(contains('Close the app')));
+      final noFolder = leftFilesMessage('Invoice', const [
+        LeftFile(
+          'a1/scan.pdf',
+          LeftFileReason.noFolder,
+          error: 'access denied',
+        ),
+        LeftFile(
+          'a2/memo.txt',
+          LeftFileReason.noFolder,
+          error: 'access denied',
+        ),
+      ]);
+      expect(
+        noFolder,
+        contains(
+          'the “attachments” folder in its data folder: access denied), so 2 '
+          'attached files are still there, under a1/scan.pdf; a2/memo.txt',
+        ),
+      );
+    });
+
+    test('emptying: the totals per kind, what goes and what stays', () {
+      const impact = EmptyImpact(
+        items: {EntityType.note: 1, EntityType.task: 12, EntityType.event: 2},
+        repeating: 2,
+        goes: {PurgePart.subtask: 30, PurgePart.history: 1},
+        kept: {
+          PurgePart.liveTask: 1,
+          PurgePart.ownTask: 2,
+          PurgePart.ownProject: 1,
+        },
+      );
+      expect(impact.total, 15);
+      expect(
+        emptyTitle(impact, null),
+        'Delete all 15 items in the Archive forever?',
+      );
+      expect(
+        emptyTitle(
+          const EmptyImpact(items: {EntityType.task: 1}),
+          LifeEnvironment.work,
+        ),
+        'Delete the Work item in the Archive forever?',
+      );
+      expect(
+        emptyTitle(const EmptyImpact(items: {EntityType.note: 1}), null),
+        'Delete the item in the Archive forever?',
+      );
+      expect(emptyItems(impact), ['12 tasks', '2 events', '1 note']);
+      expect(emptyGoes(impact), [
+        'every occurrence of 2 repeating events',
+        '30 subtasks',
+        '1 history entry',
+      ]);
+      expect(emptyKept(impact, null), [
+        '1 task stays, without a project',
+        '2 tasks the notes belong to stay',
+        '1 project the notes belong to stays',
+      ]);
+      expect(emptyKept(const EmptyImpact(), LifeEnvironment.work), [
+        'Everything deleted in Personal stays in the Archive',
+      ]);
+      expect(
+        emptyKept(
+          const EmptyImpact(kept: {PurgePart.otherSideReminder: 2}),
+          LifeEnvironment.personal,
+        ),
+        [
+          'Everything deleted in Work stays in the Archive',
+          '2 reminders of these tasks from Work stay, without their task',
+        ],
+      );
+      expect(
+        emptyDone(15, null),
+        'Deleted 15 items forever. The Archive is empty.',
+      );
+      expect(
+        emptyDone(1, LifeEnvironment.personal),
+        'Deleted 1 Personal item forever. Nothing in Personal is left in the '
+        'Archive.',
+      );
+      expect(
+        leftFilesMessage('', const [
+          LeftFile('a1', LeftFileReason.inUse),
+        ], done: emptyDone(3, null)),
+        startsWith(
+          'Deleted 3 items forever. The Archive is empty. 1 attached file '
+          'couldn’t be removed',
+        ),
+      );
+    });
+
+    test('emptying: a swap with the same totals is still a change', () {
+      const a = EmptyImpact(items: {EntityType.task: 1}, keys: {'task:a'});
+      const b = EmptyImpact(items: {EntityType.task: 1}, keys: {'task:b'});
+      expect(a == b, isFalse);
+      expect(
+        a,
+        const EmptyImpact(items: {EntityType.task: 1}, keys: {'task:a'}),
+      );
+    });
+
+    test('each kind maps to its own entity type', () {
+      expect(ArchiveKind.values.map((k) => k.type), [
+        EntityType.task,
+        EntityType.project,
+        EntityType.event,
+        EntityType.reminder,
+        EntityType.note,
+      ]);
     });
   });
 }
