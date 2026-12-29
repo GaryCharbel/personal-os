@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/features/settings/application/licences.dart';
+import 'package:personal_os/services/logger.dart';
 
 LicenseEntry _entry(List<String> packages, [String text = 'Some terms.']) =>
     LicenseEntryWithLineBreaks(packages, text);
@@ -21,7 +23,7 @@ void main() {
       _entry(['zlib']),
       _entry(['SQLCipher', 'angle']),
       _entry([appLicencePackage]),
-      _entry([interLicencePackage]),
+      _entry(['Inter font']),
       _entry(['angle']),
     ]);
     expect(labels(packages), [
@@ -94,15 +96,58 @@ void main() {
     expect(blocks.single, contains(own.trim()));
   });
 
-  test('registers the bundled Inter licence', () async {
+  test('every font in the build has its licence registered', () async {
     LicenseRegistry.reset();
     addTearDown(LicenseRegistry.reset);
     registerBundledLicences();
-    final entries = await LicenseRegistry.licenses.toList();
-    expect(entries.single.packages, [interLicencePackage]);
-    final text = entries.single.paragraphs.map((p) => p.text).join('\n');
-    expect(text, contains('The Inter Project Authors'));
-    expect(text, contains('SIL OPEN FONT LICENSE'));
+    final texts = {
+      for (final e in await LicenseRegistry.licenses.toList())
+        e.packages.single: licenceText(e),
+    };
+    final manifest =
+        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+    final families = [
+      for (final font in manifest) (font as Map)['family'] as String,
+    ];
+    expect(families, containsAll(['Inter', 'MaterialIcons']));
+    for (final family in families) {
+      expect(
+        texts[bundledFontLicences[family]?.name],
+        isNotEmpty,
+        reason: '$family needs an entry in bundledFontLicences',
+      );
+    }
+    expect(texts['Inter font'], contains('The Inter Project Authors'));
+    expect(texts['Inter font'], contains('SIL OPEN FONT LICENSE'));
+    final icons = texts['Material Icons font']!;
+    expect(icons, contains('Google LLC'));
+    expect(icons, contains('only the icons'));
+    expect(icons, contains('Version 2.0, January 2004'));
+    expect(icons, contains('END OF TERMS AND CONDITIONS'));
+  });
+
+  test('a read failure is logged', () async {
+    LicenseRegistry.reset();
+    final dir = Directory.systemTemp.createTempSync('pos_licences_log');
+    addTearDown(() {
+      LicenseRegistry.reset();
+      log.close();
+      dir.deleteSync(recursive: true);
+    });
+    await log.init(dir);
+    LicenseRegistry.addLicense(() => Stream.error(StateError('unreadable')));
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.listen(licencesProvider, (_, _) {});
+    await expectLater(
+      container.read(licencesProvider.future),
+      throwsA(isStateError),
+    );
+    await log.flush();
+    expect(
+      File(log.path!).readAsStringSync(),
+      contains('reading the licences failed'),
+    );
   });
 
   test('main registers them at startup', () {

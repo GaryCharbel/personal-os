@@ -49,7 +49,8 @@ class AboutSection extends StatelessWidget {
         SettingRow(
           label: 'Licences',
           help:
-              'The licence of Personal OS and of the packages and fonts it includes.',
+              'The licence of Personal OS and of the packages and fonts it '
+              'includes or is built with.',
           control: TextButton.icon(
             key: const Key('about-licences'),
             icon: const Icon(Icons.description_outlined, size: 18),

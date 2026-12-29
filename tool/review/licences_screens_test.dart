@@ -194,6 +194,14 @@ Future<void> main() async {
         await shot('many');
         await tester.enterText(field, 'inter font');
         await shot('inter');
+        await tester.enterText(field, 'material icons');
+        await tester.pump();
+        // A click in the text: it has the keyboard, and shows it.
+        await tester.tapAt(
+          tester.getCenter(find.byKey(const Key('licences-text'))),
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await shot('icons_text_focused');
         await tester.enterText(field, 'zebra');
         await shot('no_match');
         await tester.enterText(field, '');

@@ -17,7 +17,9 @@ Future<void> showLicences(BuildContext context) =>
 
 /// Packages on the left, the chosen one's licences on the right. Type to
 /// find a package, Up and Down choose, Page Up and Page Down read, Esc
-/// closes; the field keeps the keyboard meanwhile.
+/// closes; the field keeps the keyboard meanwhile. A click in the licence
+/// text takes the keyboard there, to select and copy: the text is outlined,
+/// the same keys still work, and Tab or a click goes back to the field.
 class LicencesDialog extends ConsumerStatefulWidget {
   const LicencesDialog({super.key});
 
@@ -38,6 +40,9 @@ class _LicencesDialogState extends ConsumerState<LicencesDialog> {
 
   /// [LicencesDialog.rowHeight] at the current text size.
   double _rowHeight = LicencesDialog.rowHeight;
+
+  /// The text and window size last laid out for.
+  (double, Size)? _laidOutFor;
 
   /// Set once it has been asked to close: a second Esc during the closing
   /// animation must not close the page underneath.
@@ -121,6 +126,18 @@ class _LicencesDialogState extends ConsumerState<LicencesDialog> {
     _rowHeight =
         LicencesDialog.rowHeight +
         math.max(0, MediaQuery.textScalerOf(context).scale(36) - 36);
+    // Another text or window size moves the rows: keep the chosen one in
+    // view.
+    final layout = (_rowHeight, MediaQuery.sizeOf(context));
+    if (_laidOutFor != null && _laidOutFor != layout) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+    _laidOutFor = layout;
+    final licences = ref.watch(licencesProvider);
+    final canChoose =
+        !licences.isLoading &&
+        !licences.hasError &&
+        filterLicences(licences.value ?? const [], _query).isNotEmpty;
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(Insets.xl),
@@ -166,40 +183,43 @@ class _LicencesDialogState extends ConsumerState<LicencesDialog> {
                   ),
                   const SizedBox(height: Insets.lg),
                   Expanded(
-                    child: ref
-                        .watch(licencesProvider)
-                        .when(
-                          // 'Try again' shows that it is trying.
-                          skipLoadingOnRefresh: false,
-                          loading: () => Semantics(
-                            label: 'Loading the licences',
-                            child: const LoadingState(),
-                          ),
-                          error: (_, _) => _Centred(
-                            EmptyState(
-                              key: const Key('licences-error'),
-                              icon: Icons.error_outline_rounded,
-                              title: "Couldn't read the licences",
-                              message:
-                                  'The list that comes with the app is '
-                                  'missing or damaged. Try again; if it keeps '
-                                  'failing, install Personal OS again. Your '
-                                  'data is not affected.',
-                              action: OutlinedButton.icon(
-                                onPressed: _retry,
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Try again'),
-                              ),
+                    child: licences.when(
+                      // 'Try again' shows that it is trying.
+                      skipLoadingOnRefresh: false,
+                      loading: () => _Centred(
+                        Column(
+                          children: [
+                            const LoadingState(),
+                            const SizedBox(height: Insets.md),
+                            Text(
+                              'Loading licences',
+                              style: context.text.titleSmall,
                             ),
-                          ),
-                          data: _packages,
+                          ],
                         ),
+                      ),
+                      error: (_, _) => _Centred(
+                        EmptyState(
+                          key: const Key('licences-error'),
+                          icon: Icons.error_outline_rounded,
+                          title: "Couldn't read the licences",
+                          message:
+                              'The list that comes with the app is '
+                              'missing or damaged. Try again; if it keeps '
+                              'failing, install Personal OS again. Your '
+                              'data is not affected.',
+                          action: OutlinedButton.icon(
+                            onPressed: _retry,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Try again'),
+                          ),
+                        ),
+                      ),
+                      data: _packages,
+                    ),
                   ),
                   const SizedBox(height: Insets.md),
-                  const _KeyHints(),
+                  _KeyHints(canChoose: canChoose),
                 ],
               ),
             ),
@@ -250,6 +270,8 @@ class _LicencesDialogState extends ConsumerState<LicencesDialog> {
                 ),
               ),
               const SizedBox(height: Insets.sm),
+              const _ScrollEdge(),
+              const SizedBox(height: Insets.xs),
               Expanded(
                 child: Scrollbar(
                   controller: _listScroll,
@@ -318,8 +340,8 @@ class _Header extends StatelessWidget {
             Tooltip(
               message:
                   'Personal OS is under the MIT License. The packages and '
-                  'fonts it includes have their own licences. This is for '
-                  'reading: there is nothing to accept.',
+                  'fonts it includes or is built with have their own '
+                  'licences. This is for reading: there is nothing to accept.',
               child: Icon(
                 Icons.info_outline_rounded,
                 size: 18,
@@ -407,13 +429,44 @@ class _PackageRow extends StatelessWidget {
 
 /// The licences of one package, to read and to copy from. Each is laid out
 /// only when scrolled to: some packages have hundreds.
-class _LicenceText extends StatelessWidget {
+class _LicenceText extends StatefulWidget {
   const _LicenceText({required this.package, required this.scroll});
   final PackageLicences package;
   final ScrollController scroll;
 
   @override
-  Widget build(BuildContext context) {
+  State<_LicenceText> createState() => _LicenceTextState();
+}
+
+class _LicenceTextState extends State<_LicenceText> {
+  /// Taken by a click, to select and copy; Tab passes it by.
+  final _focus = FocusNode(debugLabel: 'licence text', skipTraversal: true);
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _focus,
+    builder: (context, child) => Container(
+      key: const Key('licences-text-outline'),
+      foregroundDecoration: _focus.hasFocus
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(Radii.lg),
+              border: Border.all(color: context.glass.accent, width: 2),
+            )
+          : null,
+      child: child,
+    ),
+    child: _surface(context),
+  );
+
+  Widget _surface(BuildContext context) {
+    final package = widget.package;
+    final scroll = widget.scroll;
     final count = package.entries.length;
     return GlassSurface(
       shadowStrength: 0.5,
@@ -439,9 +492,14 @@ class _LicenceText extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          const SizedBox(height: Insets.md),
+          const SizedBox(height: Insets.sm),
+          const Padding(
+            padding: EdgeInsets.only(right: Insets.md),
+            child: _ScrollEdge(),
+          ),
           Expanded(
             child: SelectionArea(
+              focusNode: _focus,
               child: Scrollbar(
                 controller: scroll,
                 thumbVisibility: true,
@@ -449,6 +507,7 @@ class _LicenceText extends StatelessWidget {
                   key: const Key('licences-text'),
                   controller: scroll,
                   padding: const EdgeInsets.only(
+                    top: Insets.md,
                     right: Insets.lg,
                     bottom: Insets.lg,
                   ),
@@ -465,6 +524,15 @@ class _LicenceText extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The line that what scrolls disappears behind.
+class _ScrollEdge extends StatelessWidget {
+  const _ScrollEdge();
+
+  @override
+  Widget build(BuildContext context) =>
+      Divider(height: 1, thickness: 1, color: context.glass.border);
 }
 
 /// One licence's text, under [heading] when there are several.
@@ -501,9 +569,11 @@ class _Licence extends StatelessWidget {
   }
 }
 
-/// The keys that work here.
+/// The keys that work now: choosing and reading only when there are
+/// packages to choose from.
 class _KeyHints extends StatelessWidget {
-  const _KeyHints();
+  const _KeyHints({required this.canChoose});
+  final bool canChoose;
 
   @override
   Widget build(BuildContext context) {
@@ -524,8 +594,10 @@ class _KeyHints extends StatelessWidget {
       spacing: Insets.md,
       runSpacing: Insets.xs,
       children: [
-        hint('↑ + ↓', 'choose'),
-        hint('PgUp + PgDn', 'read'),
+        if (canChoose) ...[
+          hint('↑ + ↓', 'choose'),
+          hint('PgUp + PgDn', 'read'),
+        ],
         hint('Esc', 'close'),
       ],
     );

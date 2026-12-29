@@ -4,15 +4,22 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../services/logger.dart';
+
 /// The app's own name in the licence registry (its pubspec name). Flutter
 /// collects the LICENSE at the top of the repository under it.
 const appLicencePackage = 'personal_os';
 
-/// The name the bundled Inter font is registered under.
-const interLicencePackage = 'Inter font';
-
-/// Where the bundled Inter font's licence is.
-const interLicenceAsset = 'assets/fonts/Inter-LICENSE.txt';
+/// The bundled fonts, by family name: the name to list each under and the
+/// file with its licence. Every family in the build's font list needs one
+/// (a test checks).
+const bundledFontLicences = {
+  'Inter': (name: 'Inter font', asset: 'assets/fonts/Inter-LICENSE.txt'),
+  'MaterialIcons': (
+    name: 'Material Icons font',
+    asset: 'assets/fonts/MaterialIcons-LICENSE.txt',
+  ),
+};
 
 /// How long the registry may stay silent before loading counts as failed.
 /// If Flutter can't read its bundled list, its stream never ends and never
@@ -24,8 +31,10 @@ const licencesTimeout = Duration(seconds: 30);
 /// nothing is read until the licences are opened.
 void registerBundledLicences() {
   LicenseRegistry.addLicense(() async* {
-    final text = await rootBundle.loadString(interLicenceAsset, cache: false);
-    yield LicenseEntryWithLineBreaks(const [interLicencePackage], text);
+    for (final font in bundledFontLicences.values) {
+      final text = await rootBundle.loadString(font.asset, cache: false);
+      yield LicenseEntryWithLineBreaks([font.name], text);
+    }
   });
 }
 
@@ -106,7 +115,9 @@ final licencesProvider = FutureProvider.autoDispose<List<PackageLicences>>((
         // Told at once. Not cancelOnError: that waits for the silent source
         // to stop first, which may never happen.
         onError: (Object error, StackTrace stack) {
-          if (!done.isCompleted) done.completeError(error, stack);
+          if (done.isCompleted) return;
+          log.error('reading the licences failed', error, stack);
+          done.completeError(error, stack);
         },
         onDone: () {
           if (!done.isCompleted) done.complete(groupLicences(entries));

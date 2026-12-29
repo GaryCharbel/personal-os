@@ -68,6 +68,22 @@ void main() {
       .position
       .pixels;
 
+  bool textOutlined(WidgetTester tester) =>
+      tester
+          .widget<Container>(find.byKey(const Key('licences-text-outline')))
+          .foregroundDecoration !=
+      null;
+
+  /// The key hints shown, by what they say.
+  List<String> hints(WidgetTester tester) => [
+    for (final what in ['choose', 'read', 'close'])
+      if (find
+          .descendant(of: dialog, matching: find.text(what))
+          .evaluate()
+          .isNotEmpty)
+        what,
+  ];
+
   /// Settings, About.
   Future<void> openAbout(
     WidgetTester tester, {
@@ -112,6 +128,7 @@ void main() {
     expect(title(tester), 'Personal OS');
     expect(find.text('MIT License'), findsOneWidget);
     expect(count(tester), '80 packages');
+    expect(hints(tester), ['choose', 'read', 'close']);
     final rows = find.descendant(
       of: find.byKey(const Key('licences-list')),
       matching: find.byType(InkWell),
@@ -138,6 +155,7 @@ void main() {
     await tester.enterText(field, 'zebra');
     await tester.pumpAndSettle();
     expect(find.text('No package matches “zebra”'), findsOneWidget);
+    expect(hints(tester), ['close']);
     // Nothing to choose or read: the keys do nothing.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
@@ -228,18 +246,91 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(title(tester), 'package_13');
-    // After a click in the text the keys still work, Esc too.
+    // A click in the text takes the keyboard there, and it shows.
+    expect(textOutlined(tester), isFalse);
     await tester.tap(
       find.text('Terms of package 13.'),
       kind: PointerDeviceKind.mouse,
     );
     await tester.pumpAndSettle();
+    expect(textOutlined(tester), isTrue);
+    // Ctrl+C copies what is selected there.
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(copied, 'Terms of package 13.');
+    // The other keys still work, Esc too.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(title(tester), 'package_14');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settleApp(tester);
     expect(dialog, findsNothing);
+  });
+
+  testWidgets('Tab never stops on the licence text, and leaves it for a '
+      'visible place', (tester) async {
+    registerMany();
+    await openAbout(tester);
+    await open(tester);
+    for (var i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(textOutlined(tester), isFalse);
+    }
+    await tester.tap(find.text('MIT License'), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(textOutlined(tester), isTrue);
+    // At most two stops away: the close button and the field.
+    for (
+      var i = 0;
+      i < 2 && !tester.widget<TextField>(field).focusNode!.hasFocus;
+      i++
+    ) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(textOutlined(tester), isFalse);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+  });
+
+  testWidgets('the chosen row stays in view when the text or window size '
+      'changes', (tester) async {
+    registerMany();
+    await openAbout(tester, size: const Size(1600, 1000));
+    await open(tester);
+    for (var i = 0; i < 9; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    }
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('licences-package-package_17'));
+    expect(title(tester), 'package_17');
+    expect(row.hitTestable(), findsOneWidget);
+    await doubleText(tester);
+    expect(row.hitTestable(), findsOneWidget);
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    tester.view.physicalSize = const Size(1100, 700);
+    await settleApp(tester);
+    expect(row.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the close button closes, and has a tooltip', (tester) async {
@@ -272,6 +363,8 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(find.text('Loading licences'), findsOneWidget);
+    expect(hints(tester), ['close']);
     expect(tester.takeException(), isNull);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settleApp(tester);
@@ -304,6 +397,7 @@ void main() {
     expect(find.text("Couldn't read the licences"), findsOneWidget);
     expect(find.textContaining('install Personal OS again'), findsOneWidget);
     expect(find.textContaining('unreadable'), findsNothing);
+    expect(hints(tester), ['close']);
     expect(tester.takeException(), isNull);
 
     fail = false;
