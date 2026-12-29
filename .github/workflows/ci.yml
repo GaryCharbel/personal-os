@@ -25,7 +25,7 @@ name: CI
 #
 # When that Mac is off, its job waits for up to 24 hours, and develop's later
 # runs wait behind it: clear the variable to go back to GitHub's Macs.
-# scripts/runner_watch.py shows what the runner is doing, on the Mac itself.
+# scripts/runner_hud.py shows what the runner is doing, on the Mac's screens.
 #
 # Every platform job also packages the installers and test-installs them.
 # Pushes to develop/main keep them as artifacts that release.yml publishes
@@ -178,6 +178,9 @@ jobs:
 
       - name: Static analysis
         run: flutter analyze
+
+      - name: Runner display tests
+        run: python3 -m unittest scripts/runner_hud_test.py
 
       - name: No local databases or secrets files committed
         run: |
