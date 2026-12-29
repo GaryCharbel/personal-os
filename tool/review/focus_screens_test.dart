@@ -53,7 +53,19 @@ const _longWord =
     'coniosisreport';
 
 /// What a run shows.
-enum _Scene { main, empty, edge, recovery, sleep, loading, error, history }
+enum _Scene {
+  main,
+  empty,
+  edge,
+  recovery,
+
+  /// The recovery dialog with the largest text.
+  recoveryLargeText,
+  sleep,
+  loading,
+  error,
+  history,
+}
 
 /// The test's world: database, clock, repositories.
 class _World {
@@ -253,7 +265,7 @@ Future<void> main() async {
           case _Scene.edge:
             await w.seedDay(deletedTask: true);
             launchTask = await w.task(_longWord, LifeEnvironment.work);
-          case _Scene.recovery:
+          case _Scene.recovery || _Scene.recoveryLargeText:
             launchTask = await w.seedDay();
             // Left running at 14:00, last seen at 14:09; opened at 16:05.
             final id = await w.focus.start(
@@ -270,6 +282,10 @@ Future<void> main() async {
             launchTask = await w.seedDay();
         }
       });
+      if (scene == _Scene.recoveryLargeText) {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      }
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -496,6 +512,8 @@ Future<void> main() async {
             const Offset(0, -2000),
           );
           await shot('deleted_task_in_list');
+        case _Scene.recoveryLargeText:
+          await shot('recovery_2x_text');
         case _Scene.recovery:
           await shot('recovery_launch');
           if (light) return;
