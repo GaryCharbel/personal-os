@@ -56,6 +56,8 @@ DIGITS = {
     "8": ["█████", "█   █", "█████", "█   █", "█████"],
     "9": ["█████", "█   █", "█████", "    █", "█████"],
     ":": ["     ", "  █  ", "     ", "  █  ", "     "],
+    ".": ["  ", "  ", "  ", "  ", "█ "],
+    " ": ["  ", "  ", "  ", "  ", "  "],
 }
 # What a step is, in plain words (matched on the start of its name).
 PLAIN = [
@@ -1125,6 +1127,31 @@ def spark(values, top, tone):
     return tone + "".join(SPARK[min(7, int(v / top * 7.999))] for v in values) + RESET
 
 
+def tile(title, figure, unit, under, width, tone=CYAN):
+    """One large reading: a title, a big figure, its unit, and a line under it."""
+    rows = big(figure)
+    lines = [f"{GREY}{title}{RESET}", ""]
+    lines += [f"{tone}{row}{RESET}" for row in rows[:4]]
+    lines.append(f"{tone}{rows[4]}{RESET} {BOLD}{WHITE}{unit}{RESET}")
+    lines += ["", under]
+    return (lines, width)
+
+
+def reading(label, graphic, value, unit="", note_text="", graphic_width=30):
+    """One line of a section: name, bar or trend, figure, unit, a short note."""
+    line = f"{GREY}{label:<11}{RESET}{pad(graphic, graphic_width)}  {BOLD}{WHITE}{value:>7}{RESET} {GREY}{unit:<5}{RESET}"
+    return line + (f"  {GREY}{note_text}{RESET}" if note_text else "")
+
+
+def words(label, text):
+    return f"{GREY}{label:<11}{RESET}{text}"
+
+
+def section(title, lines, width):
+    """A titled block with air around it."""
+    return [heading(title, width), ""] + lines + [""]
+
+
 def systems(tick):
     width, height = size()
     out = header("SYSTEMS", width)
@@ -1147,105 +1174,126 @@ def systems(tick):
     if not trend["last"] or trend["last"][2] != stamp:
         trend["last"] = s["net"]
     two = width >= 150
-    col = (width - 3) // 2 if two else width
-    wide = max(16, min(40, col - 44))
+    col = (width - 6) // 2 if two else width
+    graphic = 30
 
-    # ---- left: the runner, the processor, memory and disk
-    a = [heading("RUNNER", col)]
+    # ---- four large readings across the top
+    total = max(1.0, s["mem_total"])
+    free = (s["disk_total"] - s["disk_used"]) / 1e9
+    down, up = trend["down"][-1] / 1024, trend["up"][-1] / 1024
+    peak = max(max(trend["down"]), max(trend["up"]), 1.0)
+    cpu_tone = RED if s["cpu"] > 90 else AMBER if s["cpu"] > 70 else CYAN
+    mem_tone = AMBER if s["mem_used"] / total > 0.85 else CYAN
+    disk_tone = AMBER if free < 20 else CYAN
+    tile_width = (width - 9) // 4 if two else (width - 3) // 2
+    wide = max(12, min(34, tile_width - 6))
+    tiles = [
+        tile("PROCESSOR", f"{s['cpu']:.0f}", "% busy", spark(trend["cpu"][-wide:], 100, BLUE), tile_width, cpu_tone),
+        tile("MEMORY", f"{s['mem_used'] / 1024:.1f}", f"GB of {total / 1024:.0f} used", bar(s["mem_used"] / total, wide, mem_tone), tile_width, mem_tone),
+        tile("DISK", f"{free:.0f}", "GB free", bar(s["disk_used"] / s["disk_total"], wide, disk_tone), tile_width, disk_tone),
+        tile("NETWORK", f"{down:.0f}", "KB/s down", spark(trend["down"][-wide:], peak, CYAN), tile_width),
+    ]
+    out += side_by_side(tiles) if two else side_by_side(tiles[:2]) + [""] + side_by_side(tiles[2:])
+    out += ["", ""]
+
+    # ---- left column: the runner and the power
+    a = []
     if job.get("name"):
         state = f"{GREEN}◉ running a job{RESET}"
     elif facts.get("listening", True):
         state = f"{BLUE}◎ listening for jobs{RESET}"
     else:
         state = f"{RED}■ not running{RESET}"
-    a.append(fact("STATE", state + (f" {GREY}· up {facts['listener_up']}{RESET}" if facts.get("listener_up") else "")))
+    runner = [words("STATE", state + (f"   {GREY}up for {facts['listener_up']}{RESET}" if facts.get("listener_up") else ""))]
     today = time.strftime("%Y-%m-%d")
     past = history.get("jobs", [])
     jobs = [j for j in past if j["at"].startswith(today)]
     good = len([j for j in jobs if j["result"] == "success"])
     bad = len(jobs) - good
-    a.append(fact("TODAY", f"{ICE}{len(jobs)} jobs{RESET}   {GREEN}{good} passed{RESET}   {RED if bad else GREY}{bad} not{RESET}   {GREY}{clock(sum(j['seconds'] for j in jobs))} of building{RESET}"))
+    runner.append(words("TODAY", f"{BOLD}{WHITE}{len(jobs)}{RESET} jobs    {GREEN}{good} passed{RESET}    {RED if bad else GREY}{bad} not{RESET}    {GREY}{clock(sum(j['seconds'] for j in jobs))} building{RESET}"))
     if past:
         all_good = len([j for j in past if j["result"] == "success"])
-        a.append(fact("EVER", f"{ICE}{len(past)} jobs{RESET}   {GREEN}{int(all_good / len(past) * 100)}% passed{RESET}   {GREY}{clock(sum(j['seconds'] for j in past))} of building{RESET}"))
-    for j in jobs[-3:][::-1]:
-        tone = GREEN if j["result"] == "success" else RED
-        a.append(fact("", f"{tone}{j['result']:<9}{RESET}{GREY}{j['at'][11:]}  {clock(j['seconds']):>8}  {RESET}{cut(short(j['title']), col - 46)}"))
+        runner.append(words("ALL TIME", f"{BOLD}{WHITE}{len(past)}{RESET} jobs    {GREEN}{int(all_good / len(past) * 100)}% passed{RESET}    {GREY}{clock(sum(j['seconds'] for j in past))} building{RESET}"))
     fetching = s.get("setup")
     if fetching:
-        got, total, rate = fetching["got"], fetching["total"], fetching["rate"]
-        line = f"{ICE}Flutter{RESET} "
-        if total:
-            line += f"{bar(got / total, max(10, wide - 10))} {BOLD}{WHITE}{int(got / total * 100)}%{RESET} "
-        line += f"{GREY}{got / 1048576:,.0f}" + (f" of {total / 1048576:,.0f}" if total else "") + f" MB · {rate / 1024:,.0f} KB/s{RESET}"
-        a.append(fact("FETCHING", line))
-        if total and got >= total:
-            a.append(fact("", f"{ICE}downloaded{RESET} {GREY}· checking and unpacking{RESET}"))
-        elif total and rate > 1024:
-            left = (total - got) / rate
-            a.append(fact("", f"{BOLD}{WHITE}done at about {time.strftime('%H:%M', time.localtime(time.time() + left))}{RESET} {GREY}({clock(left)} left){RESET}"))
-        elif rate <= 1024:
-            a.append(fact("", f"{AMBER}not moving right now{RESET}"))
+        got, whole, rate = fetching["got"], fetching["total"], fetching["rate"]
+        runner.append("")
+        if whole:
+            runner.append(reading("FETCHING", bar(got / whole, graphic), f"{int(got / whole * 100)}", "%", f"Flutter · {got / 1048576:,.0f} of {whole / 1048576:,.0f} MB"))
+        if whole and got >= whole:
+            runner.append(words("", f"{ICE}downloaded{RESET} {GREY}· checking and unpacking{RESET}"))
+        elif whole and rate > 1024:
+            left = (whole - got) / rate
+            runner.append(words("", f"{BOLD}{WHITE}done at about {time.strftime('%H:%M', time.localtime(time.time() + left))}{RESET}   {GREY}{clock(left)} left at {rate / 1024:,.0f} KB/s{RESET}"))
+        else:
+            runner.append(words("", f"{AMBER}not moving right now{RESET}"))
     if load.get("count"):
-        a.append(fact("BUILD", f"{ICE}{load['count']} programs{RESET} {GREY}using{RESET} {ICE}{load['cpu'] / 100:.1f} cores{RESET} {GREY}and{RESET} {ICE}{load['mem'] / 1e9:.1f} GB{RESET}"))
-    a.append("")
-    a.append(heading("PROCESSOR", col))
-    tone = RED if s["cpu"] > 90 else AMBER if s["cpu"] > 70 else CYAN
-    a.append(fact("BUSY", f"{bar(s['cpu'] / 100, wide, tone)} {BOLD}{WHITE}{s['cpu']:5.1f}%{RESET} {GREY}apps {s['user']:.0f}% · system {s['system']:.0f}%{RESET}"))
-    a.append(fact("TREND", f"{spark(trend['cpu'][-wide:], 100, BLUE)} {GREY}last minutes{RESET}"))
-    a.append(fact("LOAD", f"{ICE}{s['load'][0]:.1f}{RESET} {GREY}now ·{RESET} {ICE}{s['load'][1]:.1f}{RESET} {GREY}5 min ·{RESET} {ICE}{s['load'][2]:.1f}{RESET} {GREY}15 min · {s['cores']} cores{RESET}"))
-    if s.get("speed_limit") is not None:
-        cool = s["speed_limit"] >= 100
-        a.append(fact("HEAT", f"{GREEN}no slowing down{RESET}" if cool else f"{AMBER}too warm: slowed to {s['speed_limit']}% speed{RESET}"))
-    a.append(fact("CHIP", f"{GREY}{facts.get('chip', '')}{RESET}"))
-    a.append("")
-    a.append(heading("MEMORY AND DISK", col))
-    total = max(1.0, s["mem_total"])
-    a.append(fact("MEMORY", f"{bar(s['mem_used'] / total, wide)} {BOLD}{WHITE}{s['mem_used'] / 1024:5.1f}{RESET} {GREY}of {total / 1024:.0f} GB used{RESET}"))
-    if s.get("swap"):
-        a.append(fact("OVERFLOW", f"{bar(s['swap'][0] / max(1.0, s['swap'][1]), wide, AMBER if s['swap'][0] > 2048 else BLUE)} {BOLD}{WHITE}{s['swap'][0] / 1024:5.1f}{RESET} {GREY}GB spilled to disk{RESET}"))
-    free, disk_gb = (s["disk_total"] - s["disk_used"]) / 1e9, s["disk_total"] / 1e9
-    a.append(fact("DISK", f"{bar(s['disk_used'] / s['disk_total'], wide, AMBER if free < 20 else CYAN)} {BOLD}{WHITE}{free:5.0f}{RESET} {GREY}GB free of {disk_gb:.0f}{RESET}"))
-    a.append(fact("ACTIVITY", f"{spark(trend.get('disk', [0.0])[-wide:], max(max(trend.get('disk', [1.0])), 1.0), BLUE)} {BOLD}{WHITE}{s.get('disk_rate', 0.0):5.1f}{RESET} {GREY}MB/s read and written{RESET}"))
-    if facts.get("work"):
-        a.append(fact("RUNNER", f"{GREY}its folder takes{RESET} {ICE}{facts['work'] / 1e9:.1f} GB{RESET}{GREY}, of which tools {facts.get('tools', 0) / 1e9:.1f} GB{RESET}"))
+        runner.append("")
+        runner.append(words("BUILD", f"{BOLD}{WHITE}{load['count']}{RESET} programs    {ICE}{load['cpu'] / 100:.1f} cores{RESET}    {ICE}{load['mem'] / 1e9:.1f} GB{RESET}" + (f"    {GREY}{load['testers']} test runners{RESET}" if load.get("testers") else "")))
+    if jobs:
+        runner.append("")
+        for j in jobs[-4:][::-1]:
+            tone = GREEN if j["result"] == "success" else RED
+            sign = "✓" if j["result"] == "success" else "✗"
+            runner.append(words("", f"{tone}{sign}{RESET}  {GREY}{j['at'][11:]}   {clock(j['seconds']):>7}{RESET}   {cut(short(j['title']), col - 40)}"))
+    a += section("RUNNER", runner, col)
 
-    # ---- right: the network, power, software and the busiest programs
-    b = [heading("NETWORK", col)]
-    down, up = trend["down"][-1] / 1024, trend["up"][-1] / 1024
-    peak = max(max(trend["down"]), max(trend["up"]), 1.0)
-    b.append(fact("DOWN", f"{spark(trend['down'][-wide:], peak, CYAN)} {BOLD}{WHITE}{down:7.0f}{RESET} {GREY}KB/s{RESET}"))
-    b.append(fact("UP", f"{spark(trend['up'][-wide:], peak, BLUE)} {BOLD}{WHITE}{up:7.0f}{RESET} {GREY}KB/s{RESET}"))
-    b.append(fact("TOTAL", f"{ICE}{s['net'][0] / 1e9:.1f} GB{RESET} {GREY}down ·{RESET} {ICE}{s['net'][1] / 1e9:.1f} GB{RESET} {GREY}up since the Mac started{RESET}"))
-    if facts.get("link"):
-        b.append(fact("LINK", f"{ICE}{facts['link']}{RESET} {GREY}· {facts.get('address', '')}{RESET}"))
-    b.append("")
-    b.append(heading("POWER", col))
+    power = []
     if s.get("battery") is not None:
         charging = s["charge"] in ("charging", "charged", "finishing charge")
         tone = GREEN if s["mains"] and charging else (RED if s["battery"] < 25 else AMBER)
         where = "on mains" if s["mains"] else "ON BATTERY"
-        b.append(fact("SOURCE", f"{tone}{where} · {s['charge']}{RESET}"))
-        b.append(fact("BATTERY", f"{bar(s['battery'] / 100, wide, tone)} {BOLD}{WHITE}{s['battery']:3d}%{RESET}"))
+        power.append(reading("BATTERY", bar(s["battery"] / 100, graphic, tone), f"{s['battery']}", "%", f"{where} · {s['charge']}"))
     if facts.get("watts") or facts.get("cycles"):
-        b.append(fact("CHARGER", f"{ICE}{facts.get('watts') or '—'} W{RESET} {GREY}· battery {facts.get('condition', '').lower()} after {facts.get('cycles') or '—'} charge cycles{RESET}"))
-    b.append("")
-    b.append(heading("SOFTWARE", col))
+        power.append(words("CHARGER", f"{ICE}{facts.get('watts') or '—'} W{RESET}    {GREY}battery {facts.get('condition', '').lower() or '—'} · {facts.get('cycles') or '—'} charge cycles{RESET}"))
+    if power:
+        a += section("POWER", power, col)
+
+    software = []
     if facts:
         days, hours = int(facts["up"] // 86400), int(facts["up"] % 86400 // 3600)
-        b.append(fact("SYSTEM", f"{ICE}macOS {facts['macos']}{RESET} {GREY}· on for {days} days {hours} hours · {facts.get('screens', '—')} screens · {facts.get('memory_gb', '—')} GB memory{RESET}"))
-        b.append(fact("TOOLS", f"{ICE}{facts['xcode']}{RESET} {GREY}·{RESET} {ICE}Flutter {facts['flutter']}{RESET} {GREY}· runner {facts['runner']}{RESET}"))
-    b.append("")
-    b.append(heading("BUSIEST PROGRAMS", col))
-    for cpu, name in s["procs"][:5]:
-        b.append(fact("", f"{bar(min(1.0, cpu / 100 / s['cores'] * 4), 12, BLUE)} {ICE}{cpu:6.1f}%{RESET}  {cut(name, col - 40)}"))
+        software.append(words("SYSTEM", f"{ICE}macOS {facts['macos']}{RESET}    {GREY}on for {days} days {hours} hours{RESET}"))
+        software.append(words("MACHINE", f"{ICE}{facts.get('chip', '')}{RESET}    {GREY}{s['cores']} cores · {facts.get('memory_gb', '—')} GB memory · {facts.get('screens', '—')} screens{RESET}"))
+        software.append(words("TOOLS", f"{ICE}{facts['xcode']}{RESET}    {ICE}Flutter {facts['flutter']}{RESET}    {GREY}runner {facts['runner']}{RESET}"))
+        a += section("SOFTWARE", software, col)
+
+    # ---- right column: the details behind the large readings
+    b = []
+    processor = [
+        reading("LOAD", bar(min(1.0, s["load"][0] / s["cores"]), graphic, cpu_tone), f"{s['load'][0]:.1f}", "now", f"{s['load'][1]:.1f} over 5 min · {s['load'][2]:.1f} over 15 min"),
+        words("SPLIT", f"{ICE}apps {s['user']:.0f}%{RESET}    {ICE}system {s['system']:.0f}%{RESET}"),
+    ]
+    if s.get("speed_limit") is not None:
+        cool = s["speed_limit"] >= 100
+        processor.append(words("HEAT", f"{GREEN}cool: running at full speed{RESET}" if cool else f"{AMBER}too warm: slowed to {s['speed_limit']}% speed{RESET}"))
+    b += section("PROCESSOR", processor, col)
+
+    memory = []
+    if s.get("swap"):
+        memory.append(reading("OVERFLOW", bar(s["swap"][0] / max(1.0, s["swap"][1]), graphic, AMBER if s["swap"][0] > 2048 else BLUE), f"{s['swap'][0] / 1024:.1f}", "GB", "spilled from memory to disk"))
+    memory.append(reading("ACTIVITY", spark(trend.get("disk", [0.0])[-graphic:], max(max(trend.get("disk", [1.0])), 1.0), BLUE), f"{s.get('disk_rate', 0.0):.1f}", "MB/s", "read and written"))
+    if facts.get("work"):
+        memory.append(words("RUNNER", f"{ICE}{facts['work'] / 1e9:.1f} GB{RESET}    {GREY}its folder, of which tools {facts.get('tools', 0) / 1e9:.1f} GB{RESET}"))
+    b += section("MEMORY AND DISK", memory, col)
+
+    network = [
+        reading("UP", spark(trend["up"][-graphic:], peak, BLUE), f"{up:.0f}", "KB/s"),
+        words("TOTAL", f"{ICE}{s['net'][0] / 1e9:.1f} GB down{RESET}    {ICE}{s['net'][1] / 1e9:.1f} GB up{RESET}    {GREY}since the Mac started{RESET}"),
+    ]
+    if facts.get("link"):
+        network.append(words("LINK", f"{ICE}{facts['link']}{RESET}    {GREY}{facts.get('address', '')}{RESET}"))
+    b += section("NETWORK", network, col)
+
+    programs = []
+    for cpu, name in s["procs"][:4]:
+        programs.append(reading("", bar(min(1.0, cpu / 100 / s["cores"] * 4), graphic, BLUE), f"{cpu:.0f}", "%", cut(name, col - 62)))
+    b += section("BUSIEST PROGRAMS", programs, col)
     if load.get("top_mem"):
-        b.append("")
-        b.append(heading("MOST MEMORY", col))
         biggest = load["top_mem"][0][0] or 1
-        for mem, name in load["top_mem"][:5]:
-            b.append(fact("", f"{bar(mem / biggest, 12, BLUE)} {ICE}{mem / 1e9:5.1f} GB{RESET}  {cut(name, col - 40)}"))
-    out += side_by_side([(a, col), (b, col)]) if two else a + [""] + b
+        heavy = [reading("", bar(mem / biggest, graphic, BLUE), f"{mem / 1e9:.1f}", "GB", cut(name, col - 62)) for mem, name in load["top_mem"][:4]]
+        b += section("MOST MEMORY", heavy, col)
+
+    out += side_by_side([(a, col), (b, col)], gap=6) if two else a + b
     return out
 
 
