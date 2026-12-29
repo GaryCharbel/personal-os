@@ -12,8 +12,8 @@ name: CI
 #
 # GitHub's shared Macs are sometimes unavailable, and it then cancels the
 # job. When the repository variable MACOS_RUNNER names a self-hosted runner's
-# label, pushes to develop use that Mac instead. Pull requests, main and
-# release tags never do: a self-hosted machine only runs code already merged
+# label, pushes to develop use that Mac instead, and so do runs started by
+# hand (to try the Mac out). Pull requests, main and release tags never do: a self-hosted machine only runs code already merged
 # here, and released installers always come from GitHub's machines. Clear the
 # variable to go back to GitHub's Macs (when that Mac is off, its jobs wait).
 #
@@ -111,7 +111,7 @@ jobs:
           if [ "$macos" = "true" ]; then
             mac=macos-latest
             # A label is letters, digits, dots, dashes and underscores.
-            if [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/develop" ]               && [[ "$MACOS_RUNNER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            if { [ "$EVENT" = "workflow_dispatch" ] || { [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/develop" ]; }; }               && [[ "$MACOS_RUNNER" =~ ^[A-Za-z0-9._-]+$ ]]; then
               mac=$MACOS_RUNNER
             fi
             targets="$targets"',{"target":"macos","os":"'"$mac"'"}'
