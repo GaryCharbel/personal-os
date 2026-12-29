@@ -91,6 +91,8 @@ Future<void> _start(List<String> args, Directory appDir) async {
   );
 
   final tray = TrayService();
+  // A focus session still running is left open: the next launch offers
+  // it for recovery. (Closing the window to the tray keeps it running.)
   Future<void> quit() async {
     log.info('quitting');
     container.read(reminderSchedulerProvider).stop();

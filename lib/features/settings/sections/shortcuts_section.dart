@@ -30,6 +30,7 @@ class ShortcutsSection extends ConsumerWidget {
       ('Toggle side panel', 'Ctrl + .'),
       ('Open settings', 'Ctrl + ,'),
       ('Quick capture', 'Ctrl + Space'),
+      ('Start or stop focus', 'Ctrl + Shift + F'),
       (
         'Find a page, task, project, note or habit',
         paletteShortcutLabel(defaultTargetPlatform),
