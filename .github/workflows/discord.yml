@@ -1,7 +1,8 @@
 name: Discord
 
 # Posts to a Discord channel, as JARVIS: a merge into develop, a failed CI
-# run, a new version, and a daily summary (nothing on a day without changes).
+# run, a new version (or one that failed to publish), and a daily summary
+# (nothing on a day without changes).
 # Add the channel's webhook URL as the DISCORD_WEBHOOK_URL secret; without it
 # nothing is sent. The wording is in scripts/discord_updates.py.
 #
@@ -38,8 +39,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.merged) ||
       (github.event_name == 'workflow_run' &&
-        (github.event.workflow_run.name == 'Release') ==
-        (github.event.workflow_run.conclusion == 'success'))
+        (github.event.workflow_run.name == 'Release' ||
+          github.event.workflow_run.conclusion != 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

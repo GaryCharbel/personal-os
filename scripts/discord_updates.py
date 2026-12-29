@@ -22,38 +22,32 @@ import urllib.error
 import urllib.request
 
 BLUE, GREEN, RED, GOLD = 0x4D8DFF, 0x2ECC71, 0xE74C3C, 0xF1C40F
-MAX_LINES = 10
+MAX_POINTS = 5
 
+# The line under the heading; the heading itself says what it is about.
 MERGED = {
     "feat": [
-        "Something new is in: **{what}**.",
-        "The latest addition has landed: **{what}**.",
-        "A new feature has joined the build: **{what}**.",
+        "Good news, a new feature is in.",
+        "A new feature has joined the build.",
+        "The latest addition has landed.",
     ],
     "fix": [
-        "One problem fewer: **{what}**.",
-        "Repairs complete: **{what}**.",
-        "That one is dealt with: **{what}**.",
+        "One problem fewer. The fix is in.",
+        "Repairs complete.",
+        "That one is dealt with.",
     ],
-    "build": [
-        "Parts replaced: **{what}**.",
-        "Routine maintenance done: **{what}**.",
-    ],
-    "other": [
-        "A little housekeeping: **{what}**.",
-        "Behind the scenes: **{what}**.",
-    ],
+    "build": ["Parts replaced.", "Routine maintenance done."],
+    "other": ["A little housekeeping is done.", "Some work behind the scenes."],
 }
 FAILED = [
-    "We have a problem. The checks failed on **{what}**.",
-    "I'm afraid the checks did not pass on **{what}**.",
-    "Something needs your attention: the checks failed on **{what}**.",
+    "We have a problem. The checks failed.",
+    "I'm afraid the checks did not pass.",
+    "This needs your attention: the checks failed.",
 ]
 RELEASED = [
-    "**{what}** is out, and the installers are ready.",
-    "**{what}** has been released. It is ready to install.",
+    "The new version is out, and the installers are ready.",
+    "Your new version is ready to install.",
 ]
-QUIET_END = ["Nothing is waiting for you.", "All quiet otherwise."]
 
 
 def pick(lines, seed):
@@ -77,19 +71,33 @@ def split_title(title):
     return kind, rest[:1].upper() + rest[1:]
 
 
-def count(n, one, many=None):
-    return f"{n} {one if n == 1 else many or one + 's'}"
-
-
-def message(text, colour, url=None, link=None):
-    if url:
-        text += f"\n[{link}]({url})"
+def message(heading, colour, *parts, url=None, link=None, facts=()):
+    """One embed. Discord shows plain embed text small, so the subject is a
+    large heading and every part gets its own paragraph.
+    facts: (name, value) pairs, shown side by side."""
+    text = "\n\n".join([f"## {heading}", *(p for p in parts if p)])
+    end = f"\n\n**[{link}]({url})**" if url else ""
+    embed = {"description": text[: 4000 - len(end)] + end, "color": colour}
+    if facts:
+        embed["fields"] = [
+            {"name": n, "value": f"**{v}**", "inline": True} for n, v in facts
+        ]
     return {
         "username": "JARVIS",
-        "embeds": [{"description": text[:4000], "color": colour}],
+        "embeds": [embed],
         # Nothing written on GitHub can ping anyone.
         "allowed_mentions": {"parse": []},
     }
+
+
+def bullets(title, items):
+    """A titled list, or nothing when there are no items."""
+    if not items:
+        return ""
+    lines = [f"- {plain(i, 90)}" for i in items[:MAX_POINTS]]
+    if len(items) > MAX_POINTS:
+        lines.append(f"- and {len(items) - MAX_POINTS} more")
+    return f"### {title}\n" + "\n".join(lines)
 
 
 def merged(event):
@@ -97,48 +105,67 @@ def merged(event):
     if not pr.get("merged"):
         return None
     kind, what = split_title(pr["title"])
-    line = pick(MERGED.get(kind, MERGED["other"]), pr["number"])
     return message(
-        line.format(what=plain(what)),
+        plain(what),
         GREEN,
-        pr["html_url"],
-        f"Pull request {pr['number']}",
+        pick(MERGED.get(kind, MERGED["other"]), pr["number"]),
+        url=pr["html_url"],
+        link="See what changed",
     )
+
+
+def failed_jobs(run, api):
+    """The names of the jobs that failed; none when GitHub had no machine for
+    a job and cancelled it. ("CI passed" fails then, and the run with it, but
+    the code is fine.) A job that ran out of time is also marked cancelled:
+    it did get a machine, so it counts."""
+    if run["conclusion"] not in ("failure", "timed_out", "startup_failure"):
+        return []
+    jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    failed = []
+    for j in jobs:
+        if j["name"] == "CI passed":  # only repeats what the others say
+            continue
+        if j["conclusion"] in ("failure", "timed_out"):
+            failed.append(j["name"])
+        elif j["conclusion"] == "cancelled" and j.get("runner_id"):
+            failed.append(j["name"] + " (stopped before it finished)")
+    no_machine = any(j["conclusion"] == "cancelled" for j in jobs)
+    return failed or ([] if no_machine else ["The run itself"])
 
 
 def ci_failed(event, api):
     run = event["workflow_run"]
-    # A cancelled run is GitHub or a newer push, not a failure. A fork's run
-    # isn't ours to report.
-    if run["conclusion"] not in ("failure", "timed_out", "startup_failure"):
-        return None
+    # A fork's run isn't ours to report.
     if (run.get("head_repository") or {}).get("full_name") != event["repository"]["full_name"]:
         return None
-    branch = run["head_branch"]
-    what = branch if run["event"] == "push" else split_title(run["display_title"])[1]
-    text = pick(FAILED, run["id"]).format(what=plain(what))
-    jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-    # "CI passed" only repeats what the other jobs say.
-    bad = [
-        j["name"]
-        for j in jobs
-        if j["conclusion"] in ("failure", "timed_out") and j["name"] != "CI passed"
-    ]
-    if not bad and any(j["conclusion"] == "cancelled" for j in jobs):
-        # GitHub had no machine for a job and cancelled it. "CI passed" then
-        # fails, and the run with it, but nothing is wrong with the code.
+    failed = failed_jobs(run, api)
+    if not failed:
         return None
-    if bad:
-        text += "\nWhat failed: " + ", ".join(plain(n) for n in bad) + "."
-    if run["event"] == "push":
-        text += f"\nThis is on {plain(branch)} itself, so it comes first."
-    else:
-        text += "\nIt can't be merged until this is fixed."
-    return message(text, RED, run["html_url"], "See the run")
+    on_branch = run["event"] == "push"
+    on_pr = run["event"] == "pull_request"
+    what = split_title(run["display_title"])[1] if on_pr else run["head_branch"]
+    return message(
+        plain(what),
+        RED,
+        pick(FAILED, run["id"]),
+        bullets("What failed", failed),
+        "This is the branch itself, so it comes first."
+        if on_branch
+        else "It can't be merged until this is fixed."
+        if on_pr
+        else "",
+        url=run["html_url"],
+        link="See the run",
+    )
 
 
 def headline(point):
-    """'**Notes page:** your notes as cards...' -> 'Notes page'."""
+    """'**Notes page:** your notes as cards...' -> 'Notes page', and GitHub's
+    own 'feat(notes): add tags by @someone in https://...' -> 'Add tags'."""
+    generated = re.match(r"(.+) by @\S+ in https://\S+$", point)
+    if generated:
+        return split_title(generated.group(1))[1]
     point = point.replace("**", "")
     head, colon, _ = point.partition(": ")
     return head if colon and len(head) <= 80 else point
@@ -148,6 +175,15 @@ def released(event, api):
     """The Release workflow also publishes development builds, and skips a
     version that is already out: only a release made by this run counts."""
     run = event["workflow_run"]
+    if run["conclusion"] in ("failure", "timed_out", "startup_failure"):
+        return message(
+            "Publishing failed",
+            RED,
+            "The build passed its checks, but I could not publish it. "
+            "Running the Release workflow again usually settles it.",
+            url=run["html_url"],
+            link="See the run",
+        )
     if run["conclusion"] != "success":
         return None
     try:
@@ -158,28 +194,35 @@ def released(event, api):
         raise
     if rel["published_at"] < run["run_started_at"]:
         return None
-    text = pick(RELEASED, rel["id"]).format(what=plain(rel["name"] or rel["tag_name"]))
     notes = (rel["body"] or "").replace("\r", "").split("### Install")[0]
     # A point can go on over the next, indented lines.
     points = re.findall(r"^[-*] +(.+(?:\n[ \t]+(?![-*] )\S.*)*)", notes, re.M)
-    if points:
-        text += "\n" + "\n".join(
-            "• " + plain(headline(p), 160) for p in points[:5]
-        )
-        if len(points) > 5:
-            text += f"\n…and {len(points) - 5} more."
-    return message(text, GOLD, rel["html_url"], "Release notes and downloads")
+    return message(
+        plain(rel["name"] or rel["tag_name"]),
+        GOLD,
+        pick(RELEASED, rel["id"]),
+        bullets("What's new", [headline(p) for p in points]),
+        url=rel["html_url"],
+        link="Release notes and downloads",
+    )
 
 
-def recap(api, now):
-    since = now - dt.timedelta(days=1)
-    stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+def recap(api, now, scheduled=False):
+    """The last 24 hours. GitHub often starts scheduled runs late, so those
+    always cover 18:00 to 18:00 UTC: no change is missed or told twice."""
+    end = now
+    if scheduled:
+        end = now.replace(hour=18, minute=0, second=0, microsecond=0)
+        if end > now:
+            end -= dt.timedelta(days=1)
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    stamp, until = (end - dt.timedelta(days=1)).strftime(form), end.strftime(form)
     pulls = api("pulls?state=closed&base=develop&sort=updated&direction=desc&per_page=100")
-    done = [p for p in pulls if (p["merged_at"] or "") >= stamp]
+    done = [p for p in pulls if stamp <= (p["merged_at"] or "") < until]
     closed = [
         i
         for i in api(f"issues?state=closed&since={stamp}&per_page=100")
-        if "pull_request" not in i and i["closed_at"] >= stamp
+        if "pull_request" not in i and stamp <= i["closed_at"] < until
     ]
     if not done and not closed:
         return None  # a quiet day needs no message
@@ -187,30 +230,32 @@ def recap(api, now):
     runs = api("actions/workflows/ci.yml/runs?branch=develop&event=push&per_page=1")
     last = (runs["workflow_runs"] or [None])[0]
 
-    text = (
-        f"Your daily summary: {count(len(done), 'change')} merged and "
-        f"{count(len(closed), 'issue')} closed."
-    )
-    for p in done[:MAX_LINES]:
-        text += f"\n• {plain(split_title(p['title'])[1], 120)}"
-    if len(done) > MAX_LINES:
-        text += f"\n…and {len(done) - MAX_LINES} more."
-    colour = BLUE
+    titles = [split_title(p["title"]) for p in done]
+    build, colour, link = "", BLUE, None
     if last and last["status"] == "completed":
         if last["conclusion"] == "success":
-            text += "\nThe development build is healthy."
-        elif last["conclusion"] != "cancelled":
-            text += f"\n[The development build is failing.]({last['html_url']})"
-            colour = RED
-    if waiting:
-        text += f"\nStill open: {count(len(waiting), 'pull request')}."
-    else:
-        text += "\n" + pick(QUIET_END, now.toordinal())
-    return message(text, colour)
+            build = "The development build is healthy."
+        elif failed_jobs(last, api):
+            build = "The development build is failing, so I would start there."
+            colour, link = RED, last["html_url"]
+    return message(
+        "Here is your day",
+        colour,
+        bullets("New", [what for kind, what in titles if kind == "feat"]),
+        bullets("Fixed", [what for kind, what in titles if kind == "fix"]),
+        build,
+        url=link,
+        link="See the failing run",
+        facts=[
+            ("Merged", len(done)),
+            ("Issues closed", len(closed)),
+            ("Still open", len(waiting)),
+        ],
+    )
 
 
 def hello():
-    return message("Good day. The connection works, and I will keep you posted.", BLUE)
+    return message("Good day", BLUE, "The connection works. I will keep you posted.")
 
 
 def github(path):
@@ -242,8 +287,8 @@ def post(url, body):
             else "try running the workflow again"
         )
         sys.exit(f"::error::Discord refused the message ({e.code}); {hint}.")
-    except urllib.error.URLError as e:
-        sys.exit(f"::error::Couldn't reach Discord ({e.reason}); run the workflow again.")
+    except OSError as e:  # no connection, or no answer in time
+        sys.exit(f"::error::Couldn't reach Discord ({e}); run the workflow again.")
 
 
 def main(argv):
@@ -253,17 +298,25 @@ def main(argv):
     if os.environ.get("GITHUB_EVENT_PATH"):
         with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
             event = json.load(f)
-    body = {
+    makers = {
         "merged": lambda: merged(event),
         "ci-failed": lambda: ci_failed(event, github),
         "released": lambda: released(event, github),
-        "recap": lambda: recap(github, dt.datetime.now(dt.timezone.utc)),
+        "recap": lambda: recap(
+            github,
+            dt.datetime.now(dt.timezone.utc),
+            os.environ.get("GITHUB_EVENT_NAME") == "schedule",
+        ),
         "hello": hello,
-    }[what]()
+    }
+    try:
+        body = makers[what]()
+    except OSError as e:  # includes GitHub's error answers
+        sys.exit(f"::error::Couldn't read from GitHub ({e}); run the workflow again.")
     if body is None:
         print("Nothing to report.")
         return
-    print(body["embeds"][0]["description"])
+    print(body["embeds"][0]["description"], body["embeds"][0].get("fields", ""))
     if dry:
         return
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
