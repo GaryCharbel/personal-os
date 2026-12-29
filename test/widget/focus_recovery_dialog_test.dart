@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
@@ -95,4 +96,59 @@ void main() {
       });
     }
   }
+
+  // (On Windows: a phone's scroll views take the page keys by themselves.)
+  testWidgets('from the keyboard: End has the focus, Page Down shows the last '
+      'line, Enter chooses End', (tester) async {
+    final t = await TaskRepository(
+      db,
+      ActivityRepository(db),
+    ).create(title: titles['long']!, environment: LifeEnvironment.work);
+    final id = await focus.start(
+      mode: FocusMode.stopwatch,
+      taskId: t,
+      env: LifeEnvironment.work,
+    );
+    final lastAlive = clock = DateTime(2026, 5, 4, 9, 40);
+    await focus.heartbeat(id);
+    clock = DateTime(2026, 5, 5, 11, 30);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: const Size(1100, 700),
+      location: '/overview',
+      overrides: [
+        focusClockProvider.overrideWithValue(() => clock),
+        todayProvider.overrideWithValue(DateTime(2026, 5, 5)),
+      ],
+    );
+    final end = find.byKey(const Key('focus-recovery-end'));
+    bool endHasFocus() => Focus.of(
+      tester.element(find.descendant(of: end, matching: find.byType(Text))),
+    ).hasPrimaryFocus;
+    expect(endHasFocus(), isTrue);
+
+    final last = find.byKey(
+      const Key('focus-recovery-last'),
+      skipOffstage: false,
+    );
+    // The choices stay put under the part that scrolls.
+    final edge = tester.getRect(end).top;
+    expect(tester.getRect(last).bottom, greaterThan(edge));
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await settleApp(tester);
+    expect(tester.getRect(last).bottom, lessThanOrEqualTo(edge));
+    expect(endHasFocus(), isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    expect(find.byKey(const Key('focus-recovery')), findsNothing);
+    final saved = await tester.runAsync(
+      () => db.select(db.focusSessions).getSingle(),
+    );
+    expect(saved!.endedAt, lastAlive);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }
