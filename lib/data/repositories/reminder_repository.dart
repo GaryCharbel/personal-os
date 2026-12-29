@@ -72,6 +72,10 @@ class ReminderRepository {
   /// being rescheduled, would otherwise wait for its next check).
   Stream<void> get queueChanges => _queueChanges.stream;
 
+  /// Tells the scheduler that queued notifications went some other way
+  /// (deleted for good from the Archive).
+  void queueChanged() => _queueChanges.add(null);
+
   $RemindersTable get _r => _db.reminders;
 
   Stream<List<Reminder>> watchAll({
@@ -468,9 +472,6 @@ class ReminderRepository {
     await syncQueue(id);
     return quiet ? ReminderRestore.restoredQuiet : ReminderRestore.restored;
   });
-
-  Future<void> purge(String id) =>
-      (_db.delete(_r)..where((r) => r.id.equals(id))).go();
 
   /// Deleted reminders, the most recently deleted first.
   Stream<List<Reminder>> watchDeleted() =>

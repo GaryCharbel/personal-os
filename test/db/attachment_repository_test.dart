@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 
@@ -123,7 +124,7 @@ void main() {
       final a = await repo.add(EntityType.task, id, await source('x.txt', 'x'));
       final copy = await repo.fileOf(a);
       await tasks.softDelete([id]);
-      await tasks.purge([id]);
+      await ArchivePurgeRepository(db, repo).purge(EntityType.task, id);
       expect(copy.existsSync(), isFalse);
       expect(await repo.watchFor(EntityType.task, id).first, isEmpty);
     });

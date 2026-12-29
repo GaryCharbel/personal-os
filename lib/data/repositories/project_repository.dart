@@ -361,9 +361,6 @@ class ProjectRepository {
     return true;
   });
 
-  Future<void> purge(String id) =>
-      (_db.delete(_p)..where((p) => p.id.equals(id))).go();
-
   /// Deleted projects, the most recently deleted first.
   Stream<List<Project>> watchDeleted() =>
       (_db.select(_p)

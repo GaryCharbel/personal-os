@@ -8,9 +8,10 @@ import '../../../core/widgets/glass.dart';
 import '../application/archive.dart';
 import '../application/archive_actions.dart';
 import 'archive_row.dart';
+import 'purge_dialog.dart';
 
 /// Everything deleted, by kind, most recently deleted first, each with
-/// Restore. Follows the Work/Personal view.
+/// Restore and Delete forever. Follows the Work/Personal view.
 class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
 
@@ -26,14 +27,18 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   /// keyboard can be moved to a row (after a restore, or to a project).
   final _rows = <String, FocusNode>{};
 
-  /// Rows being restored: a second click (or R) on one is ignored, so it
-  /// can't report "already gone" over the first one's Undo. A row stays
-  /// here until it has left the page (the restore is quicker than the
-  /// list's update).
-  final _restoring = <String>{};
+  /// Rows being restored or deleted forever: a second click (or key) on
+  /// one is ignored, so it can't report "already gone" over the first
+  /// one's message. A row stays here until it has left the page (the
+  /// change is quicker than the list's update).
+  final _busy = <String>{};
 
   /// Every row's key, in page order (as last built).
   List<String> _order = const [];
+
+  /// A row that went while the keyboard was on it, and the order of the
+  /// page then: once it has left the page, the keyboard moves on.
+  ({String gone, List<String> order})? _refocus;
 
   @override
   void dispose() {
@@ -74,18 +79,60 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   /// its row, it moves to the row that takes its place (the next one, else
   /// the one before), or to the page when it was the last.
   Future<void> _restore(ArchiveEntry e) async {
-    if (!_restoring.add(e.key)) return;
+    if (!_busy.add(e.key)) return;
     final order = _order;
     final hadFocus = _rows[e.key]?.hasFocus ?? false;
     final ok = await ArchiveActions.of(context).restore(e);
-    if (!ok) _restoring.remove(e.key);
-    if (!ok || !mounted || !hadFocus) return;
-    final i = order.indexOf(e.key);
-    final next = i + 1 < order.length
-        ? order[i + 1]
-        : i > 0
-        ? order[i - 1]
-        : null;
+    if (!ok) _busy.remove(e.key);
+    if (ok && mounted && hadFocus) _focusAfter(e, order);
+  }
+
+  /// Asks, then deletes [e] forever, once however often it's asked. The
+  /// keyboard moves on as after a restore; cancelled, it goes back to the
+  /// row.
+  Future<void> _deleteForever(ArchiveEntry e) async {
+    if (!_busy.add(e.key)) return;
+    final order = _order;
+    final hadFocus = _rows[e.key]?.hasFocus ?? false;
+    final ok = await ArchiveActions.of(context).deleteForever(
+      e,
+      confirm: (impact) async =>
+          mounted && await confirmPurge(context, e, impact),
+    );
+    if (!ok) _busy.remove(e.key);
+    if (!mounted || !hadFocus) return;
+    if (ok) {
+      _focusAfter(e, order);
+    } else if (_built(e.key) != null) {
+      _rows[e.key]!.requestFocus();
+    }
+  }
+
+  /// Once [e]'s row has left the page, puts the keyboard on the row that
+  /// takes its place: the first row after it in [order] that's still there
+  /// (rows next to it may have gone with it: a task's reminder), else the
+  /// nearest one before it, else the page.
+  void _focusAfter(ArchiveEntry e, List<String> order) {
+    _refocus = (gone: e.key, order: order);
+    if (!_order.contains(e.key)) _refocusSoon();
+  }
+
+  void _refocusSoon() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _applyRefocus());
+
+  void _applyRefocus() {
+    final r = _refocus;
+    if (r == null || !mounted || _order.contains(r.gone)) return;
+    _refocus = null;
+    final shown = _order.toSet();
+    final i = r.order.indexOf(r.gone);
+    String? next;
+    for (var j = i + 1; j < r.order.length && next == null; j++) {
+      if (shown.contains(r.order[j])) next = r.order[j];
+    }
+    for (var j = i - 1; j >= 0 && next == null; j--) {
+      if (shown.contains(r.order[j])) next = r.order[j];
+    }
     (next == null ? _pageFocus : _rowFocus(next)).requestFocus();
   }
 
@@ -165,7 +212,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 'button, or with R on its row (Tab moves between rows); '
                 'Undo deletes it again. Something whose project or task is '
                 'deleted too comes back without it: restore that as well to '
-                'put it back in.',
+                'put it back in. Delete forever (or Delete on its row) asks '
+                'first, saying what goes with it; that has no Undo.',
           ),
           Expanded(
             child: page.when(
@@ -185,7 +233,10 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 _prune(shown);
                 // Restored rows that have left can be restored again
                 // (after Undo).
-                _restoring.retainAll(shown);
+                _busy.retainAll(shown);
+                if (_refocus case final r? when !shown.contains(r.gone)) {
+                  _refocusSoon();
+                }
                 return groups.isEmpty
                     ? const EmptyState(
                         key: Key('archive-empty'),
@@ -253,6 +304,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                                 now: now,
                                 showEnvironment: allShown,
                                 onRestore: () => _restore(e),
+                                onDeleteForever: () => _deleteForever(e),
                                 onShowParent: () => _showParent(e),
                               ),
                             );

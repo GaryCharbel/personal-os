@@ -664,7 +664,7 @@ class TaskRepository {
       await _db.dismissRemindersWhere((r) => r.taskId.equals(copy));
     }
     if (remove.isNotEmpty) {
-      await purge(remove);
+      await _removeUntouchedCopies(remove);
       await (_db.delete(_db.activityLogs)..where(
             (a) =>
                 a.entityType.equalsValue(EntityType.task) &
@@ -1267,8 +1267,11 @@ class TaskRepository {
     return any;
   });
 
-  /// Permanent removal (Archive → Delete forever).
-  Future<void> purge(Iterable<String> ids) async {
+  /// Removes the repeating copies [ids] that completing spawned, when the
+  /// completion is undone and they're untouched ([undoComplete]), with
+  /// their attachments. (Archive → Delete forever is
+  /// ArchivePurgeRepository.)
+  Future<void> _removeUntouchedCopies(Iterable<String> ids) async {
     final list = ids.toList();
     await (_db.delete(_t)..where((t) => t.id.isIn(list))).go();
     // Attachments aren't linked by a foreign key (they can belong to several
