@@ -97,6 +97,8 @@ class FocusRecoveryDialog extends ConsumerWidget {
       canPop: false,
       child: AlertDialog(
         key: const Key('focus-recovery'),
+        // With very large text it is taller than a small window.
+        scrollable: true,
         title: Row(
           children: [
             Flexible(
