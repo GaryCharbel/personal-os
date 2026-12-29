@@ -1086,6 +1086,17 @@ for (var i=0;i<s.count;i++){var f=s.objectAtIndex(i).frame; out.push([f.origin.x
 out.join(";")"""
 
 
+def saved_order():
+    """Panels from left to right, from .hud_layout.json in the runner's folder:
+    {"left_to_right": ["systems", "pipeline", "mission"]}. None when unset."""
+    try:
+        with open(os.path.join(HOME, ".hud_layout.json"), encoding="utf-8") as f:
+            order = json.load(f)["left_to_right"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return order if sorted(order) == sorted(PANELS) else None
+
+
 def layout(screens):
     """Where each panel goes: (panel, left, top, right, bottom, text size).
     Screens are (x, y, width, height) from the top-left of the main one."""
@@ -1094,6 +1105,11 @@ def layout(screens):
     def part(f, x0, x1, y0=0.0, y1=1.0):
         return int(f[0] + f[2] * x0), int(f[1] + f[3] * y0), int(f[0] + f[2] * x1), int(f[1] + f[3] * y1)
 
+    order = saved_order()
+    if len(by_size) >= 3 and order:
+        # The owner's own choice of which panel goes on which screen, left to right.
+        across = sorted(by_size[:3], key=lambda f: f[0])
+        return [(name,) + part(f, 0, 1) + (14,) for name, f in zip(order, across)]
     if len(by_size) >= 3:
         return [("mission",) + part(by_size[0], 0, 1) + (14,), ("pipeline",) + part(by_size[1], 0, 1) + (14,), ("systems",) + part(by_size[2], 0, 1) + (14,)]
     if len(by_size) == 2:
