@@ -169,6 +169,7 @@ class _TodayTiles extends ConsumerWidget {
     final stats = ref.watch(todayStatsProvider);
     final next = ref.watch(nextReminderProvider).value;
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     return stats.when(
       skipLoadingOnReload: true,
       loading: () => const SizedBox(height: 120, child: LoadingState()),
@@ -202,7 +203,9 @@ class _TodayTiles extends ConsumerWidget {
           StatTile(
             key: const Key('tile-next-reminder'),
             label: 'Next reminder',
-            value: next == null ? 'None' : formats.due(next.at, hasTime: true),
+            value: next == null
+                ? 'None'
+                : formats.due(next.at, hasTime: true, now: today),
             footnote: next?.title,
             icon: Icons.notifications_active_rounded,
           ),
@@ -575,7 +578,7 @@ class _PriorityRow extends ConsumerWidget {
                   icon: Icons.repeat_rounded,
                   label: due == null
                       ? 'No date'
-                      : formats.due(due, hasTime: task.hasDueTime),
+                      : formats.due(due, hasTime: task.hasDueTime, now: now),
                   color: overdue ? AppPalette.danger : null,
                 ),
               ),
@@ -604,7 +607,7 @@ class _PriorityRow extends ConsumerWidget {
                 icon: Icons.event_rounded,
                 label: due == null
                     ? 'No date'
-                    : formats.due(due, hasTime: task.hasDueTime),
+                    : formats.due(due, hasTime: task.hasDueTime, now: now),
                 color: overdue ? AppPalette.danger : null,
               ),
             ),
