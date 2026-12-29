@@ -26,6 +26,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
@@ -239,6 +240,74 @@ Future<void> _seedPurge(AppDatabase db) async {
   );
   await tasks.softDelete([invoice]);
   await projects.softDelete(site);
+}
+
+/// Deleted habits: one archived before it was deleted, different
+/// schedules, one on each side, a long name; and a deleted task.
+Future<void> _seedHabits(AppDatabase db) async {
+  final habits = HabitRepository(db);
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  const work = LifeEnvironment.work, home = LifeEnvironment.personal;
+
+  Future<void> habit(
+    String name,
+    Duration ago, {
+    LifeEnvironment env = home,
+    HabitSchedule schedule = HabitSchedule.daily,
+    int weekdayMask = 127,
+    int days = 0,
+    bool archived = false,
+  }) async {
+    final id = await habits.create(
+      name: name,
+      environment: env,
+      schedule: schedule,
+      weekdayMask: weekdayMask,
+    );
+    for (var i = 0; i < days; i++) {
+      await habits.setDone(
+        id,
+        today.subtract(Duration(days: i * 2)),
+        true,
+        today: today,
+      );
+    }
+    if (archived) await habits.setArchived(id, archived: true);
+    await habits.softDelete(id);
+    await db.customUpdate(
+      'UPDATE habits SET deleted_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  await habit('Read 20 pages', const Duration(hours: 2), days: 24);
+  await habit(
+    'Morning stretch',
+    const Duration(days: 1),
+    days: 9,
+    archived: true,
+  );
+  await habit(
+    'Inbox zero before lunch',
+    const Duration(days: 3),
+    env: work,
+    schedule: HabitSchedule.custom,
+    weekdayMask: 31,
+    days: 1,
+  );
+  await habit(
+    'Practise the piano scales and arpeggios for half an hour, slowly, '
+    'with the metronome on',
+    const Duration(days: 12),
+    schedule: HabitSchedule.weekly,
+  );
+  final t = await tasks.create(title: 'Book the dentist', environment: home);
+  await tasks.softDelete([t]);
 }
 
 Future<void> main() async {
@@ -815,6 +884,71 @@ Future<void> main() async {
       await settle();
       await tester.tap(find.byKey(const Key('archive-empty-confirm')));
       await shot('toast');
+    },
+  );
+
+  // Deleted habits: the group, Restore of one that was archived first,
+  // Delete forever with its logged days, and Empty's totals.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'habits_$name',
+      size,
+      theme: mode,
+      seed: _seedHabits,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        await tester.tap(purgeButton('Read 20 pages'));
+        await shot('purge_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settle();
+        await tester.tap(emptyButton);
+        await shot('empty_confirm');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        final restore = find.descendant(
+          of: find.ancestor(
+            of: find.text('Morning stretch'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tester.tap(restore);
+        await shot('restored_archived');
+      },
+    );
+  }
+
+  // Large text at the smallest window.
+  frames(
+    'habits_dark_min_1100_large_text',
+    min,
+    seed: _seedHabits,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+    },
+  );
+
+  // Nothing deleted: the empty page names what the Archive holds.
+  frames(
+    'habits_dark_1600_nothing',
+    const Size(1600, 1000),
+    seed: (db) async {},
+    body: (tester, db, shot, settle) async {
+      await shot('empty_page');
     },
   );
 

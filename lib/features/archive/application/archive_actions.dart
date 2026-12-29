@@ -70,6 +70,9 @@ class ArchiveActions {
       ArchiveKind.note => back(
         _container.read(noteRepositoryProvider).restore(e.id),
       ),
+      ArchiveKind.habit => back(
+        _container.read(habitRepositoryProvider).restore(e.id),
+      ),
     };
   }
 
@@ -86,6 +89,8 @@ class ArchiveActions {
         await _container.read(reminderRepositoryProvider).softDelete(e.id);
       case ArchiveKind.note:
         await _container.read(noteRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.habit:
+        await _container.read(habitRepositoryProvider).softDelete(e.id);
     }
   }
 
@@ -110,10 +115,7 @@ class ArchiveActions {
     }
     Toast.successOn(
       _messenger,
-      quiet
-          ? 'Restored “${e.title}”. Its time passed while it was deleted, '
-                "so it won't go off."
-          : 'Restored “${e.title}”.',
+      restoredMessage(e, quiet: quiet),
       undo: true,
       action: SnackBarAction(
         label: 'Undo',

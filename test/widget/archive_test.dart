@@ -17,6 +17,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
+import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
@@ -35,6 +36,7 @@ void main() {
   late TaskRepository tasks;
   late ProjectRepository projects;
   late NoteRepository notes;
+  late HabitRepository habits;
 
   setUp(() async {
     db = newTestDatabase();
@@ -42,6 +44,7 @@ void main() {
     tasks = TaskRepository(db, activity);
     projects = ProjectRepository(db, activity);
     notes = NoteRepository(db, activity);
+    habits = HabitRepository(db);
     tmp = await Directory.systemTemp.createTemp('pos_archive_test');
   });
   tearDown(() async {
@@ -100,6 +103,13 @@ void main() {
     await open(tester);
     expect(find.byKey(const Key('archive-empty')), findsOneWidget);
     expect(find.text('Nothing deleted'), findsOneWidget);
+    expect(
+      find.text(
+        'Deleted tasks, projects, events, reminders, notes and habits land '
+        'here, ready to restore.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('by kind, newest first, with when each was deleted', (
@@ -1219,6 +1229,195 @@ void main() {
         expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(700));
         expect(tester.getRect(confirm).right, lessThanOrEqualTo(1100));
         await tester.tap(cancel);
+        await settleApp(tester);
+      }
+    });
+  });
+
+  group('deleted habits', () {
+    final purgeDialog = find.byKey(const Key('archive-purge-dialog'));
+    final purgeConfirm = find.byKey(const Key('archive-purge-confirm'));
+
+    /// A Work habit with [days] logged days, deleted at [at]; archived
+    /// first when [archived].
+    Future<String> deletedHabit(
+      String name,
+      DateTime at, {
+      int days = 3,
+      bool archived = false,
+      LifeEnvironment env = work,
+    }) async {
+      final id = await habits.create(name: name, environment: env);
+      for (var i = 0; i < days; i++) {
+        await habits.setDone(
+          id,
+          DateTime(2030, 3, 9 - i),
+          true,
+          today: DateTime(2030, 3, 10),
+        );
+      }
+      if (archived) await habits.setArchived(id, archived: true);
+      await habits.softDelete(id);
+      await deletedAt('habits', id, at);
+      return id;
+    }
+
+    Future<Habit?> habit(WidgetTester tester, String id) =>
+        tester.runAsync<Habit?>(() => habits.getHabit(id));
+
+    testWidgets('a group of their own, with schedule and logged days', (
+      tester,
+    ) async {
+      final id = await deletedHabit('Read 20 pages', DateTime(2030, 3, 8));
+      final shelved = await deletedHabit(
+        'Stretch',
+        DateTime(2030, 3, 7),
+        days: 1,
+        archived: true,
+      );
+      await open(tester);
+      expect(find.byKey(const Key('archive-group-habit')), findsOneWidget);
+      expect(find.text('Habits'), findsWidgets);
+      expect(find.byKey(ValueKey('archive-detail-habit:$id')), findsOneWidget);
+      expect(find.text('Every day · 3 logged days'), findsOneWidget);
+      expect(find.text('Every day · 1 logged day'), findsOneWidget);
+      // Archived before it was deleted: marked, not confused with the
+      // Habits page's archived ones.
+      expect(
+        find.byKey(ValueKey('archive-was-archived-habit:$shelved')),
+        findsOneWidget,
+      );
+      // Not "this row is archived": what it was before it was deleted.
+      expect(find.text('archived before it was deleted'), findsOneWidget);
+      expect(
+        find.byKey(ValueKey('archive-was-archived-habit:$id')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('Restore brings it back with its days; Undo deletes it again', (
+      tester,
+    ) async {
+      final id = await deletedHabit('Read 20 pages', DateTime(2030, 3, 8));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-restore-habit:$id')));
+      await settleApp(tester);
+      expect((await habit(tester, id))!.deletedAt, isNull);
+      expect(
+        find.text(
+          'Restored “Read 20 pages”. Days while it was deleted count as '
+          'missed; tick any you did.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('habit:$id'), findsNothing);
+      final logs = await tester.runAsync(() => habits.watchHabitLogs(id).first);
+      expect(logs, hasLength(3));
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await habit(tester, id))!.deletedAt, isNotNull);
+      expect(row('habit:$id'), findsOneWidget);
+    });
+
+    testWidgets('an archived one comes back archived, and says where', (
+      tester,
+    ) async {
+      final id = await deletedHabit(
+        'Stretch',
+        DateTime(2030, 3, 8),
+        archived: true,
+      );
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-restore-habit:$id')));
+      await settleApp(tester);
+      final back = (await habit(tester, id))!;
+      expect(back.deletedAt, isNull);
+      expect(back.archivedAt, isNotNull);
+      expect(
+        find.textContaining('still archived: Habits page → Show archived'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Delete forever says how many logged days go; confirmed, the '
+        'next row gets the keys', (tester) async {
+      final first = await deletedHabit(
+        'Read 20 pages',
+        DateTime(2030, 3, 9),
+        days: 4,
+      );
+      final second = await deletedHabit('Stretch', DateTime(2030, 3, 7));
+      await open(tester);
+
+      await tester.tap(find.byKey(ValueKey('archive-title-habit:$first')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(purgeDialog, findsOneWidget);
+      expect(find.text('Delete “Read 20 pages” forever?'), findsOneWidget);
+      expect(find.text('Goes with this habit'), findsOneWidget);
+      expect(find.text('4 logged days'), findsOneWidget);
+      await tester.tap(purgeConfirm);
+      await settleApp(tester);
+
+      expect(await habit(tester, first), isNull);
+      expect(row('habit:$first'), findsNothing);
+      expect(find.text('Deleted “Read 20 pages” forever.'), findsOneWidget);
+      expect(focused(), 'archive-habit:$second');
+      expect((await habit(tester, second))!.deletedAt, isNotNull);
+    });
+
+    testWidgets('Empty counts and takes them, in the view’s side only', (
+      tester,
+    ) async {
+      final mine = await deletedHabit('Read 20 pages', DateTime(2030, 3, 8));
+      final theirs = await deletedHabit(
+        'Water the plants',
+        DateTime(2030, 3, 8),
+        env: LifeEnvironment.personal,
+      );
+      await open(tester);
+      ProviderScope.containerOf(
+        tester.element(find.byType(ArchiveScreen)),
+      ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('archive-empty-button')));
+      await settleApp(tester);
+      expect(find.text('1 habit'), findsOneWidget);
+      expect(find.text('3 logged days'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('archive-empty-understood')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await settleApp(tester);
+      expect(await habit(tester, mine), isNull);
+      expect((await habit(tester, theirs))!.deletedAt, isNotNull);
+    });
+
+    testWidgets('fits the smallest window with long names and many rows', (
+      tester,
+    ) async {
+      // (as long as a habit's name can be)
+      final long = ('Practise the piano scales and arpeggios ' * 6).substring(
+        0,
+        120,
+      );
+      final id = await deletedHabit(long, DateTime(2030, 3, 9), archived: true);
+      for (var i = 0; i < 15; i++) {
+        await deletedHabit('Habit number $i', DateTime(2030, 3, 1 + i % 9));
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        final button = find.byKey(ValueKey('archive-purge-habit:$id'));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+        await tester.tap(button);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'dialog at $scale');
+        expect(tester.getRect(purgeConfirm).bottom, lessThanOrEqualTo(700));
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
         await settleApp(tester);
       }
     });

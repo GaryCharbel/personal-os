@@ -2,18 +2,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/habit_repository.dart';
 import '../../../domain/models/purge_impact.dart';
+import '../../habits/application/habits.dart';
 import '../../notes/application/notes.dart';
 
 /// The kinds of things the Archive holds, in the order the page shows them.
-/// A new kind (habits) is added here and to [archiveGroupsOf], with its
-/// provider in [archiveProvider] and its restore in ArchiveActions.
+/// A new kind is added here and to [archiveGroupsOf], with its provider in
+/// [archiveProvider] and its restore in ArchiveActions.
 enum ArchiveKind {
   task('Tasks', 'task', EntityType.task),
   project('Projects', 'project', EntityType.project),
   event('Events', 'event', EntityType.event),
   reminder('Reminders', 'reminder', EntityType.reminder),
-  note('Notes', 'note', EntityType.note);
+  note('Notes', 'note', EntityType.note),
+
+  /// Deleted habits (an archived habit isn't here: it stays on the Habits
+  /// page, under Show archived habits).
+  habit('Habits', 'habit', EntityType.habit);
 
   const ArchiveKind(this.label, this.noun, this.type);
 
@@ -39,6 +45,8 @@ class ArchiveEntry {
     this.parentTitle,
     this.parentId,
     this.parentKind,
+    this.detail,
+    this.wasArchived = false,
   });
 
   final ArchiveKind kind;
@@ -56,6 +64,13 @@ class ArchiveEntry {
   final String? parentTitle;
   final String? parentId;
   final ArchiveKind? parentKind;
+
+  /// More about it on its row (a habit's schedule and logged days).
+  final String? detail;
+
+  /// A habit that was archived before it was deleted: restored, it goes
+  /// back among the archived habits.
+  final bool wasArchived;
 
   /// Unique across kinds (ids are only unique within one table).
   String get key => '${kind.name}:$id';
@@ -76,7 +91,9 @@ class ArchiveEntry {
       other.parentDeleted == parentDeleted &&
       other.parentTitle == parentTitle &&
       other.parentId == parentId &&
-      other.parentKind == parentKind;
+      other.parentKind == parentKind &&
+      other.detail == detail &&
+      other.wasArchived == wasArchived;
 
   @override
   int get hashCode => Object.hash(
@@ -89,6 +106,8 @@ class ArchiveEntry {
     parentTitle,
     parentId,
     parentKind,
+    detail,
+    wasArchived,
   );
 
   @override
@@ -98,8 +117,8 @@ class ArchiveEntry {
 /// One kind's deleted things, most recently deleted first.
 typedef ArchiveGroup = ({ArchiveKind kind, List<ArchiveEntry> entries});
 
-/// The Archive page: the deleted [tasks], [projects], [events], [reminders]
-/// and [notes], grouped by kind in [ArchiveKind] order, each group most
+/// The Archive page: the deleted [tasks], [projects], [events], [reminders],
+/// [notes] and [habits] (each with its logged days), grouped by kind in [ArchiveKind] order, each group most
 /// recently deleted first; only [env]'s when given, and empty groups left
 /// out. A task or note whose project is in [projects], or a reminder or
 /// note whose task is in [tasks] (deleted too), is marked
@@ -112,6 +131,7 @@ List<ArchiveGroup> archiveGroupsOf({
   List<Event> events = const [],
   List<Reminder> reminders = const [],
   List<Note> notes = const [],
+  List<DeletedHabit> habits = const [],
   LifeEnvironment? env,
 }) {
   final deletedProjects = {
@@ -189,6 +209,17 @@ List<ArchiveGroup> archiveGroupsOf({
           projectId: n.projectId,
           taskId: n.taskId,
         ),
+    for (final (:habit, :loggedDays) in habits)
+      if (habit.deletedAt case final at?)
+        ArchiveEntry(
+          kind: ArchiveKind.habit,
+          id: habit.id,
+          title: habit.name,
+          environment: habit.environment,
+          deletedAt: at,
+          detail: habitDetail(habit, loggedDays),
+          wasArchived: habit.archivedAt != null,
+        ),
   ];
   final by = <ArchiveKind, List<ArchiveEntry>>{};
   for (final e in all) {
@@ -207,8 +238,38 @@ List<ArchiveGroup> archiveGroupsOf({
   ];
 }
 
+/// The kinds the Archive holds, in words, in the page's order ("tasks,
+/// projects, … and habits"). Pure.
+String archiveKindsInWords() {
+  final all = [for (final k in ArchiveKind.values) k.label.toLowerCase()];
+  return '${all.sublist(0, all.length - 1).join(', ')} and ${all.last}';
+}
+
 /// "1 subtask", "2 subtasks".
 String _n(int n, String one, String many) => '$n ${n == 1 ? one : many}';
+
+/// A deleted habit's row detail: its schedule and how many days it logged
+/// ("Every day · 12 logged days"). Pure.
+String habitDetail(Habit h, int loggedDays) =>
+    '${scheduleLabel(h)} · '
+    '${loggedDays == 0 ? 'no logged days' : _n(loggedDays, 'logged day', 'logged days')}';
+
+/// The message after [e] was restored; [quiet]: a reminder whose time
+/// passed while it was deleted (it won't go off). A habit that was
+/// archived before it was deleted says where it went back to; a live one,
+/// that the days it spent deleted count as missed. Pure.
+String restoredMessage(ArchiveEntry e, {bool quiet = false}) => [
+  if (e.wasArchived)
+    'Restored “${e.title}”, still archived: Habits page → Show archived '
+        'habits.'
+  else
+    'Restored “${e.title}”.',
+  if (quiet) "Its time passed while it was deleted, so it won't go off.",
+  // A live habit's figures run from the day it was added, so the days it
+  // spent deleted count as missed.
+  if (e.kind == ArchiveKind.habit && !e.wasArchived)
+    'Days while it was deleted count as missed; tick any you did.',
+].join(' ');
 
 /// What deleting an item forever takes with it, one line each, in a fixed
 /// order (the whole series first, history last). Pure.
@@ -219,6 +280,7 @@ List<String> purgeGoes(PurgeImpact impact) {
   return [
     if (impact.repeats) 'every occurrence of the series',
     ?line(PurgePart.milestone, (n) => _n(n, 'milestone', 'milestones')),
+    ?line(PurgePart.habitLog, (n) => _n(n, 'logged day', 'logged days')),
     ?line(PurgePart.subtask, (n) => _n(n, 'subtask', 'subtasks')),
     ?line(
       PurgePart.checklistItem,
@@ -422,6 +484,11 @@ final deletedNotesProvider = StreamProvider.autoDispose<List<Note>>(
   (ref) => ref.watch(noteRepositoryProvider).watchDeleted(),
 );
 
+/// Deleted habits with their logged days, live.
+final deletedHabitsProvider = StreamProvider.autoDispose<List<DeletedHabit>>(
+  (ref) => ref.watch(habitRepositoryProvider).watchDeletedWithLogs(),
+);
+
 /// The Archive page, live, for the Work/Personal view: loading until every
 /// kind is in, and an error in any one is the page's error.
 final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
@@ -433,12 +500,14 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
   final events = ref.watch(deletedEventsProvider);
   final reminders = ref.watch(deletedRemindersProvider);
   final notes = ref.watch(deletedNotesProvider);
+  final habits = ref.watch(deletedHabitsProvider);
   for (final v in <AsyncValue<Object>>[
     tasks,
     projects,
     events,
     reminders,
     notes,
+    habits,
   ]) {
     if (v.hasError) return AsyncError(v.error!, v.stackTrace!);
   }
@@ -446,7 +515,8 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       !projects.hasValue ||
       !events.hasValue ||
       !reminders.hasValue ||
-      !notes.hasValue) {
+      !notes.hasValue ||
+      !habits.hasValue) {
     return const AsyncLoading();
   }
   return AsyncData(
@@ -456,6 +526,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       events: events.value!,
       reminders: reminders.value!,
       notes: notes.value!,
+      habits: habits.value!,
       env: env,
     ),
   );
@@ -468,4 +539,5 @@ void reloadArchive(WidgetRef ref) {
   ref.invalidate(deletedEventsProvider);
   ref.invalidate(deletedRemindersProvider);
   ref.invalidate(deletedNotesProvider);
+  ref.invalidate(deletedHabitsProvider);
 }
