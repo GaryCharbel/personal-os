@@ -45,6 +45,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
     final actions = ref.read(dataActionsProvider);
     final bootstrap = ref.watch(bootstrapConfigProvider);
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
 
     return Column(
       children: [
@@ -110,7 +111,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
             SettingRow(
               label: s.lastBackupAt == null
                   ? 'No backup yet'
-                  : 'Last backup ${formats.relativeDay(s.lastBackupAt!)} ${formats.time(s.lastBackupAt!)}',
+                  : 'Last backup ${formats.relativeDay(s.lastBackupAt!, now: today)} ${formats.time(s.lastBackupAt!)}',
               control: FilledButton.icon(
                 onPressed: _busy ? null : () => _run(actions.backupNow),
                 icon: const Icon(Icons.backup_rounded, size: 18),
