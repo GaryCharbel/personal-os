@@ -241,7 +241,9 @@ class ReminderRepository {
     final whenChanged = timeChanged || was != rule;
     var c = RemindersCompanion(
       title: Value(title.trim()),
-      environment: Value(environment),
+      // A task's reminder is on its task's side (the task may have moved
+      // while the editor was open).
+      environment: r.taskId != null ? const Value.absent() : Value(environment),
       notes: Value(notes),
       updatedAt: Value(DateTime.now()),
     );
@@ -948,7 +950,21 @@ class ReminderRepository {
   /// First makes sure every event with a reminder has it (events saved
   /// before event reminders were armed, or restored from a backup);
   /// reminders already in step are left as they are.
+  ///
+  /// A task's reminder is on its task's side: one left on the other side
+  /// (tasks moved before moves took their reminders along) follows its task.
   Future<void> resyncAll() => _db.transaction(() async {
+    for (final env in LifeEnvironment.values) {
+      final tasksThere = _db.selectOnly(_db.tasks)
+        ..addColumns([_db.tasks.id])
+        ..where(_db.tasks.environment.equalsValue(env));
+      await (_db.update(_r)..where(
+            (r) =>
+                r.taskId.isInQuery(tasksThere) &
+                r.environment.equalsValue(env).not(),
+          ))
+          .write(RemindersCompanion(environment: Value(env)));
+    }
     final withReminder =
         await (_db.select(_db.events)..where(
               (e) => e.deletedAt.isNull() & e.reminderMinutesBefore.isNotNull(),
