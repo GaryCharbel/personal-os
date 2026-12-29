@@ -443,6 +443,8 @@ def fetch_feed():
     for line in text.replace("\r", "\n").split("\n")[1:]:
         line = re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", line)
         line = re.sub(r"\033\[[0-9;]*[A-Za-z]", "", line).rstrip()
+        # The job's own folder says nothing: show paths from the project's root.
+        line = re.sub(r"(?:[A-Za-z]:)?[/\\]\S*?[/\\](test|lib|tool|integration_test)[/\\]", lambda m: m.group(1) + "/", line)
         # Lines the runner marks as secrets, and its own bookkeeping, stay out.
         if line and not line.startswith("##[") and "***" not in line:
             lines.append(line)
