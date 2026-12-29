@@ -545,6 +545,30 @@ def fetch_load():
     }
 
 
+setup = {"last": None, "rate": 0.0}
+
+
+def fetch_setup():
+    """A tool being fetched outside any job (Flutter, the first time): how far
+    it is. Reads the file being written in _flutter_dl; None when there is none."""
+    path = os.path.join(HOME, "_flutter_dl", "flutter.zip")
+    if not os.path.exists(path):
+        setup.update(last=None, rate=0.0)
+        return None
+    got, now = os.path.getsize(path), time.time()
+    if setup["last"] and now > setup["last"][0]:
+        rate = max(0.0, (got - setup["last"][1]) / (now - setup["last"][0]))
+        setup["rate"] = rate if not setup["rate"] else setup["rate"] * 0.8 + rate * 0.2
+    setup["last"] = (now, got)
+    total = None
+    try:
+        with open(os.path.join(HOME, "_flutter_dl", "total"), encoding="utf-8") as f:
+            total = int(f.read().strip())
+    except (OSError, ValueError):
+        pass
+    return {"got": got, "total": total, "rate": setup["rate"]}
+
+
 def fetch_systems():
     if DEMO:
         return demo_systems()
@@ -595,6 +619,7 @@ def fetch_systems():
         "speed_limit": int(limit.group(1)) if limit else None,
         "swap": (float(swap.group(2)), float(swap.group(1))) if swap else None,
         "disk_rate": disk_rate,
+        "setup": fetch_setup(),
     }
 
 
@@ -706,7 +731,7 @@ def demo_branches():
 
 def demo_systems():
     t = time.time()
-    return {"speed_limit": 100, "swap": (230.0, 1024.0), "disk_rate": 12.4 + 10 * math.sin(t / 3) ** 2,
+    return {"setup": {"got": 902e6, "total": 2144274984, "rate": 740e3}, "speed_limit": 100, "swap": (230.0, 1024.0), "disk_rate": 12.4 + 10 * math.sin(t / 3) ** 2,
             "cpu": 50 + 40 * math.sin(t / 5), "user": 40.0, "system": 10.0, "load": (3.2, 2.8, 2.1), "cores": 12, "mem_used": 14000 + 2000 * math.sin(t / 9), "mem_total": 32768,
             "disk_used": 340e9, "disk_total": 466e9, "net": (int(t * 800_000), int(t * 60_000), t), "mains": True, "battery": 82, "charge": "charging",
             "procs": [(180.2, "dart"), (95.0, "flutter_tester"), (40.1, "xcodebuild"), (12.5, "Runner.Worker"), (3.0, "Terminal"), (1.2, "WindowServer")]}
@@ -1146,6 +1171,21 @@ def systems(tick):
     for j in jobs[-3:][::-1]:
         tone = GREEN if j["result"] == "success" else RED
         a.append(fact("", f"{tone}{j['result']:<9}{RESET}{GREY}{j['at'][11:]}  {clock(j['seconds']):>8}  {RESET}{cut(short(j['title']), col - 46)}"))
+    fetching = s.get("setup")
+    if fetching:
+        got, total, rate = fetching["got"], fetching["total"], fetching["rate"]
+        line = f"{ICE}Flutter{RESET} "
+        if total:
+            line += f"{bar(got / total, max(10, wide - 10))} {BOLD}{WHITE}{int(got / total * 100)}%{RESET} "
+        line += f"{GREY}{got / 1048576:,.0f}" + (f" of {total / 1048576:,.0f}" if total else "") + f" MB · {rate / 1024:,.0f} KB/s{RESET}"
+        a.append(fact("FETCHING", line))
+        if total and got >= total:
+            a.append(fact("", f"{ICE}downloaded{RESET} {GREY}· checking and unpacking{RESET}"))
+        elif total and rate > 1024:
+            left = (total - got) / rate
+            a.append(fact("", f"{BOLD}{WHITE}done at about {time.strftime('%H:%M', time.localtime(time.time() + left))}{RESET} {GREY}({clock(left)} left){RESET}"))
+        elif rate <= 1024:
+            a.append(fact("", f"{AMBER}not moving right now{RESET}"))
     if load.get("count"):
         a.append(fact("BUILD", f"{ICE}{load['count']} programs{RESET} {GREY}using{RESET} {ICE}{load['cpu'] / 100:.1f} cores{RESET} {GREY}and{RESET} {ICE}{load['mem'] / 1e9:.1f} GB{RESET}"))
     a.append("")
