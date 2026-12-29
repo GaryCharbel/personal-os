@@ -724,9 +724,11 @@ void main() {
       expect((await task(tester, id)).deletedAt, isNull);
     });
 
-    testWidgets('a failure says nothing changed and what to do', (
-      tester,
-    ) async {
+    testWidgets('a failure says nothing changed and what to do; the log gets '
+        'the kind and id, never the title', (tester) async {
+      final logs = Directory(p.join(tmp.path, 'logs'));
+      await tester.runAsync(() => log.init(logs));
+      addTearDown(log.close);
       final id = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
       await open(
         tester,
@@ -748,6 +750,15 @@ void main() {
         findsOneWidget,
       );
       expect(row('task:$id'), findsOneWidget);
+
+      await log.flush();
+      final written = File(
+        p.join(logs.path, 'personal_os.log'),
+      ).readAsStringSync();
+      expect(written, contains('archive action failed: delete forever'));
+      expect(written, contains('"kind":"task"'));
+      expect(written, contains('"id":"$id"'));
+      expect(written, isNot(contains('invoice')));
     });
 
     testWidgets('a file that can’t be removed: gone anyway, says where it is', (
