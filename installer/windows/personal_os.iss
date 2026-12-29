@@ -42,6 +42,9 @@ UninstallDisplayName=Personal OS
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; The licence as information: nothing to accept (LicenseFile would ask), and
+; silent installs skip the page.
+InfoBeforeFile=..\..\LICENSE
 ; Close a running copy (it may be in the tray) before replacing its files.
 CloseApplications=force
 RestartApplications=no

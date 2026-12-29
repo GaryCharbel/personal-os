@@ -6,6 +6,8 @@
 #   macos    .dmg (drag to Applications) + .zip of the .app
 #   linux    .deb (installs to /opt/personal-os) + portable .tar.gz
 #
+# Every package has the LICENSE.
+#
 # <version> is the display version (e.g. 0.1.0 or 0.1.0-dev.42). Files are
 # named PersonalOS-<version>-<platform>... in [outdir] (default: dist).
 set -euo pipefail
@@ -27,6 +29,8 @@ case "$target" in
       [[ -z "$iscc" && -x "$c" ]] && iscc="$c"
     done
     [[ -n "$iscc" ]] || { echo "Inno Setup 6 is required (choco install innosetup)" >&2; exit 1; }
+    # Beside the program, in the installer and in the .zip.
+    cp LICENSE "$src/LICENSE"
     winsrc=$(cygpath -w "$(pwd)/$src")
     winout=$(cygpath -w "$out")
     # Inno Setup's version field must be numeric: drop any -dev suffix there
@@ -45,7 +49,10 @@ case "$target" in
     # The bundle is renamed for people; the bundle id (and data folder) don't
     # depend on its name.
     ditto "$app" "$stage/Personal OS.app"
-    ditto -c -k --keepParent "$stage/Personal OS.app" "$out/$base-macos.zip"
+    # Beside the app, in the .zip and in the .dmg: a file added inside the
+    # bundle would break its signature.
+    cp LICENSE "$stage/LICENSE"
+    ditto -c -k "$stage" "$out/$base-macos.zip"
     ln -s /Applications "$stage/Applications"
     # hdiutil sometimes fails with "Resource busy" on CI machines: retry.
     for attempt in 1 2 3 4 5; do
@@ -61,6 +68,8 @@ case "$target" in
   linux)
     bundle="build/linux/x64/release/bundle"
     [[ -x "$bundle/personal_os" ]] || { echo "Build first: flutter build linux --release" >&2; exit 1; }
+    # Beside the program, in the .tar.gz and in the .deb (/opt/personal-os).
+    cp LICENSE "$bundle/LICENSE"
     tar -czf "$out/$base-linux-x64.tar.gz" -C "$bundle" .
 
     # Debian versions sort "~" before a release: 0.1.0~dev.42 < 0.1.0.

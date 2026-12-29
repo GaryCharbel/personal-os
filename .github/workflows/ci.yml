@@ -235,6 +235,8 @@ jobs:
             linux)
               sudo apt-get install -y ./dist/*.deb xvfb
               test -x /usr/bin/personal-os
+              test -f /opt/personal-os/LICENSE
+              tar -tzf dist/*.tar.gz ./LICENSE
               test -f /usr/share/applications/com.garycharbel.personal_os.desktop
               # Every shared library resolves, and the app starts and keeps
               # running (timeout's 124 = still alive after 15 s).
@@ -247,6 +249,8 @@ jobs:
               dir="$RUNNER_TEMP/pos-install"
               MSYS2_ARG_CONV_EXCL="*" ./dist/*-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$dir")"
               test -f "$dir/personal_os.exe"
+              test -f "$dir/LICENSE"
+              unzip -l dist/*-windows-x64.zip LICENSE
               MSYS2_ARG_CONV_EXCL="*" "$dir/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
               for i in $(seq 1 30); do [ ! -f "$dir/personal_os.exe" ] && break; sleep 1; done
               test ! -f "$dir/personal_os.exe" ;;
@@ -255,6 +259,9 @@ jobs:
               mnt=$(hdiutil attach -nobrowse -readonly dist/*.dmg | tail -1 | cut -f3)
               test -x "$mnt/Personal OS.app/Contents/MacOS/personal_os"
               test -L "$mnt/Applications"
+              test -f "$mnt/LICENSE"
+              unzip -l dist/*-macos.zip LICENSE
+              unzip -l dist/*-macos.zip "Personal OS.app/Contents/MacOS/personal_os"
               hdiutil detach "$mnt" || hdiutil detach -force "$mnt" ;;
           esac
           echo "✅ ${{ matrix.target }} packages install cleanly" >> "$GITHUB_STEP_SUMMARY"
