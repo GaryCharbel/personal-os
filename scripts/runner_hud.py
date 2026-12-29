@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A three-screen heads-up display for a self-hosted GitHub Actions runner.
 
-    python3 runner_hud.py            open one panel per screen (macOS Terminal)
+    python3 runner_hud.py            open the panels, laid out for the screens there are
     python3 runner_hud.py mission    the running job: gauge, steps, tests, live output
     python3 runner_hud.py pipeline   the whole run, recent runs, open pull requests
     python3 runner_hud.py systems    this machine, the runner and today's jobs
@@ -92,6 +92,20 @@ def cut(text, width):
 
 def visible(text):
     return len(re.sub(r"\033\[[0-9;]*m", "", text))
+
+
+def clip(text, width):
+    """[text] cut to [width] visible characters, keeping its colour codes."""
+    if visible(text) <= width:
+        return text
+    out, shown = "", 0
+    for part in re.split(r"(\033\[[0-9;]*m)", text):
+        if part.startswith("\033["):
+            out += part
+        elif shown < width:
+            out += part[: width - shown]
+            shown += len(part[: width - shown])
+    return out + RESET
 
 
 def pad(text, width):
@@ -773,7 +787,8 @@ def mission(tick):
     bare = re.sub(r"\033\[[0-9;]*m", "", gauge[mid])
     gauge[mid] = f"{DEEP}{bare[:start]}{RESET}{BOLD}{WHITE}{centre}{RESET}{DEEP}{bare[start + len(centre):]}{RESET}"
 
-    recent_width = max(40, min(64, width // 3))
+    roomy = width >= 150  # room for the list of past jobs beside the gauge
+    recent_width = max(40, min(64, width // 3)) if roomy else 0
     room = max(30, width - span - recent_width - 6)
     side = [fact("UNIT", ICE + str(job.get("runner", "—")) + RESET)]
     steps = []
@@ -820,7 +835,8 @@ def mission(tick):
         top = max(0, (len(gauge) - len(lines)) // 2)
         return [""] * top + lines
 
-    out += side_by_side([(gauge, span), (centred(side), room), (centred(recent), recent_width)])
+    blocks = [(gauge, span), (centred(side), room)] + ([(centred(recent), recent_width)] if roomy else [])
+    out += side_by_side(blocks)
     out.append("")
     if not running:
         return out
@@ -1051,7 +1067,7 @@ def run_panel(name):
             body_rows = rows - 1
             lines = ([""] + lines)[: body_rows - 2]
             lines += [""] * (body_rows - 2 - len(lines)) + [f"{DEEP}{'─' * size()[0]}{RESET}", status_bar(size()[0])]
-            body = "\n".join(" " * MARGIN + line + "\033[K" for line in lines)
+            body = "\n".join(" " * MARGIN + clip(line, size()[0]) + "\033[K" for line in lines)
             sys.stdout.write("\033[H" + body + "\033[J")
             sys.stdout.flush()
             if ONCE and tick >= 25:
@@ -1070,50 +1086,61 @@ for (var i=0;i<s.count;i++){var f=s.objectAtIndex(i).frame; out.push([f.origin.x
 out.join(";")"""
 
 
+def layout(screens):
+    """Where each panel goes: (panel, left, top, right, bottom, text size).
+    Screens are (x, y, width, height) from the top-left of the main one."""
+    by_size = sorted(screens, key=lambda f: -f[2] * f[3])
+
+    def part(f, x0, x1, y0=0.0, y1=1.0):
+        return int(f[0] + f[2] * x0), int(f[1] + f[3] * y0), int(f[0] + f[2] * x1), int(f[1] + f[3] * y1)
+
+    if len(by_size) >= 3:
+        return [("mission",) + part(by_size[0], 0, 1) + (14,), ("pipeline",) + part(by_size[1], 0, 1) + (14,), ("systems",) + part(by_size[2], 0, 1) + (14,)]
+    if len(by_size) == 2:
+        # The job and this machine share the larger screen; the branches get the other.
+        return [("mission",) + part(by_size[0], 0, 0.64) + (12,), ("systems",) + part(by_size[0], 0.64, 1) + (12,), ("pipeline",) + part(by_size[1], 0, 1) + (14,)]
+    one = by_size[0]
+    return [("mission",) + part(one, 0, 0.58) + (11,), ("pipeline",) + part(one, 0.58, 1, 0, 0.55) + (11,), ("systems",) + part(one, 0.58, 1, 0.55, 1) + (11,)]
+
+
 def launch():
-    """One Terminal window per screen: the largest gets the mission panel."""
+    """Opens the three panels, laid out for however many screens there are."""
     if sys.platform != "darwin":
         sys.exit("Opening the panels needs macOS Terminal. Start one panel yourself: python3 runner_hud.py mission")
     raw = sh("osascript", "-l", "JavaScript", "-e", SCREENS).strip()
-    screens = [[float(v) for v in part.split(",")] for part in raw.split(";") if part]
-    if not screens:
+    frames = [[float(v) for v in part.split(",")] for part in raw.split(";") if part]
+    if not frames:
         sys.exit("Couldn't read the screens. Start one panel yourself: python3 runner_hud.py mission")
-    primary_height = screens[0][3]
-    by_size = sorted(screens, key=lambda f: -f[2] * f[3])
-    names = ["mission", "pipeline", "systems"]
-    while len(by_size) < 3:  # fewer screens than panels: share the largest
-        by_size.append(by_size[0])
+    primary_height = frames[0][3]
+    # macOS measures up from the bottom of the main screen; Terminal measures down from its top.
+    screens = [(f[0], primary_height - (f[1] + f[3]), f[2], f[3]) for f in frames]
+    places = layout(screens)
     # Panels from an earlier launch: stop them, so their windows close quietly.
-    for name in names:
+    for name in PANELS:
         subprocess.run(["pkill", "-f", f"runner_hud.py {name}"], capture_output=True)
     time.sleep(0.5)
     script = ['tell application "Terminal"', "activate", 'close (every window whose name contains "JARVIS ")']
     here = os.path.abspath(__file__)
     demo = " --demo" if DEMO else ""
-    for name, f in zip(names, by_size):
-        left, top = int(f[0]), int(primary_height - (f[1] + f[3]))
-        right, bottom = int(f[0] + f[2]), int(top + f[3])
+    for name, left, top, right, bottom, text_size in places:
         command = f"cd {json.dumps(HOME)} && clear && exec python3 {json.dumps(here)} {name}{demo}"
         script += [
             f"set t to do script {json.dumps(command)}",
             "delay 0.6",
             'set current settings of t to settings set "Pro"',
             "set background color of t to {0, 0, 0}",
-            "set font size of t to 14",
+            f"set font size of t to {text_size}",
             f'set custom title of t to "JARVIS {name}"',
-            # The new text size resizes the window a moment later: place it after.
-            "delay 0.8",
-            f'set bounds of (first window whose name contains "JARVIS {name}") to {{{left}, {top}, {right}, {bottom}}}',
         ]
+    # Place the windows last: a new text size resizes a window a moment later.
     script.append("delay 2")
-    for name, f in zip(names, by_size):
-        left, top = int(f[0]), int(primary_height - (f[1] + f[3]))
-        right, bottom = int(f[0] + f[2]), int(top + f[3])
+    for name, left, top, right, bottom, _ in places:
         script.append(f'set bounds of (first window whose name contains "JARVIS {name}") to {{{left}, {top}, {right}, {bottom}}}')
     script.append("end tell")
     result = subprocess.run(["osascript", "-"], input="\n".join(script), capture_output=True, text=True)
     if result.returncode != 0:
         sys.exit(f"Terminal didn't open the panels ({result.stderr.strip()}). Start one yourself: python3 runner_hud.py mission")
+    print(f"{len(frames)} screen(s): " + ", ".join(f"{n} at {l},{t} to {r},{b}" for n, l, t, r, b, _ in places))
 
 
 if __name__ == "__main__":
