@@ -153,36 +153,41 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
                     onPressed: () => showQuickCapture(context),
                     icon: const Icon(Icons.bolt_rounded),
                   ),
-                  const SizedBox(width: Insets.md),
-                  SegmentToggle<TaskView>(
-                    value: view,
-                    onChanged: ref.read(taskViewProvider.notifier).set,
-                    options: const [
-                      SegmentOption(
-                        TaskView.list,
-                        'List',
-                        icon: Icons.view_list_rounded,
-                        tooltip: 'List grouped by due date',
-                      ),
-                      SegmentOption(
-                        TaskView.board,
-                        'Board',
-                        icon: Icons.view_kanban_rounded,
-                        tooltip: 'Board with a column per status',
-                      ),
-                      SegmentOption(
-                        TaskView.calendar,
-                        'Calendar',
-                        icon: Icons.calendar_month_rounded,
-                        tooltip: 'Month calendar; drag a task to another day',
-                      ),
-                      SegmentOption(
-                        TaskView.timeline,
-                        'Timeline',
-                        icon: Icons.view_timeline_rounded,
-                        tooltip: 'Two weeks of start-to-due bars',
-                      ),
-                    ],
+                  // The header's 8 between actions plus this make the same
+                  // gap as before; as padding (not a spacer) it can't push the
+                  // button off the right edge when the actions wrap.
+                  Padding(
+                    padding: const EdgeInsets.only(left: Insets.md + Insets.sm),
+                    child: SegmentToggle<TaskView>(
+                      value: view,
+                      onChanged: ref.read(taskViewProvider.notifier).set,
+                      options: const [
+                        SegmentOption(
+                          TaskView.list,
+                          'List',
+                          icon: Icons.view_list_rounded,
+                          tooltip: 'List grouped by due date',
+                        ),
+                        SegmentOption(
+                          TaskView.board,
+                          'Board',
+                          icon: Icons.view_kanban_rounded,
+                          tooltip: 'Board with a column per status',
+                        ),
+                        SegmentOption(
+                          TaskView.calendar,
+                          'Calendar',
+                          icon: Icons.calendar_month_rounded,
+                          tooltip: 'Month calendar; drag a task to another day',
+                        ),
+                        SegmentOption(
+                          TaskView.timeline,
+                          'Timeline',
+                          icon: Icons.view_timeline_rounded,
+                          tooltip: 'Two weeks of start-to-due bars',
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

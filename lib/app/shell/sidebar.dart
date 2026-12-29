@@ -41,6 +41,7 @@ class Sidebar extends ConsumerWidget {
         shortcut: index != null && index <= 9
             ? 'Ctrl+$index'
             : (s.id == 'settings' ? 'Ctrl+,' : null),
+        badge: s.badge == null ? null : ref.watch(s.badge!).value,
         onTap: () => context.go(s.path),
       );
     }
@@ -121,21 +122,27 @@ class _Brand extends ConsumerWidget {
         if (!collapsed) ...[
           const SizedBox(width: 10),
           Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  const TextSpan(text: 'Personal '),
-                  TextSpan(
-                    text: 'OS',
-                    style: TextStyle(color: g.accent),
-                  ),
-                ],
+            // The name is the logo: with very large text it shrinks to fit
+            // instead of being cut to "Perso…".
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(text: 'Personal '),
+                    TextSpan(
+                      text: 'OS',
+                      style: TextStyle(color: g.accent),
+                    ),
+                  ],
+                ),
+                style: context.text.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                ),
+                overflow: TextOverflow.ellipsis,
               ),
-              style: context.text.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
-              ),
-              overflow: TextOverflow.ellipsis,
             ),
           ),
           Tooltip(
@@ -183,6 +190,7 @@ class _NavTile extends StatefulWidget {
     required this.collapsed,
     required this.onTap,
     this.shortcut,
+    this.badge,
   });
 
   final AppSection section;
@@ -190,6 +198,9 @@ class _NavTile extends StatefulWidget {
   final bool collapsed;
   final VoidCallback onTap;
   final String? shortcut;
+
+  /// A count next to the label (none at 0 or while unknown).
+  final int? badge;
 
   @override
   State<_NavTile> createState() => _NavTileState();
@@ -205,14 +216,20 @@ class _NavTileState extends State<_NavTile> {
     final color = active
         ? g.textPrimary
         : (_hover ? g.textPrimary : g.textSecondary);
+    final badge = widget.badge ?? 0;
+    final label = badge > 0
+        ? '${widget.section.label} ($badge)'
+        : widget.section.label;
     final tooltip = widget.shortcut == null
-        ? widget.section.label
-        : '${widget.section.label}  ·  ${widget.shortcut}';
+        ? label
+        : '$label  ·  ${widget.shortcut}';
+    final count = badge > 99 ? '99+' : '$badge';
 
     final content = AnimatedContainer(
       duration: context.motion(Motion.fast),
       curve: Motion.curve,
-      height: 40,
+      // 40 tall at normal text size; taller when large text needs it.
+      constraints: const BoxConstraints(minHeight: 40),
       margin: const EdgeInsets.symmetric(vertical: 2),
       padding: EdgeInsets.symmetric(
         horizontal: widget.collapsed ? 0 : Insets.md,
@@ -233,7 +250,22 @@ class _NavTileState extends State<_NavTile> {
             ? MainAxisAlignment.center
             : MainAxisAlignment.start,
         children: [
-          Icon(widget.section.icon, size: 20, color: active ? g.accent : color),
+          // Collapsed, the count sits on the icon's corner.
+          Badge(
+            key: ValueKey('nav-badge-${widget.section.id}'),
+            isLabelVisible: widget.collapsed && badge > 0,
+            // Out past the icon's corner, so it doesn't cover the icon.
+            alignment: AlignmentDirectional.topEnd,
+            offset: const Offset(7, -9),
+            label: Text(count),
+            backgroundColor: g.accent,
+            textColor: Colors.white,
+            child: Icon(
+              widget.section.icon,
+              size: 20,
+              color: active ? g.accent : color,
+            ),
+          ),
           if (!widget.collapsed) ...[
             const SizedBox(width: Insets.md),
             Expanded(
@@ -246,6 +278,26 @@ class _NavTileState extends State<_NavTile> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (badge > 0) ...[
+              const SizedBox(width: Insets.sm),
+              Container(
+                key: ValueKey('nav-count-${widget.section.id}'),
+                constraints: const BoxConstraints(minWidth: 22),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: g.accent.withValues(alpha: active ? 0.3 : 0.18),
+                  borderRadius: BorderRadius.circular(Radii.md),
+                ),
+                child: Text(
+                  count,
+                  textAlign: TextAlign.center,
+                  style: context.text.labelSmall?.copyWith(
+                    color: g.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -254,7 +306,7 @@ class _NavTileState extends State<_NavTile> {
     return Semantics(
       button: true,
       selected: active,
-      label: widget.section.label,
+      label: label,
       child: Tooltip(
         message: tooltip,
         waitDuration: Duration(milliseconds: widget.collapsed ? 200 : 900),
@@ -310,7 +362,8 @@ class _Profile extends ConsumerWidget {
     );
 
     return Tooltip(
-      message: status.detail,
+      // The label too: with large text it can still be cut.
+      message: '${status.label}\n${status.detail}',
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: collapsed ? 0 : Insets.sm),
         child: Row(
@@ -333,6 +386,8 @@ class _Profile extends ConsumerWidget {
                     Text(
                       status.label,
                       style: context.text.bodySmall,
+                      // One line at normal size; two with large text.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],

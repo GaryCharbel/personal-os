@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,9 +10,13 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/capture/application/capture.dart';
 import 'package:personal_os/services/desktop/hotkey_service.dart';
 
 import '../helpers/app_harness.dart';
@@ -100,10 +106,98 @@ void main() {
     await tester.enterText(find.byKey(const Key('capture-field')), 'Call mum');
     await tester.pump();
     expect(add().onPressed, isNotNull);
+    // With text typed, Esc asks first.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('discard-confirm')));
     await settleApp(tester);
     expect(find.byKey(const Key('capture-field')), findsNothing);
     expect(await tasks(), isEmpty);
+  });
+
+  group('typed text is never thrown away without asking', () {
+    final field = find.byKey(const Key('capture-field'));
+
+    String typed(WidgetTester tester) => tester
+        .widget<EditableText>(
+          find.descendant(of: field, matching: find.byType(EditableText)),
+        )
+        .controller
+        .text;
+
+    testWidgets('Esc asks; Keep editing goes back to the text, with the '
+        'keyboard', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
+      // Keep editing is the primary choice: Enter picks it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
+      expect(typed(tester), 'Call mum');
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.focusNode.hasFocus, isTrue);
+    });
+
+    testWidgets('a click outside asks too; Cancel as well', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await settleApp(tester);
+      expect(typed(tester), 'Call mum');
+
+      await tester.tap(find.byKey(const Key('capture-cancel')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await settleApp(tester);
+      expect(field, findsNothing);
+    });
+
+    testWidgets('with nothing typed, Esc just closes', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(field, findsNothing);
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
+    });
+
+    testWidgets('it can’t be closed while saving', (tester) async {
+      final gate = _SlowTasks(db);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [taskRepositoryProvider.overrideWithValue(gate)],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      expect(field, findsOneWidget, reason: 'still saving');
+      expect(find.byKey(const Key('discard-prompt')), findsNothing);
+      gate.release();
+      await settleApp(tester);
+      expect(field, findsNothing, reason: 'closed once saved');
+      expect((await tasks()).single.title, 'Call mum');
+    });
   });
 
   testWidgets('a title naming a project can be added, linked to it', (
@@ -344,6 +438,384 @@ void main() {
     });
   });
 
+  group('keeping it in the Inbox', () {
+    Future<List<InboxItem>> kept() =>
+        (db.select(db.inboxItems)..where((i) => i.deletedAt.isNull())).get();
+    final field = find.byKey(const Key('capture-field'));
+
+    Future<void> altEnter(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await settleApp(tester);
+    }
+
+    testWidgets('Alt+Enter keeps the text as typed, not as a task; Undo '
+        'takes it out', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      expect(
+        find.text('Alt+Enter keeps it in Inbox'),
+        findsOneWidget,
+        reason: 'the hint line says how, on one line',
+      );
+      const typed = 'Remind me to call Sam tomorrow at 3 PM #personal !!';
+      await tester.enterText(field, typed);
+      await tester.pump();
+      await altEnter(tester);
+      expect(field, findsNothing, reason: 'the box closed');
+      expect(await tasks(), isEmpty, reason: 'not interpreted');
+      final item = (await kept()).single;
+      expect(item.content, typed);
+      expect(item.kind, InboxKind.reminder);
+      expect(
+        item.environment,
+        LifeEnvironment.personal,
+        reason: 'the text names its side',
+      );
+      expect(find.text('Kept in your Inbox.'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await kept(), isEmpty);
+    });
+
+    testWidgets('text that can’t be a task yet can still be kept, with the '
+        'button', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'tomorrow');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-keep')));
+      await settleApp(tester);
+      final item = (await kept()).single;
+      expect(item.content, 'tomorrow');
+      expect(item.environment, LifeEnvironment.work, reason: 'the view');
+    });
+
+    testWidgets('without a side tag, it is kept for both sides when viewing '
+        'both', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Prepare the client meeting agenda');
+      await tester.pump();
+      await altEnter(tester);
+      expect((await kept()).single.environment, isNull);
+    });
+
+    testWidgets('kept on the side the view hides: the toast names the side, '
+        'and its action is still Undo', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy flowers #personal');
+      await tester.pump();
+      await altEnter(tester);
+      expect((await kept()).single.environment, LifeEnvironment.personal);
+      expect(
+        find.text('Kept in your Inbox, on the Personal side.'),
+        findsOneWidget,
+      );
+      expect(find.text('Open'), findsNothing);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await kept(), isEmpty);
+    });
+
+    testWidgets('a task title too long is never cut: Add is off, and Alt+Enter '
+        'keeps all of it', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final long = 'Draft the press release ${'and more words ' * 50}'.trim();
+      expect(long.length, greaterThan(500));
+      await tester.enterText(field, long);
+      await tester.pump();
+      FilledButton add() =>
+          tester.widget<FilledButton>(find.byKey(const Key('capture-add')));
+      expect(add().onPressed, isNull);
+      expect(find.byKey(const Key('capture-too-long')), findsOneWidget);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsOneWidget, reason: 'Enter can’t add it');
+      expect(await tasks(), isEmpty);
+      await altEnter(tester);
+      expect(field, findsNothing);
+      expect((await kept()).single.content, long);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('past the Inbox limit too: it says so, and the box keeps the '
+        'text', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final huge = 'x' * 4100;
+      await tester.enterText(field, huge);
+      await tester.pump();
+      expect(find.textContaining('4100 characters'), findsOneWidget);
+      await altEnter(tester);
+      expect(field, findsOneWidget);
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.controller.text, huge, reason: 'nothing cut or lost');
+      expect(find.textContaining('That’s 4100 characters'), findsOneWidget);
+      expect(await kept(), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('when adding the task fails, the text goes to the Inbox '
+        'instead', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy milk tomorrow');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsNothing);
+      expect(await tasks(), isEmpty);
+      expect((await kept()).single.content, 'Buy milk tomorrow');
+      expect(
+        find.text('Couldn’t add it as a task; it is kept in your Inbox.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Buy milk tomorrow'), findsOneWidget);
+    });
+
+    testWidgets('Alt+Enter on a "note:" line keeps the raw text, not a note', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      const typed = 'note: Parking is behind the venue #travel';
+      await tester.enterText(field, typed);
+      await tester.pump();
+      expect(find.text('Add note'), findsOneWidget);
+      await altEnter(tester);
+      expect(field, findsNothing);
+      expect(await db.select(db.notes).get(), isEmpty, reason: 'not a note');
+      final item = (await kept()).single;
+      expect(item.content, typed, reason: 'as typed, prefix and tag kept');
+      expect(item.kind, InboxKind.note);
+      expect(find.text('Kept in your Inbox.'), findsOneWidget);
+    });
+
+    testWidgets('when adding a note fails, the text goes to the Inbox '
+        'instead', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          noteRepositoryProvider.overrideWithValue(_FailingNotes(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      const typed = 'n: Door code is on the fridge #home';
+      await tester.enterText(field, typed);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsNothing);
+      expect(await db.select(db.notes).get(), isEmpty);
+      final item = (await kept()).single;
+      expect(item.content, typed);
+      expect(item.kind, InboxKind.note);
+      expect(
+        find.text('Couldn’t add it as a note; it is kept in your Inbox.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the fallback on the side the view hides: Open switches to '
+        'it, so it is never invisible', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        settings: const AppSettings(
+          defaultEnvironment: EnvironmentFilter.personal,
+        ),
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Send the report #work');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect((await kept()).single.environment, LifeEnvironment.work);
+      await tester.tap(find.text('Open'));
+      await settleApp(tester);
+      expect(find.text('Send the report #work'), findsOneWidget);
+    });
+
+    testWidgets('when even the Inbox fails, the box stays open with the '
+        'text, and says what to do', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+          inboxRepositoryProvider.overrideWithValue(_FailingInbox(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy milk');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsOneWidget, reason: 'still open');
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('capture-problem')),
+          matching: find.textContaining('nor keep it in your Inbox'),
+        ),
+        findsOneWidget,
+        reason: 'said inside the box, not behind its backdrop',
+      );
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editable.controller.text, 'Buy milk');
+      expect(editable.focusNode.hasFocus, isTrue, reason: 'ready to retry');
+      expect(
+        find.textContaining(
+          'Couldn’t add it as a task, nor keep it in your '
+          'Inbox',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Your text is still in the box'),
+        findsOneWidget,
+      );
+
+      // Alt+Enter failing the same way also keeps the box and its text.
+      await altEnter(tester);
+      expect(field, findsOneWidget);
+      expect(editable.controller.text, 'Buy milk');
+    });
+  });
+
+  group('quitting', () {
+    final field = find.byKey(const Key('capture-field'));
+    Future<List<InboxItem>> kept() =>
+        (db.select(db.inboxItems)..where((i) => i.deletedAt.isNull())).get();
+    ProviderContainer app(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+    testWidgets('quitting while the box saves keeps nothing extra: the task '
+        'only', (tester) async {
+      final gate = _SlowTasks(db);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [taskRepositoryProvider.overrideWithValue(gate)],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      final c = app(tester);
+      expect(c.read(unsavedCaptureProvider), 'Call mum');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(c.read(unsavedCaptureProvider), isNull, reason: 'saving');
+      expect(await tester.runAsync(() => keepUnsavedCapture(c)), isFalse);
+      gate.release();
+      await settleApp(tester);
+      expect((await tasks()).single.title, 'Call mum');
+      expect(await kept(), isEmpty);
+    });
+
+    testWidgets('when the save fails and the box stays open, quitting keeps '
+        'the text again', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(_FailingTasks(db)),
+          inboxRepositoryProvider.overrideWithValue(_FailingInbox(db)),
+        ],
+      );
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Buy milk');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(field, findsOneWidget);
+      expect(app(tester).read(unsavedCaptureProvider), 'Buy milk');
+    });
+
+    testWidgets('quitting with text typed in the box keeps it in the Inbox', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Half a thought tomorrow');
+      await tester.pump();
+      final c = app(tester);
+      expect(c.read(unsavedCaptureProvider), 'Half a thought tomorrow');
+      expect(await tester.runAsync(() => keepUnsavedCapture(c)), isTrue);
+      final item = (await kept()).single;
+      expect(item.content, 'Half a thought tomorrow');
+      expect(item.environment, isNull);
+    });
+
+    testWidgets('nothing is kept once the text was added or discarded', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Call mum');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('discard-confirm')));
+      await settleApp(tester);
+      final c = app(tester);
+      expect(c.read(unsavedCaptureProvider), isNull);
+
+      await openWithShortcut(tester);
+      await tester.enterText(field, 'Water plants');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(c.read(unsavedCaptureProvider), isNull);
+      expect(await tester.runAsync(() => keepUnsavedCapture(c)), isFalse);
+      expect(await kept(), isEmpty);
+    });
+  });
+
   group('global shortcut', () {
     test('the unavailable message names the cause per platform', () {
       expect(
@@ -500,6 +972,86 @@ void main() {
       }
     });
 
+    testWidgets('a note longer than a task title (500 to 600) is saved whole', (
+      tester,
+    ) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final words = ('word ' * 110).trim();
+      final typed = 'note: $words';
+      expect(typed.length, inInclusiveRange(501, 600));
+      await tester.enterText(find.byKey(const Key('capture-field')), typed);
+      await tester.pump();
+      expect(find.byKey(const Key('capture-too-long')), findsNothing);
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsNothing);
+      final n = (await tester.runAsync(notes))!.single;
+      expect(n.title, '', reason: 'one line too long for a title');
+      expect(n.body, words, reason: 'nothing cut');
+    });
+
+    testWidgets('a note past 600 characters: Add note is off, the warning '
+        'says why, and Enter does nothing', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final typed = 'note: ${('word ' * 130).trim()}';
+      expect(typed.length, greaterThan(capturePreviewMax));
+      await tester.enterText(find.byKey(const Key('capture-field')), typed);
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('capture-add')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('capture-too-long'))).data,
+        contains('a note added here holds up to 600'),
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(find.byKey(const Key('capture-field')), findsOneWidget);
+      expect(await tester.runAsync(notes), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a note that can’t be saved as written (21 tags) says why '
+        'inside the box, and keeps the text', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/tasks');
+      await openWithShortcut(tester);
+      final typed =
+          'note: Ideas for the launch ${[for (var i = 1; i <= 21; i++) '#t$i'].join(' ')}';
+      await tester.enterText(find.byKey(const Key('capture-field')), typed);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('capture-add')));
+      await settleApp(tester);
+      final field = find.byKey(const Key('capture-field'));
+      expect(field, findsOneWidget, reason: 'still open');
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('capture-problem')),
+          matching: find.textContaining('That’s 21 tags'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(of: field, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        typed,
+      );
+      expect(await tester.runAsync(notes), isEmpty);
+      expect(
+        await tester.runAsync(() => db.select(db.inboxItems).get()),
+        isEmpty,
+        reason: 'fixable in the box: not sent to the Inbox',
+      );
+    });
+
     testWidgets('Open goes to it on the Notes page, clearing what hid it', (
       tester,
     ) async {
@@ -541,4 +1093,98 @@ class _FakeHotkeys implements GlobalHotkeys {
 
   @override
   Future<void> disable() async => _onPressed = null;
+}
+
+/// Adding a task always fails (a full disk, a locked database).
+class _FailingTasks extends TaskRepository {
+  _FailingTasks(AppDatabase db) : super(db, ActivityRepository(db));
+
+  @override
+  Future<String> create({
+    required String title,
+    required LifeEnvironment environment,
+    String description = '',
+    String? category,
+    String? projectId,
+    Priority priority = Priority.none,
+    TaskStatus status = TaskStatus.todo,
+    DateTime? startDate,
+    DateTime? dueAt,
+    bool hasDueTime = false,
+    int? estimatedMinutes,
+    String? notes,
+    RecurrenceRule? recurrence,
+    DateTime? seriesStart,
+    String? myDayDate,
+    List<String> tagIds = const [],
+  }) async => throw StateError('database is locked');
+}
+
+/// Adding a note always fails (a full disk, a locked database).
+class _FailingNotes extends NoteRepository {
+  _FailingNotes(AppDatabase db) : super(db, ActivityRepository(db));
+
+  @override
+  Future<String> create({
+    required LifeEnvironment environment,
+    String title = '',
+    String body = '',
+    bool pinned = false,
+    String? taskId,
+    String? projectId,
+    List<String> tags = const [],
+  }) async => throw StateError('database is locked');
+}
+
+/// Adding a task waits until [release] (a slow disk).
+class _SlowTasks extends TaskRepository {
+  _SlowTasks(AppDatabase db) : super(db, ActivityRepository(db));
+  final _gate = Completer<void>();
+  void release() => _gate.complete();
+
+  @override
+  Future<String> create({
+    required String title,
+    required LifeEnvironment environment,
+    String description = '',
+    String? category,
+    String? projectId,
+    Priority priority = Priority.none,
+    TaskStatus status = TaskStatus.todo,
+    DateTime? startDate,
+    DateTime? dueAt,
+    bool hasDueTime = false,
+    int? estimatedMinutes,
+    String? notes,
+    RecurrenceRule? recurrence,
+    DateTime? seriesStart,
+    String? myDayDate,
+    List<String> tagIds = const [],
+  }) async {
+    await _gate.future;
+    return super.create(
+      title: title,
+      environment: environment,
+      priority: priority,
+      dueAt: dueAt,
+      hasDueTime: hasDueTime,
+      estimatedMinutes: estimatedMinutes,
+      recurrence: recurrence,
+      category: category,
+      projectId: projectId,
+      tagIds: tagIds,
+    );
+  }
+}
+
+/// Keeping in the Inbox always fails too.
+class _FailingInbox extends InboxRepository {
+  _FailingInbox(super.db);
+
+  @override
+  Future<String> add(
+    String content, {
+    InboxKind kind = InboxKind.task,
+    LifeEnvironment? env,
+  }) async => throw StateError('disk is full');
 }
