@@ -14,6 +14,30 @@ void main() {
       expect(loaded.currency, 'EUR');
     });
 
+    test('a length stored as the wrong type keeps every other setting', () {
+      for (final (stored, expected) in [
+        ('30', 30),
+        (' 45 ', 45),
+        (30.0, 30),
+        ('thirty', 25),
+        ('25.5', 25),
+        (25.5, 25),
+        (true, 25),
+        (<int>[30], 25),
+      ]) {
+        final json = const AppSettings(
+          userName: 'Alex Doe',
+          currency: 'EUR',
+          use24h: true,
+        ).toJson()..['pomodoroMinutes'] = stored;
+        final loaded = AppSettings.fromJson(json);
+        expect(loaded.pomodoroMinutes, expected, reason: '$stored');
+        expect(loaded.userName, 'Alex Doe', reason: '$stored');
+        expect(loaded.currency, 'EUR', reason: '$stored');
+        expect(loaded.use24h, isTrue, reason: '$stored');
+      }
+    });
+
     test('a chosen length survives a save and a load', () {
       final json = const AppSettings(pomodoroMinutes: 45).toJson();
       expect(AppSettings.fromJson(json).pomodoroMinutes, 45);

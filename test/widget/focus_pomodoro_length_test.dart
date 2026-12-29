@@ -15,6 +15,8 @@ import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/focus/application/focus.dart';
+import 'package:personal_os/features/settings/settings_screen.dart'
+    show settingsTabs;
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -102,6 +104,20 @@ void main() {
     },
   );
 
+  test('a length stored as text keeps every other setting', () async {
+    final json = const AppSettings(
+      userName: 'Alex Doe',
+      currency: 'EUR',
+    ).toJson()..['pomodoroMinutes'] = 'thirty';
+    await db
+        .into(db.settings)
+        .insert(SettingsCompanion.insert(key: 'app', value: jsonEncode(json)));
+    final loaded = await SettingsRepository(db).load();
+    expect(loaded.userName, 'Alex Doe');
+    expect(loaded.currency, 'EUR');
+    expect(loaded.pomodoroMinutes, 25);
+  });
+
   testWidgets('the Settings field refuses what is not a length and says '
       'what to type; a length is saved', (tester) async {
     await open(tester, location: '/settings');
@@ -123,6 +139,22 @@ void main() {
     expect(find.text(message), findsNothing);
     final saved = await tester.runAsync(() => SettingsRepository(db).load());
     expect(saved!.pomodoroMinutes, 45);
+  });
+
+  testWidgets('screen readers hear the length field by name, with its value', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, location: '/settings');
+    await showField(tester);
+    final node = tester.getSemantics(
+      find.byKey(const Key('settings-pomodoro-minutes')),
+    );
+    final data = node.getSemanticsData();
+    expect(data.label, contains('Pomodoro length'));
+    expect(data.flagsCollection.isTextField, isTrue);
+    expect(data.value, '25');
+    semantics.dispose();
   });
 
   testWidgets('the Focus page shows and starts the chosen length', (
@@ -220,6 +252,35 @@ void main() {
       expect(p.didExceedMaxLines, isFalse, reason: '$what is cut short');
     }
 
+    /// Passes when [error] is null, or is the overflow of Settings' tab
+    /// list: a bottom overflow by as much as that column's tabs need
+    /// beyond its height.
+    void expectOnlyTabListOverflow(WidgetTester tester, Object? error) {
+      if (error == null) return;
+      final match = RegExp(
+        r'A RenderFlex overflowed by ([0-9.]+) pixels on the bottom',
+      ).firstMatch('$error');
+      expect(match, isNotNull, reason: 'not a column overflow: $error');
+      final rail = find.ancestor(
+        of: find.text(settingsTabs.last.label),
+        matching: find.byWidgetPredicate(
+          (w) => w is Column && w.children.length == settingsTabs.length,
+        ),
+      );
+      expect(rail, findsOneWidget, reason: 'the tab list');
+      final flex = tester.renderObject<RenderFlex>(rail);
+      var needed = 0.0;
+      for (var c = flex.firstChild; c != null; c = flex.childAfter(c)) {
+        needed += c.size.height;
+      }
+      final over = needed - flex.size.height;
+      expect(
+        double.parse(match!.group(1)!),
+        moreOrLessEquals(over, epsilon: 0.5),
+        reason: 'the overflow reported is not the tab list ($over px over)',
+      );
+    }
+
     testWidgets('at 1100x700 the Focus group and its message fit', (
       tester,
     ) async {
@@ -243,8 +304,9 @@ void main() {
       await open(tester, size: const Size(1100, 700), location: '/settings');
       // Settings' own tab list (a fixed column beside the scrolling
       // sections) is known to overflow at double size; that report comes
-      // as the page opens. Anything reported after it is this group's.
-      tester.takeException();
+      // as the page opens. It is let through only when it is exactly that
+      // column's overflow (a second overflow would fail the test anyway).
+      expectOnlyTabListOverflow(tester, tester.takeException());
       await showField(tester);
       await tester.enterText(field, '4');
       await tester.pump();

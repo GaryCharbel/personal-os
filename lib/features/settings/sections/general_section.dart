@@ -142,27 +142,34 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
               control: SizedBox(
                 // Grows with the text size, so the message stays whole.
                 width: MediaQuery.textScalerOf(context).scale(200),
-                child: TextField(
-                  key: const Key('settings-pomodoro-minutes'),
-                  controller: _pomodoro,
-                  maxLength: 3,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    counterText: '',
-                    suffixText: 'min',
-                    errorMaxLines: 3,
-                    errorText: _badPomodoro
-                        ? 'Whole minutes, ${pomodoroMinutesRange.min} to '
-                              '${pomodoroMinutesRange.max}'
-                        : null,
+                // Named for screen readers, which would otherwise hear only
+                // the number and "min".
+                child: Semantics(
+                  label: 'Pomodoro length',
+                  child: TextField(
+                    key: const Key('settings-pomodoro-minutes'),
+                    controller: _pomodoro,
+                    maxLength: 3,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      counterText: '',
+                      suffixText: 'min',
+                      errorMaxLines: 3,
+                      errorText: _badPomodoro
+                          ? 'Whole minutes, ${pomodoroMinutesRange.min} to '
+                                '${pomodoroMinutesRange.max}'
+                          : null,
+                    ),
+                    onChanged: (v) {
+                      final minutes = parsePomodoroMinutes(v);
+                      setState(() => _badPomodoro = minutes == null);
+                      if (minutes != null) {
+                        ctrl.update(
+                          (x) => x.copyWith(pomodoroMinutes: minutes),
+                        );
+                      }
+                    },
                   ),
-                  onChanged: (v) {
-                    final minutes = parsePomodoroMinutes(v);
-                    setState(() => _badPomodoro = minutes == null);
-                    if (minutes != null) {
-                      ctrl.update((x) => x.copyWith(pomodoroMinutes: minutes));
-                    }
-                  },
                 ),
               ),
             ),

@@ -26,7 +26,7 @@ mixin _$AppSettings {
 /// Others can be picked per transaction; totals are never converted.
  String get currency;/// The length of a Pomodoro block in whole minutes (5 to 120; see
 /// pomodoroLength for a stored value outside that range).
- int get pomodoroMinutes; bool get launchAtStartup; bool get startMinimized; bool get minimizeToTray; bool get globalHotkeyEnabled; bool get autoBackup; int get backupEveryDays; int get backupsToKeep; DateTime? get lastBackupAt;
+@JsonKey(fromJson: pomodoroMinutesFromJson) int get pomodoroMinutes; bool get launchAtStartup; bool get startMinimized; bool get minimizeToTray; bool get globalHotkeyEnabled; bool get autoBackup; int get backupEveryDays; int get backupsToKeep; DateTime? get lastBackupAt;
 /// Create a copy of AppSettings
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -64,7 +64,7 @@ abstract mixin class $AppSettingsCopyWith<$Res>  {
   factory $AppSettingsCopyWith(AppSettings value, $Res Function(AppSettings) _then) = _$AppSettingsCopyWithImpl;
 @useResult
 $Res call({
- String userName, AppThemeMode themeMode, int accentColor, double glassIntensity, double blurIntensity, bool reduceMotion, bool sidebarCollapsed, bool rightPanelOpen, EnvironmentFilter defaultEnvironment, LifeEnvironment defaultCaptureEnvironment, int weekStart, bool use24h, bool dayFirst, bool notificationsEnabled, bool notificationSound, int? defaultEventReminder, Map<String, int> categoryColors, String currency, int pomodoroMinutes, bool launchAtStartup, bool startMinimized, bool minimizeToTray, bool globalHotkeyEnabled, bool autoBackup, int backupEveryDays, int backupsToKeep, DateTime? lastBackupAt
+ String userName, AppThemeMode themeMode, int accentColor, double glassIntensity, double blurIntensity, bool reduceMotion, bool sidebarCollapsed, bool rightPanelOpen, EnvironmentFilter defaultEnvironment, LifeEnvironment defaultCaptureEnvironment, int weekStart, bool use24h, bool dayFirst, bool notificationsEnabled, bool notificationSound, int? defaultEventReminder, Map<String, int> categoryColors, String currency,@JsonKey(fromJson: pomodoroMinutesFromJson) int pomodoroMinutes, bool launchAtStartup, bool startMinimized, bool minimizeToTray, bool globalHotkeyEnabled, bool autoBackup, int backupEveryDays, int backupsToKeep, DateTime? lastBackupAt
 });
 
 
@@ -195,7 +195,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String userName,  AppThemeMode themeMode,  int accentColor,  double glassIntensity,  double blurIntensity,  bool reduceMotion,  bool sidebarCollapsed,  bool rightPanelOpen,  EnvironmentFilter defaultEnvironment,  LifeEnvironment defaultCaptureEnvironment,  int weekStart,  bool use24h,  bool dayFirst,  bool notificationsEnabled,  bool notificationSound,  int? defaultEventReminder,  Map<String, int> categoryColors,  String currency,  int pomodoroMinutes,  bool launchAtStartup,  bool startMinimized,  bool minimizeToTray,  bool globalHotkeyEnabled,  bool autoBackup,  int backupEveryDays,  int backupsToKeep,  DateTime? lastBackupAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String userName,  AppThemeMode themeMode,  int accentColor,  double glassIntensity,  double blurIntensity,  bool reduceMotion,  bool sidebarCollapsed,  bool rightPanelOpen,  EnvironmentFilter defaultEnvironment,  LifeEnvironment defaultCaptureEnvironment,  int weekStart,  bool use24h,  bool dayFirst,  bool notificationsEnabled,  bool notificationSound,  int? defaultEventReminder,  Map<String, int> categoryColors,  String currency, @JsonKey(fromJson: pomodoroMinutesFromJson)  int pomodoroMinutes,  bool launchAtStartup,  bool startMinimized,  bool minimizeToTray,  bool globalHotkeyEnabled,  bool autoBackup,  int backupEveryDays,  int backupsToKeep,  DateTime? lastBackupAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AppSettings() when $default != null:
 return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassIntensity,_that.blurIntensity,_that.reduceMotion,_that.sidebarCollapsed,_that.rightPanelOpen,_that.defaultEnvironment,_that.defaultCaptureEnvironment,_that.weekStart,_that.use24h,_that.dayFirst,_that.notificationsEnabled,_that.notificationSound,_that.defaultEventReminder,_that.categoryColors,_that.currency,_that.pomodoroMinutes,_that.launchAtStartup,_that.startMinimized,_that.minimizeToTray,_that.globalHotkeyEnabled,_that.autoBackup,_that.backupEveryDays,_that.backupsToKeep,_that.lastBackupAt);case _:
@@ -216,7 +216,7 @@ return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassInte
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String userName,  AppThemeMode themeMode,  int accentColor,  double glassIntensity,  double blurIntensity,  bool reduceMotion,  bool sidebarCollapsed,  bool rightPanelOpen,  EnvironmentFilter defaultEnvironment,  LifeEnvironment defaultCaptureEnvironment,  int weekStart,  bool use24h,  bool dayFirst,  bool notificationsEnabled,  bool notificationSound,  int? defaultEventReminder,  Map<String, int> categoryColors,  String currency,  int pomodoroMinutes,  bool launchAtStartup,  bool startMinimized,  bool minimizeToTray,  bool globalHotkeyEnabled,  bool autoBackup,  int backupEveryDays,  int backupsToKeep,  DateTime? lastBackupAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String userName,  AppThemeMode themeMode,  int accentColor,  double glassIntensity,  double blurIntensity,  bool reduceMotion,  bool sidebarCollapsed,  bool rightPanelOpen,  EnvironmentFilter defaultEnvironment,  LifeEnvironment defaultCaptureEnvironment,  int weekStart,  bool use24h,  bool dayFirst,  bool notificationsEnabled,  bool notificationSound,  int? defaultEventReminder,  Map<String, int> categoryColors,  String currency, @JsonKey(fromJson: pomodoroMinutesFromJson)  int pomodoroMinutes,  bool launchAtStartup,  bool startMinimized,  bool minimizeToTray,  bool globalHotkeyEnabled,  bool autoBackup,  int backupEveryDays,  int backupsToKeep,  DateTime? lastBackupAt)  $default,) {final _that = this;
 switch (_that) {
 case _AppSettings():
 return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassIntensity,_that.blurIntensity,_that.reduceMotion,_that.sidebarCollapsed,_that.rightPanelOpen,_that.defaultEnvironment,_that.defaultCaptureEnvironment,_that.weekStart,_that.use24h,_that.dayFirst,_that.notificationsEnabled,_that.notificationSound,_that.defaultEventReminder,_that.categoryColors,_that.currency,_that.pomodoroMinutes,_that.launchAtStartup,_that.startMinimized,_that.minimizeToTray,_that.globalHotkeyEnabled,_that.autoBackup,_that.backupEveryDays,_that.backupsToKeep,_that.lastBackupAt);case _:
@@ -236,7 +236,7 @@ return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassInte
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String userName,  AppThemeMode themeMode,  int accentColor,  double glassIntensity,  double blurIntensity,  bool reduceMotion,  bool sidebarCollapsed,  bool rightPanelOpen,  EnvironmentFilter defaultEnvironment,  LifeEnvironment defaultCaptureEnvironment,  int weekStart,  bool use24h,  bool dayFirst,  bool notificationsEnabled,  bool notificationSound,  int? defaultEventReminder,  Map<String, int> categoryColors,  String currency,  int pomodoroMinutes,  bool launchAtStartup,  bool startMinimized,  bool minimizeToTray,  bool globalHotkeyEnabled,  bool autoBackup,  int backupEveryDays,  int backupsToKeep,  DateTime? lastBackupAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String userName,  AppThemeMode themeMode,  int accentColor,  double glassIntensity,  double blurIntensity,  bool reduceMotion,  bool sidebarCollapsed,  bool rightPanelOpen,  EnvironmentFilter defaultEnvironment,  LifeEnvironment defaultCaptureEnvironment,  int weekStart,  bool use24h,  bool dayFirst,  bool notificationsEnabled,  bool notificationSound,  int? defaultEventReminder,  Map<String, int> categoryColors,  String currency, @JsonKey(fromJson: pomodoroMinutesFromJson)  int pomodoroMinutes,  bool launchAtStartup,  bool startMinimized,  bool minimizeToTray,  bool globalHotkeyEnabled,  bool autoBackup,  int backupEveryDays,  int backupsToKeep,  DateTime? lastBackupAt)?  $default,) {final _that = this;
 switch (_that) {
 case _AppSettings() when $default != null:
 return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassIntensity,_that.blurIntensity,_that.reduceMotion,_that.sidebarCollapsed,_that.rightPanelOpen,_that.defaultEnvironment,_that.defaultCaptureEnvironment,_that.weekStart,_that.use24h,_that.dayFirst,_that.notificationsEnabled,_that.notificationSound,_that.defaultEventReminder,_that.categoryColors,_that.currency,_that.pomodoroMinutes,_that.launchAtStartup,_that.startMinimized,_that.minimizeToTray,_that.globalHotkeyEnabled,_that.autoBackup,_that.backupEveryDays,_that.backupsToKeep,_that.lastBackupAt);case _:
@@ -251,7 +251,7 @@ return $default(_that.userName,_that.themeMode,_that.accentColor,_that.glassInte
 @JsonSerializable()
 
 class _AppSettings extends AppSettings {
-  const _AppSettings({this.userName = 'You', this.themeMode = AppThemeMode.dark, this.accentColor = 0xFF4D8DFF, this.glassIntensity = 0.5, this.blurIntensity = 0.8, this.reduceMotion = false, this.sidebarCollapsed = false, this.rightPanelOpen = true, this.defaultEnvironment = EnvironmentFilter.all, this.defaultCaptureEnvironment = LifeEnvironment.work, this.weekStart = 1, this.use24h = false, this.dayFirst = true, this.notificationsEnabled = true, this.notificationSound = true, this.defaultEventReminder = 10,  Map<String, int> categoryColors = const <String, int>{}, this.currency = 'USD', this.pomodoroMinutes = 25, this.launchAtStartup = false, this.startMinimized = false, this.minimizeToTray = true, this.globalHotkeyEnabled = true, this.autoBackup = true, this.backupEveryDays = 1, this.backupsToKeep = 10, this.lastBackupAt}): _categoryColors = categoryColors,super._();
+  const _AppSettings({this.userName = 'You', this.themeMode = AppThemeMode.dark, this.accentColor = 0xFF4D8DFF, this.glassIntensity = 0.5, this.blurIntensity = 0.8, this.reduceMotion = false, this.sidebarCollapsed = false, this.rightPanelOpen = true, this.defaultEnvironment = EnvironmentFilter.all, this.defaultCaptureEnvironment = LifeEnvironment.work, this.weekStart = 1, this.use24h = false, this.dayFirst = true, this.notificationsEnabled = true, this.notificationSound = true, this.defaultEventReminder = 10,  Map<String, int> categoryColors = const <String, int>{}, this.currency = 'USD', @JsonKey(fromJson: pomodoroMinutesFromJson) this.pomodoroMinutes = 25, this.launchAtStartup = false, this.startMinimized = false, this.minimizeToTray = true, this.globalHotkeyEnabled = true, this.autoBackup = true, this.backupEveryDays = 1, this.backupsToKeep = 10, this.lastBackupAt}): _categoryColors = categoryColors,super._();
   factory _AppSettings.fromJson(Map<String, dynamic> json) => _$AppSettingsFromJson(json);
 
 @override@JsonKey() final  String userName;
@@ -290,7 +290,7 @@ class _AppSettings extends AppSettings {
 @override@JsonKey() final  String currency;
 /// The length of a Pomodoro block in whole minutes (5 to 120; see
 /// pomodoroLength for a stored value outside that range).
-@override@JsonKey() final  int pomodoroMinutes;
+@override@JsonKey(fromJson: pomodoroMinutesFromJson) final  int pomodoroMinutes;
 @override@JsonKey() final  bool launchAtStartup;
 @override@JsonKey() final  bool startMinimized;
 @override@JsonKey() final  bool minimizeToTray;
@@ -335,7 +335,7 @@ abstract mixin class _$AppSettingsCopyWith<$Res> implements $AppSettingsCopyWith
   factory _$AppSettingsCopyWith(_AppSettings value, $Res Function(_AppSettings) _then) = __$AppSettingsCopyWithImpl;
 @override @useResult
 $Res call({
- String userName, AppThemeMode themeMode, int accentColor, double glassIntensity, double blurIntensity, bool reduceMotion, bool sidebarCollapsed, bool rightPanelOpen, EnvironmentFilter defaultEnvironment, LifeEnvironment defaultCaptureEnvironment, int weekStart, bool use24h, bool dayFirst, bool notificationsEnabled, bool notificationSound, int? defaultEventReminder, Map<String, int> categoryColors, String currency, int pomodoroMinutes, bool launchAtStartup, bool startMinimized, bool minimizeToTray, bool globalHotkeyEnabled, bool autoBackup, int backupEveryDays, int backupsToKeep, DateTime? lastBackupAt
+ String userName, AppThemeMode themeMode, int accentColor, double glassIntensity, double blurIntensity, bool reduceMotion, bool sidebarCollapsed, bool rightPanelOpen, EnvironmentFilter defaultEnvironment, LifeEnvironment defaultCaptureEnvironment, int weekStart, bool use24h, bool dayFirst, bool notificationsEnabled, bool notificationSound, int? defaultEventReminder, Map<String, int> categoryColors, String currency,@JsonKey(fromJson: pomodoroMinutesFromJson) int pomodoroMinutes, bool launchAtStartup, bool startMinimized, bool minimizeToTray, bool globalHotkeyEnabled, bool autoBackup, int backupEveryDays, int backupsToKeep, DateTime? lastBackupAt
 });
 
 

@@ -41,7 +41,9 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
       ) ??
       const <String, int>{},
   currency: json['currency'] as String? ?? 'USD',
-  pomodoroMinutes: (json['pomodoroMinutes'] as num?)?.toInt() ?? 25,
+  pomodoroMinutes: json['pomodoroMinutes'] == null
+      ? 25
+      : pomodoroMinutesFromJson(json['pomodoroMinutes']),
   launchAtStartup: json['launchAtStartup'] as bool? ?? false,
   startMinimized: json['startMinimized'] as bool? ?? false,
   minimizeToTray: json['minimizeToTray'] as bool? ?? true,
