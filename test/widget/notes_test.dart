@@ -1290,4 +1290,54 @@ void main() {
       expect(find.byKey(ValueKey('note-footer-$id')), findsOneWidget);
     },
   );
+
+  testWidgets('a link to one note opens it to read; a link to a note that '
+      'is gone says so', (tester) async {
+    final id = await add(
+      'Relaunch retro',
+      body: 'What went well: the new menu.',
+    );
+    final gone = await add('Old plan', body: 'Out of date.');
+    await notes.softDelete(gone);
+    await open(tester);
+    void go(String location) =>
+        GoRouter.of(tester.element(find.byType(AppShell))).go(location);
+    String location() => GoRouter.of(
+      tester.element(find.byType(AppShell)),
+    ).routerDelegate.currentConfiguration.uri.toString();
+
+    go('/notes?id=$id');
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('note-reading')),
+        matching: find.textContaining('the new menu'),
+      ),
+      findsOneWidget,
+    );
+    // The link is used up: the page's address is plain Notes again, so the
+    // same note can be opened again later.
+    expect(location(), '/notes');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsNothing);
+    go('/notes?id=$id');
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+
+    go('/notes?id=$gone');
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsNothing);
+    expect(
+      find.text(
+        'That note no longer exists, so there’s nothing to open. Write it '
+        'again if you still need it.',
+      ),
+      findsOneWidget,
+    );
+    expect(location(), '/notes');
+  });
 }

@@ -48,6 +48,9 @@ class NoteActions {
     }
   }
 
+  /// Says that a note asked for by a link (the palette) is gone.
+  void linkGone() => _gone('there’s nothing to open');
+
   void _gone(String what) {
     if (!_messenger.mounted) return;
     Toast.errorOn(

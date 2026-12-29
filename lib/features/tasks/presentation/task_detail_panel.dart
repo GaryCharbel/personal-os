@@ -135,6 +135,7 @@ class _Editor extends ConsumerWidget {
     final actions = TaskActions.of(context);
     final save = _Saver.of(context, ref, task.id);
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final archived = task.status == TaskStatus.archived;
 
     return _AppTheme(
@@ -276,7 +277,7 @@ class _Editor extends ConsumerWidget {
               child: _DateButton(
                 value: task.startDate,
                 emptyLabel: 'Add start date',
-                format: (d) => formats.relativeDay(d),
+                format: (d) => formats.relativeDay(d, now: today),
                 onChanged: (d) => save(TasksCompanion(startDate: Value(d))),
               ),
             ),
@@ -379,9 +380,9 @@ class _Editor extends ConsumerWidget {
             const SizedBox(height: Insets.md),
             Text(
               [
-                'Created ${formats.relativeDay(task.createdAt)}',
+                'Created ${formats.relativeDay(task.createdAt, now: today)}',
                 if (task.completedAt != null)
-                  'completed ${formats.relativeDay(task.completedAt!)} '
+                  'completed ${formats.relativeDay(task.completedAt!, now: today)} '
                       '${formats.time(task.completedAt!)}',
               ].join(' · '),
               style: context.text.bodySmall?.copyWith(color: g.textSecondary),
@@ -471,8 +472,76 @@ class _Field extends StatelessWidget {
   final Widget child;
   final bool alignTop;
 
+  static const _labelWidth = 76.0;
+
+  /// Every field label in the panel: they share one layout, so the rows
+  /// stay aligned.
+  static const _labels = [
+    'Status',
+    'Priority',
+    'Due',
+    'Repeats',
+    'Start',
+    'Estimate',
+    'Actual',
+    'Project',
+    'Category',
+    'Tags',
+  ];
+
+  static (TextScaler, TextStyle?, bool)? _stackedMemo;
+
+  /// Whether labels go above their values: only with enlarged text, once
+  /// a label no longer fits its column (it would break mid-word).
+  static bool _stacked(BuildContext context, TextStyle? style) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(1) <= 1) return false;
+    final memo = _stackedMemo;
+    if (memo != null && memo.$1 == scaler && memo.$2 == style) return memo.$3;
+    var widest = 0.0;
+    for (final l in _labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: l, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      if (painter.width > widest) widest = painter.width;
+      painter.dispose();
+    }
+    final stacked = widest > _labelWidth;
+    _stackedMemo = (scaler, style, stacked);
+    return stacked;
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    assert(
+      _labels.contains(label),
+      'Add "$label" to _Field._labels so its width is measured.',
+    );
+    final style = context.text.labelMedium?.copyWith(
+      color: context.glass.textSecondary,
+    );
+    if (_stacked(context, style)) {
+      return Padding(
+        padding: const EdgeInsets.only(top: Insets.xs, bottom: 1),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: style),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Row(children: [Expanded(child: child)]),
+            ),
+          ],
+        ),
+      );
+    }
+    return _inline(style);
+  }
+
+  Widget _inline(TextStyle? style) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 1),
     child: ConstrainedBox(
       // Every property row the same height, whatever its control.
@@ -483,15 +552,10 @@ class _Field extends StatelessWidget {
             : CrossAxisAlignment.center,
         children: [
           SizedBox(
-            width: 76,
+            width: _labelWidth,
             child: Padding(
               padding: EdgeInsets.only(top: alignTop ? 10 : 0),
-              child: Text(
-                label,
-                style: context.text.labelMedium?.copyWith(
-                  color: context.glass.textSecondary,
-                ),
-              ),
+              child: Text(label, style: style),
             ),
           ),
           Expanded(child: child),
@@ -511,7 +575,11 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Row(
+      // Title left, the trailing widget right; with very large text the
+      // trailing widget goes on the next line instead of overflowing.
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             title.toUpperCase(),
@@ -521,7 +589,7 @@ class _Section extends StatelessWidget {
               color: context.glass.textSecondary,
             ),
           ),
-          if (trailing != null) ...[const Spacer(), trailing!],
+          ?trailing,
         ],
       ),
       const SizedBox(height: Insets.xs),
@@ -629,7 +697,9 @@ class _InlineTextState extends State<InlineText> {
     controller: _controller,
     focusNode: _focus,
     style: widget.style,
-    maxLines: widget.multiline ? null : 3,
+    // As many lines as the text needs: no word is hidden (titles wrap more
+    // with very large text).
+    maxLines: null,
     minLines: widget.multiline ? 2 : 1,
     maxLength: widget.maxLength,
     keyboardType: widget.multiline
@@ -728,39 +798,41 @@ class _DueEditor extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final due = task.dueAt?.toLocal();
-    return Row(
+    // One line when it fits; with very large text the time and clear
+    // buttons go on the next line instead of overflowing.
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Flexible(
-          child: TextButton(
-            key: const Key('due-date'),
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                builder: _withAppTheme,
-                initialDate: due ?? DateTime.now(),
-                firstDate: DateTime(2000),
-                lastDate: DateTime(2100),
-              );
-              if (picked == null || !context.mounted) return;
-              final at = task.hasDueTime && due != null
-                  ? DateTime(
-                      picked.year,
-                      picked.month,
-                      picked.day,
-                      due.hour,
-                      due.minute,
-                    )
-                  : picked;
-              await _set(context, ref, at, task.hasDueTime);
-            },
-            child: Text(
-              due == null ? 'Add due date' : formats.relativeDay(due),
-              overflow: TextOverflow.ellipsis,
-              style: due == null
-                  ? TextStyle(color: context.glass.textSecondary)
-                  : null,
-            ),
+        TextButton(
+          key: const Key('due-date'),
+          onPressed: () async {
+            final picked = await showDatePicker(
+              context: context,
+              builder: _withAppTheme,
+              initialDate: due ?? DateTime.now(),
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+            );
+            if (picked == null || !context.mounted) return;
+            final at = task.hasDueTime && due != null
+                ? DateTime(
+                    picked.year,
+                    picked.month,
+                    picked.day,
+                    due.hour,
+                    due.minute,
+                  )
+                : picked;
+            await _set(context, ref, at, task.hasDueTime);
+          },
+          child: Text(
+            due == null ? 'Add due date' : formats.relativeDay(due, now: today),
+            overflow: TextOverflow.ellipsis,
+            style: due == null
+                ? TextStyle(color: context.glass.textSecondary)
+                : null,
           ),
         ),
         if (due != null)
@@ -1809,6 +1881,7 @@ class _RemindersEditor extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     final reminders =
         ref.watch(_taskRemindersProvider(task.id)).value ?? const [];
     final due = task.dueAt?.toLocal();
@@ -1850,7 +1923,11 @@ class _RemindersEditor extends ConsumerWidget {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: formats.due(r.remindAt, hasTime: true),
+                          text: formats.due(
+                            r.remindAt,
+                            hasTime: true,
+                            now: today,
+                          ),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         if (_relative(task, r.remindAt) case final rel?)
@@ -1916,10 +1993,12 @@ class _RemindersEditor extends ConsumerWidget {
                     color: g.textSecondary,
                   ),
                   const SizedBox(width: Insets.sm),
-                  Text(
-                    'Add a reminder',
-                    style: context.text.bodyMedium?.copyWith(
-                      color: g.textSecondary,
+                  Flexible(
+                    child: Text(
+                      'Add a reminder',
+                      style: context.text.bodyMedium?.copyWith(
+                        color: g.textSecondary,
+                      ),
                     ),
                   ),
                 ],

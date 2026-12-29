@@ -525,3 +525,307 @@ class _Tip extends StatelessWidget {
     );
   }
 }
+
+/// One row of a [MeterList].
+class MeterRow {
+  const MeterRow({
+    required this.label,
+    required this.value,
+    required this.fraction,
+    required this.tooltip,
+    this.id,
+    this.detail,
+    this.note,
+    this.color,
+    this.tag,
+  });
+
+  /// What the row stands for (a habit's or project's id): the keyboard
+  /// cursor stays on it when the rows are re-ranked.
+  final String? id;
+
+  /// What the row is about (a habit's or a project's name).
+  final String label;
+
+  /// The figure, bold at the end of the first line ("86%", "12 of 20").
+  final String value;
+
+  /// How full the bar is, 0 to 1.
+  final double fraction;
+
+  /// Shown on hover, and read by screen readers and on keyboard moves.
+  final String tooltip;
+
+  /// A short line beside the bar ("26 of 30 days").
+  final String? detail;
+
+  /// A quiet line under the bar, for what the figure is measured on
+  /// ("Last full week, 9–15 Mar") or a count beside it ("+2 done in 7
+  /// days"), so the name keeps its room.
+  final String? note;
+
+  /// The bar's colour; the list's when null.
+  final Color? color;
+
+  /// A small label after the name ("Archived"); it shrinks with an
+  /// ellipsis before the figure does.
+  final String? tag;
+}
+
+/// A ranked list of rows, each a name and figure over a horizontal bar.
+///
+/// Like [BarChart], it is one tab stop: Up and Down move between rows, Home
+/// and End jump to the first and last, the row under the cursor is
+/// outlined, and each move is announced. The figures are written out, so
+/// nothing depends on colour.
+class MeterList extends StatefulWidget {
+  const MeterList({
+    super.key,
+    required this.rows,
+    this.color,
+    this.semanticLabel,
+  });
+
+  final List<MeterRow> rows;
+  final Color? color;
+
+  /// What the whole list shows, for screen readers.
+  final String? semanticLabel;
+
+  @override
+  State<MeterList> createState() => _MeterListState();
+}
+
+class _MeterListState extends State<MeterList> {
+  final _focus = FocusNode(debugLabel: 'MeterList');
+  bool _focused = false;
+  int _cursor = 0;
+
+  int get _last => widget.rows.length - 1;
+
+  @override
+  void didUpdateWidget(MeterList old) {
+    super.didUpdateWidget(old);
+    // The cursor stays on its row when the rows are re-ranked; when that
+    // row is gone, it goes back to the first.
+    final id = _cursor >= 0 && _cursor < old.rows.length
+        ? old.rows[_cursor].id
+        : null;
+    if (id != null) {
+      final at = widget.rows.indexWhere((r) => r.id == id);
+      _cursor = at < 0 ? 0 : at;
+    } else if (_cursor > _last) {
+      _cursor = math.max(0, _last);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (widget.rows.isEmpty) return KeyEventResult.ignored;
+    final at = _cursor.clamp(0, _last);
+    final next = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowUp => math.max(0, at - 1),
+      LogicalKeyboardKey.arrowDown => math.min(_last, at + 1),
+      LogicalKeyboardKey.home => 0,
+      LogicalKeyboardKey.end => _last,
+      _ => null,
+    };
+    if (next == null) return KeyEventResult.ignored;
+    setState(() => _cursor = next);
+    _announce(next);
+    return KeyEventResult.handled;
+  }
+
+  void _announce(int i) => SemanticsService.sendAnnouncement(
+    View.of(context),
+    widget.rows[i].tooltip,
+    Directionality.of(context),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.rows;
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: _onKey,
+      onFocusChange: (f) {
+        setState(() {
+          _focused = f;
+          if (f) _cursor = _cursor.clamp(0, math.max(0, _last));
+        });
+        if (f && rows.isNotEmpty) _announce(_cursor);
+      },
+      child: Semantics(
+        container: true,
+        label: widget.semanticLabel,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, r) in rows.indexed)
+              Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 0 : Insets.xs),
+                child: _Meter(
+                  row: r,
+                  color: chartInk(
+                    context,
+                    r.color ?? widget.color ?? context.glass.accent,
+                  ),
+                  focused: _focused && _cursor == i,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Meter extends StatelessWidget {
+  const _Meter({required this.row, required this.color, required this.focused});
+
+  final MeterRow row;
+  final Color color;
+  final bool focused;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final fraction = row.fraction.clamp(0.0, 1.0);
+    return Tooltip(
+      message: row.tooltip,
+      excludeFromSemantics: true,
+      child: Semantics(
+        label: row.tooltip,
+        excludeSemantics: true,
+        child: DecoratedBox(
+          key: focused ? const Key('meter-list-cursor') : null,
+          // The keyboard cursor: an outline drawn over the row.
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Radii.sm),
+            border: focused ? Border.all(color: g.textPrimary, width: 2) : null,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Insets.sm,
+              vertical: 6,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              row.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: g.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (row.tag != null) ...[
+                            const SizedBox(width: Insets.sm),
+                            Flexible(
+                              child: Text(
+                                row.tag!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.text.labelSmall?.copyWith(
+                                  color: g.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: Insets.sm),
+                    Text(
+                      row.value,
+                      maxLines: 1,
+                      style: context.text.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: g.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(Radii.sm),
+                        child: SizedBox(
+                          height: 8,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ColoredBox(
+                                color: g.textSecondary.withValues(alpha: 0.18),
+                              ),
+                              FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: fraction,
+                                child: ColoredBox(color: color),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (row.detail != null) ...[
+                      const SizedBox(width: Insets.md),
+                      Flexible(
+                        flex: 2,
+                        child: Text(
+                          row.detail!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: context.text.labelMedium?.copyWith(
+                            color: g.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (row.note != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    row.note!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.labelSmall?.copyWith(
+                      color: g.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
