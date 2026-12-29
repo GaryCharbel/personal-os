@@ -1,7 +1,9 @@
 """Tests for runner_hud.py: python3 -m unittest scripts/runner_hud_test.py"""
 
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -69,9 +71,49 @@ class Forecast(unittest.TestCase):
         left, _ = h.forecast(job, {"steps": {"a": [5], "b": [30], "c": [60]}})
         self.assertEqual(left, 80)
 
+    def test_a_step_that_never_ran_here_does_not_hide_the_finish_time(self):
+        # "Upload coverage" only runs on Linux: on a Mac it waits its turn, then is skipped.
+        job = {"started": None, "steps": [step("a", "in_progress", None, 10), step("Upload coverage", "queued")]}
+        left, _ = h.forecast(job, {"steps": {"a": [30]}})
+        self.assertEqual(left, 20)
+
     def test_skipped_steps_do_not_count(self):
         job = {"started": None, "steps": [step("a", "completed", "skipped"), step("b", "in_progress", None, 1)]}
         self.assertEqual(h.forecast(job, {"steps": {}})[1], 0.0)
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        self.old = h.HISTORY_FILE
+        self.folder = tempfile.mkdtemp()
+        h.HISTORY_FILE = os.path.join(self.folder, "history.json")
+
+    def tearDown(self):
+        h.HISTORY_FILE = self.old
+        shutil.rmtree(self.folder)
+
+    def job(self, ident, conclusion="success"):
+        return {"id": ident, "name": "macos", "conclusion": conclusion, "started": None, "completed": None, "sha": "abc", "title": "t",
+                "steps": [step("Tests", "completed", "success", 400), step("Upload coverage", "completed", "skipped", 0)]}
+
+    def test_a_finished_job_is_recorded_once_with_its_timings_and_tests(self):
+        h.remember(self.job(1), 1648)
+        h.remember(self.job(1), 0)  # another panel seeing the same job
+        saved = h.load_history()
+        self.assertEqual(len(saved["jobs"]), 1)
+        self.assertEqual(saved["tests"], 1648)
+        self.assertEqual(saved["steps"], {"Tests": [400]})
+
+    def test_a_failed_job_keeps_the_last_good_test_count(self):
+        h.remember(self.job(1), 1648)
+        h.remember(self.job(2, "failure"), 300)
+        self.assertEqual(h.load_history()["tests"], 1648)
+
+    def test_an_unreadable_history_is_kept_aside_not_overwritten(self):
+        with open(h.HISTORY_FILE, "w", encoding="utf-8") as f:
+            f.write("{broken")
+        self.assertEqual(h.load_history()["jobs"], [])
+        self.assertTrue(os.path.exists(h.HISTORY_FILE + ".unreadable"))
 
 
 class Layout(unittest.TestCase):
@@ -106,6 +148,8 @@ class Panels(unittest.TestCase):
                     drawn = paint(3)
                     self.assertTrue(drawn, name)
                     self.assertTrue(all(isinstance(line, str) for line in drawn), name)
+                    # Drawn lines are cut at the window's edge before they are shown.
+                    self.assertTrue(all(h.visible(h.clip(line, columns - 6)) <= columns - 6 for line in drawn), name)
         finally:
             h.screen = real
             h.DEMO = False

@@ -20,6 +20,7 @@ import math
 import os
 import random
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -257,6 +258,27 @@ def gh(path):
     return json.loads(out.stdout)
 
 
+def shared(key, max_age, fetch):
+    """What [fetch] returns, asked at most once per [max_age] seconds across
+    all the panels: the answer is kept in a small file beside the runner, so
+    three panels cost GitHub's hourly allowance no more than one."""
+    if DEMO:
+        return fetch()
+    path = os.path.join(HOME, f".hud_{key}.json")
+    try:
+        if time.time() - os.path.getmtime(path) < max_age:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+    except (OSError, ValueError):
+        pass
+    value = fetch()
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(value, f)
+    os.replace(tmp, path)
+    return value
+
+
 def runner_settings():
     with open(os.path.join(HOME, ".runner"), encoding="utf-8-sig") as f:
         config = json.load(f)
@@ -289,7 +311,14 @@ def load_history():
     try:
         with open(HISTORY_FILE, encoding="utf-8") as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except OSError:
+        return {"steps": {}, "jobs": [], "tests": 0}
+    except ValueError:
+        # Unreadable: keep it aside rather than write over what it held.
+        try:
+            os.replace(HISTORY_FILE, HISTORY_FILE + ".unreadable")
+        except OSError:
+            pass
         return {"steps": {}, "jobs": [], "tests": 0}
 
 
@@ -309,7 +338,7 @@ def remember(job, tests):
     }])[-40:]
     if tests and job.get("conclusion") == "success":
         history["tests"] = tests
-    tmp = HISTORY_FILE + ".tmp"
+    tmp = f"{HISTORY_FILE}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(history, f)
     os.replace(tmp, HISTORY_FILE)
@@ -326,7 +355,10 @@ def forecast(job, history):
     steps = [s for s in job["steps"] if not (s[1] == "completed" and s[2] == "skipped")]
     done = len([s for s in steps if s[1] == "completed"])
     known = [usual(history, s[0]) for s in steps]
-    if not steps or any(k is None for k, s in zip(known, steps) if s[1] != "completed" and not s[0].startswith("Post ")):
+    # Nothing to go by until at least one of the steps still to come has run
+    # here before. A step that never has (one that is skipped on this kind of
+    # machine, but waits its turn first) counts as taking no time.
+    if not steps or not any(k is not None for k, s in zip(known, steps) if s[1] != "completed"):
         return None, (done / len(steps) if steps else 0.0)
     left = 0.0
     for (name, status, _, took), expect in zip(steps, known):
@@ -393,8 +425,29 @@ def waiting_runs(repo):
         return None
 
 
+def watch_job():
+    """The job panel's own view of the job: it shares what it learns with the
+    other panels, and it alone records a job that just ended (it is the only
+    panel that reads the test output, so only it knows the test count)."""
+    found = shared("job", 14, fetch_job)
+    last = watching["job"]
+    if not DEMO and last and last.get("id") != found.get("id"):
+        try:
+            repo, _ = runner_settings()
+            ended = gh(f"repos/{repo}/actions/jobs/{last['id']}")
+            if ended["status"] == "completed":
+                run = {"head_branch": last["branch"], "event": last["event"], "head_sha": last["sha"], "display_title": last["title"]}
+                final = shape(run, ended, [])
+                remember(dict(last, steps=final["steps"], conclusion=final["conclusion"], completed=final["completed"], started=final["started"]), watching["tests"])
+        except Exception:
+            pass
+        watching.update(tests=0, failures=[], samples=[])
+    watching["job"] = found if found.get("name") else None
+    return found
+
+
 def fetch_job():
-    """The job this runner is working on; a job that just ended is recorded."""
+    """The job this runner is working on, as GitHub reports it."""
     if DEMO:
         return demo_job()
     repo, runner = runner_settings()
@@ -408,16 +461,6 @@ def fetch_job():
             break
     if not found.get("name"):
         found["waiting"] = waiting_runs(repo)
-    last = watching["job"]
-    if last and last.get("id") != found.get("id"):
-        try:  # the job we were watching is over: keep its timings
-            ended = gh(f"repos/{repo}/actions/jobs/{last['id']}")
-            if ended["status"] == "completed":
-                remember(dict(last, **{k: v for k, v in shape({"head_branch": last["branch"], "event": last["event"], "head_sha": last["sha"], "display_title": last["title"]}, ended, []).items() if k in ("steps", "conclusion", "completed", "started")}), watching["tests"])
-        except Exception:
-            pass
-        watching.update(tests=0, failures=[], samples=[])
-    watching["job"] = found if found.get("name") else None
     return found
 
 
@@ -627,6 +670,17 @@ def fetch_systems():
     }
 
 
+def runner_version():
+    """Read from the runner's own files: starting its program, even to ask
+    its version, writes a new log file into its folder every time."""
+    try:
+        with open(os.path.join(HOME, "bin", "Runner.Listener.deps.json"), encoding="utf-8") as f:
+            found = re.search(r'"Runner\.Listener/([0-9.]+)"', f.read())
+        return found.group(1) if found else ""
+    except OSError:
+        return ""
+
+
 def folder_size(path):
     out = sh("du", "-sk", path, timeout=180).split()
     return int(out[0]) * 1024 if out and out[0].isdigit() else 0
@@ -656,7 +710,7 @@ def fetch_facts():
         "xcode": (sh("xcodebuild", "-version").splitlines() or [""])[0],
         "flutter": flutter,
         "chip": re.sub(r"\(R\)|\(TM\)| CPU.*", "", sh("sysctl", "-n", "machdep.cpu.brand_string")).strip(),
-        "runner": sh(os.path.join(HOME, "bin", "Runner.Listener"), "--version").strip(),
+        "runner": runner_version(),
         "work": folder_size(os.path.join(HOME, "_work")),
         "tools": folder_size(os.path.join(HOME, "_work", "_tool")),
         "up": time.time() - int(boot.group(1)) if boot else 0,
@@ -1092,7 +1146,7 @@ def pipeline(tick):
     branches = data.get("branches") or {}
     half = (width - 5) // 2
     ahead = branches.get("ahead")
-    waiting = f"{BOLD}{WHITE}{ahead}{RESET} {GREY}changes not released yet{RESET}" if ahead is not None else f"{GREY}…{RESET}"
+    waiting = f"{BOLD}{WHITE}{ahead}{RESET} {GREY}commits not released yet{RESET}" if ahead is not None else f"{GREY}…{RESET}"
     left = branch_column("main", "what is released", branches.get("main"), pipe.get("releases", []), half, tick, [("NEXT", f"{GREY}moves when a release is made from develop{RESET}")])
     right = branch_column("develop", "what comes next", branches.get("develop"), pipe.get("releases", []), half, tick, [("AHEAD", waiting)])
     for i in range(max(len(left), len(right))):
@@ -1305,19 +1359,19 @@ PANELS = {"mission": mission, "pipeline": pipeline, "systems": systems}
 def run_panel(name):
     paint = PANELS[name]
     if name == "pipeline":
-        every(45, "branches", fetch_branches)
-    every(6, "job", fetch_job)
+        every(45, "branches", lambda: shared("branches", 150, fetch_branches))
+    every(5, "job", (lambda: shared("job", 14, fetch_job)) if name != "mission" else watch_job)
     every(15, "history", load_history)
     every(20, "link", fetch_link)
     if name == "mission":
         every(1, "feed", fetch_feed)
     if name == "pipeline":
-        every(30, "pipeline", fetch_pipeline)
+        every(30, "pipeline", lambda: shared("pipeline", 60, fetch_pipeline))
     if name in ("mission", "systems"):
         every(3, "load", fetch_load)
     if name == "systems":
         every(2, "systems", fetch_systems)
-        every(120, "facts", fetch_facts)
+        every(600, "facts", fetch_facts)  # it measures folders: not often
     sys.stdout.write("\033[?25l\033[2J")
     tick = 0
     try:
@@ -1401,9 +1455,10 @@ def launch():
     here = os.path.abspath(__file__)
     demo = " --demo" if DEMO else ""
     for name, left, top, right, bottom, text_size in places:
-        command = f"cd {json.dumps(HOME)} && clear && exec python3 {json.dumps(here)} {name}{demo}"
+        command = f"cd {shlex.quote(HOME)} && clear && exec python3 {shlex.quote(here)} {name}{demo}"
+        quoted = '"' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'
         script += [
-            f"set t to do script {json.dumps(command)}",
+            f"set t to do script {quoted}",
             "delay 0.6",
             'set current settings of t to settings set "Pro"',
             "set background color of t to {0, 0, 0}",
