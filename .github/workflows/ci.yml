@@ -12,11 +12,20 @@ name: CI
 #
 # GitHub's shared Macs are sometimes unavailable, and it then cancels the
 # job. When the repository variable MACOS_RUNNER names a self-hosted runner's
-# label, pushes to develop use that Mac instead, and so do runs started by
-# hand (to try the Mac out). Pull requests, main and release tags never do: a self-hosted machine only runs code already merged
-# here, and released installers always come from GitHub's machines. Clear the
-# variable to go back to GitHub's Macs (when that Mac is off, its jobs wait).
-# scripts/runner_watch.py shows what that runner is doing, on the Mac itself.
+# label, the macOS job of a push to develop runs on that Mac instead, and so
+# does a run started by hand (which can be on any branch: only people with
+# write access can start one). Pull requests, main and release tags always
+# use GitHub's machines, so released installers never come from that Mac.
+#
+# What keeps strangers' code off that Mac is the repository setting that
+# requires approval before any outside contributor's pull request runs
+# (Settings > Actions > General): a fork can edit its copy of this file.
+# Never approve such a run when it changes .github/. The runner should have
+# its own macOS user account, without access to anything personal.
+#
+# When that Mac is off, its job waits for up to 24 hours, and develop's later
+# runs wait behind it: clear the variable to go back to GitHub's Macs.
+# scripts/runner_watch.py shows what the runner is doing, on the Mac itself.
 #
 # Every platform job also packages the installers and test-installs them.
 # Pushes to develop/main keep them as artifacts that release.yml publishes
@@ -112,7 +121,10 @@ jobs:
           if [ "$macos" = "true" ]; then
             mac=macos-latest
             # A label is letters, digits, dots, dashes and underscores.
-            if { [ "$EVENT" = "workflow_dispatch" ] || { [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/develop" ]; }; }               && [[ "$MACOS_RUNNER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            use_own=false
+            if [ "$EVENT" = "workflow_dispatch" ]; then use_own=true; fi
+            if [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/develop" ]; then use_own=true; fi
+            if [ "$use_own" = true ] && [[ "$MACOS_RUNNER" =~ ^[A-Za-z0-9._-]+$ ]]; then
               mac=$MACOS_RUNNER
             fi
             targets="$targets"',{"target":"macos","os":"'"$mac"'"}'
@@ -220,7 +232,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .dart_tool/hooks_runner
-          key: hooks-${{ matrix.target }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
+          key: hooks-${{ matrix.target }}-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
 
       - run: flutter pub get --enforce-lockfile
 
@@ -269,9 +281,18 @@ jobs:
             macos)
               hdiutil verify dist/*.dmg
               mnt=$(hdiutil attach -nobrowse -readonly dist/*.dmg | tail -1 | cut -f3)
+              # Unmount whatever happens next: a self-hosted Mac keeps a
+              # mounted image for the jobs after this one.
+              trap 'hdiutil detach "$mnt" || hdiutil detach -force "$mnt"' EXIT
               test -x "$mnt/Personal OS.app/Contents/MacOS/personal_os"
               test -L "$mnt/Applications"
-              hdiutil detach "$mnt" || hdiutil detach -force "$mnt" ;;
+              # The app must run on Intel and Apple Silicon Macs, whichever
+              # kind of Mac built it.
+              archs=$(lipo -archs "$mnt/Personal OS.app/Contents/MacOS/personal_os")
+              echo "Built for: $archs"
+              for a in x86_64 arm64; do
+                [[ " $archs " == *" $a "* ]] || { echo "::error::The macOS app isn't built for $a (only: $archs)"; exit 1; }
+              done ;;
           esac
           echo "✅ ${{ matrix.target }} packages install cleanly" >> "$GITHUB_STEP_SUMMARY"
 

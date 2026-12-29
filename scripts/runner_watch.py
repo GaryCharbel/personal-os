@@ -4,9 +4,16 @@
 Run it from the runner's folder in place of ./run.sh:  python3 runner_watch.py
 It starts the runner itself and shows what it is doing. Ctrl+C stops both.
 
-With the GitHub CLI installed and signed in (gh auth login) it also shows the
-commit, each step of the job and the other jobs of the same run. Without it,
-it shows the job and how long it has been running. Standard library only.
+To also show the commit, each step of the job and the other jobs of the same
+run, it asks GitHub through the GitHub CLI (gh). Give it a token that can
+only read: a fine-grained personal access token for this one repository with
+"Actions: Read-only", saved in a file only you can read:
+
+    ~/.config/runner-watch/token      (chmod 600)
+
+Don't sign in to gh on this machine, and don't export a token: every job the
+runner starts could read either. This script reads the file itself and never
+passes the token on to the runner. Standard library only.
 """
 import datetime as dt
 import json
@@ -21,6 +28,9 @@ import time
 
 RUNNER = sys.argv[1:] or ["./run.sh"]
 GH = shlex.split(os.environ.get("RUNNER_WATCH_GH", "gh"))
+TOKEN_FILE = os.path.expanduser(os.environ.get("RUNNER_WATCH_TOKEN_FILE", "~/.config/runner-watch/token"))
+# Never handed to the runner, so no job can read them.
+SECRET_NAMES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 DIM, BOLD, RESET = "\033[2m", "\033[1m", "\033[0m"
 GREEN, RED, BLUE, YELLOW = "\033[32m", "\033[31m", "\033[34m", "\033[33m"
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -71,8 +81,18 @@ def read(proc):
         state.update(status="stopped", exit=proc.wait())
 
 
+def token():
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def gh(*args):
-    out = subprocess.run(GH + list(args), capture_output=True, text=True, encoding="utf-8", timeout=30)
+    env = {k: v for k, v in os.environ.items() if k not in SECRET_NAMES}
+    env["GH_TOKEN"] = token()
+    out = subprocess.run(GH + list(args), capture_output=True, text=True, encoding="utf-8", timeout=30, env=env)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().splitlines()[-1] if out.stderr.strip() else "gh failed")
     return json.loads(out.stdout)
@@ -126,7 +146,10 @@ def poll():
         state["hint"] = "no runner settings here: run this from the runner's folder"
         return
     if shutil.which(GH[0]) is None:
-        state["hint"] = "install the GitHub CLI and run 'gh auth login' to see the steps"
+        state["hint"] = "install the GitHub CLI (gh) to see the steps"
+        return
+    if not token():
+        state["hint"] = f"to see the steps, save a read-only token in {TOKEN_FILE}"
         return
     while state["status"] != "stopped":
         if state["status"] == "running":
@@ -167,7 +190,7 @@ def machine():
 
 
 def draw(tick):
-    width = min(shutil.get_terminal_size((80, 24)).columns, 84)
+    width = max(48, min(shutil.get_terminal_size((80, 24)).columns, 84))
     title, right = "  Personal OS · Mac runner", machine()
     gap = max(2, width - len(title) - len(right) - 2)
     out = ["\033[H\033[J", f"{BOLD}{title}{RESET}{' ' * gap}{DIM}{right}{RESET}", f"{DIM}  {'─' * (width - 4)}{RESET}", ""]
@@ -214,7 +237,13 @@ def draw(tick):
 def main():
     try:
         proc = subprocess.Popen(
-            RUNNER, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace"
+            RUNNER,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={k: v for k, v in os.environ.items() if k not in SECRET_NAMES},
         )
     except OSError as e:
         sys.exit(f"Couldn't start {' '.join(RUNNER)} ({e}). Run this from the runner's folder.")
@@ -224,7 +253,10 @@ def main():
     tick = 0
     try:
         while True:
-            draw(tick)
+            try:
+                draw(tick)
+            except Exception as e:  # a drawing error must never stop the runner
+                sys.stdout.write(f"\n  (the status screen couldn't draw: {e})\n")
             if state["status"] == "stopped":
                 break
             tick += 1
