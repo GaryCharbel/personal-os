@@ -5,15 +5,17 @@ Run it from the runner's folder in place of ./run.sh:  python3 runner_watch.py
 It starts the runner itself and shows what it is doing. Ctrl+C stops both.
 
 To also show the commit, each step of the job and the other jobs of the same
-run, it asks GitHub through the GitHub CLI (gh). Give it a token that can
-only read: a fine-grained personal access token for this one repository with
-"Actions: Read-only", saved in a file only you can read:
+run, it asks GitHub through the GitHub CLI (gh), signed in on this machine.
+
+Every job the runner starts runs as the same user, so it could use that
+sign-in too. To avoid that, sign out of gh and save a token that can only
+read (a fine-grained personal access token for this one repository with
+"Actions: Read-only") in a file only you can read:
 
     ~/.config/runner-watch/token      (chmod 600)
 
-Don't sign in to gh on this machine, and don't export a token: every job the
-runner starts could read either. This script reads the file itself and never
-passes the token on to the runner. Standard library only.
+This script reads that file itself and never passes a token on to the
+runner. Standard library only.
 """
 import datetime as dt
 import json
@@ -91,7 +93,8 @@ def token():
 
 def gh(*args):
     env = {k: v for k, v in os.environ.items() if k not in SECRET_NAMES}
-    env["GH_TOKEN"] = token()
+    if token():
+        env["GH_TOKEN"] = token()
     out = subprocess.run(GH + list(args), capture_output=True, text=True, encoding="utf-8", timeout=30, env=env)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().splitlines()[-1] if out.stderr.strip() else "gh failed")
@@ -147,9 +150,6 @@ def poll():
         return
     if shutil.which(GH[0]) is None:
         state["hint"] = "install the GitHub CLI (gh) to see the steps"
-        return
-    if not token():
-        state["hint"] = f"to see the steps, save a read-only token in {TOKEN_FILE}"
         return
     while state["status"] != "stopped":
         if state["status"] == "running":
