@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/utils/dates.dart';
@@ -14,6 +15,7 @@ import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/projects/presentation/projects_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
+import 'package:personal_os/services/logger.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -491,6 +493,39 @@ void main() {
       await settleApp(tester);
       expect(await tagsOf(tester, id), isEmpty);
       expect(find.text('#client  ×'), findsNothing);
+    });
+
+    testWidgets('a failed tag removal logs the operation, never the tag', (
+      tester,
+    ) async {
+      final logs = Directory(p.join(tmp.path, 'logs'));
+      await tester.runAsync(() => log.init(logs));
+      addTearDown(log.close);
+      final id = await openDashboard(tester);
+      await tester.enterText(
+        find.byKey(const Key('project-add-tag')),
+        '#alexdoe',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      final tag = (await tagsOf(tester, id)).single;
+      // Taking a tag off fails, the way a full disk would.
+      await tester.runAsync(
+        () => db.customStatement(
+          'CREATE TRIGGER refuse_untag BEFORE DELETE ON project_tags '
+          "BEGIN SELECT RAISE(ABORT, 'refused by test'); END",
+        ),
+      );
+      await tester.tap(find.byKey(ValueKey('project-tag-${tag.id}')));
+      await settleApp(tester);
+      expect(find.textContaining("Couldn't remove #alexdoe"), findsOneWidget);
+
+      await log.flush();
+      final written = File(
+        p.join(logs.path, 'personal_os.log'),
+      ).readAsStringSync();
+      expect(written, contains('project action failed: remove the tag'));
+      expect(written, isNot(contains('alexdoe')));
     });
 
     testWidgets('a tag that is too long says so and stays typed', (

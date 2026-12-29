@@ -1,11 +1,16 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 
+import '../helpers/gap_zone.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -95,19 +100,26 @@ void main() {
     },
   );
 
-  test('soft delete hides, restore brings back, purge removes', () async {
-    final id = await tasks.create(
-      title: 'X',
-      environment: LifeEnvironment.work,
-    );
-    await tasks.softDelete([id]);
-    expect(await tasks.fetch(const TaskQuery()), isEmpty);
-    expect(await tasks.watchDeleted().first, hasLength(1));
-    await tasks.restore([id]);
-    expect(await tasks.fetch(const TaskQuery()), hasLength(1));
-    await tasks.purge([id]);
-    expect(await tasks.getTask(id), isNull);
-  });
+  test(
+    'soft delete hides, restore brings back, delete forever removes',
+    () async {
+      final id = await tasks.create(
+        title: 'X',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.softDelete([id]);
+      expect(await tasks.fetch(const TaskQuery()), isEmpty);
+      expect(await tasks.watchDeleted().first, hasLength(1));
+      await tasks.restore([id]);
+      expect(await tasks.fetch(const TaskQuery()), hasLength(1));
+      await tasks.softDelete([id]);
+      await ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => Directory.systemTemp),
+      ).purge(EntityType.task, id);
+      expect(await tasks.getTask(id), isNull);
+    },
+  );
 
   test('archived tasks are excluded unless requested', () async {
     final id = await tasks.create(
@@ -355,6 +367,39 @@ void main() {
       expect(after.startDate, before.startDate);
       expect(after.seriesStart, before.seriesStart);
     });
+
+    // Only bites in a zone whose clocks go forward at midnight; skipped
+    // elsewhere, CI (UTC) included. The pure rule is checked everywhere in
+    // test/unit/shift_across_gap_test.dart.
+    final gap = hostMidnightGap();
+    test(
+      'a date-only task moved off a day with no midnight lands on day starts',
+      () async {
+        DateTime day(int offset) =>
+            DateTime(gap!.year, gap.month, gap.day + offset);
+        final id = await tasks.create(
+          title: 'Website relaunch',
+          environment: LifeEnvironment.work,
+          startDate: day(0),
+          dueAt: day(0), // that day's start: 01:00
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+        );
+        await tasks.shiftDays(id, 2);
+        final t = (await tasks.getTask(id))!;
+        expect(t.hasDueTime, isFalse);
+        expect(t.dueAt!.toLocal(), day(2));
+        expect(t.startDate!.toLocal(), day(2));
+        expect(t.seriesStart!.toLocal(), day(2));
+        // Back onto it: its start there, 01:00.
+        await tasks.shiftDays(id, -2);
+        expect((await tasks.getTask(id))!.dueAt!.toLocal(), day(0));
+      },
+      skip: gap == null
+          ? 'this time zone has no day without a midnight'
+          : false,
+    );
 
     test('a task without a due date is left alone', () async {
       final id = await tasks.create(
