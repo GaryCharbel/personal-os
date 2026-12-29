@@ -168,7 +168,7 @@ def fact(label, value, width=10):
 
 
 MARGIN = 4  # blank columns around every panel
-MAX_WIDTH = 124  # wider than this is hard to read: the panel is centred instead
+MAX_WIDTH = 116  # wider than this is hard to read: the panel is centred instead
 
 
 def mark(status, conclusion, tick):
@@ -562,6 +562,108 @@ def demo_systems():
             "procs": [(180.2, "dart"), (95.0, "flutter_tester"), (40.1, "xcodebuild"), (12.5, "Runner.Worker"), (3.0, "Terminal"), (1.2, "WindowServer")]}
 
 
+# ----------------------------------------------------------------- effects
+GLYPHS = "ｦｧｨｩｪｫｬｭｮｯｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:.=*+-<>|"
+RAIN = [colour(231), colour(121), colour(46), colour(40), colour(34), colour(28), colour(22), colour(22)]
+NOISE = "#$%&@!?/\\<>[]{}=+*^~"
+TICK = [0]
+
+
+class Rain:
+    """Falling code in the margins: decoration only, never over the figures."""
+
+    def __init__(self):
+        self.drops = {}
+
+    def rows(self, key, width, height):
+        if width <= 0:
+            return [""] * height
+        drops = self.drops.setdefault(key, {})
+        for x in list(drops):
+            if x >= width:
+                del drops[x]
+        cells = [[None] * width for _ in range(height)]
+        for x in range(width):
+            drop = drops.get(x)
+            if drop is None:
+                # Some columns stay empty for a while, so it never looks solid.
+                drops[x] = drop = {"y": -random.randint(0, height * 2), "v": random.choice((0.35, 0.5, 0.7, 1.0)), "n": random.randint(5, 22)}
+            drop["y"] += drop["v"]
+            head = int(drop["y"])
+            if head - drop["n"] > height:
+                drops[x] = None
+                continue
+            for k in range(drop["n"]):
+                y = head - k
+                if 0 <= y < height:
+                    shade = RAIN[min(len(RAIN) - 1, 0 if k == 0 else 1 + k * (len(RAIN) - 1) // drop["n"])]
+                    glyph = GLYPHS[hash((x, y, TICK[0] // 5 if k else TICK[0])) % len(GLYPHS)]
+                    cells[y][x] = shade + glyph
+        return ["".join(c if c else " " for c in row) + RESET for row in cells]
+
+
+rain = Rain()
+
+
+def ticker(width):
+    """A line of scrolling hex, with a real word now and then."""
+    random.seed(TICK[0] // 2)
+    words = ["LINK STABLE", "UPLINK OK", "ENCRYPTED", "TRACE CLEAR", "NODE SYNC", "CHANNEL 7", "HANDSHAKE OK"]
+    text = ""
+    while len(text) < width + 40:
+        text += " ".join(f"{random.randint(0, 65535):04X}" for _ in range(6))
+        text += f"  // {random.choice(words)} //  "
+    random.seed()
+    shift = TICK[0] % 40
+    return f"{colour(28)}{text[shift:shift + width]}{RESET}"
+
+
+def glitch(text):
+    """Now and then the title flickers for a frame or two."""
+    if TICK[0] % 97 not in (0, 1, 2) and TICK[0] % 211 not in (5, 6):
+        return text
+    letters = list(text)
+    for _ in range(max(1, len(letters) // 6)):
+        i = random.randrange(len(letters))
+        if letters[i] != " ":
+            letters[i] = random.choice(NOISE)
+    return "".join(letters)
+
+
+BOOT = [
+    "> waking build systems",
+    "> establishing uplink to github",
+    "> reading runner telemetry",
+    "> decrypting job channel",
+    "> calibrating displays",
+]
+
+
+def boot(name):
+    """A short start-up sequence, for show."""
+    columns, rows = screen()
+    left = max(2, (columns - 60) // 2)
+    top = max(1, rows // 2 - 6)
+    sys.stdout.write("\033[2J")
+    for i, line in enumerate(BOOT):
+        for n in range(len(line) + 1):
+            sys.stdout.write(f"\033[{top + i};{left}H{colour(46)}{line[:n]}{WHITE}█{RESET}")
+            sys.stdout.flush()
+            time.sleep(0.006)
+        for dots in range(random.randint(3, 9)):
+            sys.stdout.write(f"\033[{top + i};{left + len(line)}H{colour(34)}{'.' * dots}{RESET} ")
+            sys.stdout.flush()
+            time.sleep(0.03)
+        sys.stdout.write(f"\033[{top + i};{left + len(line) + 10}H{BOLD}{colour(46)}[ OK ]{RESET}")
+    banner = f"ACCESS GRANTED  //  {name.upper()} ONLINE"
+    for blink in range(6):
+        tone = f"{BOLD}{WHITE}" if blink % 2 else f"{BOLD}{colour(46)}"
+        sys.stdout.write(f"\033[{top + len(BOOT) + 2};{left}H{tone}{banner}{RESET}")
+        sys.stdout.flush()
+        time.sleep(0.12)
+    sys.stdout.write("\033[2J")
+
+
 # ------------------------------------------------------------------ panels
 def screen():
     s = shutil.get_terminal_size((120, 40))
@@ -575,7 +677,8 @@ def size():
 
 
 def header(name, width):
-    return [frame(f"J.A.R.V.I.S. // {name}", width, time.strftime("%a %d %b  %H:%M:%S")), ""]
+    live = f"{RED}●{RESET}{BOLD}{ICE} LIVE" if TICK[0] // 5 % 2 else f"{DEEP}●{RESET}{BOLD}{ICE} LIVE"
+    return [frame(glitch(f"J.A.R.V.I.S. // {name}"), width, time.strftime("%a %d %b  %H:%M:%S") + "  " + live), ""]
 
 
 def note(*keys):
@@ -846,21 +949,34 @@ def run_panel(name):
     sys.stdout.write("\033[?25l\033[2J")
     tick = 0
     try:
+        if not ONCE and "--no-boot" not in sys.argv:
+            boot(name)
         while True:
+            TICK[0] = tick
             try:
                 with lock:
                     lines = paint(tick)
             except Exception as e:  # a drawing error must not end the panel
                 lines = [f"  the panel couldn't draw: {type(e).__name__}: {e}"]
             columns, rows = screen()
-            indent = " " * max(MARGIN, (columns - size()[0]) // 2)
-            body = "\n".join(indent + line + "\033[K" for line in [""] + lines[: rows - 2])
+            inner = size()[0]
+            left = max(MARGIN, (columns - inner) // 2)
+            right = max(0, columns - left - inner - 1)
+            body_rows = rows - 1
+            lines = ([""] + lines)[: body_rows - 1]
+            lines += [""] * (body_rows - 1 - len(lines)) + [ticker(inner)]
+            # Code rain down both sides, two blank columns away from the panel.
+            falls_left = rain.rows("left", left - 2, body_rows)
+            falls_right = rain.rows("right", right - 2, body_rows)
+            body = "\n".join(
+                falls_left[i] + "  " + pad(line, inner) + "  " + falls_right[i] + "\033[K" for i, line in enumerate(lines)
+            )
             sys.stdout.write("\033[H" + body + "\033[J")
             sys.stdout.flush()
             if ONCE and tick >= 25:
                 break
             tick += 1
-            time.sleep(0.12)
+            time.sleep(0.09)
     except KeyboardInterrupt:
         pass
     finally:
