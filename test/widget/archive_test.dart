@@ -826,6 +826,448 @@ void main() {
       }
     });
   });
+
+  group('empty the Archive', () {
+    final button = find.byKey(const Key('archive-empty-button'));
+    final dialog = find.byKey(const Key('archive-empty-dialog'));
+    final confirm = find.byKey(const Key('archive-empty-confirm'));
+    final cancel = find.byKey(const Key('archive-empty-cancel'));
+    final understood = find.byKey(const Key('archive-empty-understood'));
+
+    bool confirmEnabled(WidgetTester tester) =>
+        tester.widget<ButtonStyleButton>(confirm).onPressed != null;
+
+    /// Pumps until [done] holds (real time passes for the database).
+    Future<void> until(WidgetTester tester, bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue);
+    }
+
+    /// A Work task with two subtasks, a Work note and a Personal task.
+    Future<({String task, String note, String home})> seed() async {
+      final task = await deletedTask('Send the invoice', DateTime(2030, 3, 7));
+      await tasks.addSubtask(task, 'Draft');
+      await tasks.addSubtask(task, 'Totals');
+      final note = await notes.create(environment: work, title: 'Ideas');
+      await notes.softDelete(note);
+      final home = await tasks.create(
+        title: 'Fix the tap',
+        environment: LifeEnvironment.personal,
+      );
+      await tasks.softDelete([home]);
+      return (task: task, note: note, home: home);
+    }
+
+    void view(WidgetTester tester, EnvironmentFilter f) =>
+        ProviderScope.containerOf(
+          tester.element(find.byType(ArchiveScreen)),
+        ).read(environmentFilterProvider.notifier).set(f);
+
+    testWidgets('nothing deleted: no Empty button', (tester) async {
+      await open(tester);
+      expect(button, findsNothing);
+    });
+
+    testWidgets('asks with the totals and what goes; needs “I understand”; '
+        'Cancel keeps everything', (tester) async {
+      final s = await seed();
+      await open(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.text('Delete all 3 items in the Archive forever?'),
+        findsOneWidget,
+      );
+      expect(find.text('2 tasks'), findsOneWidget);
+      expect(find.text('1 note'), findsOneWidget);
+      expect(find.text('2 subtasks'), findsOneWidget);
+      expect(find.textContaining('history entr'), findsOneWidget);
+      expect(
+        find.text('This can’t be undone: there’s no Undo.'),
+        findsOneWidget,
+      );
+      // Cancel has the keyboard; Delete waits for the tick.
+      expect(focused(), isNot('archive-empty-understood'));
+      expect(confirmEnabled(tester), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(dialog, findsNothing);
+      expect((await task(tester, s.task)).deletedAt, isNotNull);
+      expect(row('note:${s.note}'), findsOneWidget);
+      expect(focused(), 'archive-empty-button');
+    });
+
+    testWidgets('confirmed: everything goes, says so, the page is empty and '
+        'has the keys', (tester) async {
+      final s = await seed();
+      await open(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      await tester.tap(understood);
+      await tester.pump();
+      expect(confirmEnabled(tester), isTrue);
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(await tester.runAsync(() => tasks.getTask(s.task)), isNull);
+      expect(await tester.runAsync(() => tasks.getTask(s.home)), isNull);
+      expect(await tester.runAsync(() => notes.getNote(s.note)), isNull);
+      expect(
+        find.text('Deleted 3 items forever. The Archive is empty.'),
+        findsOneWidget,
+      );
+      expect(find.text('Undo'), findsNothing);
+      expect(find.byKey(const Key('archive-empty')), findsOneWidget);
+      expect(button, findsNothing);
+      expect(focused(), 'archive');
+    });
+
+    testWidgets('in the Work view only Work items go, and it says so', (
+      tester,
+    ) async {
+      final s = await seed();
+      await open(tester);
+      view(tester, EnvironmentFilter.work);
+      await settleApp(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(
+        find.text('Delete all 2 Work items in the Archive forever?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Everything deleted in Personal stays in the Archive'),
+        findsOneWidget,
+      );
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(await tester.runAsync(() => tasks.getTask(s.task)), isNull);
+      expect((await task(tester, s.home)).deletedAt, isNotNull);
+      expect(
+        find.text(
+          'Deleted 2 Work items forever. Nothing in Work is left in the '
+          'Archive.',
+        ),
+        findsOneWidget,
+      );
+      // The page says which side is empty.
+      expect(find.text('Nothing deleted in Work'), findsOneWidget);
+      view(tester, EnvironmentFilter.all);
+      await settleApp(tester);
+      expect(row('task:${s.home}'), findsOneWidget);
+    });
+
+    testWidgets('in the Personal view, a reminder left on the other side '
+        '(older data) stays, and the question says so', (tester) async {
+      final reminders = ReminderRepository(db, ActivityRepository(db));
+      const home = LifeEnvironment.personal;
+      final id = await tasks.create(title: 'Fix the tap', environment: home);
+      final r = await reminders.create(
+        title: 'Fix the tap',
+        environment: home,
+        remindAt: DateTime(2030, 3, 12, 9),
+        taskId: id,
+      );
+      // The app moves a task's reminders with it now: only older data has
+      // one left on the other side.
+      await db.customStatement(
+        "UPDATE reminders SET environment = 'work' WHERE id = '$r'",
+      );
+      await reminders.softDelete(r);
+      await tasks.softDelete([id]);
+      await open(tester);
+      view(tester, EnvironmentFilter.personal);
+      await settleApp(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(
+        find.text('Delete the Personal item in the Archive forever?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '1 reminder of these tasks from Work stays, without its task',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(await tester.runAsync(() => tasks.getTask(id)), isNull);
+      final kept = (await tester.runAsync(() => reminders.getReminder(r)))!;
+      expect(kept.deletedAt, isNotNull);
+      expect(kept.taskId, isNull);
+    });
+
+    testWidgets('the tick box is read out with what it means', (tester) async {
+      final handle = tester.ensureSemantics();
+      await seed();
+      await open(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      expect(
+        tester.getSemantics(understood),
+        isSemantics(
+          label: 'I understand these 3 items can’t be brought back',
+          hasCheckedState: true,
+          isChecked: false,
+        ),
+      );
+      await tester.tap(cancel);
+      await settleApp(tester);
+      handle.dispose();
+    });
+
+    testWidgets('from the keyboard: Tab to Empty, Enter, tick with Space, '
+        'Esc cancels back to the button', (tester) async {
+      await seed();
+      await open(tester);
+      for (var i = 0; i < 40 && focused() != 'archive-empty-button'; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(focused(), 'archive-empty-button');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(dialog, findsOneWidget);
+      for (var i = 0; i < 6 && focused() != 'archive-empty-understood'; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(focused(), 'archive-empty-understood');
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(confirmEnabled(tester), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(dialog, findsNothing);
+      expect(focused(), 'archive-empty-button');
+    });
+
+    testWidgets('changed while the question was open: nothing deleted, says '
+        'to look again', (tester) async {
+      final s = await seed();
+      await open(tester);
+      await tester.tap(button);
+      await settleApp(tester);
+      await tester.runAsync(() => tasks.addSubtask(s.task, 'One more'));
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(
+        find.textContaining('changed while you were deciding'),
+        findsOneWidget,
+      );
+      expect((await task(tester, s.task)).deletedAt, isNotNull);
+      expect(row('task:${s.task}'), findsOneWidget);
+    });
+
+    testWidgets('a failure says nothing changed and what to do', (
+      tester,
+    ) async {
+      final s = await seed();
+      await open(
+        tester,
+        overrides: [
+          archivePurgeRepositoryProvider.overrideWithValue(
+            _FailingEmpty(db, AttachmentRepository(db, () async => tmp)),
+          ),
+        ],
+      );
+      await tester.tap(button);
+      await settleApp(tester);
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await settleApp(tester);
+      expect(
+        find.textContaining(
+          'Couldn\'t empty the Archive: Bad state: disk full. Nothing was '
+          'changed.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('task:${s.task}'), findsOneWidget);
+    });
+
+    testWidgets('while counting, the button says it’s working; a second press '
+        'is ignored', (tester) async {
+      await seed();
+      final counted = Completer<void>();
+      await open(
+        tester,
+        overrides: [
+          archivePurgeRepositoryProvider.overrideWithValue(
+            _SlowEmpty(db, AttachmentRepository(db, () async => tmp), counted),
+          ),
+        ],
+      );
+      await tester.tap(button);
+      await tester.pump();
+      expect(find.byKey(const Key('archive-emptying')), findsOneWidget);
+      expect(find.text('Emptying…'), findsOneWidget);
+      await tester.tap(button);
+      counted.complete();
+      await until(tester, () => dialog.evaluate().isNotEmpty);
+      await settleApp(tester);
+      expect(dialog, findsOneWidget, reason: 'asked once');
+      expect(find.text('Empty'), findsOneWidget);
+      await tester.tap(cancel);
+      await settleApp(tester);
+    });
+
+    testWidgets('while deleting, the button says it’s working; a second press '
+        'is ignored', (tester) async {
+      final s = await seed();
+      final deleted = Completer<void>();
+      final slow = _SlowEmpty(
+        db,
+        AttachmentRepository(db, () async => tmp),
+        Completer<void>()..complete(),
+        deleted,
+      );
+      await open(
+        tester,
+        overrides: [archivePurgeRepositoryProvider.overrideWithValue(slow)],
+      );
+      await tester.tap(button);
+      await settleApp(tester);
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsNothing);
+      expect(find.text('Emptying…'), findsOneWidget);
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsNothing, reason: 'not asked again');
+      deleted.complete();
+      await until(
+        tester,
+        () => find.byKey(const Key('archive-empty')).evaluate().isNotEmpty,
+      );
+      await settleApp(tester);
+      expect(slow.empties, 1);
+      expect(await tester.runAsync(() => tasks.getTask(s.task)), isNull);
+    });
+
+    testWidgets('a few hundred items go in one go', (tester) async {
+      for (var i = 0; i < 300; i++) {
+        await tasks.create(title: 'Task number $i', environment: work);
+      }
+      await db.customStatement('UPDATE tasks SET deleted_at = 1900000000');
+      await open(tester, size: const Size(1100, 700));
+      await tester.tap(button);
+      await until(tester, () => dialog.evaluate().isNotEmpty);
+      await settleApp(tester);
+      expect(find.text('300 tasks'), findsOneWidget);
+      await tester.tap(understood);
+      await tester.pump();
+      await tester.tap(confirm);
+      await until(
+        tester,
+        () => find.byKey(const Key('archive-empty')).evaluate().isNotEmpty,
+      );
+      await settleApp(tester);
+      expect(
+        find.text('Deleted 300 items forever. The Archive is empty.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('fits the smallest window, with large text too', (
+      tester,
+    ) async {
+      final s = await seed();
+      final project = await projects.create(
+        name: 'A very long project name that goes on and on ' * 3,
+        environment: work,
+      );
+      await tasks.create(
+        title: 'Write the copy',
+        environment: work,
+        projectId: project,
+      );
+      await projects.softDelete(project);
+      for (var i = 0; i < 6; i++) {
+        await tasks.addSubtask(s.task, 'Step $i');
+      }
+      for (var i = 0; i < 20; i++) {
+        await deletedTask('Task number $i', DateTime(2030, 3, 1 + i % 9));
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'page at $scale');
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+        await tester.tap(button);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'dialog at $scale');
+        expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(700));
+        expect(tester.getRect(confirm).right, lessThanOrEqualTo(1100));
+        await tester.tap(cancel);
+        await settleApp(tester);
+      }
+    });
+  });
+}
+
+/// An empty that waits for [counted] before it gives the totals.
+class _SlowEmpty extends ArchivePurgeRepository {
+  _SlowEmpty(
+    super.db,
+    super.attachments,
+    this.counted, [
+    Completer<void>? deleted,
+  ]) : deleted = deleted ?? (Completer<void>()..complete());
+
+  final Completer<void> counted;
+
+  /// What the delete waits for.
+  final Completer<void> deleted;
+
+  /// How many times it was asked to delete.
+  int empties = 0;
+
+  @override
+  Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) async {
+    await counted.future;
+    return super.emptyImpactOf(env: env);
+  }
+
+  @override
+  Future<PurgeOutcome> empty({
+    LifeEnvironment? env,
+    required EmptyImpact shown,
+  }) async {
+    empties++;
+    await deleted.future;
+    return super.empty(env: env, shown: shown);
+  }
+}
+
+/// An empty whose database part fails.
+class _FailingEmpty extends ArchivePurgeRepository {
+  _FailingEmpty(super.db, super.attachments);
+
+  @override
+  Future<PurgeOutcome> empty({
+    LifeEnvironment? env,
+    required EmptyImpact shown,
+  }) async => throw StateError('disk full');
 }
 
 /// A purge whose database part fails.

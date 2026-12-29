@@ -381,6 +381,87 @@ void main() {
       );
     });
 
+    test('emptying: the totals per kind, what goes and what stays', () {
+      const impact = EmptyImpact(
+        items: {EntityType.note: 1, EntityType.task: 12, EntityType.event: 2},
+        repeating: 2,
+        goes: {PurgePart.subtask: 30, PurgePart.history: 1},
+        kept: {
+          PurgePart.liveTask: 1,
+          PurgePart.ownTask: 2,
+          PurgePart.ownProject: 1,
+        },
+      );
+      expect(impact.total, 15);
+      expect(
+        emptyTitle(impact, null),
+        'Delete all 15 items in the Archive forever?',
+      );
+      expect(
+        emptyTitle(
+          const EmptyImpact(items: {EntityType.task: 1}),
+          LifeEnvironment.work,
+        ),
+        'Delete the Work item in the Archive forever?',
+      );
+      expect(
+        emptyTitle(const EmptyImpact(items: {EntityType.note: 1}), null),
+        'Delete the item in the Archive forever?',
+      );
+      expect(emptyItems(impact), ['12 tasks', '2 events', '1 note']);
+      expect(emptyGoes(impact), [
+        'every occurrence of 2 repeating events',
+        '30 subtasks',
+        '1 history entry',
+      ]);
+      expect(emptyKept(impact, null), [
+        '1 task stays, without a project',
+        '2 tasks the notes belong to stay',
+        '1 project the notes belong to stays',
+      ]);
+      expect(emptyKept(const EmptyImpact(), LifeEnvironment.work), [
+        'Everything deleted in Personal stays in the Archive',
+      ]);
+      expect(
+        emptyKept(
+          const EmptyImpact(kept: {PurgePart.otherSideReminder: 2}),
+          LifeEnvironment.personal,
+        ),
+        [
+          'Everything deleted in Work stays in the Archive',
+          '2 reminders of these tasks from Work stay, without their task',
+        ],
+      );
+      expect(
+        emptyDone(15, null),
+        'Deleted 15 items forever. The Archive is empty.',
+      );
+      expect(
+        emptyDone(1, LifeEnvironment.personal),
+        'Deleted 1 Personal item forever. Nothing in Personal is left in the '
+        'Archive.',
+      );
+      expect(
+        leftFilesMessage('', const [
+          LeftFile('a1', LeftFileReason.inUse),
+        ], done: emptyDone(3, null)),
+        startsWith(
+          'Deleted 3 items forever. The Archive is empty. 1 attached file '
+          'couldn’t be removed',
+        ),
+      );
+    });
+
+    test('emptying: a swap with the same totals is still a change', () {
+      const a = EmptyImpact(items: {EntityType.task: 1}, keys: {'task:a'});
+      const b = EmptyImpact(items: {EntityType.task: 1}, keys: {'task:b'});
+      expect(a == b, isFalse);
+      expect(
+        a,
+        const EmptyImpact(items: {EntityType.task: 1}, keys: {'task:a'}),
+      );
+    });
+
     test('each kind maps to its own entity type', () {
       expect(ArchiveKind.values.map((k) => k.type), [
         EntityType.task,

@@ -293,10 +293,76 @@ List<String> purgeKept(PurgeImpact impact) {
   ];
 }
 
-/// The message after "[title]" was deleted forever but some of its
-/// attachment files were left on disk ([left], not empty): what was left
-/// where, and what to do about each kind. Pure.
-String leftFilesMessage(String title, List<LeftFile> left) {
+/// "8 items", "8 Work items": what emptying [env]'s view of the Archive
+/// deletes, as one phrase.
+String _items(int n, LifeEnvironment? env) =>
+    '$n ${env == null ? '' : '${env.label} '}${n == 1 ? 'item' : 'items'}';
+
+/// The question before emptying the Archive (or [env]'s view of it). Pure.
+String emptyTitle(EmptyImpact impact, LifeEnvironment? env) => impact.total == 1
+    ? 'Delete the ${env == null ? '' : '${env.label} '}item in the Archive '
+          'forever?'
+    : 'Delete all ${_items(impact.total, env)} in the Archive forever?';
+
+/// How many of each kind emptying the Archive deletes, one line each, in
+/// the page's order. Pure.
+List<String> emptyItems(EmptyImpact impact) => [
+  for (final k in ArchiveKind.values)
+    if ((impact.items[k.type] ?? 0) > 0)
+      _n(impact.items[k.type]!, k.noun, k.label.toLowerCase()),
+];
+
+/// What goes with the items when the Archive is emptied, one line each,
+/// in the same order as for one item. Pure.
+List<String> emptyGoes(EmptyImpact impact) => [
+  if (impact.repeating > 0)
+    'every occurrence of '
+        '${impact.repeating == 1 ? 'its repeating event' : '${impact.repeating} repeating events'}',
+  ...purgeGoes(PurgeImpact(goes: impact.goes)),
+];
+
+/// What stays when the Archive is emptied (in [env]'s view: the other
+/// view's items, first), without its link to what goes. Pure.
+List<String> emptyKept(EmptyImpact impact, LifeEnvironment? env) {
+  final k = impact.kept;
+  final rest = {
+    for (final e in k.entries)
+      if (e.key != PurgePart.ownTask &&
+          e.key != PurgePart.ownProject &&
+          e.key != PurgePart.otherSideReminder)
+        e.key: e.value,
+  };
+  String linked(int n, String one, String many) =>
+      '${_n(n, one, many)} the notes belong to ${n == 1 ? 'stays' : 'stay'}';
+  final other = env == null
+      ? null
+      : LifeEnvironment.values.firstWhere((e) => e != env);
+  return [
+    if (other != null)
+      'Everything deleted in ${other.label} stays in the Archive',
+    if ((k[PurgePart.otherSideReminder] ?? 0) > 0 && other != null)
+      '${_n(k[PurgePart.otherSideReminder]!, 'reminder', 'reminders')} of '
+          'these tasks from ${other.label} '
+          '${k[PurgePart.otherSideReminder] == 1 ? 'stays, without its task' : 'stay, without their task'}',
+    ...purgeKept(PurgeImpact(kept: rest)),
+    if ((k[PurgePart.ownTask] ?? 0) > 0)
+      linked(k[PurgePart.ownTask]!, 'task', 'tasks'),
+    if ((k[PurgePart.ownProject] ?? 0) > 0)
+      linked(k[PurgePart.ownProject]!, 'project', 'projects'),
+  ];
+}
+
+/// The message after the Archive (or [env]'s view of it) was emptied of
+/// [total] items. Pure.
+String emptyDone(int total, LifeEnvironment? env) =>
+    'Deleted ${_items(total, env)} forever. '
+    '${env == null ? 'The Archive is empty.' : 'Nothing in ${env.label} is left in the Archive.'}';
+
+/// The message after "[title]" was deleted forever (or, with [done], what
+/// that says was deleted) but some of the attachment files were left on
+/// disk ([left], not empty): what was left where, and what to do about
+/// each kind. Pure.
+String leftFilesMessage(String title, List<LeftFile> left, {String? done}) {
   List<String> of(LeftFileReason r) => [
     for (final f in left)
       if (f.reason == r) f.path,
@@ -309,7 +375,7 @@ String leftFilesMessage(String title, List<LeftFile> left) {
       if (f.reason == LeftFileReason.noFolder) f,
   ];
   return [
-    'Deleted “$title” forever.',
+    done ?? 'Deleted “$title” forever.',
     if (inUse.isNotEmpty)
       '${files(inUse.length)} couldn’t be removed from disk (open in another '
           'app?): ${inUse.join('; ')}. Close the app using '

@@ -31,6 +31,7 @@ import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/purge_impact.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_row.dart';
@@ -646,6 +647,177 @@ Future<void> main() async {
     },
   );
 
+  // Empty: the button, the question with its totals in All and in the Work
+  // view, ticked, the toast and the empty page afterwards.
+  final emptyButton = find.byKey(const Key('archive-empty-button'));
+  final understood = find.byKey(const Key('archive-empty-understood'));
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    frames(
+      'empty_$name',
+      size,
+      theme: mode,
+      body: (tester, db, shot, settle) async {
+        await tabTo(tester, emptyButton);
+        await shot('button_focused');
+        await tester.tap(emptyButton);
+        await shot('confirm_all');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+        await settle();
+        await tester.tap(emptyButton);
+        await settle();
+        await tester.tap(understood);
+        await shot('confirm_work_ticked');
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await shot('done');
+        messenger(tester).clearSnackBars();
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+        await settle();
+        await tester.tap(emptyButton);
+        await settle();
+        await tester.tap(understood);
+        await settle();
+        await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+        await settle();
+        messenger(tester).clearSnackBars();
+        await shot('empty_page');
+      },
+    );
+  }
+
+  // Large text at the smallest window: the question still fits.
+  frames(
+    'empty_dark_min_1100_large_text',
+    min,
+    seed: (db) async {
+      await _seed(db);
+      await _seedPurge(db);
+    },
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+      await tester.tap(emptyButton);
+      await shot('confirm');
+      // Scrolled to the end, ticked.
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const Key('archive-empty-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await settle();
+      await tester.tap(understood);
+      await shot('confirm_bottom_ticked');
+    },
+  );
+
+  // The Personal view's question.
+  frames(
+    'empty_dark_1600_personal',
+    const Size(1600, 1000),
+    body: (tester, db, shot, settle) async {
+      container(tester)
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.personal);
+      await settle();
+      await tester.tap(emptyButton);
+      await shot('confirm');
+    },
+  );
+
+  // Counting (or deleting): the button says it's working.
+  final never = Completer<void>();
+  tearDownAll(() {
+    if (!never.isCompleted) never.complete();
+  });
+  frames(
+    'empty_dark_1600_busy',
+    const Size(1600, 1000),
+    overrides: [
+      archivePurgeRepositoryProvider.overrideWith(
+        (ref) => _SlowCount(
+          ref.watch(databaseProvider),
+          AttachmentRepository(ref.watch(databaseProvider), () async => store),
+          never.future,
+        ),
+      ),
+    ],
+    body: (tester, db, shot, settle) async {
+      await tester.tap(emptyButton);
+      await tester.pump();
+      await shot('emptying');
+    },
+  );
+
+  // Something restored while the question was open: nothing deleted.
+  frames(
+    'empty_dark_1600_changed',
+    const Size(1600, 1000),
+    body: (tester, db, shot, settle) async {
+      await tester.tap(emptyButton);
+      await settle();
+      await tester.runAsync(
+        () => db.customUpdate(
+          'UPDATE tasks SET deleted_at = NULL WHERE id = '
+          '(SELECT id FROM tasks WHERE deleted_at IS NOT NULL LIMIT 1)',
+        ),
+      );
+      await tester.tap(understood);
+      await settle();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await shot('toast');
+    },
+  );
+
+  // Attached files that can't be removed: emptied anyway, says where.
+  frames(
+    'empty_dark_1600_files_left',
+    const Size(1600, 1000),
+    seed: _seedPurge,
+    overrides: [
+      archivePurgeRepositoryProvider.overrideWith(
+        (ref) => ArchivePurgeRepository(
+          ref.watch(databaseProvider),
+          AttachmentRepository(
+            ref.watch(databaseProvider),
+            () async => store,
+            deleteFolder: (d) async =>
+                throw FileSystemException('in use', d.path),
+          ),
+        ),
+      ),
+    ],
+    body: (tester, db, shot, settle) async {
+      await tester.runAsync(() async {
+        for (final f in ['a1', 'a2']) {
+          Directory(p.join(store.path, f)).createSync(recursive: true);
+        }
+      });
+      await tester.tap(emptyButton);
+      await settle();
+      await tester.tap(understood);
+      await settle();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await shot('toast');
+    },
+  );
+
   // A repeating event with a date left out: the whole series goes; an
   // occurrence changed on its own stays.
   for (final (label, size) in sizes) {
@@ -677,5 +849,18 @@ Future<void> main() async {
         await shot('confirm');
       },
     );
+  }
+}
+
+/// Counting that waits for [until]: the busy state, held still.
+class _SlowCount extends ArchivePurgeRepository {
+  _SlowCount(super.db, super.attachments, this.until);
+
+  final Future<void> until;
+
+  @override
+  Future<EmptyImpact> emptyImpactOf({LifeEnvironment? env}) async {
+    await until;
+    return super.emptyImpactOf(env: env);
   }
 }
