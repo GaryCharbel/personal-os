@@ -68,7 +68,7 @@ class BootstrapConfig {
       _data = {..._data, 'databaseDirectory': target}
         ..remove('pendingDatabaseDirectory');
       await _save();
-      log.info('database moved', {'to': target});
+      log.info('database moved', {'moved': true});
       return null;
     } on Object catch (e, st) {
       log.error('database move failed', e, st);

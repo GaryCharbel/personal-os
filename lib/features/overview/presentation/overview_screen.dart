@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -164,11 +166,19 @@ class _CaptureFieldState extends State<_CaptureField> {
 class _TodayTiles extends ConsumerWidget {
   const _TodayTiles();
 
+  static const _completed = 'Completed today';
+  static const _remaining = 'Remaining today';
+  static const _overdue = 'Overdue';
+  static const _next = 'Next reminder';
+  static const _work = 'Today’s work';
+  static const _labels = [_completed, _remaining, _overdue, _next, _work];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final stats = ref.watch(todayStatsProvider);
     final next = ref.watch(nextReminderProvider).value;
     final formats = ref.watch(dateFormatsProvider);
+    final today = ref.watch(todayProvider);
     return stats.when(
       skipLoadingOnReload: true,
       loading: () => const SizedBox(height: 120, child: LoadingState()),
@@ -181,28 +191,30 @@ class _TodayTiles extends ConsumerWidget {
         final tiles = [
           StatTile(
             key: const Key('tile-completed'),
-            label: 'Completed today',
+            label: _completed,
             value: '${s.completed}',
             icon: Icons.check_circle_rounded,
             color: AppPalette.success,
           ),
           StatTile(
             key: const Key('tile-remaining'),
-            label: 'Remaining today',
+            label: _remaining,
             value: '${s.remaining}',
             icon: Icons.radio_button_unchecked_rounded,
           ),
           StatTile(
             key: const Key('tile-overdue'),
-            label: 'Overdue',
+            label: _overdue,
             value: '${s.overdue}',
             icon: Icons.error_outline_rounded,
             color: s.overdue > 0 ? AppPalette.danger : null,
           ),
           StatTile(
             key: const Key('tile-next-reminder'),
-            label: 'Next reminder',
-            value: next == null ? 'None' : formats.due(next.at, hasTime: true),
+            label: _next,
+            value: next == null
+                ? 'None'
+                : formats.due(next.at, hasTime: true, now: today),
             footnote: next?.title,
             icon: Icons.notifications_active_rounded,
           ),
@@ -212,7 +224,7 @@ class _TodayTiles extends ConsumerWidget {
                 'on My Day (My Day’s own progress counts only its list)',
             child: StatTile(
               key: const Key('tile-percent'),
-              label: 'Today’s work',
+              label: _work,
               value: '${s.percent}%',
               footnote: s.completed + s.remaining + s.overdue == 0
                   ? 'Nothing due today'
@@ -228,7 +240,20 @@ class _TodayTiles extends ConsumerWidget {
           builder: (context, c) {
             const gap = Insets.md;
             // As many as fit, then balanced (5 tiles: 3+2, never 4+1).
-            final fit = (c.maxWidth / 220).floor().clamp(1, tiles.length);
+            // With enlarged text, a tile at least wide enough for the
+            // longest label (a tile cuts its label short with "…"); at
+            // normal size, the 220 px rule as before.
+            final fit =
+                (MediaQuery.textScalerOf(context).scale(1) <= 1
+                        ? c.maxWidth / 220
+                        : (c.maxWidth + gap) /
+                              (math.max(
+                                    220.0,
+                                    StatTile.minWidthFor(context, _labels),
+                                  ) +
+                                  gap))
+                    .floor()
+                    .clamp(1, tiles.length);
             final rows = (tiles.length / fit).ceil();
             final perRow = (tiles.length / rows).ceil();
             return Column(
@@ -575,7 +600,7 @@ class _PriorityRow extends ConsumerWidget {
                   icon: Icons.repeat_rounded,
                   label: due == null
                       ? 'No date'
-                      : formats.due(due, hasTime: task.hasDueTime),
+                      : formats.due(due, hasTime: task.hasDueTime, now: now),
                   color: overdue ? AppPalette.danger : null,
                 ),
               ),
@@ -604,7 +629,7 @@ class _PriorityRow extends ConsumerWidget {
                 icon: Icons.event_rounded,
                 label: due == null
                     ? 'No date'
-                    : formats.due(due, hasTime: task.hasDueTime),
+                    : formats.due(due, hasTime: task.hasDueTime, now: now),
                 color: overdue ? AppPalette.danger : null,
               ),
             ),

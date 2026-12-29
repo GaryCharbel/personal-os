@@ -177,7 +177,10 @@ enum EntityType {
   event('event'),
   reminder('reminder'),
   note('note'),
-  habit('habit');
+  habit('habit'),
+
+  /// An Inbox item (deleted ones are in the Archive).
+  inbox('inbox');
 
   const EntityType(this.code);
   final String code;
