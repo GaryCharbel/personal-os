@@ -9,6 +9,33 @@ import 'glass.dart';
 
 export 'focus_ring.dart';
 
+/// A dialog's title with, when [info] is given, an ⓘ tooltip after it
+/// (never a line of explanation under it).
+class InfoTitle extends StatelessWidget {
+  const InfoTitle(this.title, {super.key, this.info});
+
+  final String title;
+  final String? info;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
+      if (info != null) ...[
+        const SizedBox(width: Insets.sm),
+        Tooltip(
+          message: info!,
+          child: Icon(
+            Icons.info_outline_rounded,
+            size: 18,
+            color: context.glass.textSecondary,
+          ),
+        ),
+      ],
+    ],
+  );
+}
+
 /// Page title row. Explanatory copy goes in a hover tooltip, never in a
 /// subtitle paragraph under the title.
 class PageHeader extends StatelessWidget {
