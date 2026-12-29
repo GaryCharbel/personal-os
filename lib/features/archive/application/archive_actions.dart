@@ -144,6 +144,8 @@ class ArchiveActions {
     final found = await _guard(
       'check what goes with “${e.title}”',
       () async => (impact: await repo.impactOf(e.kind.type, e.id)),
+      logAs: 'check what goes with it',
+      entry: e,
     );
     if (found == null) return false;
     final impact = found.impact;
@@ -155,6 +157,8 @@ class ArchiveActions {
     final done = await _guard(
       'delete “${e.title}” forever',
       () async => (outcome: await repo.purge(e.kind.type, e.id, shown: impact)),
+      logAs: 'delete forever',
+      entry: e,
     );
     if (done == null) return false;
     final outcome = done.outcome;
