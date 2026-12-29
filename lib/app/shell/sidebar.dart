@@ -251,8 +251,9 @@ class _PageListState extends State<_PageList> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
     // A shorter window is noticed in a microtask after its frame, when
     // nothing may ask for another one: ask, or the scroll waits for the
-    // next frame from any cause.
-    WidgetsBinding.instance.scheduleFrame();
+    // next frame from any cause. During a build this asks for nothing:
+    // that frame already runs the callback.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Scrolls as little as needed to show the open page whole, clear of the
