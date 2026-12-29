@@ -294,6 +294,7 @@ def load_history():
 def remember(job, tests):
     """Records a finished job: how long each step took, and how it ended."""
     history = load_history()
+    history["last"] = [(n, s, c, round(t) if t is not None else None) for n, s, c, t in job["steps"] if not (c == "skipped")]
     for name, status, conclusion, took in job["steps"]:
         if status == "completed" and conclusion == "success" and took is not None:
             history["steps"][name] = (history["steps"].get(name, []) + [round(took)])[-5:]
@@ -334,6 +335,11 @@ def forecast(job, history):
 
 
 # ------------------------------------------------------------ data sources
+SCREENS = """ObjC.import("AppKit"); var s=$.NSScreen.screens, out=[];
+for (var i=0;i<s.count;i++){var f=s.objectAtIndex(i).frame; out.push([f.origin.x,f.origin.y,f.size.width,f.size.height].join(","));}
+out.join(";")"""
+
+
 def shape(run, job, jobs):
     return {
         "id": job["id"],
@@ -360,7 +366,26 @@ def shape(run, job, jobs):
     }
 
 
-watching = {"job": None, "tests": 0, "failures": []}
+watching = {"job": None, "tests": 0, "failures": [], "change": {}, "samples": []}
+
+
+def change_of(repo, sha):
+    """The commit being built: who wrote it and how big it is (asked once)."""
+    if sha not in watching["change"]:
+        try:
+            c = gh(f"repos/{repo}/commits/{sha}")
+            watching["change"] = {sha: {"author": c["commit"]["author"]["name"], "files": len(c.get("files", [])),
+                                        "added": c["stats"]["additions"], "removed": c["stats"]["deletions"]}}
+        except Exception:
+            watching["change"] = {sha: {}}
+    return watching["change"][sha]
+
+
+def waiting_runs(repo):
+    try:
+        return gh(f"repos/{repo}/actions/runs?status=queued&per_page=1").get("total_count", 0)
+    except Exception:
+        return None
 
 
 def fetch_job():
@@ -374,7 +399,10 @@ def fetch_job():
         mine = [j for j in jobs if j.get("runner_name") == runner and j["status"] == "in_progress"]
         if mine:
             found = dict(shape(run, mine[0], jobs), runner=runner)
+            found["change"] = change_of(repo, run.get("head_sha") or "")
             break
+    if not found.get("name"):
+        found["waiting"] = waiting_runs(repo)
     last = watching["job"]
     if last and last.get("id") != found.get("id"):
         try:  # the job we were watching is over: keep its timings
@@ -383,7 +411,7 @@ def fetch_job():
                 remember(dict(last, **{k: v for k, v in shape({"head_branch": last["branch"], "event": last["event"], "head_sha": last["sha"], "display_title": last["title"]}, ended, []).items() if k in ("steps", "conclusion", "completed", "started")}), watching["tests"])
         except Exception:
             pass
-        watching.update(tests=0, failures=[])
+        watching.update(tests=0, failures=[], samples=[])
     watching["job"] = found if found.get("name") else None
     return found
 
@@ -428,6 +456,7 @@ def read_feed(lines):
                     if name not in watching["failures"]:
                         watching["failures"].append(name)
             watching["tests"] = int(t.group(2))
+            watching["samples"] = (watching["samples"] + [(time.time(), int(t.group(2)))])[-90:]
             return {"kind": "tests", "at": t.group(1), "passed": int(t.group(2)), "skipped": int(t.group(3) or 0),
                     "failed": int(t.group(4) or 0), "current": t.group(5), "failures": watching["failures"][-6:]}
         c = CURL_LINE.match(line)
@@ -483,6 +512,36 @@ def fetch_branches():
     return out
 
 
+BUILD_PROGRAMS = ("dart", "dartaotruntime", "dartvm", "flutter_tester", "xcodebuild", "clang", "swift-frontend", "ld", "pod", "Runner.Worker", "XCBBuildService")
+
+
+def fetch_load():
+    """What the build itself is using: its programs, processor and memory."""
+    if DEMO:
+        t = time.time()
+        return {"count": 9, "cpu": 640 + 200 * math.sin(t / 4), "mem": 5.2e9, "testers": 6,
+                "top_mem": [(2.1e9, "dart"), (1.6e9, "flutter_tester"), (0.9e9, "xcodebuild"), (0.4e9, "Terminal"), (0.3e9, "WindowServer")]}
+    rows = []
+    for line in sh("ps", "-Aco", "%cpu,rss,comm").splitlines()[1:]:
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3:
+            try:
+                rows.append((float(parts[0]), int(parts[1]) * 1024, parts[2]))
+            except ValueError:
+                pass
+    build = [r for r in rows if r[2] in BUILD_PROGRAMS]
+    by_name = {}
+    for cpu, mem, name in rows:
+        by_name[name] = by_name.get(name, 0) + mem
+    return {
+        "count": len(build),
+        "cpu": sum(r[0] for r in build),
+        "mem": sum(r[1] for r in build),
+        "testers": len([r for r in build if r[2] == "flutter_tester"]),
+        "top_mem": sorted(((m, n) for n, m in by_name.items()), reverse=True)[:6],
+    }
+
+
 def fetch_systems():
     if DEMO:
         return demo_systems()
@@ -509,6 +568,12 @@ def fetch_systems():
     disk = shutil.disk_usage(HOME)
     power = sh("pmset", "-g", "batt")
     battery = re.search(r"(\d+)%; ([^;]+);", power)
+    limit = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", sh("pmset", "-g", "therm"))
+    swap = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", sh("sysctl", "-n", "vm.swapusage"))
+    # Two samples a second apart: the second one is what the disk is doing now.
+    io = sh("iostat", "-d", "-c", "2", "-w", "1").splitlines()
+    numbers = io[-1].split() if io else []
+    disk_rate = sum(float(numbers[i]) for i in range(2, len(numbers), 3)) if numbers and all(re.match(r"^[\d.]+$", n) for n in numbers) else 0.0
     return {
         "cpu": (100 - float(cpu.group(3))) if cpu else 0.0,
         "user": float(cpu.group(1)) if cpu else 0.0,
@@ -524,26 +589,54 @@ def fetch_systems():
         "mains": "AC Power" in power,
         "battery": int(battery.group(1)) if battery else None,
         "charge": battery.group(2) if battery else "",
+        "speed_limit": int(limit.group(1)) if limit else None,
+        "swap": (float(swap.group(2)), float(swap.group(1))) if swap else None,
+        "disk_rate": disk_rate,
     }
 
 
+def folder_size(path):
+    out = sh("du", "-sk", path, timeout=180).split()
+    return int(out[0]) * 1024 if out and out[0].isdigit() else 0
+
+
 def fetch_facts():
-    """Things that rarely change: versions, the runner, its folder's size."""
+    """Things that rarely change: versions, the runner, its folders, the charger."""
     if DEMO:
-        return {"macos": "15.8", "xcode": "Xcode 26.1", "flutter": "3.50.2", "chip": "Intel Core i7", "runner": "2.339.1", "work": 6.4e9, "up": 86400 * 2.2, "listening": True}
+        return {"macos": "15.8", "xcode": "Xcode 26.1", "flutter": "3.50.2", "chip": "Intel Core i7", "runner": "2.339.1", "work": 6.4e9, "tools": 4.1e9, "up": 86400 * 2.2,
+                "listening": True, "listener_up": "3:12:40", "watts": 87, "cycles": 212, "condition": "Normal", "screens": 3, "link": "Wi-Fi", "address": "10.0.0.12", "memory_gb": 32}
     boot = re.search(r"sec = (\d+)", sh("sysctl", "-n", "kern.boottime"))
-    tools = glob.glob(os.path.join(HOME, "_work", "_tool", "flutter", "*"))
-    work = sh("du", "-sk", os.path.join(HOME, "_work"), timeout=120).split()
-    version = sh(os.path.join(HOME, "bin", "Runner.Listener"), "--version").strip()
+    tools = glob.glob(os.path.join(HOME, "_work", "_tool", "flutter", "*", "flutter", "version"))
+    flutter = "not installed yet"
+    if tools:
+        with open(tools[0], encoding="utf-8") as f:
+            flutter = f.read().strip()
+    listener = sh("pgrep", "-f", "Runner.Listener").split()
+    power = sh("system_profiler", "SPPowerDataType", timeout=60)
+    watts = re.search(r"Wattage \(W\): (\d+)", power)
+    cycles = re.search(r"Cycle Count: (\d+)", power)
+    condition = re.search(r"Condition: (.+)", power)
+    device = (re.search(r"interface: (\S+)", sh("route", "-n", "get", "default")) or [None, ""])[1]
+    ports = sh("networksetup", "-listallhardwareports")
+    port = re.search(r"Hardware Port: (.+)\nDevice: " + re.escape(device) + r"\b", ports) if device else None
     return {
         "macos": sh("sw_vers", "-productVersion").strip(),
         "xcode": (sh("xcodebuild", "-version").splitlines() or [""])[0],
-        "flutter": os.path.basename(tools[0]).split("-")[1] if tools and "-" in os.path.basename(tools[0]) else ("installing" if not tools else os.path.basename(tools[0])),
+        "flutter": flutter,
         "chip": re.sub(r"\(R\)|\(TM\)| CPU.*", "", sh("sysctl", "-n", "machdep.cpu.brand_string")).strip(),
-        "runner": version,
-        "work": int(work[0]) * 1024 if work and work[0].isdigit() else 0,
+        "runner": sh(os.path.join(HOME, "bin", "Runner.Listener"), "--version").strip(),
+        "work": folder_size(os.path.join(HOME, "_work")),
+        "tools": folder_size(os.path.join(HOME, "_work", "_tool")),
         "up": time.time() - int(boot.group(1)) if boot else 0,
-        "listening": bool(sh("pgrep", "-f", "Runner.Listener").strip()),
+        "listening": bool(listener),
+        "listener_up": sh("ps", "-o", "etime=", "-p", listener[0]).strip() if listener else "",
+        "watts": int(watts.group(1)) if watts else None,
+        "cycles": int(cycles.group(1)) if cycles else None,
+        "condition": condition.group(1).strip() if condition else "",
+        "screens": len([x for x in sh("osascript", "-l", "JavaScript", "-e", SCREENS).strip().split(";") if x]),
+        "link": port.group(1) if port else device,
+        "address": sh("ipconfig", "getifaddr", device).strip() if device else "",
+        "memory_gb": round(int(sh("sysctl", "-n", "hw.memsize").strip() or 0) / 1073741824),
     }
 
 
@@ -555,6 +648,7 @@ DEMO_TIMES = [8, 6, 40, 12, 150, 80, 20, 10, 8]
 def demo_history():
     today = time.strftime("%Y-%m-%d")
     return {"steps": {n: [t] for n, t in zip(DEMO_STEPS, DEMO_TIMES)}, "tests": 1648,
+            "last": [(n, "completed", "success", t) for n, t in zip(DEMO_STEPS, DEMO_TIMES)],
             "jobs": [{"name": "macos · test + build", "result": r, "seconds": s, "at": f"{today} 0{i}:1{i}", "sha": "abc1234", "title": t, "tests": 1648}
                      for i, (r, s, t) in enumerate([("success", 1290, "Merge pull request #219: word dates from the app clock"), ("failure", 610, "Merge pull request #222: keep the side panel's day on today"), ("success", 1310, "Merge pull request #225: let the top bar grow with large text")])]}
 
@@ -571,7 +665,8 @@ def demo_job():
             steps.append((name, "queued", None, None))
         spent += length
     stamp = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=t)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"id": 1, "runner": "build-mac", "name": "macos · test + build", "started": stamp, "branch": "develop", "event": "push", "sha": "f85d812", "by": "owner", "attempt": 1,
+    return {"change": {"author": "owner", "files": 9, "added": 312, "removed": 40},
+            "id": 1, "runner": "build-mac", "name": "macos · test + build", "started": stamp, "branch": "develop", "event": "push", "sha": "f85d812", "by": "owner", "attempt": 1,
             "title": "Merge pull request #222: keep the side panel's day and month on today after midnight", "steps": steps,
             "others": [("Quality gates", "completed", "success", "", 190), ("linux · test + build", "completed", "success", "", 840), ("windows · test + build", "in_progress", None, "Release build", 700), ("CI passed", "queued", None, "", None)]}
 
@@ -608,7 +703,8 @@ def demo_branches():
 
 def demo_systems():
     t = time.time()
-    return {"cpu": 50 + 40 * math.sin(t / 5), "user": 40.0, "system": 10.0, "load": (3.2, 2.8, 2.1), "cores": 12, "mem_used": 14000 + 2000 * math.sin(t / 9), "mem_total": 32768,
+    return {"speed_limit": 100, "swap": (230.0, 1024.0), "disk_rate": 12.4 + 10 * math.sin(t / 3) ** 2,
+            "cpu": 50 + 40 * math.sin(t / 5), "user": 40.0, "system": 10.0, "load": (3.2, 2.8, 2.1), "cores": 12, "mem_used": 14000 + 2000 * math.sin(t / 9), "mem_total": 32768,
             "disk_used": 340e9, "disk_total": 466e9, "net": (int(t * 800_000), int(t * 60_000), t), "mains": True, "battery": 82, "charge": "charging",
             "procs": [(180.2, "dart"), (95.0, "flutter_tester"), (40.1, "xcodebuild"), (12.5, "Runner.Worker"), (3.0, "Terminal"), (1.2, "WindowServer")]}
 
@@ -761,6 +857,14 @@ def now_lines(now, history, width):
             share = min(1.0, now["passed"] / expected)
             counts += f"    {bar(share, 30)} {ICE}{int(share * 100)}%{RESET} {GREY}of about {expected:,}{RESET}"
         out.append(fact('TESTS', counts))
+        samples = watching["samples"]
+        recent = [x for x in samples if x[0] >= time.time() - 45]
+        if len(recent) >= 2 and recent[-1][0] > recent[0][0]:
+            rate = (recent[-1][1] - recent[0][1]) / (recent[-1][0] - recent[0][0]) * 60
+            line = f"{ICE}{rate:,.0f} a minute{RESET}"
+            if expected and rate > 0 and now["passed"] < expected:
+                line += f"   {GREY}about {clock((expected - now['passed']) / rate * 60)} of tests left{RESET}"
+            out.append(fact('SPEED', line))
         out.append(fact('TESTING', ICE + cut(now['current'], width - 12) + RESET))
         for name in now["failures"]:
             out.append(f"{RED}✗ FAILED  {cut(name, width - 16)}{RESET}")
@@ -801,6 +905,12 @@ def mission(tick):
         side.append(fact("CHANGE", cut(short(job["title"]), room - 10)))
         side.append(fact("SOURCE", f"{ICE}{job['branch']}{RESET} {GREY}·{RESET} {job['sha']}"))
         side.append(fact("STARTED", f"{GREY}by {job.get('by') or '—'} · attempt {job.get('attempt', 1)}{RESET}"))
+        change = job.get("change") or {}
+        if change.get("files") is not None:
+            side.append(fact("SIZE", f"{ICE}{change['files']} files{RESET}  {GREEN}+{change['added']:,}{RESET} {RED}−{change['removed']:,}{RESET} {GREY}lines · by {change.get('author', '—')}{RESET}"))
+        load = data.get("load") or {}
+        if load.get("count"):
+            side.append(fact("USING", f"{ICE}{load['count']} programs{RESET} {GREY}·{RESET} {ICE}{load['cpu'] / 100:.1f} cores{RESET} {GREY}·{RESET} {ICE}{load['mem'] / 1e9:.1f} GB{RESET}" + (f" {GREY}· {load['testers']} test runners{RESET}" if load.get("testers") else "")))
         side.append("")
         side.append(f"{GREY}ELAPSED{RESET}")
         side += [f"{CYAN}{row}{RESET}" for row in big(clock(elapsed))]
@@ -811,7 +921,20 @@ def mission(tick):
             side.append(fact("FINISH", f"{BOLD}{WHITE}about {time.strftime('%H:%M', time.localtime(time.time() + left))}{RESET}  {GREY}({clock(left)} left){RESET}"))
         side.append(fact("STEPS", f"{bar(done / max(1, len(steps)), min(30, room - 26))} {ICE}{done} of {len(steps)}{RESET}"))
     else:
-        side.append(fact("STATUS", f"{BLUE}◎ STANDBY{RESET}  waiting for the next merge"))
+        side.append(fact("STATUS", f"{BLUE}◎ STANDBY{RESET}  waiting for the next merge into develop"))
+        waiting = job.get("waiting")
+        if waiting is not None:
+            side.append(fact("QUEUE", f"{ICE}{waiting} runs{RESET} {GREY}waiting on GitHub for a machine{RESET}"))
+        past_jobs = history.get("jobs", [])
+        if past_jobs:
+            last_job = past_jobs[-1]
+            tone = GREEN if last_job["result"] == "success" else RED
+            side += ["", fact("LAST JOB", f"{tone}{last_job['result']}{RESET} {GREY}on {last_job['at'][5:]} · took {clock(last_job['seconds'])}{RESET}")]
+            side.append(fact("", cut(short(last_job["title"]), room - 10)))
+            if last_job.get("tests"):
+                side.append(fact("", f"{GREY}{last_job['tests']:,} tests{RESET}"))
+            times = [j["seconds"] for j in past_jobs][-40:]
+            side += ["", fact("JOB TIMES", spark(times, max(times), CYAN) + f" {GREY}oldest to newest{RESET}")]
         side += ["", f"{DIM}All systems nominal.{RESET}"]
 
     recent = [f"{BLUE}▌{RESET} {BOLD}{ICE}JOBS ON THIS MAC{RESET}", f"{DEEP}{'─' * recent_width}{RESET}"]
@@ -838,10 +961,33 @@ def mission(tick):
     blocks = [(gauge, span), (centred(side), room)] + ([(centred(recent), recent_width)] if roomy else [])
     out += side_by_side(blocks)
     out.append("")
+    left_width = max(50, min(74, width * 2 // 5))
     if not running:
+        # Standing by: what the last job did, and what a job usually takes.
+        right_width = width - left_width - 3
+        name_width = left_width - 24
+        col_left = [heading("WHAT A JOB USUALLY TAKES", left_width), f"{GREY}  {'':<{name_width}} {'USUALLY':>8}  {'LAST':>8}{RESET}"]
+        last = {n: t for n, _, _, t in history.get("last", [])}
+        names = [n for n in history.get("steps", {}) if not n.startswith("Post ") and not other_platform(n)]
+        total = 0.0
+        for name in names:
+            expect = usual(history, name) or 0
+            total += expect
+            took = last.get(name)
+            col_left.append(f"{GREY}·{RESET} {ICE}{pad(cut(plain(name), name_width), name_width)}{RESET} {WHITE}{clock(expect):>8}{RESET}  {GREY}{clock(took) if took is not None else '—':>8}{RESET}")
+        if names:
+            col_left += [f"{DEEP}{'─' * left_width}{RESET}", f"  {BOLD}{WHITE}{pad('A whole job', name_width)}{RESET} {BOLD}{WHITE}{clock(total):>8}{RESET}"]
+            widest = max((usual(history, n) or 0) for n in names) or 1
+            col_right = [heading("WHERE THE TIME GOES", right_width)]
+            for name in names:
+                expect = usual(history, name) or 0
+                col_right.append(f"{GREY}{pad(cut(plain(name), 24), 24)}{RESET} {bar(expect / widest, max(10, right_width - 36))} {GREY}{int(expect / max(1, total) * 100):>3}%{RESET}")
+        else:
+            col_left.append(f"{GREY}nothing yet: the first finished job fills this in{RESET}")
+            col_right = [heading("WHERE THE TIME GOES", right_width), f"{GREY}nothing yet{RESET}"]
+        out += side_by_side([(col_left, left_width), (col_right, right_width)])
         return out
 
-    left_width = max(50, min(74, width * 2 // 5))
     right_width = width - left_width - 3
     name_width = left_width - 24
     col_left = [heading("STEPS", left_width), f"{GREY}  {'':<{name_width}} {'TOOK':>8}  {'USUALLY':>8}{RESET}"]
@@ -954,11 +1100,12 @@ def spark(values, top, tone):
 def systems(tick):
     width, height = size()
     out = header("SYSTEMS", width)
-    out += note("systems", "facts", "job")
+    out += note("systems", "facts", "job", "load")
     s = data.get("systems")
     facts = data.get("facts") or {}
     history = data.get("history") or {"jobs": []}
     job = data.get("job") or {}
+    load = data.get("load") or {}
     if not s:
         return out + [f"{DIM}reading sensors…{RESET}"]
     stamp = s["net"][2]
@@ -967,70 +1114,95 @@ def systems(tick):
         trend["down"] = trend["down"][1:] + [max(0, s["net"][0] - trend["last"][0]) / gap]
         trend["up"] = trend["up"][1:] + [max(0, s["net"][1] - trend["last"][1]) / gap]
         trend["cpu"] = trend["cpu"][1:] + [s["cpu"]]
+        trend.setdefault("disk", [0.0] * 60)
+        trend["disk"] = trend["disk"][1:] + [s.get("disk_rate", 0.0)]
     if not trend["last"] or trend["last"][2] != stamp:
         trend["last"] = s["net"]
-    wide = max(16, min(40, width - 44))
+    two = width >= 150
+    col = (width - 3) // 2 if two else width
+    wide = max(16, min(40, col - 44))
 
-    out.append(heading("RUNNER", width))
+    # ---- left: the runner, the processor, memory and disk
+    a = [heading("RUNNER", col)]
     if job.get("name"):
         state = f"{GREEN}◉ running a job{RESET}"
     elif facts.get("listening", True):
         state = f"{BLUE}◎ listening for jobs{RESET}"
     else:
         state = f"{RED}■ not running{RESET}"
-    out.append(fact("STATE", state))
+    a.append(fact("STATE", state + (f" {GREY}· up {facts['listener_up']}{RESET}" if facts.get("listener_up") else "")))
     today = time.strftime("%Y-%m-%d")
-    jobs = [j for j in history.get("jobs", []) if j["at"].startswith(today)]
+    past = history.get("jobs", [])
+    jobs = [j for j in past if j["at"].startswith(today)]
     good = len([j for j in jobs if j["result"] == "success"])
     bad = len(jobs) - good
-    spent = clock(sum(j["seconds"] for j in jobs))
-    out.append(fact("TODAY", f"{ICE}{len(jobs)} jobs{RESET}   {GREEN}{good} passed{RESET}   {RED if bad else GREY}{bad} not{RESET}   {GREY}{spent} of building{RESET}"))
+    a.append(fact("TODAY", f"{ICE}{len(jobs)} jobs{RESET}   {GREEN}{good} passed{RESET}   {RED if bad else GREY}{bad} not{RESET}   {GREY}{clock(sum(j['seconds'] for j in jobs))} of building{RESET}"))
+    if past:
+        all_good = len([j for j in past if j["result"] == "success"])
+        a.append(fact("EVER", f"{ICE}{len(past)} jobs{RESET}   {GREEN}{int(all_good / len(past) * 100)}% passed{RESET}   {GREY}{clock(sum(j['seconds'] for j in past))} of building{RESET}"))
     for j in jobs[-3:][::-1]:
         tone = GREEN if j["result"] == "success" else RED
-        when, took = j["at"][11:], clock(j["seconds"])
-        out.append(fact("", f"{tone}{j['result']:<9}{RESET}{GREY}{when}  {took:>8}  {RESET}{cut(j['title'], width - 46)}"))
-    out.append("")
-
-    out.append(heading("PROCESSOR", width))
+        a.append(fact("", f"{tone}{j['result']:<9}{RESET}{GREY}{j['at'][11:]}  {clock(j['seconds']):>8}  {RESET}{cut(short(j['title']), col - 46)}"))
+    if load.get("count"):
+        a.append(fact("BUILD", f"{ICE}{load['count']} programs{RESET} {GREY}using{RESET} {ICE}{load['cpu'] / 100:.1f} cores{RESET} {GREY}and{RESET} {ICE}{load['mem'] / 1e9:.1f} GB{RESET}"))
+    a.append("")
+    a.append(heading("PROCESSOR", col))
     tone = RED if s["cpu"] > 90 else AMBER if s["cpu"] > 70 else CYAN
-    out.append(fact("BUSY", f"{bar(s['cpu'] / 100, wide, tone)} {BOLD}{WHITE}{s['cpu']:5.1f}%{RESET}"))
-    out.append(fact("TREND", f"{spark(trend['cpu'][-wide:], 100, BLUE)} {GREY}last minutes{RESET}"))
-    out.append(fact("", f"{GREY}{s['cores']} cores · load {s['load'][0]:.1f} · {facts.get('chip', '')}{RESET}"))
-    out.append("")
-
-    out.append(heading("MEMORY AND DISK", width))
+    a.append(fact("BUSY", f"{bar(s['cpu'] / 100, wide, tone)} {BOLD}{WHITE}{s['cpu']:5.1f}%{RESET} {GREY}apps {s['user']:.0f}% · system {s['system']:.0f}%{RESET}"))
+    a.append(fact("TREND", f"{spark(trend['cpu'][-wide:], 100, BLUE)} {GREY}last minutes{RESET}"))
+    a.append(fact("LOAD", f"{ICE}{s['load'][0]:.1f}{RESET} {GREY}now ·{RESET} {ICE}{s['load'][1]:.1f}{RESET} {GREY}5 min ·{RESET} {ICE}{s['load'][2]:.1f}{RESET} {GREY}15 min · {s['cores']} cores{RESET}"))
+    if s.get("speed_limit") is not None:
+        cool = s["speed_limit"] >= 100
+        a.append(fact("HEAT", f"{GREEN}no slowing down{RESET}" if cool else f"{AMBER}too warm: slowed to {s['speed_limit']}% speed{RESET}"))
+    a.append(fact("CHIP", f"{GREY}{facts.get('chip', '')}{RESET}"))
+    a.append("")
+    a.append(heading("MEMORY AND DISK", col))
     total = max(1.0, s["mem_total"])
-    used_gb, total_gb = s["mem_used"] / 1024, total / 1024
-    out.append(fact("MEMORY", f"{bar(s['mem_used'] / total, wide)} {BOLD}{WHITE}{used_gb:5.1f}{RESET} {GREY}of {total_gb:.0f} GB used{RESET}"))
+    a.append(fact("MEMORY", f"{bar(s['mem_used'] / total, wide)} {BOLD}{WHITE}{s['mem_used'] / 1024:5.1f}{RESET} {GREY}of {total / 1024:.0f} GB used{RESET}"))
+    if s.get("swap"):
+        a.append(fact("OVERFLOW", f"{bar(s['swap'][0] / max(1.0, s['swap'][1]), wide, AMBER if s['swap'][0] > 2048 else BLUE)} {BOLD}{WHITE}{s['swap'][0] / 1024:5.1f}{RESET} {GREY}GB spilled to disk{RESET}"))
     free, disk_gb = (s["disk_total"] - s["disk_used"]) / 1e9, s["disk_total"] / 1e9
-    out.append(fact("DISK", f"{bar(s['disk_used'] / s['disk_total'], wide, AMBER if free < 20 else CYAN)} {BOLD}{WHITE}{free:5.0f}{RESET} {GREY}GB free of {disk_gb:.0f}{RESET}"))
+    a.append(fact("DISK", f"{bar(s['disk_used'] / s['disk_total'], wide, AMBER if free < 20 else CYAN)} {BOLD}{WHITE}{free:5.0f}{RESET} {GREY}GB free of {disk_gb:.0f}{RESET}"))
+    a.append(fact("ACTIVITY", f"{spark(trend.get('disk', [0.0])[-wide:], max(max(trend.get('disk', [1.0])), 1.0), BLUE)} {BOLD}{WHITE}{s.get('disk_rate', 0.0):5.1f}{RESET} {GREY}MB/s read and written{RESET}"))
     if facts.get("work"):
-        work_gb = facts["work"] / 1e9
-        out.append(fact("", f"{GREY}the runner's folder takes {work_gb:.1f} GB{RESET}"))
-    out.append("")
+        a.append(fact("RUNNER", f"{GREY}its folder takes{RESET} {ICE}{facts['work'] / 1e9:.1f} GB{RESET}{GREY}, of which tools {facts.get('tools', 0) / 1e9:.1f} GB{RESET}"))
 
-    out.append(heading("NETWORK", width))
+    # ---- right: the network, power, software and the busiest programs
+    b = [heading("NETWORK", col)]
     down, up = trend["down"][-1] / 1024, trend["up"][-1] / 1024
     peak = max(max(trend["down"]), max(trend["up"]), 1.0)
-    out.append(fact("DOWN", f"{spark(trend['down'][-wide:], peak, CYAN)} {BOLD}{WHITE}{down:7.0f}{RESET} {GREY}KB/s{RESET}"))
-    out.append(fact("UP", f"{spark(trend['up'][-wide:], peak, BLUE)} {BOLD}{WHITE}{up:7.0f}{RESET} {GREY}KB/s{RESET}"))
-    out.append("")
-
-    out.append(heading("POWER AND SOFTWARE", width))
+    b.append(fact("DOWN", f"{spark(trend['down'][-wide:], peak, CYAN)} {BOLD}{WHITE}{down:7.0f}{RESET} {GREY}KB/s{RESET}"))
+    b.append(fact("UP", f"{spark(trend['up'][-wide:], peak, BLUE)} {BOLD}{WHITE}{up:7.0f}{RESET} {GREY}KB/s{RESET}"))
+    b.append(fact("TOTAL", f"{ICE}{s['net'][0] / 1e9:.1f} GB{RESET} {GREY}down ·{RESET} {ICE}{s['net'][1] / 1e9:.1f} GB{RESET} {GREY}up since the Mac started{RESET}"))
+    if facts.get("link"):
+        b.append(fact("LINK", f"{ICE}{facts['link']}{RESET} {GREY}· {facts.get('address', '')}{RESET}"))
+    b.append("")
+    b.append(heading("POWER", col))
     if s.get("battery") is not None:
-        charging = s["charge"] == "charging" or s["charge"] == "charged"
+        charging = s["charge"] in ("charging", "charged", "finishing charge")
         tone = GREEN if s["mains"] and charging else (RED if s["battery"] < 25 else AMBER)
         where = "on mains" if s["mains"] else "ON BATTERY"
-        out.append(fact("POWER", f"{tone}{where} · battery {s['battery']}% · {s['charge']}{RESET}"))
+        b.append(fact("SOURCE", f"{tone}{where} · {s['charge']}{RESET}"))
+        b.append(fact("BATTERY", f"{bar(s['battery'] / 100, wide, tone)} {BOLD}{WHITE}{s['battery']:3d}%{RESET}"))
+    if facts.get("watts") or facts.get("cycles"):
+        b.append(fact("CHARGER", f"{ICE}{facts.get('watts') or '—'} W{RESET} {GREY}· battery {facts.get('condition', '').lower()} after {facts.get('cycles') or '—'} charge cycles{RESET}"))
+    b.append("")
+    b.append(heading("SOFTWARE", col))
     if facts:
         days, hours = int(facts["up"] // 86400), int(facts["up"] % 86400 // 3600)
-        out.append(fact("SOFTWARE", f"{ICE}macOS {facts['macos']}{RESET} {GREY}·{RESET} {ICE}{facts['xcode']}{RESET} {GREY}·{RESET} {ICE}Flutter {facts['flutter']}{RESET}"))
-        out.append(fact("", f"{GREY}runner {facts['runner']} · on for {days} days {hours} hours{RESET}"))
-    out.append("")
-
-    out.append(heading("BUSIEST PROGRAMS", width))
-    for cpu, name in s["procs"][: max(2, height - len(out) - 3)]:
-        out.append(fact("", f"{bar(min(1.0, cpu / 100 / s['cores'] * 4), 12, BLUE)} {ICE}{cpu:6.1f}%{RESET}  {cut(name, width - 40)}"))
+        b.append(fact("SYSTEM", f"{ICE}macOS {facts['macos']}{RESET} {GREY}· on for {days} days {hours} hours · {facts.get('screens', '—')} screens · {facts.get('memory_gb', '—')} GB memory{RESET}"))
+        b.append(fact("TOOLS", f"{ICE}{facts['xcode']}{RESET} {GREY}·{RESET} {ICE}Flutter {facts['flutter']}{RESET} {GREY}· runner {facts['runner']}{RESET}"))
+    b.append("")
+    b.append(heading("BUSIEST PROGRAMS", col))
+    for cpu, name in s["procs"][:5]:
+        b.append(fact("", f"{bar(min(1.0, cpu / 100 / s['cores'] * 4), 12, BLUE)} {ICE}{cpu:6.1f}%{RESET}  {cut(name, col - 40)}"))
+    if load.get("top_mem"):
+        b.append("")
+        b.append(heading("MOST MEMORY", col))
+        biggest = load["top_mem"][0][0] or 1
+        for mem, name in load["top_mem"][:5]:
+            b.append(fact("", f"{bar(mem / biggest, 12, BLUE)} {ICE}{mem / 1e9:5.1f} GB{RESET}  {cut(name, col - 40)}"))
+    out += side_by_side([(a, col), (b, col)]) if two else a + [""] + b
     return out
 
 
@@ -1048,9 +1220,11 @@ def run_panel(name):
         every(1, "feed", fetch_feed)
     if name == "pipeline":
         every(30, "pipeline", fetch_pipeline)
+    if name in ("mission", "systems"):
+        every(3, "load", fetch_load)
     if name == "systems":
         every(2, "systems", fetch_systems)
-        every(180, "facts", fetch_facts)
+        every(120, "facts", fetch_facts)
     sys.stdout.write("\033[?25l\033[2J")
     tick = 0
     try:
@@ -1081,11 +1255,6 @@ def run_panel(name):
 
 
 # ---------------------------------------------------------------- launcher
-SCREENS = """ObjC.import("AppKit"); var s=$.NSScreen.screens, out=[];
-for (var i=0;i<s.count;i++){var f=s.objectAtIndex(i).frame; out.push([f.origin.x,f.origin.y,f.size.width,f.size.height].join(","));}
-out.join(";")"""
-
-
 def saved_order():
     """Panels from left to right, from .hud_layout.json in the runner's folder:
     {"left_to_right": ["systems", "pipeline", "mission"]}. None when unset."""
