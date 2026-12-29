@@ -14,6 +14,13 @@ abstract final class Insets {
   static const xxl = 32.0;
 }
 
+/// Fixed widths that line things up across rows (scaled with the text).
+abstract final class Widths {
+  /// A column that holds a Work or Personal pill, so pills of either side
+  /// line up.
+  static const sidePill = 72.0;
+}
+
 abstract final class Radii {
   static const sm = 8.0;
   static const md = 12.0;

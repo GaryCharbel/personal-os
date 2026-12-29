@@ -320,14 +320,53 @@ RecentCompletion recentCompletion(
   int weekStart = DateTime.monday,
 }) {
   final now = habitEnd(h, today);
+  return completionOver(
+    h,
+    done,
+    now,
+    from: _plus(now, -29),
+    fullWeeks: 4,
+    weekStart: weekStart,
+  );
+}
+
+/// [h] over a stretch of days ending [today]: the figure behind
+/// [recentCompletion], for any window. Pure.
+///
+/// On days (every day, or chosen days): the scheduled days from [from] to
+/// [today] (both included) that were done, of the scheduled days in them
+/// since it was added. Today counts only once it's done (it's still open);
+/// a day before it was added counts only when it was done.
+///
+/// A number of times a week: the weeks that reached its number, of the
+/// [fullWeeks] full weeks before the week of [today] (a week before it was
+/// added counts only when it reached it).
+///
+/// An archived habit is counted up to the day it was archived: the days
+/// after it aren't in the window, that day counts like today (only once
+/// done), and neither the week it was archived in nor any after it is one
+/// of its full weeks. Days are stepped by date, so a clock change never
+/// skips or repeats one.
+RecentCompletion completionOver(
+  Habit h,
+  Set<String> done,
+  DateTime today, {
+  required DateTime from,
+  required int fullWeeks,
+  int weekStart = DateTime.monday,
+}) {
+  final end = habitEnd(h, today);
   final first = habitStart(h);
   var n = 0;
   var of = 0;
   if (h.schedule == HabitSchedule.weekly) {
     final target = weekTarget(h);
-    final thisWeek = now.startOfWeek(weekStart);
-    for (var i = 1; i <= 4; i++) {
+    final thisWeek = today.startOfDay.startOfWeek(weekStart);
+    final endWeek = end.startOfWeek(weekStart);
+    for (var i = 1; i <= fullWeeks; i++) {
       final w = _plus(thisWeek, -7 * i);
+      // (an archived habit's last week, and any after it, aren't over for it)
+      if (!w.isBefore(endWeek)) continue;
       final reached = doneThisWeek(h, done, w, weekStart: weekStart) >= target;
       if (w.isBefore(first) && !reached) continue;
       of++;
@@ -335,13 +374,12 @@ RecentCompletion recentCompletion(
     }
     return (done: n, of: of, inWeeks: true);
   }
-  for (var i = 0; i < 30; i++) {
-    final d = _plus(now, -i);
+  for (var d = from.startOfDay; !d.isAfter(end); d = _plus(d, 1)) {
     if (!isScheduledOn(h, d)) continue;
     final isDone = done.contains(dayKey(d));
     if (d.isBefore(first) && !isDone) continue;
     if (isDone) n++;
-    if (isDone || d != now) of++;
+    if (isDone || d != end) of++;
   }
   return (done: n, of: of, inWeeks: false);
 }
