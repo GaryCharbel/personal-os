@@ -31,7 +31,10 @@ class ShortcutsSection extends ConsumerWidget {
       ('Open settings', 'Ctrl + ,'),
       ('Quick capture', 'Ctrl + Space'),
       ('Start or stop focus', 'Ctrl + Shift + F'),
-      ('Go to a page by name', paletteShortcutLabel(defaultTargetPlatform)),
+      (
+        'Find a page, task, project, note or habit',
+        paletteShortcutLabel(defaultTargetPlatform),
+      ),
       if (supported && status == HotkeyStatus.active)
         ('Quick capture from any app', GlobalHotkeys.label),
       for (var i = 0; i < main.length && i < 9; i++)

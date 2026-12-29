@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/theme/app_theme.dart';
@@ -102,4 +103,47 @@ void main() {
     expect(content.height, lessThan(body.height / 2));
     expect(content.center.dy, closeTo(body.center.dy, 1));
   });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('at text size x$scale a stat tile as wide as '
+        'StatTile.minWidthFor shows its label whole, and no narrower', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const labels = ['Overdue', 'Completed today'];
+      late double width;
+
+      /// Whether "Completed today" is cut short in a tile [shrink] px
+      /// narrower than the measured width.
+      Future<bool> cutWhen(double shrink) async {
+        await pump(
+          tester,
+          Builder(
+            builder: (context) {
+              width = StatTile.minWidthFor(context, labels);
+              return Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width - shrink,
+                  child: const StatTile(
+                    label: 'Completed today',
+                    value: '3',
+                    icon: Icons.check_circle_rounded,
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        return tester
+            .renderObject<RenderParagraph>(find.text('Completed today'))
+            .didExceedMaxLines;
+      }
+
+      expect(await cutWhen(0), isFalse, reason: 'whole at $width px');
+      expect(await cutWhen(2), isTrue, reason: 'the width is the least');
+    });
+  }
 }

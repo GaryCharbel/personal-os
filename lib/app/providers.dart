@@ -10,16 +10,19 @@ import '../core/utils/dates.dart';
 import '../data/backup/backup_service.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
+import '../data/repositories/archive_purge_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
 import '../data/repositories/finance_repository.dart';
 import '../data/repositories/focus_repository.dart';
 import '../data/repositories/habit_repository.dart';
 import '../data/repositories/inbox_repository.dart';
+import '../data/repositories/inbox_results.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/planning_repository.dart';
 import '../data/repositories/project_repository.dart';
 import '../data/repositories/reminder_repository.dart';
+import '../data/repositories/search_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/tag_repository.dart';
 import '../data/repositories/task_reminder_sync.dart';
@@ -94,12 +97,30 @@ final financeRepositoryProvider = Provider(
 final inboxRepositoryProvider = Provider(
   (ref) => InboxRepository(ref.watch(databaseProvider)),
 );
+
+/// What Inbox items became, for undoing it.
+final inboxResultsProvider = Provider(
+  (ref) => InboxResults(
+    ref.watch(databaseProvider),
+    tasks: ref.watch(taskRepositoryProvider),
+    notes: ref.watch(noteRepositoryProvider),
+    reminders: ref.watch(reminderRepositoryProvider),
+    events: ref.watch(eventRepositoryProvider),
+    archive: ref.watch(archivePurgeRepositoryProvider),
+  ),
+);
 final habitRepositoryProvider = Provider(
   (ref) => HabitRepository(ref.watch(databaseProvider)),
 );
 final planningRepositoryProvider = Provider(
   (ref) => PlanningRepository(ref.watch(databaseProvider)),
 );
+
+/// Finds tasks, projects, notes and habits by name (the command palette).
+final searchRepositoryProvider = Provider(
+  (ref) => SearchRepository(ref.watch(databaseProvider)),
+);
+
 final tagRepositoryProvider = Provider(
   (ref) => TagRepository(ref.watch(databaseProvider)),
 );
@@ -123,6 +144,15 @@ final attachmentRepositoryProvider = Provider((ref) {
     () async => Directory(p.join((await root()).path, 'attachments')),
   );
 });
+
+/// Delete forever, from the Archive.
+final archivePurgeRepositoryProvider = Provider(
+  (ref) => ArchivePurgeRepository(
+    ref.watch(databaseProvider),
+    ref.watch(attachmentRepositoryProvider),
+    reminders: ref.watch(reminderRepositoryProvider),
+  ),
+);
 final backupServiceProvider = Provider((ref) {
   final root = ref.watch(appDataDirProvider);
   return BackupService(
