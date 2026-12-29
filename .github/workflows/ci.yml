@@ -10,6 +10,13 @@ name: CI
 # platform). Labels don't trigger runs: the PR metadata workflow adds labels
 # automatically and would otherwise restart CI.
 #
+# GitHub's shared Macs are sometimes unavailable, and it then cancels the
+# job. When the repository variable MACOS_RUNNER names a self-hosted runner's
+# label, pushes to develop use that Mac instead. Pull requests, main and
+# release tags never do: a self-hosted machine only runs code already merged
+# here, and released installers always come from GitHub's machines. Clear the
+# variable to go back to GitHub's Macs (when that Mac is off, its jobs wait).
+#
 # Every platform job also packages the installers and test-installs them.
 # Pushes to develop/main keep them as artifacts that release.yml publishes
 # (a rolling pre-release for develop, a versioned release for main), so what
@@ -90,6 +97,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           MACOS_LABEL: "${{ contains(github.event.pull_request.labels.*.name, 'ci: macos') }}"
           MACOS_INPUT: ${{ inputs.macos }}
+          REF: ${{ github.ref }}
+          MACOS_RUNNER: ${{ vars.MACOS_RUNNER }}
         run: |
           macos=true
           if [ "$EVENT" = "pull_request" ] && [ "$BASE_REF" != "main" ] && [ "$MACOS_LABEL" != "true" ]; then
@@ -100,7 +109,13 @@ jobs:
           fi
           targets='{"target":"linux","os":"ubuntu-latest"},{"target":"windows","os":"windows-latest"}'
           if [ "$macos" = "true" ]; then
-            targets="$targets"',{"target":"macos","os":"macos-latest"}'
+            mac=macos-latest
+            # A label is letters, digits, dots, dashes and underscores.
+            if [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/develop" ]               && [[ "$MACOS_RUNNER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              mac=$MACOS_RUNNER
+            fi
+            targets="$targets"',{"target":"macos","os":"'"$mac"'"}'
+            echo "macOS runs on: \`$mac\`" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "matrix={\"include\":[$targets]}" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
