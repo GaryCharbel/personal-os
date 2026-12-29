@@ -73,10 +73,14 @@ class ArchiveActions {
       ArchiveKind.habit => back(
         _container.read(habitRepositoryProvider).restore(e.id),
       ),
+      ArchiveKind.archivedTask => back(
+        _container.read(taskRepositoryProvider).unarchive([e.id]),
+      ),
     };
   }
 
-  /// Deletes [e] again (Undo of a restore).
+  /// Deletes [e] again (Undo of a restore); archives an unarchived task
+  /// again.
   Future<void> _delete(ArchiveEntry e) async {
     switch (e.kind) {
       case ArchiveKind.task:
@@ -91,18 +95,21 @@ class ArchiveActions {
         await _container.read(noteRepositoryProvider).softDelete(e.id);
       case ArchiveKind.habit:
         await _container.read(habitRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.archivedTask:
+        await _container.read(taskRepositoryProvider).archive([e.id]);
     }
   }
 
-  /// Restores [e], with Undo (which deletes it again). True when it came
-  /// back; otherwise it said why.
+  /// Restores [e] (unarchives an archived task), with Undo (which deletes
+  /// or archives it again). True when it came back; otherwise it said why.
   Future<bool> restore(ArchiveEntry e) async {
     // A one-time reminder whose time passed while it was deleted comes back
     // as delivered: the message says so (the restore itself decides).
+    final verb = e.kind.isDeleted ? 'restore' : 'unarchive';
     final outcome = await _guard(
-      'restore “${e.title}”',
+      '$verb “${e.title}”',
       () => _restore(e),
-      logAs: 'restore',
+      logAs: verb,
       entry: e,
     );
     if (outcome == null) return false;
@@ -130,9 +137,13 @@ class ArchiveActions {
 
   void _gone(ArchiveEntry e) => Toast.errorOn(
     _messenger,
-    '“${e.title}” is no longer in the Archive: it was restored or '
-    'deleted for good elsewhere, so nothing was changed. Look for it '
-    'on its page.',
+    e.kind.isDeleted
+        ? '“${e.title}” is no longer in the Archive: it was restored or '
+              'deleted for good elsewhere, so nothing was changed. Look for '
+              'it on its page.'
+        : '“${e.title}” is no longer archived: it was unarchived or '
+              'deleted elsewhere, so nothing was changed. Look for it on the '
+              'Tasks page, or among the deleted tasks here.',
   );
 
   /// Deletes [e] for good, once [confirm] (shown what goes with it and

@@ -291,6 +291,11 @@ class ArchivePurgeRepository {
           'projects WHERE id IN (SELECT project_id FROM notes '
           'WHERE id IN (${s.notes})) AND id NOT IN (${s.projects})',
         ),
+        // On the page, but archived, not deleted: Empty leaves them.
+        PurgePart.archivedTask: await n(
+          "tasks WHERE status = 'archived' AND deleted_at IS NULL"
+          '${s.side}',
+        ),
         PurgePart.otherSideReminder: s.keptReminder == null
             ? 0
             : await n(
@@ -655,6 +660,9 @@ class _Sets {
       ? null
       : '${_env.replaceFirst(' AND ', '').replaceFirst(' = ', ' <> ')} '
             'AND deleted_at IS NOT NULL';
+
+  /// ` AND environment = '…'` in a side view, else nothing.
+  String get side => _env;
 
   String _of(String table, [String more = '']) =>
       'SELECT id FROM $table WHERE deleted_at IS NOT NULL$more$_env';

@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -130,6 +131,117 @@ Habit _habit(
 
 void main() {
   DateTime day(int d, [int hour = 9]) => DateTime(2026, 12, d, hour);
+
+  group('archived tasks', () {
+    Task archived(
+      String id,
+      DateTime at, {
+      TaskStatus from = TaskStatus.inProgress,
+      LifeEnvironment env = _work,
+      String? projectId,
+    }) => _task(id, null, env: env, projectId: projectId).copyWith(
+      status: TaskStatus.archived,
+      archivedAt: Value(at),
+      archivedFrom: Value(from),
+    );
+
+    test('their own group, last, apart from deleted tasks', () {
+      final groups = archiveGroupsOf(
+        tasks: [_task('gone', day(3))],
+        habits: [(habit: _habit('h', day(2)), loggedDays: 1)],
+        archivedTasks: [
+          archived('old', day(1), from: TaskStatus.waiting),
+          archived('new', day(5)),
+        ],
+      );
+      expect(groups.map((g) => g.kind), [
+        ArchiveKind.task,
+        ArchiveKind.habit,
+        ArchiveKind.archivedTask,
+      ]);
+      final rows = groups.last.entries;
+      expect(rows.map((e) => e.key), ['archivedTask:new', 'archivedTask:old']);
+      expect(rows.first.deletedAt, day(5));
+      expect(rows.first.detail, 'Unarchived, it goes back to In Progress');
+      expect(rows.last.detail, 'Unarchived, it goes back to Waiting');
+      expect(ArchiveKind.archivedTask.label, 'Archived tasks');
+      expect(ArchiveKind.archivedTask.isDeleted, isFalse);
+      expect(ArchiveKind.task.isDeleted, isTrue);
+    });
+
+    test('one whose project is deleted says so', () {
+      final e = archiveGroupsOf(
+        projects: [_project('p', day(2))],
+        archivedTasks: [archived('a', day(1), projectId: 'p')],
+      ).last.entries.single;
+      expect(e.parentDeleted, isTrue);
+      expect(e.parentKey, 'project:p');
+    });
+
+    test('follows the Work/Personal view', () {
+      final list = [
+        archived('w', day(1)),
+        archived('p', day(1), env: _personal),
+      ];
+      expect(
+        archiveGroupsOf(
+          archivedTasks: list,
+          env: _personal,
+        ).single.entries.single.id,
+        'p',
+      );
+    });
+
+    test('a deleted task that was archived: restored, still archived', () {
+      final e = archiveGroupsOf(
+        tasks: [_task('t', day(3)).copyWith(status: TaskStatus.archived)],
+      ).single.entries.single;
+      expect(e.wasArchived, isTrue);
+      expect(
+        restoredMessage(e),
+        'Restored “Task t”, still archived: it’s back among your archived '
+        'tasks.',
+      );
+      expect(
+        archiveGroupsOf(
+          tasks: [_task('u', day(3))],
+        ).single.entries.single.wasArchived,
+        isFalse,
+      );
+    });
+
+    test('in words: archived, unarchived, and kept by Empty', () {
+      final e = archiveGroupsOf(
+        archivedTasks: [archived('a', day(1))],
+      ).single.entries.single;
+      expect(archiveVerb(e), 'archived');
+      expect(
+        restoredMessage(e),
+        'Unarchived “Task a”: it’s back in your tasks, In Progress.',
+      );
+      expect(
+        archiveKindsInWords(),
+        'tasks, projects, events, reminders, notes and habits',
+      );
+      expect(
+        emptyItems(
+          const EmptyImpact(
+            items: {EntityType.task: 2},
+            kept: {PurgePart.archivedTask: 3},
+          ),
+        ),
+        ['2 tasks'],
+      );
+      expect(
+        emptyKept(const EmptyImpact(kept: {PurgePart.archivedTask: 3}), null),
+        ['3 archived tasks stay: they aren’t deleted'],
+      );
+      expect(
+        emptyKept(const EmptyImpact(kept: {PurgePart.archivedTask: 1}), null),
+        ['1 archived task stays: it isn’t deleted'],
+      );
+    });
+  });
 
   group('deleted habits', () {
     test('a group of their own, last, newest first, with their details', () {
@@ -590,15 +702,21 @@ void main() {
       );
     });
 
-    test('each kind maps to its own entity type', () {
-      expect(ArchiveKind.values.map((k) => k.type), [
-        EntityType.task,
-        EntityType.project,
-        EntityType.event,
-        EntityType.reminder,
-        EntityType.note,
-        EntityType.habit,
-      ]);
+    test('each deleted kind maps to its own entity type', () {
+      expect(
+        [
+          for (final k in ArchiveKind.values)
+            if (k.isDeleted) k.type,
+        ],
+        [
+          EntityType.task,
+          EntityType.project,
+          EntityType.event,
+          EntityType.reminder,
+          EntityType.note,
+          EntityType.habit,
+        ],
+      );
     });
   });
 }
