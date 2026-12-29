@@ -166,6 +166,43 @@ class _Brand extends ConsumerWidget {
   }
 }
 
+/// How tall the sidebar list's fade is at each edge: about half a row, so
+/// a row that ends on the edge stays crisp down to its middle and fades in
+/// its lower half, reading as going on rather than switched off.
+const sidebarFadeExtent = Insets.xl;
+
+/// How opaque the fade is halfway through it: low, so most of the fading
+/// happens in the outer half, close to the edge.
+const _fadeMidpoint = 0.35;
+
+/// The mask over the sidebar's list of pages, for a list [height] tall:
+/// opaque, fading out at the top by [top] and at the bottom by [bottom]
+/// (each 0 for none to 1 for fully clear at the edge). Only its opacity
+/// counts; it is drawn with [BlendMode.dstIn].
+LinearGradient sidebarEdgeFade({
+  required double height,
+  required double top,
+  required double bottom,
+}) {
+  final edge = height <= 0 ? 0.0 : (sidebarFadeExtent / height).clamp(0.0, 0.5);
+  const solid = Color(0xFF000000);
+  Color at(double fade, double opacity) =>
+      solid.withValues(alpha: 1 - fade * (1 - opacity));
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      at(top, 0),
+      at(top, _fadeMidpoint),
+      solid,
+      solid,
+      at(bottom, _fadeMidpoint),
+      at(bottom, 0),
+    ],
+    stops: [0, edge / 2, edge, 1 - edge, 1 - edge / 2, 1],
+  );
+}
+
 /// The scrolling list of pages. The open page is scrolled into view when the
 /// route changes or the window gets shorter, and a soft fade at the top or
 /// bottom edge shows there is more to scroll to that way.
@@ -183,10 +220,8 @@ class _PageList extends StatefulWidget {
 }
 
 class _PageListState extends State<_PageList> {
-  /// How tall each edge's fade is: about one row, so the row at the edge
-  /// dims visibly even when the list is cut between two rows. A page
-  /// revealed next to an edge is kept clear of it.
-  static const _fadeExtent = Insets.xxl + Insets.lg;
+  /// A page revealed next to an edge is kept clear of its fade.
+  static const _fadeExtent = sidebarFadeExtent;
 
   final _controller = ScrollController();
   final _keys = <String, GlobalKey>{};
@@ -212,8 +247,13 @@ class _PageListState extends State<_PageList> {
     super.dispose();
   }
 
-  void _scheduleReveal() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  void _scheduleReveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    // A shorter window is noticed in a microtask after its frame, when
+    // nothing may ask for another one: ask, or the scroll waits for the
+    // next frame from any cause.
+    WidgetsBinding.instance.scheduleFrame();
+  }
 
   /// Scrolls as little as needed to show the open page whole, clear of the
   /// fades where the list goes on past it.
@@ -304,25 +344,13 @@ class _PageListState extends State<_PageList> {
         curve: Motion.curve,
         child: child,
         builder: (context, bottom, child) => ShaderMask(
+          key: const ValueKey('sidebar-fade-mask'),
           blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) {
-            final edge = bounds.height <= 0
-                ? 0.0
-                : (_fadeExtent / bounds.height).clamp(0.0, 0.5);
-            // A mask: only its opacity matters, not its colour.
-            const solid = Color(0xFF000000);
-            return LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                solid.withValues(alpha: 1 - top),
-                solid,
-                solid,
-                solid.withValues(alpha: 1 - bottom),
-              ],
-              stops: [0, edge, 1 - edge, 1],
-            ).createShader(bounds);
-          },
+          shaderCallback: (bounds) => sidebarEdgeFade(
+            height: bounds.height,
+            top: top,
+            bottom: bottom,
+          ).createShader(bounds),
           child: child,
         ),
       ),

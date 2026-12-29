@@ -124,6 +124,85 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a shorter window scrolls back to the open page while both '
+      'fades are already on', (tester) async {
+    await pump(tester, size: const Size(1100, 760));
+    // Halfway down the list, both fades are on.
+    position(tester).jumpTo(position(tester).maxScrollExtent / 2);
+    await tester.pumpAndSettle();
+    expect(fade(tester, 'top'), 1);
+    expect(fade(tester, 'bottom'), 1);
+    // Open the lowest page whose row is whole and clear of the fade: it is
+    // already in view, so nothing scrolls.
+    final view = tester.getRect(list());
+    final open = appSections.lastWhere((s) {
+      final f = item(s.label);
+      return f.evaluate().length == 1 &&
+          tester.getRect(f).bottom <= view.bottom - sidebarFadeExtent;
+    });
+    go(tester, open.path);
+    await settleApp(tester);
+    final before = position(tester).pixels;
+    expect(inView(tester, open.label), isTrue);
+
+    // Shorter by more than the space below it: it would be out of view.
+    tester.view.physicalSize = const Size(1100, 640);
+    await tester.pump();
+    expect(fade(tester, 'top'), 1, reason: 'no fade changes to rebuild');
+    expect(fade(tester, 'bottom'), 1);
+    await settleApp(tester);
+    expect(position(tester).pixels, greaterThan(before));
+    expect(inView(tester, open.label), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the mask fades the rows out at an edge that goes on', (
+    tester,
+  ) async {
+    await pump(tester);
+    final mask = tester.widget<ShaderMask>(
+      find.byKey(const ValueKey('sidebar-fade-mask')),
+    );
+    // The rows keep their own colours; only their opacity is masked.
+    expect(mask.blendMode, BlendMode.dstIn);
+    final height = tester.getSize(list()).height;
+    final g = sidebarEdgeFade(
+      height: height,
+      top: fade(tester, 'top'),
+      bottom: fade(tester, 'bottom'),
+    );
+    expect(g.colors.first.a, 1, reason: 'no fade at the top of the list');
+    expect(g.colors.last.a, 0, reason: 'clear at the bottom edge');
+    // Opaque down to the fade, then mostly clear in its outer half.
+    expect(g.stops![3], closeTo(1 - sidebarFadeExtent / height, 1e-9));
+    expect(g.colors[3].a, 1);
+    expect(g.colors[4].a, lessThan(0.5));
+    expect(g.stops![4], closeTo(1 - sidebarFadeExtent / 2 / height, 1e-9));
+  });
+
+  test('the edge fade is opaque in the middle and clamps on short lists', () {
+    final none = sidebarEdgeFade(height: 400, top: 0, bottom: 0);
+    expect(none.colors.map((c) => c.a), everyElement(1));
+    final both = sidebarEdgeFade(height: 400, top: 1, bottom: 1);
+    final alphas = both.colors.map((c) => c.a).toList();
+    expect(alphas.first, 0);
+    expect(alphas.last, 0);
+    expect(alphas.sublist(2, 4), [1, 1]);
+    const e = sidebarFadeExtent / 400;
+    expect(both.stops, [0, e / 2, e, 1 - e, 1 - e / 2, 1]);
+    // Shorter than two fades: they meet in the middle, never cross.
+    final tiny = sidebarEdgeFade(height: sidebarFadeExtent, top: 1, bottom: 1);
+    expect(tiny.stops, [0, 0.25, 0.5, 0.5, 0.75, 1]);
+    expect(sidebarEdgeFade(height: 0, top: 1, bottom: 1).stops, [
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+    ]);
+  });
+
   testWidgets('at 1600x1000 no fade shows', (tester) async {
     await pump(tester, size: const Size(1600, 1000));
     expect(position(tester).maxScrollExtent, 0);
