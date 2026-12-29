@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
@@ -20,6 +21,7 @@ import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/archive/application/archive.dart';
 import 'package:personal_os/features/archive/presentation/archive_screen.dart';
+import 'package:personal_os/services/logger.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -152,6 +154,37 @@ void main() {
     await settleApp(tester);
     expect(find.textContaining('is no longer in the Archive'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a failed restore logs the kind and id, never the title', (
+    tester,
+  ) async {
+    final logs = Directory(p.join(tmp.path, 'logs'));
+    await tester.runAsync(() => log.init(logs));
+    addTearDown(log.close);
+    final id = await deletedTask('Call Alex Doe', DateTime(2030, 3, 7));
+    // Every task update fails, the way a full disk would.
+    await db.customStatement(
+      'CREATE TRIGGER refuse_tasks BEFORE UPDATE ON tasks '
+      "BEGIN SELECT RAISE(ABORT, 'refused by test'); END",
+    );
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('archive-restore-task:$id')));
+    await settleApp(tester);
+    expect(
+      find.textContaining('Couldn\'t restore “Call Alex Doe”'),
+      findsOneWidget,
+      reason: 'the toast still names it',
+    );
+
+    await log.flush();
+    final written = File(
+      p.join(logs.path, 'personal_os.log'),
+    ).readAsStringSync();
+    expect(written, contains('archive action failed: restore'));
+    expect(written, contains('"kind":"task"'));
+    expect(written, contains('"id":"$id"'));
+    expect(written, isNot(contains('Alex Doe')));
   });
 
   testWidgets('R on a focused row restores it; the next row gets the keys', (

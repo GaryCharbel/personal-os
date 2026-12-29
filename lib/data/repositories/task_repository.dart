@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../core/utils/dates.dart';
 import '../../domain/models/recurrence_rule.dart';
 import '../../domain/services/category_suggester.dart';
+import '../../domain/services/day_arithmetic.dart';
 import '../db/app_database.dart';
 import 'activity_repository.dart';
 import 'attachment_repository.dart';
@@ -866,15 +867,16 @@ class TaskRepository {
     final due = task?.dueAt?.toLocal();
     if (task == null || due == null) return false;
     if (days == 0) return true;
-    DateTime shift(DateTime d) =>
-        DateTime(d.year, d.month, d.day + days, d.hour, d.minute, d.second);
-    final newDue = shift(due);
+    final newDue = shiftDate(due, days, timed: task.hasDueTime);
     await update(
       id,
       TasksCompanion(
         dueAt: Value(newDue),
         startDate: Value(
-          task.startDate == null ? null : shift(task.startDate!.toLocal()),
+          // A date (picked without a time): its day start stays one.
+          task.startDate == null
+              ? null
+              : addCalendarDays(task.startDate!.toLocal(), days),
         ),
         seriesStart: task.recurrence != null
             ? Value(newDue)
@@ -885,6 +887,20 @@ class TaskRepository {
     await _reminderSync?.dueMoved(id, task.dueAt, newDue);
     return true;
   });
+
+  /// [d] (local) moved by [days] calendar days for [shiftDays]. Pure.
+  ///
+  /// A [timed] value keeps its time of day. A date without a time lands on
+  /// the new day's start: where a day's midnight is skipped it's stored at
+  /// 01:00, which mustn't follow it onto other days.
+  static DateTime shiftDate(
+    DateTime d,
+    int days, {
+    required bool timed,
+    WallClock local = DateTime.new,
+  }) => timed
+      ? local(d.year, d.month, d.day + days, d.hour, d.minute, d.second)
+      : addCalendarDays(d, days, local: local);
 
   /// Puts a task's dates back exactly as they were (undoing a [shiftDays]):
   /// one write, so nothing is half-restored, and the original instants, so a
