@@ -15,6 +15,7 @@ import 'app/startup/startup_failed_app.dart';
 import 'app/startup/startup_tasks.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
+import 'features/capture/application/capture.dart';
 import 'services/bootstrap_config.dart';
 import 'services/desktop/autostart_service.dart';
 import 'services/desktop/hotkey_service.dart';
@@ -102,6 +103,8 @@ Future<void> _start(List<String> args, Directory appDir) async {
     } on Object catch (e) {
       log.warn('releasing the global shortcut on quit', e);
     }
+    // Text still typed in quick capture goes to the Inbox, not away.
+    await keepUnsavedCapture(container);
     await window.save();
     await tray.dispose();
     await db.close();
@@ -150,12 +153,9 @@ Future<void> _revealWindow() async {
 
 void _installCrashHandlers() {
   FlutterError.onError = (details) {
-    // Keep the diagnostic header (it names the widget and source line) but
-    // not the full render tree dump.
-    final diagnostic = details.toString().split('\n').take(14).join('\n');
-    log.error('flutter error', details.exception, details.stack, {
-      'diagnostic': diagnostic,
-    });
+    // Type and stack only: the diagnostic text describes widgets, and a
+    // Text widget's description is what it shows.
+    log.error('flutter error', details.exception, details.stack);
     FlutterError.presentError(details);
   };
   PlatformDispatcher.instance.onError = (error, stack) {
