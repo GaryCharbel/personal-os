@@ -885,12 +885,18 @@ class Pill extends StatelessWidget {
     super.key,
     required this.label,
     this.color,
+    this.textColor,
     this.icon,
     this.onTap,
     this.semanticLabel,
   });
   final String label;
   final Color? color;
+
+  /// The label's and icon's colour when [color] is too pale to read as
+  /// small text on its own tint (the warning amber in the light theme:
+  /// pass `AppPalette.warningText`). Defaults to [color].
+  final Color? textColor;
   final IconData? icon;
   final VoidCallback? onTap;
 
@@ -901,6 +907,7 @@ class Pill extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final c = color ?? g.textSecondary;
+    final fg = textColor ?? c;
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -912,7 +919,7 @@ class Pill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 12, color: c),
+            Icon(icon, size: 12, color: fg),
             const SizedBox(width: 4),
           ],
           // Shrinks with an ellipsis in narrow places (board cards).
@@ -922,7 +929,7 @@ class Pill extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.text.labelSmall?.copyWith(
-                color: g.isDark ? Color.lerp(c, Colors.white, 0.35) : c,
+                color: g.isDark ? Color.lerp(fg, Colors.white, 0.35) : fg,
                 letterSpacing: 0.2,
               ),
             ),

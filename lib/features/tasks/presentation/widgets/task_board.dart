@@ -473,10 +473,11 @@ class BoardCard extends ConsumerWidget {
           },
         ),
       if (blocked)
-        const Pill(
+        Pill(
           icon: Icons.lock_clock_rounded,
           label: 'Blocked',
           color: AppPalette.warning,
+          textColor: AppPalette.warningText(isDark: g.isDark),
         ),
       if (progress case (final d, final t) when t > 0)
         Pill(

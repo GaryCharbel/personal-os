@@ -414,6 +414,7 @@ class _Running extends ConsumerWidget {
                     : '${s.interruptions} interruptions',
                 icon: Icons.notifications_active_rounded,
                 color: AppPalette.warning,
+                textColor: AppPalette.warningText(isDark: g.isDark),
               ),
           ],
         ),
@@ -563,7 +564,7 @@ class _LiveClockState extends ConsumerState<_LiveClock> {
           style: context.text.labelLarge?.copyWith(
             fontWeight: FontWeight.w700,
             color: e.paused
-                ? AppPalette.warning
+                ? AppPalette.warningText(isDark: g.isDark)
                 : done
                 ? AppPalette.success
                 : g.textSecondary,

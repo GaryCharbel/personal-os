@@ -465,6 +465,9 @@ Future<void> main() async {
             await tapKey('focus-interruption');
             await dismissToast();
             await shot('running');
+            // The paused caption is warning-coloured text too.
+            await tapKey('focus-pause');
+            await shot('paused');
             return;
           }
           await tester.tap(find.text('CUSTOM'));
