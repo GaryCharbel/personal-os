@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -237,27 +238,60 @@ class _MonthViewState extends ConsumerState<_MonthView> {
       items = AsyncData(_last!);
     }
     final today = ref.watch(todayProvider);
+    final headerStyle = context.text.labelMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+    );
     return GlassCard(
       key: const Key('calendar-month-grid'),
       padding: const EdgeInsets.all(Insets.sm),
       child: Column(
         children: [
-          Row(
-            children: [
-              for (final d in days.take(7))
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: Insets.xs),
-                    child: Text(
+          LayoutBuilder(
+            builder: (context, box) {
+              // "Mon", or "M" when a name doesn't fit its column (very
+              // large text): never broken over two lines.
+              final week = days.take(7).toList();
+              final column = box.maxWidth / 7;
+              final short = week.any(
+                (d) =>
+                    _textWidth(
+                      context,
                       DateFormat('EEE').format(d),
-                      textAlign: TextAlign.center,
-                      style: context.text.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                      headerStyle,
+                    ) >
+                    column,
+              );
+              Widget header(DateTime d) {
+                final text = Text(
+                  DateFormat(short ? 'EEEEE' : 'EEE').format(d),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: headerStyle,
+                );
+                if (!short) return text;
+                // The whole name on hover.
+                return Tooltip(
+                  message: DateFormat('EEEE').format(d),
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: text,
+                );
+              }
+
+              return Row(
+                children: [
+                  for (final d in week)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: Insets.xs,
+                        ),
+                        child: header(d),
                       ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              );
+            },
           ),
           Expanded(
             child: items.when(
@@ -334,8 +368,33 @@ class _DayCell extends StatelessWidget {
   final bool isToday;
   final List<CalendarItem> items;
 
+  /// A chip's height at normal text size (and the least it ever is).
   static const _chipHeight = 20.0;
   static const _gap = 2.0;
+
+  /// The number row's height at normal text size (and the least it is).
+  static const _numberHeight = 22.0;
+
+  static TextStyle? _numberStyle(BuildContext context) =>
+      context.text.labelMedium?.copyWith(fontWeight: FontWeight.w800);
+
+  static TextStyle? _moreStyle(BuildContext context) =>
+      context.text.labelSmall?.copyWith(fontWeight: FontWeight.w800);
+
+  /// A chip's height at the current text size: its line of text with the
+  /// room it has at normal size, never less than [_chipHeight].
+  static double chipHeightOf(BuildContext context) => math.max(
+    _chipHeight,
+    _lineHeight(context, _ItemChip._titleStyle(context)) + 4,
+  );
+
+  /// The "+N" button's height: its line with a little room.
+  static double _moreHeight(BuildContext context) =>
+      _lineHeight(context, _moreStyle(context)) + 2;
+
+  /// The "+N" button's width.
+  static double _moreWidth(BuildContext context, int more) =>
+      _textWidth(context, '+$more', _moreStyle(context)) + 12;
 
   @override
   Widget build(BuildContext context) {
@@ -367,15 +426,10 @@ class _DayCell extends StatelessWidget {
           ),
           LayoutBuilder(
             builder: (context, box) {
-              const numberHeight = 22.0;
-              final room =
-                  ((box.maxHeight - numberHeight) / (_chipHeight + _gap))
-                      .floor()
-                      .clamp(0, 99);
-              // Every line goes to items; what doesn't fit is counted next to
-              // the date ("+2"), which opens the whole day.
-              final shown = items.length.clamp(0, room);
+              final layout = _layout(context, box);
+              final shown = layout.shown;
               final more = items.length - shown;
+              final moreButton = more > 0 ? _moreButton(context, more) : null;
               return Opacity(
                 key: ValueKey('calendar-day-${dayKey(day)}'),
                 opacity: inMonth ? 1 : 0.5,
@@ -383,7 +437,7 @@ class _DayCell extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
-                      height: numberHeight,
+                      height: layout.numberHeight,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -401,45 +455,34 @@ class _DayCell extends StatelessWidget {
                               child: _DayNumber(day: day, isToday: isToday),
                             ),
                           ),
-                          const Spacer(),
-                          if (more > 0)
-                            Tooltip(
-                              message:
-                                  '$more more – show all ${items.length} '
-                                  'on ${DateFormat('d MMMM').format(day)}',
-                              child: InkWell(
-                                key: ValueKey('calendar-more-${dayKey(day)}'),
-                                borderRadius: BorderRadius.circular(Radii.sm),
-                                onTap: () => _showDay(context, day, items),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: g.accent.withValues(alpha: 0.18),
-                                    borderRadius: BorderRadius.circular(
-                                      Radii.sm,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '+$more',
-                                    style: context.text.labelSmall?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      color: g.textPrimary,
-                                    ),
-                                  ),
+                          if (layout.shrinkMore && moreButton != null)
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.topRight,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: moreButton,
                                 ),
                               ),
-                            ),
+                            )
+                          else ...[
+                            const Spacer(),
+                            if (!layout.moreOnOwnLine) ?moreButton,
+                          ],
                         ],
                       ),
                     ),
                     for (final item in items.take(shown))
                       Padding(
                         padding: const EdgeInsets.only(bottom: _gap),
-                        child: _ItemChip(item: item, day: day),
+                        child: _ItemChip(
+                          item: item,
+                          day: day,
+                          height: layout.chipHeight,
+                        ),
                       ),
+                    if (layout.moreOnOwnLine && moreButton != null)
+                      Align(alignment: Alignment.centerLeft, child: moreButton),
                   ],
                 ),
               );
@@ -475,6 +518,137 @@ class _DayCell extends StatelessWidget {
       ),
     );
   }
+
+  /// How the day fills [box]: the number row and chip heights for the
+  /// current text size (as at normal size, or taller), how many chips fit,
+  /// and where the "+N" goes. Every line goes to items; what doesn't fit is
+  /// counted beside the number, or, when the two don't fit side by side
+  /// (very large text), on a line of its own under the chips.
+  ({
+    double numberHeight,
+    double chipHeight,
+    int shown,
+    bool moreOnOwnLine,
+    bool shrinkMore,
+  })
+  _layout(BuildContext context, BoxConstraints box) {
+    final chipHeight = chipHeightOf(context);
+    final moreHeight = _moreHeight(context);
+    final numberHeight = math.max(
+      _numberHeight,
+      math.max(_lineHeight(context, _numberStyle(context)) + 4, moreHeight),
+    );
+    int fit(double room) =>
+        (room / (chipHeight + _gap)).floor().clamp(0, items.length);
+    final lines = fit(box.maxHeight - numberHeight);
+    final beside = (
+      numberHeight: numberHeight,
+      chipHeight: chipHeight,
+      shown: lines,
+      moreOnOwnLine: false,
+      shrinkMore: false,
+    );
+    if (lines >= items.length) return beside;
+    final numberWidth =
+        _textWidth(context, '${day.day}', _numberStyle(context)) +
+        (isToday ? 12 : 4);
+    if (numberWidth + _moreWidth(context, items.length - lines) <=
+        box.maxWidth) {
+      return beside;
+    }
+    final belowRoom = box.maxHeight - numberHeight - moreHeight;
+    if (belowRoom >= 0) {
+      return (
+        numberHeight: numberHeight,
+        chipHeight: chipHeight,
+        shown: fit(belowRoom),
+        moreOnOwnLine: true,
+        shrinkMore: false,
+      );
+    }
+    // No room for it anywhere at its size (text larger than double in the
+    // smallest window): beside the number, made to fit.
+    return (
+      numberHeight: numberHeight,
+      chipHeight: chipHeight,
+      shown: lines,
+      moreOnOwnLine: false,
+      shrinkMore: true,
+    );
+  }
+
+  /// "+N": how many more items the day has; opens the whole day.
+  Widget _moreButton(BuildContext context, int more) {
+    final g = context.glass;
+    return Tooltip(
+      message:
+          '$more more – show all ${items.length} '
+          'on ${DateFormat('d MMMM').format(day)}',
+      child: InkWell(
+        key: ValueKey('calendar-more-${dayKey(day)}'),
+        borderRadius: BorderRadius.circular(Radii.sm),
+        onTap: () => _showDay(context, day, items),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(
+            color: g.accent.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(Radii.sm),
+          ),
+          child: Text(
+            '+$more',
+            maxLines: 1,
+            softWrap: false,
+            style: _moreStyle(context)?.copyWith(color: g.textPrimary),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// [text]'s height on one line in [style] at the current text size.
+double _lineHeight(BuildContext context, TextStyle? style) =>
+    _measure(context, '0', style).height;
+
+/// [text]'s width on one line in [style] at the current text size.
+double _textWidth(BuildContext context, String text, TextStyle? style) =>
+    _measure(context, text, style).width;
+
+Size _measure(BuildContext context, String text, TextStyle? style) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final size = painter.size;
+  painter.dispose();
+  return size;
+}
+
+/// [title] as it fits [maxWidth] on one line in [style], with larger text:
+/// whole, or as many whole words as fit followed by "…", so it is never
+/// cut mid-word (a first word longer than the space is still cut, with
+/// "…"). At normal size it is left as it is (the line end cuts it).
+String _wholeWords(
+  BuildContext context,
+  String title,
+  TextStyle? style,
+  double maxWidth,
+) {
+  if (MediaQuery.textScalerOf(context).scale(1) <= 1 || !maxWidth.isFinite) {
+    return title;
+  }
+  if (_textWidth(context, title, style) <= maxWidth) return title;
+  final words = [
+    for (final w in title.split(' '))
+      if (w.isNotEmpty) w,
+  ];
+  for (var k = words.length - 1; k >= 1; k--) {
+    final s = '${words.take(k).join(' ')}…';
+    if (_textWidth(context, s, style) <= maxWidth) return s;
+  }
+  return title;
 }
 
 class _DayNumber extends StatelessWidget {
@@ -514,10 +688,19 @@ class _ItemChip extends ConsumerWidget {
     required this.item,
     required this.day,
     this.draggable = true,
+    this.height = _DayCell._chipHeight,
   });
 
   /// False where there's nowhere to drop it (the day's list dialog).
   final bool draggable;
+
+  /// Its height (taller with larger text where the space allows it, see
+  /// [_DayCell.chipHeightOf]).
+  final double height;
+
+  /// Its title's text style (before colour).
+  static TextStyle? _titleStyle(BuildContext context) =>
+      context.text.labelSmall?.copyWith(fontWeight: FontWeight.w700);
 
   final CalendarItem item;
 
@@ -567,8 +750,14 @@ class _ItemChip extends ConsumerWidget {
     // task.
     final opensTask = !isEvent && item.taskId != null;
     final opens = isEvent || opensTask;
+    final titleStyle = _titleStyle(context)?.copyWith(
+      color: g.textPrimary.withValues(alpha: item.done ? 0.55 : 1),
+      decoration: item.kind == CalendarItemKind.task && item.done
+          ? TextDecoration.lineThrough
+          : null,
+    );
     Widget chipFor(bool withTime) => Container(
-      height: _DayCell._chipHeight,
+      height: height,
       padding: const EdgeInsets.symmetric(horizontal: 5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: isEvent ? 0.28 : 0.12),
@@ -593,16 +782,12 @@ class _ItemChip extends ConsumerWidget {
             const SizedBox(width: 3),
           ],
           Expanded(
-            child: Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.text.labelSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: g.textPrimary.withValues(alpha: item.done ? 0.55 : 1),
-                decoration: item.kind == CalendarItemKind.task && item.done
-                    ? TextDecoration.lineThrough
-                    : null,
+            child: LayoutBuilder(
+              builder: (context, box) => Text(
+                _wholeWords(context, item.title, titleStyle, box.maxWidth),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: titleStyle,
               ),
             ),
           ),
@@ -650,12 +835,16 @@ class _ItemChip extends ConsumerWidget {
           // (it's in the tooltip either way).
           child: LayoutBuilder(
             builder: (context, box) {
-              final chip = chipFor(showTime && box.maxWidth >= _timeMinWidth);
+              final chip = chipFor(
+                showTime &&
+                    box.maxWidth >=
+                        MediaQuery.textScalerOf(context).scale(_timeMinWidth),
+              );
               if (!draggable || !_canDrag(item)) return chip;
               return Draggable<_DragData>(
                 data: (item: item, from: day),
                 feedback: _DragFeedback(
-                  size: Size(box.maxWidth, _DayCell._chipHeight),
+                  size: Size(box.maxWidth, height),
                   child: chip,
                 ),
                 childWhenDragging: Opacity(opacity: 0.35, child: chip),
@@ -781,7 +970,12 @@ Future<void> _showDay(
             for (final item in items)
               Padding(
                 padding: const EdgeInsets.only(bottom: _DayCell._gap + 2),
-                child: _ItemChip(item: item, day: day, draggable: false),
+                child: _ItemChip(
+                  item: item,
+                  day: day,
+                  draggable: false,
+                  height: _DayCell.chipHeightOf(context),
+                ),
               ),
           ],
         ),
