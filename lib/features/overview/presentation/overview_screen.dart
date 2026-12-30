@@ -185,7 +185,7 @@ class _TodayTiles extends ConsumerWidget {
       error: (e, _) => ErrorState(
         error: e,
         what: "Couldn't work out today's numbers.",
-        onRetry: () => ref.invalidate(todayStatsProvider),
+        onRetry: () => retryTodayStats(ref),
       ),
       data: (s) {
         final tiles = [

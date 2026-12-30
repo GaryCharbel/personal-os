@@ -787,8 +787,9 @@ class TaskRepository {
         .watch();
   }
 
-  /// Tasks finished in [start]..[end), for Analytics: only the columns it
-  /// counts. Tasks still finished count, archived ones included (archiving
+  /// Tasks finished in [start]..[end), for Analytics and the Overview's
+  /// "Completed today" (one rule for both): only the columns they count.
+  /// Tasks still finished count, archived ones included (archiving
   /// keeps when a task was finished); reopened tasks (no completion date
   /// any more) and deleted ones don't. Bucketing into local days is left to
   /// the caller: instants are UTC, and days in SQL would break on a
