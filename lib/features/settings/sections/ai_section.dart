@@ -72,7 +72,16 @@ class _AiSectionState extends ConsumerState<AiSection> {
     final saved = await AiSettingsActions.of(context).saveKey(_keyField.text);
     if (!mounted) return;
     setState(() => _saving = false);
-    if (!saved) return;
+    if (!saved) {
+      // Refused because a key was saved meanwhile: the locked key replaces
+      // the field, so the typed one goes too, and Delete is the way on.
+      if (ref.read(savedKeyProvider).value != null) {
+        _keyField.clear();
+        setState(() => _problem = null);
+        _focusLater(_deleteFocus);
+      }
+      return;
+    }
     // The typed key isn't kept on screen (or in memory) once it's saved.
     _keyField.clear();
     setState(() => _problem = null);

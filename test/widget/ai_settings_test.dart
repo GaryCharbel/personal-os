@@ -263,6 +263,44 @@ void main() {
     expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
   });
 
+  testWidgets('a save refused because a key was saved meanwhile: the typed '
+      'key is dropped and focus lands on Delete', (tester) async {
+    await open(tester);
+    // Saved elsewhere since the page loaded.
+    store.value = sampleKey;
+    await tester.tap(byKey('ai-key-field'));
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.writes, 0);
+    expect(find.text(keyAlreadySavedMessage), findsOneWidget);
+    expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
+    final delete = Focus.of(
+      tester.element(
+        find.descendant(
+          of: byKey('ai-key-delete'),
+          matching: find.text('Delete'),
+        ),
+      ),
+    );
+    expect(delete.hasPrimaryFocus, isTrue, reason: 'focus moves to Delete');
+
+    await tester.tap(byKey('ai-key-delete'));
+    await settleApp(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Delete'),
+      ),
+    );
+    await settleApp(tester);
+    expect(store.value, isNull);
+    expect(
+      tester.widget<TextField>(byKey('ai-key-field')).controller!.text,
+      isEmpty,
+      reason: 'the refused key is not kept',
+    );
+  });
+
   testWidgets('to change the key: delete it, then paste the new one', (
     tester,
   ) async {
