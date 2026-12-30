@@ -194,6 +194,41 @@ void main() {
     expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
   });
 
+  testWidgets('a locked keyring while checking for a saved key: nothing is '
+      'written over it, and the error says what to do', (tester) async {
+    await open(tester);
+    expect(byKey('ai-key-field'), findsOneWidget);
+    // Saved elsewhere since the page loaded; now the keyring won't answer.
+    store
+      ..value = sampleKey
+      ..failingRead = const SecretStoreException(KeyStoreFailure.locked);
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.writes, 0);
+    expect(store.value, sampleKey);
+    expect(
+      find.text(
+        'The system keyring is locked or not running, so the key was not '
+        'saved. Unlock it, then try again.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Windows cleared a key it could not decrypt while checking: '
+      'the new key is saved', (tester) async {
+    await open(tester, platform: KeyStorePlatform.windows);
+    expect(byKey('ai-key-field'), findsOneWidget);
+    store
+      ..value = sampleKey
+      ..failingRead = const SecretStoreException(KeyStoreFailure.undecryptable);
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.writes, 1);
+    expect(store.value, otherKey);
+    expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0002'));
+  });
+
   testWidgets('to change the key: delete it, then paste the new one', (
     tester,
   ) async {
