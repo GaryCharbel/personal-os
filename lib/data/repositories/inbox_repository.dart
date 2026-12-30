@@ -13,7 +13,7 @@ class InboxException implements Exception {
 }
 
 /// Raw captures waiting to be organised: the Inbox. An item stays until it
-/// is deleted (or, later, turned into a task, note or event).
+/// is deleted or organised (made into a task, note, reminder or event).
 class InboxRepository {
   InboxRepository(this._db);
   final AppDatabase _db;
@@ -96,6 +96,63 @@ class InboxRepository {
     return id;
   }
 
+  /// Makes waiting item [id] into a [type] (a task, note, reminder or
+  /// event): runs [create], which adds it and returns its id, and marks the
+  /// item processed, linked to it, in one transaction, so either both
+  /// happen or neither does (nothing duplicated, nothing lost). Returns the
+  /// new id, or null when the item isn't waiting any more (organised or
+  /// deleted meanwhile, or gone): then [create] isn't run. An error from
+  /// [create] undoes everything and is passed on.
+  Future<String?> organise(
+    String id,
+    EntityType type,
+    Future<String> Function() create,
+  ) => _db.transaction(() async {
+    final item = await getItem(id);
+    if (item == null || item.deletedAt != null || item.processedAt != null) {
+      return null;
+    }
+    final resultId = await create();
+    final now = DateTime.now();
+    await (_db.update(_i)..where((i) => i.id.equals(id))).write(
+      InboxItemsCompanion(
+        processedAt: Value(now),
+        updatedAt: Value(now),
+        resultType: Value(type),
+        resultId: Value(resultId),
+      ),
+    );
+    return resultId;
+  });
+
+  /// Undoes [organise] on item [id]: runs [remove] on what it became and
+  /// puts the item back in the Inbox, in one transaction. False when the
+  /// item isn't organised (already back, or gone): then [remove] isn't run.
+  /// An error from [remove] undoes everything and is passed on.
+  Future<bool> unorganise(
+    String id,
+    Future<void> Function(EntityType type, String resultId) remove,
+  ) => _db.transaction(() async {
+    final item = await getItem(id);
+    final type = item?.resultType, resultId = item?.resultId;
+    if (item == null ||
+        item.processedAt == null ||
+        type == null ||
+        resultId == null) {
+      return false;
+    }
+    await remove(type, resultId);
+    await (_db.update(_i)..where((i) => i.id.equals(id))).write(
+      InboxItemsCompanion(
+        processedAt: const Value(null),
+        updatedAt: Value(DateTime.now()),
+        resultType: const Value(null),
+        resultId: const Value(null),
+      ),
+    );
+    return true;
+  });
+
   /// Deletes item [id] (it can be restored). False when it's already gone.
   Future<bool> softDelete(String id) async {
     final n =
@@ -105,21 +162,22 @@ class InboxRepository {
     return n > 0;
   }
 
-  /// Brings a deleted item back. False when it no longer exists at all.
+  /// Brings a deleted item back to the Inbox, waiting. False when it isn't
+  /// deleted (already back, or deleted for good): then nothing is written.
   Future<bool> restore(String id) async {
-    final n = await (_db.update(_i)..where((i) => i.id.equals(id))).write(
-      const InboxItemsCompanion(deletedAt: Value(null)),
-    );
+    final n =
+        await (_db.update(_i)
+              ..where((i) => i.id.equals(id) & i.deletedAt.isNotNull()))
+            .write(const InboxItemsCompanion(deletedAt: Value(null)));
     return n > 0;
   }
 
-  Future<void> purge(String id) =>
-      (_db.delete(_i)..where((i) => i.id.equals(id))).go();
-
-  /// Deleted items, the most recently deleted first.
+  /// Deleted items (the Archive's), the most recently deleted first. A
+  /// processed one (organised into a task, note or event) isn't a deleted
+  /// item, so it's left out even if it was deleted.
   Stream<List<InboxItem>> watchDeleted() =>
       (_db.select(_i)
-            ..where((i) => i.deletedAt.isNotNull())
+            ..where((i) => i.deletedAt.isNotNull() & i.processedAt.isNull())
             ..orderBy([(i) => OrderingTerm.desc(i.deletedAt)]))
           .watch();
 }

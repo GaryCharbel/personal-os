@@ -314,4 +314,29 @@ void main() {
       expect(page.archivedHidden, 1);
     });
   });
+
+  group('habitDeleteMessage', () {
+    test('no days: it goes to the Archive and can be restored', () {
+      expect(
+        habitDeleteMessage(0),
+        'It moves to the Archive, where you can restore it.',
+      );
+    });
+
+    test('one day: singular', () {
+      expect(
+        habitDeleteMessage(1),
+        'It moves to the Archive with the day you ticked, where you can '
+        'restore it.',
+      );
+    });
+
+    test('many days: plural, with the count', () {
+      expect(
+        habitDeleteMessage(12),
+        'It moves to the Archive with the 12 days you ticked, where you can '
+        'restore it.',
+      );
+    });
+  });
 }

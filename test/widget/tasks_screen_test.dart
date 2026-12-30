@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/rendering.dart' show RenderEditable;
+import 'package:flutter/rendering.dart' show RenderEditable, RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
@@ -1315,6 +1315,39 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'the details panel');
       await reveal(tester, find.byKey(const Key('attach-files')));
       expect(tester.takeException(), isNull, reason: 'the details, scrolled');
+    });
+
+    testWidgets('the details labels never break mid-word', (tester) async {
+      doubleText(tester);
+      await seed(tester, 'Labelled task');
+      await pumpApp(tester, size: const Size(1100, 700));
+      await tester.tap(find.text('Labelled task').first);
+      await settle(tester);
+      final panel = find.byType(RightPanel);
+      for (final label in [
+        'Status',
+        'Priority',
+        'Due',
+        'Repeats',
+        'Start',
+        'Estimate',
+        'Actual',
+        'Project',
+        'Category',
+        'Tags',
+      ]) {
+        final text = find.descendant(of: panel, matching: find.text(label));
+        await reveal(tester, text);
+        final p = tester.renderObject<RenderParagraph>(text);
+        // The widest word: narrower than that, a word is split.
+        final word = p.getMinIntrinsicWidth(double.infinity);
+        expect(
+          p.size.width,
+          greaterThanOrEqualTo(word),
+          reason: '"$label" has ${p.size.width}px but its word needs $word',
+        );
+      }
+      expect(tester.takeException(), isNull);
     });
   });
 }

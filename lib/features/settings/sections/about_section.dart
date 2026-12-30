@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../services/logger.dart';
 import '../settings_screen.dart';
+import '../widgets/licences_dialog.dart';
 import '../widgets/setting_row.dart';
 
 class AboutSection extends StatelessWidget {
@@ -44,6 +45,18 @@ class AboutSection extends StatelessWidget {
         const SettingRow(
           label: 'Privacy',
           control: Text('No telemetry. Your data stays on this computer.'),
+        ),
+        SettingRow(
+          label: 'Licences',
+          help:
+              'The licence of Personal OS and of the packages and fonts it '
+              'includes or is built with.',
+          control: TextButton.icon(
+            key: const Key('about-licences'),
+            icon: const Icon(Icons.description_outlined, size: 18),
+            label: const Text('View licences'),
+            onPressed: () => showLicences(context),
+          ),
         ),
         if (log.path != null)
           SettingRow(
