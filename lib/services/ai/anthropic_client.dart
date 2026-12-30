@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -22,9 +23,10 @@ class ConnectionFailed extends ConnectionResult {
 }
 
 /// A minimal client for Anthropic's API over package:http. For now it has
-/// one call, the connection test. It never retries, and logs only the
-/// status, the failure kind and the time taken: never the key, a header or
-/// a body.
+/// one call, the connection test. It never retries and never follows a
+/// redirect (the key must not be sent on to another address), and logs
+/// only the status, the failure kind and the time taken: never the key, a
+/// header or a body.
 class AnthropicClient {
   AnthropicClient(
     this._http, {
@@ -44,7 +46,9 @@ class AnthropicClient {
   static const apiVersion = '2026-10-21';
 
   /// Checks [apiKey] by listing the models it can use (GET /v1/models,
-  /// one item). That call sends no message, so it uses no tokens.
+  /// one item). That call sends no message, so it uses no tokens. Only a
+  /// 200 whose body holds the `data` list counts as a pass; a redirect or
+  /// any other 200 means something else answered.
   Future<ConnectionResult> testConnection(String apiKey) async {
     final watch = Stopwatch()..start();
     final uri = baseUrl.replace(
@@ -53,21 +57,26 @@ class AnthropicClient {
     );
     ConnectionResult result;
     int? status;
+    final request = http.Request('GET', uri)
+      ..followRedirects = false
+      ..headers.addAll({
+        // The current way to send a key; x-api-key is the legacy one.
+        // Only one of the two may be sent.
+        'authorization': 'Bearer $apiKey',
+        'anthropic-version': apiVersion,
+      });
     try {
       final response = await _http
-          .get(
-            uri,
-            headers: {
-              // The current way to send a key; x-api-key is the legacy one.
-              // Only one of the two may be sent.
-              'authorization': 'Bearer $apiKey',
-              'anthropic-version': apiVersion,
-            },
-          )
+          .send(request)
+          .then(http.Response.fromStream)
           .timeout(timeout);
       status = response.statusCode;
       if (status == 200) {
-        result = const ConnectionOk();
+        result = _listsModels(response.body)
+            ? const ConnectionOk()
+            : ConnectionFailed(
+                classifyAiFailure(status: status, unexpectedBody: true),
+              );
       } else {
         final error = parseAiErrorBody(response.body);
         result = ConnectionFailed(
@@ -75,6 +84,7 @@ class AnthropicClient {
             status: status,
             errorType: error.type,
             errorCode: error.code,
+            limitReached: error.limitReached,
           ),
         );
       }
@@ -98,5 +108,15 @@ class AnthropicClient {
       'ms': watch.elapsedMilliseconds,
     });
     return result;
+  }
+
+  /// Whether [body] is a model list: a JSON object with a `data` list.
+  static bool _listsModels(String body) {
+    try {
+      final json = jsonDecode(body);
+      return json is Map && json['data'] is List;
+    } on FormatException {
+      return false;
+    }
   }
 }

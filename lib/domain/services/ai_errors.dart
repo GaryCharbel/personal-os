@@ -7,6 +7,11 @@
 /// type wins over the status when both are known, because the API also
 /// sends some types (timeout_error) with other statuses; a type this file
 /// doesn't know falls back to the status.
+///
+/// A spend limit or an empty credit balance can come back as a plain 400
+/// (invalid_request_error) that says so only in its message, so
+/// [parseAiErrorBody] looks at the message for that one thing
+/// (`limitReached`) and keeps nothing else of it.
 library;
 
 import 'dart:convert';
@@ -20,6 +25,15 @@ enum AiFailureKind {
   billing,
   overloaded,
   serverError,
+
+  /// Anthropic answered that it ran out of time (504, timeout_error).
+  serverTimeout,
+
+  /// The answer didn't come from Anthropic: a redirect, or a 200 without
+  /// the expected body (a proxy or a Wi-Fi sign-in page).
+  intercepted,
+
+  /// No answer came before the app gave up waiting.
   timeout,
   offline,
   unknown,
@@ -43,13 +57,17 @@ class AiFailure {
 /// reached rather than a rate limit.
 const spendLimitErrorCode = 'enforced_spend_limit_reached';
 
-/// [status] (null when no answer came), the error body's [errorType] and
-/// [errorCode] (see [parseAiErrorBody]), whether the app gave up waiting
-/// ([timedOut]) or never reached the server ([offline]), as a failure.
+/// [status] (null when no answer came), the error body's [errorType],
+/// [errorCode] and [limitReached] (see [parseAiErrorBody]), whether a 200
+/// came without the body Anthropic sends ([unexpectedBody]), whether the
+/// app gave up waiting ([timedOut]) or never reached the server
+/// ([offline]), as a failure.
 AiFailure classifyAiFailure({
   int? status,
   String? errorType,
   String? errorCode,
+  bool limitReached = false,
+  bool unexpectedBody = false,
   bool timedOut = false,
   bool offline = false,
 }) {
@@ -57,7 +75,9 @@ AiFailure classifyAiFailure({
       ? AiFailureKind.offline
       : timedOut
       ? AiFailureKind.timeout
-      : errorCode == spendLimitErrorCode
+      : unexpectedBody
+      ? AiFailureKind.intercepted
+      : errorCode == spendLimitErrorCode || limitReached
       ? AiFailureKind.billing
       : _byType(errorType) ?? _byStatus(status);
   return AiFailure(kind, _message(kind, status), status: status);
@@ -69,7 +89,7 @@ AiFailureKind? _byType(String? type) => switch (type) {
   'billing_error' => AiFailureKind.billing,
   'rate_limit_error' => AiFailureKind.rateLimited,
   'overloaded_error' => AiFailureKind.overloaded,
-  'timeout_error' => AiFailureKind.timeout,
+  'timeout_error' => AiFailureKind.serverTimeout,
   'api_error' => AiFailureKind.serverError,
   'invalid_request_error' ||
   'not_found_error' ||
@@ -84,8 +104,9 @@ AiFailureKind _byStatus(int? status) => switch (status) {
   402 => AiFailureKind.billing,
   429 => AiFailureKind.rateLimited,
   529 => AiFailureKind.overloaded,
-  504 => AiFailureKind.timeout,
+  504 => AiFailureKind.serverTimeout,
   400 || 404 || 409 || 413 => AiFailureKind.badRequest,
+  final s? when s >= 300 && s < 400 => AiFailureKind.intercepted,
   final s? when s >= 500 && s < 600 => AiFailureKind.serverError,
   _ => AiFailureKind.unknown,
 };
@@ -111,6 +132,12 @@ String _message(AiFailureKind kind, int? status) => switch (kind) {
   AiFailureKind.serverError =>
     'Anthropic had a problem on its side. Try again in a few minutes; if it '
         'keeps happening, check Anthropic\'s status page.',
+  AiFailureKind.serverTimeout =>
+    'Anthropic took too long to answer. Try again in a minute.',
+  AiFailureKind.intercepted =>
+    'The answer did not come from Anthropic: a proxy or a Wi-Fi sign-in page '
+        'may be in the way. Sign in to the network or check the proxy settings, '
+        'then try again.',
   AiFailureKind.timeout =>
     'Anthropic took too long to answer. Check your internet connection, then try again.',
   AiFailureKind.offline =>
@@ -122,24 +149,41 @@ String _message(AiFailureKind kind, int? status) => switch (kind) {
         'failing, check the key in the Claude Console.',
 };
 
+/// What [parseAiErrorBody] keeps of an error body: its type, its code, and
+/// whether its message says a spend limit or the credit ran out.
+typedef AiErrorBody = ({String? type, String? code, bool limitReached});
+
+const AiErrorBody _nothing = (type: null, code: null, limitReached: false);
+
+/// The wording Anthropic uses when a spend limit was reached or the credit
+/// balance ran out ("You have reached your specified API usage limits",
+/// "Your credit balance is too low").
+final _limitWords = RegExp(
+  r'usage limit|spend(ing)? limit|credit balance is too low',
+  caseSensitive: false,
+);
+
 /// The error type and code in an Anthropic error body
 /// (`{"type":"error","error":{"type":…,"details":{"error_code":…}}}`), as
-/// far as [body] has them. Anything else (an HTML page from a proxy, an
-/// empty body) gives nulls; the message is never read.
-({String? type, String? code}) parseAiErrorBody(String body) {
+/// far as [body] has them, and whether its message names a spend limit.
+/// Anything else (an HTML page from a proxy, an empty body) gives nulls.
+/// The message is only matched against [_limitWords], never kept.
+AiErrorBody parseAiErrorBody(String body) {
   try {
     final json = jsonDecode(body);
-    if (json is! Map) return (type: null, code: null);
+    if (json is! Map) return _nothing;
     final error = json['error'];
-    if (error is! Map) return (type: null, code: null);
+    if (error is! Map) return _nothing;
     final type = error['type'];
     final details = error['details'];
     final code = details is Map ? details['error_code'] : null;
+    final message = error['message'];
     return (
       type: type is String ? type : null,
       code: code is String ? code : null,
+      limitReached: message is String && _limitWords.hasMatch(message),
     );
   } on FormatException {
-    return (type: null, code: null);
+    return _nothing;
   }
 }
