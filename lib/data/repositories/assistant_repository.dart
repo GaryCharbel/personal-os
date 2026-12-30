@@ -232,21 +232,29 @@ class AssistantRepository {
     )..where((m) => m.id.equals(answerId))).getSingleOrNull();
     if (answer == null) return const [];
     final all = await _messagesOf(answer.conversationId).get();
-    const shown = {
-      AiMessageStatus.sent,
-      AiMessageStatus.stopped,
-      AiMessageStatus.cutShort,
-    };
-    return [
-      for (final m in all.takeWhile((m) => m.id != answerId))
-        if (m.role == ChatRole.user.name)
-          ChatTurn(ChatRole.user, m.content)
-        else if (m.role == ChatRole.assistant.name &&
-            shown.contains(m.status) &&
-            m.content.trim().isNotEmpty)
-          ChatTurn(ChatRole.assistant, m.content),
-    ];
+    return _turnsOf(all.takeWhile((m) => m.id != answerId));
   }
+
+  /// [conversationId] as sent with the next message (see [turnsBefore]);
+  /// empty for a conversation that's gone or has no messages.
+  Future<List<ChatTurn>> turnsOf(String conversationId) async =>
+      _turnsOf(await _messagesOf(conversationId).get());
+
+  static const _shownAnswers = {
+    AiMessageStatus.sent,
+    AiMessageStatus.stopped,
+    AiMessageStatus.cutShort,
+  };
+
+  static List<ChatTurn> _turnsOf(Iterable<AiMessage> messages) => [
+    for (final m in messages)
+      if (m.role == ChatRole.user.name)
+        ChatTurn(ChatRole.user, m.content)
+      else if (m.role == ChatRole.assistant.name &&
+          _shownAnswers.contains(m.status) &&
+          m.content.trim().isNotEmpty)
+        ChatTurn(ChatRole.assistant, m.content),
+  ];
 
   /// Marks answers still pending as failed, keeping what arrived: they were
   /// cut off by the app closing or crashing. Returns how many there were.

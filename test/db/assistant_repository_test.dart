@@ -173,6 +173,14 @@ void main() {
       ChatTurn(ChatRole.user, 'Two'),
     ]);
     expect(await repo.turnsBefore('missing'), isEmpty);
+    // The next message is sent after everything shown so far.
+    await repo.finishAnswer(d.answerId, 'Answer four', AiMessageStatus.sent);
+    expect(
+      (await repo.turnsOf(a.conversationId)).last,
+      const ChatTurn(ChatRole.assistant, 'Answer four'),
+    );
+    expect(await repo.turnsOf(a.conversationId), hasLength(7));
+    expect(await repo.turnsOf('missing'), isEmpty);
   });
 
   test('answers left pending by a crash are marked failed', () async {
