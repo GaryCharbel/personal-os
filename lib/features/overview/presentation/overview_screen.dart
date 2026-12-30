@@ -14,6 +14,7 @@ import '../../capture/presentation/quick_capture_dialog.dart';
 import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
+import '../application/briefing.dart';
 import '../application/overview.dart';
 import '../application/schedule.dart';
 
@@ -44,13 +45,10 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     listenTaskDetails();
     final now = ref.watch(nowProvider);
     final formats = ref.watch(dateFormatsProvider);
-    final name = ref.watch(settingsProvider.select((s) => s.userName)).trim();
-    // First name only ("Good morning, Gary."); the default name ("You")
+    final name = ref.watch(settingsProvider.select((s) => s.userName));
+    // First name only ("Good morning, Alex."); the default name ("You")
     // would read oddly in a greeting.
-    final first = name.split(RegExp(r'\s+')).first;
-    final greeting = first.isEmpty || first == 'You'
-        ? '${greetingFor(now)}.'
-        : '${greetingFor(now)}, $first.';
+    final greeting = greetingWithName(now, name);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -76,6 +74,8 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               Insets.xxl,
             ),
             children: const [
+              _Briefing(),
+              SizedBox(height: Insets.lg),
               _CaptureField(),
               SizedBox(height: Insets.lg),
               _TodayTiles(),
@@ -89,6 +89,64 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Today in a few spoken-style sentences, built on this computer: tasks
+/// left and overdue, events, the next reminder, the top priority.
+class _Briefing extends ConsumerWidget {
+  const _Briefing();
+
+  /// Figures, times and quoted titles stand out in the text.
+  static final _highlight = RegExp(r'“[^”]*”|\d[\d:]*(?:\s?[AP]M)?');
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final briefing = ref.watch(todayBriefingProvider);
+    return SectionCard(
+      key: const Key('overview-briefing'),
+      title: 'Today’s briefing',
+      info:
+          'Built on this computer from today’s tasks, events and reminders '
+          'in the current Work/Personal view. Nothing is sent anywhere: it '
+          'works offline and with the assistant off. Notes are never part '
+          'of it.',
+      trailing: IconChip(icon: Icons.auto_awesome_rounded, color: g.accent),
+      child: briefing.when(
+        skipLoadingOnReload: true,
+        loading: () => const SizedBox(height: 48, child: LoadingState()),
+        error: (e, _) => ErrorState(
+          error: e,
+          what: "Couldn't put together today's briefing.",
+          onRetry: () => retryTodayBriefing(ref),
+        ),
+        data: (b) {
+          final text = b.lines.join(' ');
+          final base = context.text.bodyLarge?.copyWith(
+            color: g.textPrimary,
+            fontWeight: FontWeight.w500,
+            height: 1.45,
+          );
+          final strong = base?.copyWith(fontWeight: FontWeight.w800);
+          final spans = <TextSpan>[];
+          var at = 0;
+          for (final m in _highlight.allMatches(text)) {
+            if (m.start > at) {
+              spans.add(TextSpan(text: text.substring(at, m.start)));
+            }
+            spans.add(TextSpan(text: m[0], style: strong));
+            at = m.end;
+          }
+          if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+          return Text.rich(
+            key: const Key('overview-briefing-text'),
+            // Whole: titles are already shortened, and the page scrolls.
+            TextSpan(style: base, children: spans),
+          );
+        },
+      ),
     );
   }
 }

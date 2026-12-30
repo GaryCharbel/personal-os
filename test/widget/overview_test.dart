@@ -5,9 +5,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -637,6 +639,143 @@ void main() {
       )).where((t) => t.title == 'Stretch').toList();
       expect(all.single.id, id, reason: 'only the original is left');
       expect(all.single.status, TaskStatus.todo);
+    });
+  });
+
+  group('briefing', () {
+    // A fixed afternoon on the app clock: nothing depends on the real date.
+    final now = DateTime(2026, 12, 12, 13, 30);
+    final today = DateTime(2026, 12, 12);
+    final overrides = [nowProvider.overrideWithValue(now)];
+
+    String briefing(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const Key('overview-briefing-text')))
+        .textSpan!
+        .toPlainText();
+
+    Future<void> seed() async {
+      final events = EventRepository(db, ActivityRepository(db));
+      final reminders = ReminderRepository(db, ActivityRepository(db));
+      await repo.create(
+        title: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        priority: Priority.high,
+        dueAt: today,
+      );
+      await repo.create(
+        title: 'Send the invoice',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2026, 12, 10),
+      );
+      await events.create(
+        title: 'Team stand-up',
+        environment: LifeEnvironment.work,
+        startAt: DateTime(2026, 12, 12, 15),
+        endAt: DateTime(2026, 12, 12, 15, 30),
+      );
+      await reminders.create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(2026, 12, 12, 16),
+      );
+      // Personal: left out of the Work view.
+      await repo.create(
+        title: 'Book the dentist',
+        environment: LifeEnvironment.personal,
+        priority: Priority.critical,
+        dueAt: today,
+      );
+      await events.create(
+        title: 'Gym class',
+        environment: LifeEnvironment.personal,
+        startAt: DateTime(2026, 12, 12, 18),
+        endAt: DateTime(2026, 12, 12, 19),
+      );
+    }
+
+    testWidgets('built locally from today: tasks, events, reminder, top '
+        'priority, under the greeting', (tester) async {
+      await seed();
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: const AppSettings(userName: 'Alex Doe'),
+        overrides: overrides,
+      );
+      expect(find.text('Good afternoon, Alex.'), findsOneWidget);
+      expect(
+        briefing(tester),
+        'You have 2 tasks left today and 1 overdue. '
+        '2 events left today, starting with “Team stand-up” at 3:00 PM. '
+        'Next reminder: “Call the bank” at 4:00 PM. '
+        'Your top priority is “Book the dentist”.',
+      );
+    });
+
+    testWidgets('the Work view leaves Personal out', (tester) async {
+      await seed();
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+        overrides: overrides,
+      );
+      expect(
+        briefing(tester),
+        'You have 1 task left today and 1 overdue. '
+        '1 event left today: “Team stand-up” at 3:00 PM. '
+        'Next reminder: “Call the bank” at 4:00 PM. '
+        'Your top priority is “Website relaunch”.',
+      );
+      expect(briefing(tester), isNot(contains('dentist')));
+      expect(briefing(tester), isNot(contains('Gym')));
+    });
+
+    testWidgets('an empty day reads as one clear line', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, overrides: overrides);
+      expect(
+        briefing(tester),
+        'Nothing is due today and your calendar is clear.',
+      );
+    });
+
+    testWidgets('a long name and long titles fit the smallest window, also '
+        'at double text size', (tester) async {
+      const long =
+          'Antidisestablishmentarianism pneumonoultramicroscopic '
+          'silicovolcanoconiosis report for the quarterly planning review';
+      for (var i = 0; i < 12; i++) {
+        await repo.create(
+          title: '$long $i',
+          environment: LifeEnvironment.work,
+          priority: Priority.high,
+          dueAt: today,
+        );
+      }
+      await EventRepository(db, ActivityRepository(db)).create(
+        title: long,
+        environment: LifeEnvironment.work,
+        startAt: DateTime(2026, 12, 12, 15),
+        endAt: DateTime(2026, 12, 12, 16),
+      );
+      for (final scale in [1.0, 2.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpPersonalOs(
+          tester,
+          db: db,
+          dataDir: tmp,
+          size: const Size(1100, 700),
+          settings: const AppSettings(
+            userName: 'Maximilianalexanderjonathanchristopher Doe',
+          ),
+          overrides: overrides,
+        );
+        expect(tester.takeException(), isNull, reason: 'at ${scale}x');
+        expect(find.byKey(const Key('overview-briefing')), findsOneWidget);
+      }
     });
   });
 }
