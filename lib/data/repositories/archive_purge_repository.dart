@@ -29,6 +29,9 @@ import 'reminder_repository.dart';
 /// - a note: its tag links and history; its task and project stay.
 /// - a habit: its logged days (and any attachments and history, though
 ///   habits keep none today). Nothing else points at a habit.
+/// - an Inbox item or a Finance entry: only itself (and any attachments
+///   and history, though they keep none today). A Finance entry's
+///   recurring item stays.
 ///
 /// Every row that goes is deleted, and every link cleared, by the purge
 /// itself rather than by the foreign keys' cascades. Tags themselves always
@@ -65,6 +68,9 @@ class ArchivePurgeRepository {
     EntityType.habit => _habitImpact(id),
     // Nothing belongs to an Inbox item.
     EntityType.inbox => _ownImpact(EntityType.inbox, id),
+    // Nothing belongs to a Finance entry (its recurring item, if any, is
+    // what it came from and stays).
+    EntityType.finance => _ownImpact(EntityType.finance, id),
   };
 
   /// Deletes [type] [id] for good, with what [impactOf] says goes with it,
@@ -92,6 +98,7 @@ class ArchivePurgeRepository {
         EntityType.note => _purgeNote(id),
         EntityType.habit => _purgeHabits([id]),
         EntityType.inbox => _purgeInbox([id]),
+        EntityType.finance => _purgeFinance([id]),
       };
     });
     if (done == null) return null;
@@ -166,6 +173,9 @@ class ArchivePurgeRepository {
       for (final ids in _chunks(await _select(sets.inbox))) {
         done += await _purgeInbox(ids);
       }
+      for (final ids in _chunks(await _select(sets.finance))) {
+        done += await _purgeFinance(ids);
+      }
       return done;
     });
     if (done.changed) return const PurgeOutcome.changed();
@@ -202,6 +212,7 @@ class ArchivePurgeRepository {
       (EntityType.note, s.notes),
       (EntityType.habit, s.habits),
       (EntityType.inbox, s.inbox),
+      (EntityType.finance, s.finance),
     ];
     final keys = <String>{};
     final items = <EntityType, int>{};
@@ -213,6 +224,7 @@ class ArchivePurgeRepository {
       (EntityType.note, s.notes),
       (EntityType.habit, s.habits),
       (EntityType.inbox, s.inbox),
+      (EntityType.finance, s.finance),
     ]) {
       final ids = await _select(sql);
       items[type] = ids.length;
@@ -356,6 +368,7 @@ class ArchivePurgeRepository {
     EntityType.note => 'notes',
     EntityType.habit => 'habits',
     EntityType.inbox => 'inbox_items',
+    EntityType.finance => 'money_transactions',
   };
 
   /// `(?, ?, …)` for [ids], with their variables.
@@ -536,8 +549,8 @@ class ArchivePurgeRepository {
     );
   }
 
-  /// Only [type] [id]'s own attachments and history (an Inbox item has
-  /// none today, so nothing).
+  /// Only [type] [id]'s own attachments and history (an Inbox item and a
+  /// Finance entry have none today, so nothing).
   Future<PurgeImpact> _ownImpact(EntityType type, String id) async =>
       PurgeImpact(
         goes: _nonZero({
@@ -678,6 +691,16 @@ class ArchivePurgeRepository {
     await (_db.delete(_db.inboxItems)..where((i) => i.id.isIn(ids))).go();
     return _Purged(files: files);
   }
+
+  Future<_Purged> _purgeFinance(List<String> ids) async {
+    if (ids.isEmpty) return const _Purged();
+    final files = await _takeAttachments(EntityType.finance, ids);
+    await _dropHistory(EntityType.finance, ids);
+    await (_db.delete(
+      _db.moneyTransactions,
+    )..where((t) => t.id.isIn(ids))).go();
+    return _Purged(files: files);
+  }
 }
 
 /// The Archive's items as subqueries (`SELECT id FROM …`), all of them or
@@ -723,6 +746,9 @@ class _Sets {
   String get inbox =>
       'SELECT id FROM inbox_items WHERE deleted_at IS NOT NULL '
       'AND processed_at IS NULL$_orNone';
+
+  /// Deleted Finance entries (incomes and expenses), that side's.
+  String get finance => _of('money_transactions');
 }
 
 /// What a purge's transaction took: attachment records whose files are

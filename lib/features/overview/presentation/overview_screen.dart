@@ -14,6 +14,7 @@ import '../../capture/presentation/quick_capture_dialog.dart';
 import '../../tasks/application/task_actions.dart';
 import '../../tasks/application/task_list.dart';
 import '../../tasks/presentation/task_details_host.dart';
+import '../application/briefing.dart';
 import '../application/overview.dart';
 import '../application/schedule.dart';
 
@@ -44,13 +45,10 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
     listenTaskDetails();
     final now = ref.watch(nowProvider);
     final formats = ref.watch(dateFormatsProvider);
-    final name = ref.watch(settingsProvider.select((s) => s.userName)).trim();
-    // First name only ("Good morning, Gary."); the default name ("You")
+    final name = ref.watch(settingsProvider.select((s) => s.userName));
+    // First name only ("Good morning, Alex."); the default name ("You")
     // would read oddly in a greeting.
-    final first = name.split(RegExp(r'\s+')).first;
-    final greeting = first.isEmpty || first == 'You'
-        ? '${greetingFor(now)}.'
-        : '${greetingFor(now)}, $first.';
+    final greeting = greetingWithName(now, name);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -78,6 +76,8 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
             children: const [
               _CaptureField(),
               SizedBox(height: Insets.lg),
+              _Briefing(),
+              SizedBox(height: Insets.lg),
               _TodayTiles(),
               SizedBox(height: Insets.lg),
               _TodaySchedule(),
@@ -87,6 +87,121 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               _Upcoming(),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Today in a few spoken-style sentences, built on this computer: tasks
+/// left and overdue, events, the next reminder, the top priority.
+class _Briefing extends ConsumerWidget {
+  const _Briefing();
+
+  /// Figures and times stand out in the plain words (titles are bold
+  /// whole, as the builder marks them).
+  static final _figure = RegExp(r'\d[\d:]*(?:\s?[AP]M)?');
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final briefing = ref.watch(todayBriefingProvider);
+    return SectionCard(
+      key: const Key('overview-briefing'),
+      title: 'Today’s briefing',
+      info:
+          'Built on this computer from today’s tasks, events and reminders '
+          'in the current Work/Personal view. Nothing is sent anywhere: it '
+          'works offline and with the assistant off. Notes are never part '
+          'of it.',
+      trailing: IconChip(icon: Icons.auto_awesome_rounded, color: g.accent),
+      child: briefing.when(
+        skipLoadingOnReload: true,
+        loading: () => const SizedBox(height: 48, child: LoadingState()),
+        error: (e, _) =>
+            _BriefingError(error: e, onRetry: () => retryTodayBriefing(ref)),
+        data: (b) {
+          final base = context.text.bodyLarge?.copyWith(
+            color: g.textPrimary,
+            fontWeight: FontWeight.w500,
+            height: 1.45,
+          );
+          final strong = base?.copyWith(fontWeight: FontWeight.w800);
+          final spans = <TextSpan>[];
+          for (final (i, line) in b.parts.indexed) {
+            if (i > 0) spans.add(const TextSpan(text: ' '));
+            for (final part in line) {
+              if (part.title) {
+                spans.add(TextSpan(text: part.text, style: strong));
+                continue;
+              }
+              final text = part.text;
+              var at = 0;
+              for (final m in _figure.allMatches(text)) {
+                if (m.start > at) {
+                  spans.add(TextSpan(text: text.substring(at, m.start)));
+                }
+                spans.add(TextSpan(text: m[0], style: strong));
+                at = m.end;
+              }
+              if (at < text.length) {
+                spans.add(TextSpan(text: text.substring(at)));
+              }
+            }
+          }
+          return Text.rich(
+            key: const Key('overview-briefing-text'),
+            // Whole: titles are already shortened, and the page scrolls.
+            TextSpan(style: base, children: spans),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The briefing's error in one short row (the page's other cards say
+/// more): what happened and Try again; the details on hover.
+class _BriefingError extends StatelessWidget {
+  const _BriefingError({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Row(
+      key: const Key('overview-briefing-error'),
+      children: [
+        Tooltip(
+          message:
+              '$error\n\nYour data is stored locally and is safe. If it '
+              'keeps failing, restore the latest backup from Settings → Data.',
+          child: Icon(
+            Icons.error_outline_rounded,
+            size: 20,
+            color: AppPalette.dangerText(isDark: g.isDark),
+          ),
+        ),
+        const SizedBox(width: Insets.md),
+        Expanded(
+          child: Text(
+            "Couldn't put together today's briefing. Your data is safe: "
+            'try again.',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.bodyMedium?.copyWith(
+              color: g.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: Insets.md),
+        OutlinedButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Try again'),
         ),
       ],
     );

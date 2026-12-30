@@ -146,7 +146,11 @@ class FinanceActions {
     _say(
       'Deleted ${describe(t)}.',
       undo: () async {
-        if (!await _repo.restore(t.id)) {
+        if (await _repo.restore(t.id)) return;
+        // Not deleted any more: already back (restored from the Archive
+        // meanwhile), so there's nothing to undo; else it's gone for good.
+        final now = await _repo.getTransaction(t.id);
+        if (now == null || now.deletedAt != null) {
           _error(
             'Couldn’t bring back ${describe(t)}: it has been removed for '
             'good. Add it again with N if you still need it.',

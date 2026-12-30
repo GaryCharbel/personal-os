@@ -26,6 +26,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
@@ -420,6 +421,94 @@ Future<void> _seedInbox(AppDatabase db) async {
     'Dentist on Thursday',
     const Duration(days: 6),
     kind: InboxKind.event,
+  );
+  final n = await notes.create(
+    environment: LifeEnvironment.work,
+    title: 'Homepage ideas',
+  );
+  await notes.softDelete(n);
+}
+
+/// Deleted Finance entries on both sides, in three currencies, an income
+/// among them, one with a long category and note; and a deleted note.
+Future<void> _seedFinance(AppDatabase db) async {
+  final finance = FinanceRepository(db);
+  final notes = NoteRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+  String day(int daysAgo) {
+    final d = now.subtract(Duration(days: daysAgo));
+    return '${d.year.toString().padLeft(4, '0')}-'
+        '${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> entry(
+    String category,
+    int minor,
+    Duration ago, {
+    String currency = 'USD',
+    MoneyDirection direction = MoneyDirection.expense,
+    LifeEnvironment env = LifeEnvironment.personal,
+    String note = '',
+    int daysAgo = 3,
+  }) async {
+    final id = await finance.create(
+      environment: env,
+      direction: direction,
+      amountMinor: minor,
+      currency: currency,
+      day: day(daysAgo),
+      category: category,
+      note: note,
+    );
+    await finance.softDelete(id);
+    await db.customUpdate(
+      'UPDATE money_transactions SET deleted_at = ? WHERE id = ?',
+      variables: [
+        Variable.withDateTime(now.subtract(ago)),
+        Variable.withString(id),
+      ],
+    );
+  }
+
+  await entry(
+    'Groceries',
+    4250,
+    const Duration(minutes: 15),
+    note: 'Weekly shop',
+    daysAgo: 1,
+  );
+  await entry(
+    'Client invoice',
+    240000,
+    const Duration(hours: 5),
+    currency: 'EUR',
+    direction: MoneyDirection.income,
+    env: LifeEnvironment.work,
+    daysAgo: 12,
+  );
+  await entry(
+    'Office chair',
+    18999,
+    const Duration(days: 2),
+    env: LifeEnvironment.work,
+    note: 'For the home office',
+  );
+  await entry(
+    'Train tickets',
+    15600,
+    const Duration(days: 4),
+    currency: 'JPY',
+    daysAgo: 40,
+  );
+  await entry(
+    'Household and garden supplies for the whole spring season',
+    1234567,
+    const Duration(days: 8),
+    note:
+        'Paint, two planters, the new hose reel and the seeds for the '
+        'vegetable beds, bought in one go at the garden centre',
+    daysAgo: 20,
   );
   final n = await notes.create(
     environment: LifeEnvironment.work,
@@ -1223,6 +1312,85 @@ Future<void> main() async {
       },
     );
   }
+
+  // Deleted Finance entries: the group, the keyboard on a row, Delete
+  // forever, the Work view and its Empty, Restore with its toast.
+  for (final (name, size, mode) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+  ]) {
+    frames(
+      'finance_$name',
+      size,
+      theme: mode,
+      seed: _seedFinance,
+      body: (tester, db, shot, settle) async {
+        await shot('page');
+        await tester.tap(find.text('Groceries'));
+        await shot('focused');
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await shot('purge_confirm');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.work);
+        await settle();
+        await shot('work_view');
+        await tester.tap(emptyButton);
+        await shot('empty_work_confirm');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
+        await settle();
+        container(
+          tester,
+        ).read(environmentFilterProvider.notifier).set(EnvironmentFilter.all);
+        await settle();
+        final restore = find.descendant(
+          of: find.ancestor(
+            of: find.text('Train tickets'),
+            matching: find.byType(ArchiveRow),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'archive-restore-',
+                ),
+          ),
+        );
+        await tester.tap(restore);
+        await shot('restored');
+      },
+    );
+  }
+
+  frames(
+    'finance_dark_min_1100_large_text',
+    min,
+    seed: _seedFinance,
+    body: (tester, db, shot, settle) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+      await shot('page');
+      const long = 'Household and garden supplies for the whole spring season';
+      await tester.scrollUntilVisible(
+        find.text(long),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('archive-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await shot('long_row');
+      await tester.tap(purgeButton(long));
+      await shot('purge_confirm');
+    },
+  );
 
   // The Personal view's Empty: its own items and those with no side.
   for (final (label, size) in sizes) {

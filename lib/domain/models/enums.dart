@@ -180,7 +180,11 @@ enum EntityType {
   habit('habit'),
 
   /// An Inbox item (deleted ones are in the Archive).
-  inbox('inbox');
+  inbox('inbox'),
+
+  /// A Finance entry: one income or expense (deleted ones are in the
+  /// Archive).
+  finance('finance');
 
   const EntityType(this.code);
   final String code;
