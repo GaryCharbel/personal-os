@@ -238,12 +238,17 @@ class AiSettingsActions {
   final ScaffoldMessengerState _messenger;
 
   /// Turns AI on or off. Off stops anything from being sent and forgets
-  /// the last test.
+  /// the last test; on lifts a billing stop (the person has dealt with it).
   Future<void> setEnabled(bool on) async {
     try {
       await _container
           .read(settingsProvider.notifier)
-          .update((s) => s.copyWith(aiEnabled: on));
+          .update(
+            (s) => s.copyWith(
+              aiEnabled: on,
+              aiBillingStoppedAt: on ? null : s.aiBillingStoppedAt,
+            ),
+          );
       if (!on) _container.read(connectionTestProvider.notifier).reset();
       Toast.successOn(
         _messenger,
