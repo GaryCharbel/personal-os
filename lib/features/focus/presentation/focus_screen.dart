@@ -254,6 +254,7 @@ class _SessionRow extends ConsumerWidget {
                   : '${s.interruptions} interruptions',
               icon: Icons.notifications_active_rounded,
               color: AppPalette.warning,
+              textColor: AppPalette.warningText(isDark: g.isDark),
             ),
           ],
           const SizedBox(width: Insets.md),

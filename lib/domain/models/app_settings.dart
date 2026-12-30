@@ -65,6 +65,12 @@ abstract class AppSettings with _$AppSettings {
     @Default(25)
     int pomodoroMinutes,
 
+    // AI
+    /// Whether the app may send anything to Anthropic. Off until turned on
+    /// in Settings › AI; the API key itself is never kept here (it lives in
+    /// the system's credential store).
+    @Default(false) bool aiEnabled,
+
     // Startup & system
     @Default(false) bool launchAtStartup,
     @Default(false) bool startMinimized,

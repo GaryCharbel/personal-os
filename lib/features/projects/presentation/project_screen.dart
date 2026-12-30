@@ -170,6 +170,7 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
             Pill(
               label: p.status.label,
               color: late ? AppPalette.warning : null,
+              textColor: late ? AppPalette.warningText(isDark: g.isDark) : null,
             ),
             Tooltip(
               message: 'Change its name, status, dates, colour…',
