@@ -18,6 +18,8 @@ import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:drift/native.dart' show SqliteException;
 import 'package:flutter/services.dart' show PlatformException;
 
+import 'ai/secret_store.dart' show SecretStoreException;
+
 /// Longest error description, message or text value kept in a log line.
 const maxLoggedErrorLength = 300;
 const maxLoggedMessageLength = 160;
@@ -25,8 +27,8 @@ const maxLoggedMessageLength = 160;
 /// [error] as its type plus only the parts known to carry no content: a
 /// SQLite result code, operation and message (the engine's text, never the
 /// values), a drift validation rule's field, a file error's wording and OS
-/// error (never a path), a platform error's code. Any other error is its
-/// type alone.
+/// error (never a path), a platform error's code, a key-store failure's
+/// kind. Any other error is its type alone.
 String describeError(Object error) =>
     _cap(_describe(error, 0), maxLoggedErrorLength);
 
@@ -49,6 +51,7 @@ String _describe(Object error, int depth) {
     FileSystemException(:final message, :final osError) =>
       '$type${_withoutPath(message, ': ')}'
           '${osError == null ? '' : ' (OS error ${osError.errorCode}${_withoutPath(osError.message, ': ')})'}',
+    SecretStoreException(:final failure) => '$type(${failure.name})',
     PlatformException(:final code) when _identifier.hasMatch(code) =>
       '$type($code)',
     TimeoutException(:final duration) => '$type after $duration',
