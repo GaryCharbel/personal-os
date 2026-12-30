@@ -1640,34 +1640,47 @@ class _LinkedNotes extends ConsumerWidget {
                       onTap: () => showNoteEditor(context, note: n),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              n.pinned
-                                  ? Icons.push_pin_rounded
-                                  : Icons.sticky_note_2_outlined,
-                              size: 16,
-                              color: n.pinned ? g.accent : g.textSecondary,
-                            ),
-                            const SizedBox(width: Insets.sm),
-                            Expanded(
-                              child: Text(
-                                noteHeading(n),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.text.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
+                        child: LayoutBuilder(
+                          builder: (context, row) => Row(
+                            children: [
+                              Icon(
+                                n.pinned
+                                    ? Icons.push_pin_rounded
+                                    : Icons.sticky_note_2_outlined,
+                                size: 16,
+                                color: n.pinned ? g.accent : g.textSecondary,
+                              ),
+                              const SizedBox(width: Insets.sm),
+                              Expanded(
+                                child: Text(
+                                  noteHeading(n),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: Insets.sm),
-                            Text(
-                              editedLabel(n, formats, today),
-                              style: context.text.labelSmall?.copyWith(
-                                color: g.textSecondary,
+                              const SizedBox(width: Insets.sm),
+                              // Shown in full unless it would take more than
+                              // half the row (large text): then it shrinks to
+                              // one line, like an event's date below, and the
+                              // title keeps the rest.
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: row.maxWidth / 2,
+                                ),
+                                child: Text(
+                                  editedLabel(n, formats, today),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.labelSmall?.copyWith(
+                                    color: g.textSecondary,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
