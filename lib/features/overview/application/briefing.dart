@@ -141,23 +141,40 @@ final todayEventsProvider = StreamProvider<List<EventOccurrence>>((ref) {
 /// The briefing for now, from local data only: today's numbers, events,
 /// next reminder and top priority task in the current Work/Personal view,
 /// the owner's name from Settings › General and the app clock.
-final todayBriefingProvider = Provider<AsyncValue<DailyBriefing>>((ref) {
-  final stats = ref.watch(todayStatsProvider);
-  final events = ref.watch(todayEventsProvider);
-  final reminder = ref.watch(nextReminderProvider);
-  final priority = ref.watch(priorityTasksProvider);
-  for (final a in <AsyncValue<Object?>>[stats, events, reminder, priority]) {
-    if (a.hasError) return AsyncError(a.error!, a.stackTrace!);
-  }
-  if (!stats.hasValue ||
-      !events.hasValue ||
-      !reminder.hasValue ||
-      !priority.hasValue) {
-    return const AsyncLoading();
-  }
-  final formats = ref.watch(dateFormatsProvider);
-  return AsyncData(
-    briefingFor(
+final todayBriefingProvider =
+    NotifierProvider<_TodayBriefing, AsyncValue<DailyBriefing>>(
+      _TodayBriefing.new,
+    );
+
+/// Builds the briefing only once every source has settled for the current
+/// view: a source that is reloading still holds its previous value, which
+/// just after switching All to Work would be the other view's events or
+/// reminder. Meanwhile the last briefing stays up if it was built for this
+/// same view and day (a minute tick), and a spinner shows otherwise.
+class _TodayBriefing extends Notifier<AsyncValue<DailyBriefing>> {
+  /// The last briefing built, with the view and day it was built for.
+  ({EnvironmentFilter view, DateTime day, DailyBriefing briefing})? _last;
+
+  @override
+  AsyncValue<DailyBriefing> build() {
+    final view = ref.watch(environmentFilterProvider);
+    final day = ref.watch(todayProvider);
+    final stats = ref.watch(todayStatsProvider);
+    final events = ref.watch(todayEventsProvider);
+    final reminder = ref.watch(nextReminderProvider);
+    final priority = ref.watch(priorityTasksProvider);
+    final sources = <AsyncValue<Object?>>[stats, events, reminder, priority];
+    for (final a in sources) {
+      if (a.hasError) return AsyncError(a.error!, a.stackTrace!);
+    }
+    if (sources.any((a) => a.isLoading || !a.hasValue)) {
+      final last = _last;
+      return last != null && last.view == view && last.day == day
+          ? AsyncData(last.briefing)
+          : const AsyncLoading();
+    }
+    final formats = ref.watch(dateFormatsProvider);
+    final briefing = briefingFor(
       now: ref.watch(nowProvider),
       userName: ref.watch(settingsProvider.select((s) => s.userName)),
       stats: stats.requireValue,
@@ -165,13 +182,17 @@ final todayBriefingProvider = Provider<AsyncValue<DailyBriefing>>((ref) {
       nextReminder: reminder.value,
       topTask: priority.requireValue.firstOrNull,
       timeOf: formats.time,
-    ),
-  );
-});
+    );
+    _last = (view: view, day: day, briefing: briefing);
+    return AsyncData(briefing);
+  }
+}
 
-/// Retries the briefing's sources (after an error).
+/// Retries every source of the briefing (after an error): today's numbers
+/// with their finished-today count, events, the next reminder and today's
+/// tasks.
 void retryTodayBriefing(WidgetRef ref) {
-  ref.invalidate(todayStatsProvider);
+  retryTodayStats(ref);
   ref.invalidate(todayEventsProvider);
   ref.invalidate(nextReminderProvider);
   retryTodaySchedule(ref);

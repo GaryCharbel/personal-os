@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
@@ -14,6 +15,7 @@ import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/overview/application/briefing.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
@@ -777,5 +779,89 @@ void main() {
         expect(find.byKey(const Key('overview-briefing')), findsOneWidget);
       }
     });
+
+    testWidgets('Try again refreshes the finished-today count too', (
+      tester,
+    ) async {
+      await seed();
+      final failing = _FailsOnceTaskRepository(db, ActivityRepository(db));
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        overrides: [
+          ...overrides,
+          taskRepositoryProvider.overrideWithValue(failing),
+        ],
+      );
+      final card = find.byKey(const Key('overview-briefing'));
+      expect(find.byKey(const Key('overview-briefing-text')), findsNothing);
+      await tester.tap(
+        find.descendant(of: card, matching: find.text('Try again')),
+      );
+      await settleApp(tester);
+      expect(failing.failures, 0);
+      expect(briefing(tester), startsWith('You have 2 tasks left today'));
+    });
+
+    testWidgets('switching to Work never builds a briefing with Personal '
+        'items', (tester) async {
+      await seed();
+      // Personal and sooner than the Work one: what a stale source shows.
+      await ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Water the plants',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime(2026, 12, 12, 14),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, overrides: overrides);
+      expect(briefing(tester), contains('Water the plants'));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byKey(const Key('overview-briefing'))),
+      );
+      final built = <(EnvironmentFilter, String)>[];
+      final sub = container.listen(todayBriefingProvider, (_, next) {
+        final b = next.value;
+        if (b != null) {
+          built.add((container.read(environmentFilterProvider), b.spoken));
+        }
+      });
+      addTearDown(sub.close);
+
+      container
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.work);
+      await settleApp(tester);
+
+      final work = [
+        for (final (env, text) in built)
+          if (env == EnvironmentFilter.work) text,
+      ];
+      expect(work, isNotEmpty);
+      for (final text in work) {
+        expect(text, isNot(contains('Water the plants')));
+        expect(text, isNot(contains('Gym')));
+        expect(text, isNot(contains('dentist')));
+      }
+      expect(briefing(tester), contains('Call the bank'));
+    });
   });
+}
+
+/// A task repository whose finished-today stream fails the first time.
+class _FailsOnceTaskRepository extends TaskRepository {
+  _FailsOnceTaskRepository(super.db, super.activity);
+
+  var failures = 1;
+
+  @override
+  Stream<List<CompletedTask>> watchCompletedBetween(
+    DateTime start,
+    DateTime end,
+  ) {
+    if (failures > 0) {
+      failures--;
+      return Stream.error(StateError('the database is busy'));
+    }
+    return super.watchCompletedBetween(start, end);
+  }
 }
