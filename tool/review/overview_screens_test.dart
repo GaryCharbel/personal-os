@@ -53,6 +53,9 @@ enum _Scene {
   /// A full day in the All view.
   main,
 
+  /// The same at double text size (the capture field still on screen).
+  mainLargeText,
+
   /// The same day in the Work view (Personal left out).
   work,
 
@@ -194,7 +197,7 @@ Future<void> main() async {
           );
         }
       });
-      if (scene == _Scene.edgeLargeText) {
+      if (scene == _Scene.edgeLargeText || scene == _Scene.mainLargeText) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       }
@@ -267,6 +270,7 @@ Future<void> main() async {
       await settle();
       await shot(switch (scene) {
         _Scene.main => 'briefing',
+        _Scene.mainLargeText => 'briefing_2x_text',
         _Scene.work => 'briefing_work_view',
         _Scene.empty => 'briefing_empty',
         _Scene.edge => 'briefing_long',

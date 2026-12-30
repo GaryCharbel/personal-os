@@ -1,13 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
@@ -16,7 +20,9 @@ import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/overview/application/briefing.dart';
+import 'package:personal_os/features/overview/presentation/overview_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -780,6 +786,84 @@ void main() {
       }
     });
 
+    testWidgets('the capture field comes first and stays on the first '
+        'screen at double text size in the smallest window', (tester) async {
+      await seed();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+        overrides: overrides,
+      );
+      expect(tester.takeException(), isNull);
+      final page = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(OverviewScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final capture = tester.getRect(find.byKey(const Key('overview-capture')));
+      final card = tester.getRect(find.byKey(const Key('overview-briefing')));
+      expect(capture.top, lessThan(card.top), reason: 'capture first');
+      expect(capture.top, greaterThanOrEqualTo(page.top));
+      expect(capture.bottom, lessThanOrEqualTo(page.bottom));
+    });
+
+    testWidgets('a spinner while a source is still loading', (tester) async {
+      final never = StreamController<List<EventOccurrence>>();
+      addTearDown(never.close);
+      await pumpUnsettled(
+        tester,
+        db: db,
+        dataDir: tmp,
+        overrides: [
+          ...overrides,
+          todayEventsProvider.overrideWith((ref) => never.stream),
+        ],
+      );
+      final card = find.byKey(const Key('overview-briefing'));
+      expect(
+        find.descendant(of: card, matching: find.byType(LoadingState)),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('overview-briefing-text')), findsNothing);
+    });
+
+    testWidgets('an error is one compact line with Try again', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+        overrides: [
+          ...overrides,
+          todayEventsProvider.overrideWith(
+            (ref) => Stream.error(StateError('the database is busy')),
+          ),
+        ],
+      );
+      expect(tester.takeException(), isNull);
+      final card = find.byKey(const Key('overview-briefing'));
+      final message = find.descendant(
+        of: card,
+        matching: find.textContaining("Couldn't put together"),
+      );
+      final retry = find.descendant(of: card, matching: find.text('Try again'));
+      expect(message, findsOneWidget);
+      expect(retry, findsOneWidget);
+      // One row: the message beside the button, not a tall block.
+      expect(
+        (tester.getCenter(message).dy - tester.getCenter(retry).dy).abs(),
+        lessThan(12),
+      );
+      expect(tester.getSize(card).height, lessThan(130));
+    });
+
     testWidgets('Try again refreshes the finished-today count too', (
       tester,
     ) async {
@@ -888,5 +972,41 @@ class _FailsOnceTaskRepository extends TaskRepository {
       return Stream.error(StateError('the database is busy'));
     }
     return super.watchCompletedBetween(start, end);
+  }
+}
+
+/// Opens the app without waiting for it to settle (a spinner never does):
+/// real time for drift, then a few frames.
+Future<void> pumpUnsettled(
+  WidgetTester tester, {
+  required AppDatabase db,
+  required Directory dataDir,
+  List<Override> overrides = const [],
+}) async {
+  tester.view.physicalSize = const Size(1440, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
+  final bootstrap = await tester.runAsync(() => BootstrapConfig.load(dataDir));
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        initialSettingsProvider.overrideWithValue(const AppSettings()),
+        bootstrapConfigProvider.overrideWithValue(bootstrap!),
+        appDataDirProvider.overrideWithValue(() async => dataDir),
+        ...overrides,
+      ],
+      child: const PersonalOsApp(),
+    ),
+  );
+  for (var i = 0; i < 4; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
   }
 }

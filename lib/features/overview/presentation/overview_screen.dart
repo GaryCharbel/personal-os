@@ -74,9 +74,9 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               Insets.xxl,
             ),
             children: const [
-              _Briefing(),
-              SizedBox(height: Insets.lg),
               _CaptureField(),
+              SizedBox(height: Insets.lg),
+              _Briefing(),
               SizedBox(height: Insets.lg),
               _TodayTiles(),
               SizedBox(height: Insets.lg),
@@ -118,11 +118,8 @@ class _Briefing extends ConsumerWidget {
       child: briefing.when(
         skipLoadingOnReload: true,
         loading: () => const SizedBox(height: 48, child: LoadingState()),
-        error: (e, _) => ErrorState(
-          error: e,
-          what: "Couldn't put together today's briefing.",
-          onRetry: () => retryTodayBriefing(ref),
-        ),
+        error: (e, _) =>
+            _BriefingError(error: e, onRetry: () => retryTodayBriefing(ref)),
         data: (b) {
           final base = context.text.bodyLarge?.copyWith(
             color: g.textPrimary,
@@ -159,6 +156,54 @@ class _Briefing extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// The briefing's error in one short row (the page's other cards say
+/// more): what happened and Try again; the details on hover.
+class _BriefingError extends StatelessWidget {
+  const _BriefingError({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return Row(
+      key: const Key('overview-briefing-error'),
+      children: [
+        Tooltip(
+          message:
+              '$error\n\nYour data is stored locally and is safe. If it '
+              'keeps failing, restore the latest backup from Settings → Data.',
+          child: Icon(
+            Icons.error_outline_rounded,
+            size: 20,
+            color: AppPalette.dangerText(isDark: g.isDark),
+          ),
+        ),
+        const SizedBox(width: Insets.md),
+        Expanded(
+          child: Text(
+            "Couldn't put together today's briefing. Your data is safe: "
+            'try again.',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.bodyMedium?.copyWith(
+              color: g.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: Insets.md),
+        OutlinedButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Try again'),
+        ),
+      ],
     );
   }
 }
