@@ -53,6 +53,15 @@ final aiClientProvider = Provider<AnthropicClient>(
 
 // ==================================================================== state
 
+/// Why a key can't be saved over the one already saved: a saved key is
+/// locked until it's deleted.
+const keyAlreadySavedMessage =
+    'A key is already saved. Delete it first to use another one.';
+
+/// What the locked, saved key says on hover and to a screen reader.
+const keyLockedHint =
+    'Locked. To use another key, delete this one, then paste the new key.';
+
 /// Whether the key store cleared a saved key it couldn't read (Windows
 /// deletes a file it can't decrypt), so Settings says so above the empty
 /// field instead of showing it as if no key was ever saved.
@@ -105,11 +114,32 @@ class SavedKeyController extends AsyncNotifier<String?> {
     state = const AsyncData(null);
   }
 
-  /// Saves [key] (already checked with [keyProblem]) in the store.
-  Future<void> save(String key) async {
+  /// Saves [key] (already checked with [keyProblem]) in the store, unless
+  /// a key is already saved there: a saved key is locked until it's
+  /// deleted, so nothing overwrites it. False when refused (nothing is
+  /// written, and the saved key shows again). A saved key the store had to
+  /// clear because it couldn't be read counts as none.
+  Future<bool> save(String key) async {
+    final store = ref.read(secretStoreProvider);
+    final String? existing;
+    try {
+      existing = await store.read();
+    } on SecretStoreException catch (e) {
+      if (!e.failure.clearsEntry) rethrow;
+      return _write(key);
+    }
+    if (existing != null && existing.isNotEmpty) {
+      if (ref.mounted) state = AsyncData(maskKey(existing));
+      return false;
+    }
+    return _write(key);
+  }
+
+  Future<bool> _write(String key) async {
     await ref.read(secretStoreProvider).write(key);
     ref.read(keyClearedProvider.notifier).set(false);
     state = AsyncData(maskKey(key));
+    return true;
   }
 
   Future<void> delete() async {
@@ -139,7 +169,7 @@ class ConnectionTest {
 }
 
 /// Runs the connection test. A result that arrives after the key was
-/// replaced or deleted, or AI was turned off, is dropped: it's about a
+/// deleted (and perhaps another saved), or AI was turned off, is dropped: it's about a
 /// key or a choice that no longer stands.
 class ConnectionTestController extends Notifier<ConnectionTest> {
   @override
@@ -261,7 +291,8 @@ class AiSettingsActions {
     }
   }
 
-  /// Saves [typed] as the key, or reports why it can't. True when saved.
+  /// Saves [typed] as the key, or reports why it can't (a problem with it,
+  /// a key already saved, or the key store). True when saved.
   Future<bool> saveKey(String typed) async {
     final problem = keyProblem(typed);
     if (problem != null) {
@@ -269,9 +300,13 @@ class AiSettingsActions {
       return false;
     }
     try {
-      await _container
+      final saved = await _container
           .read(savedKeyProvider.notifier)
           .save(normalizeKey(typed));
+      if (!saved) {
+        Toast.errorOn(_messenger, keyAlreadySavedMessage);
+        return false;
+      }
       _container.read(connectionTestProvider.notifier).reset();
       Toast.successOn(_messenger, 'API key saved on this computer.');
       return true;

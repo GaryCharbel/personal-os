@@ -11,8 +11,8 @@ import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
 
 /// Settings › AI: the switch that lets the app talk to Anthropic, the API
-/// key (kept in the system's key store, shown masked), and the
-/// connection test. With AI off nothing is sent, so the test waits for
+/// key (kept in the system's key store, shown masked and locked until it's
+/// deleted), and the connection test. With AI off nothing is sent, so the test waits for
 /// the switch.
 class AiSection extends ConsumerStatefulWidget {
   const AiSection({super.key});
@@ -24,11 +24,8 @@ class AiSection extends ConsumerStatefulWidget {
 class _AiSectionState extends ConsumerState<AiSection> {
   final _keyField = TextEditingController();
   final _keyFocus = FocusNode(debugLabel: 'ai key field');
-  final _replaceFocus = FocusNode(debugLabel: 'ai key replace');
+  final _deleteFocus = FocusNode(debugLabel: 'ai delete saved');
   final _testFocus = FocusNode(debugLabel: 'ai test connection');
-
-  /// Typing a new key over a saved one.
-  bool _replacing = false;
 
   /// Why the last Save was refused, until the text changes.
   ApiKeyProblem? _problem;
@@ -46,7 +43,7 @@ class _AiSectionState extends ConsumerState<AiSection> {
       ..removeListener(_typed)
       ..dispose();
     _keyFocus.dispose();
-    _replaceFocus.dispose();
+    _deleteFocus.dispose();
     _testFocus.dispose();
     super.dispose();
   }
@@ -78,27 +75,10 @@ class _AiSectionState extends ConsumerState<AiSection> {
     if (!saved) return;
     // The typed key isn't kept on screen (or in memory) once it's saved.
     _keyField.clear();
-    setState(() {
-      _replacing = false;
-      _problem = null;
-    });
+    setState(() => _problem = null);
     _focusLater(
-      ref.read(settingsProvider).aiEnabled ? _testFocus : _replaceFocus,
+      ref.read(settingsProvider).aiEnabled ? _testFocus : _deleteFocus,
     );
-  }
-
-  void _startReplacing() {
-    setState(() => _replacing = true);
-    _focusLater(_keyFocus);
-  }
-
-  void _cancelReplacing() {
-    _keyField.clear();
-    setState(() {
-      _replacing = false;
-      _problem = null;
-    });
-    _focusLater(_replaceFocus);
   }
 
   Future<void> _delete() async {
@@ -110,6 +90,7 @@ class _AiSectionState extends ConsumerState<AiSection> {
           'It is removed from this computer. AI requests stop until you add a '
           'key again. The key keeps working elsewhere until you disable it in '
           'the Claude Console.',
+      focusCancel: true,
     );
     if (!ok || !mounted) return;
     if (await actions.deleteKey()) _focusLater(_keyFocus);
@@ -188,7 +169,8 @@ class _AiSectionState extends ConsumerState<AiSection> {
           label: const Text('Try again'),
         ),
       ),
-      AsyncData(value: final masked?) when !_replacing => SettingRow(
+      // Locked until deleted: read-only, with Delete as the only way on.
+      AsyncData(value: final masked?) => SettingRow(
         label: 'Saved key',
         control: Wrap(
           alignment: WrapAlignment.end,
@@ -197,27 +179,33 @@ class _AiSectionState extends ConsumerState<AiSection> {
           runSpacing: Insets.sm,
           children: [
             Semantics(
-              label: maskedKeyLabel(masked),
+              label: '${maskedKeyLabel(masked)}. $keyLockedHint',
               excludeSemantics: true,
-              child: Text(
-                masked,
-                key: const Key('ai-key-masked'),
-                style: context.text.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: g.textPrimary,
-                  letterSpacing: 0.5,
+              child: Tooltip(
+                message: keyLockedHint,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_rounded, size: 16, color: g.textSecondary),
+                    const SizedBox(width: Insets.xs),
+                    Flexible(
+                      child: Text(
+                        masked,
+                        key: const Key('ai-key-masked'),
+                        style: context.text.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: g.textPrimary,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            OutlinedButton.icon(
-              key: const Key('ai-key-replace'),
-              focusNode: _replaceFocus,
-              onPressed: _startReplacing,
-              icon: const Icon(Icons.edit_rounded, size: 18),
-              label: const Text('Replace'),
-            ),
             TextButton.icon(
               key: const Key('ai-key-delete'),
+              focusNode: _deleteFocus,
               style: TextButton.styleFrom(
                 foregroundColor: AppPalette.dangerText(isDark: g.isDark),
               ),
@@ -249,7 +237,7 @@ class _AiSectionState extends ConsumerState<AiSection> {
     };
   }
 
-  /// The field a key is pasted into, with Save (and Cancel when replacing).
+  /// The field a key is pasted into, with Save.
   Widget _entry(BuildContext context) {
     final g = context.glass;
     final typed = normalizeKey(_keyField.text);
@@ -259,7 +247,7 @@ class _AiSectionState extends ConsumerState<AiSection> {
         keyProblem(typed) == null &&
         !looksLikeAnthropicKey(typed);
     return SettingRow(
-      label: _replacing ? 'New key' : 'Anthropic key',
+      label: 'Anthropic key',
       help:
           'Create a key in the Claude Console under API keys, then paste it '
           'here.',
@@ -292,12 +280,6 @@ class _AiSectionState extends ConsumerState<AiSection> {
             ),
           );
           final buttons = [
-            if (_replacing)
-              TextButton(
-                key: const Key('ai-key-cancel'),
-                onPressed: _cancelReplacing,
-                child: const Text('Cancel'),
-              ),
             FilledButton(
               key: const Key('ai-key-save'),
               onPressed: _saving ? null : _save,
