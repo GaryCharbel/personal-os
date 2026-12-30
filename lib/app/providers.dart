@@ -10,7 +10,9 @@ import '../core/utils/dates.dart';
 import '../data/backup/backup_service.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
+import '../data/repositories/ai_usage_repository.dart';
 import '../data/repositories/archive_purge_repository.dart';
+import '../data/repositories/assistant_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
 import '../data/repositories/finance_repository.dart';
@@ -133,6 +135,12 @@ final focusRepositoryProvider = Provider(
     ref.watch(databaseProvider),
     clock: ref.watch(focusClockProvider),
   ),
+);
+final assistantRepositoryProvider = Provider(
+  (ref) => AssistantRepository(ref.watch(databaseProvider)),
+);
+final aiUsageRepositoryProvider = Provider(
+  (ref) => AiUsageRepository(ref.watch(databaseProvider)),
 );
 final settingsRepositoryProvider = Provider(
   (ref) => SettingsRepository(ref.watch(databaseProvider)),

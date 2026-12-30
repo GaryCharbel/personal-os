@@ -55,6 +55,9 @@ class AssistantRepository {
   /// changes.
   Stream<AiConversation?> watchCurrent() => _currentQuery().watchSingleOrNull();
 
+  /// The newest conversation, or null when there's none.
+  Future<AiConversation?> current() => _currentQuery().getSingleOrNull();
+
   SimpleSelectStatement<$AiConversationsTable, AiConversation>
   _currentQuery() => _db.select(_c)
     ..where((c) => c.deletedAt.isNull())
