@@ -13,6 +13,7 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -241,6 +242,19 @@ Future<void> main() async {
         on: true,
         body: (t, shot) async {
           await shot('3_key_saved');
+          // The saved key is locked: its tooltip says how to change it.
+          final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+          await mouse.addPointer(location: Offset.zero);
+          await t.pump();
+          await mouse.moveTo(
+            t.getCenter(find.byKey(const Key('ai-key-masked'))),
+          );
+          await t.pump();
+          await t.pump(const Duration(seconds: 1));
+          await shot('3b_key_locked_tooltip');
+          await mouse.moveTo(Offset.zero);
+          await mouse.removePointer();
+          await t.pump(const Duration(seconds: 2));
           await test(t);
           await shot('4_test_passed');
         },
