@@ -507,10 +507,7 @@ void main() {
         await tester.tap(find.byKey(ValueKey('project-open-$id')));
         await settleApp(tester);
         final dates = find.byKey(const Key('project-dates'));
-        expect(
-          tester.widget<Text>(dates).data,
-          startsWith('Work · Was due '),
-        );
+        expect(tester.widget<Text>(dates).data, startsWith('Work · Was due '));
         // It sits on the page, in the header: measured against the glows
         // as painted there.
         expect(
