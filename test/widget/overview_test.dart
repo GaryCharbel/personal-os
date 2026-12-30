@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -15,6 +16,7 @@ import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -344,6 +346,35 @@ void main() {
       expect(find.byType(TaskDetailPanel), findsOneWidget);
     });
   });
+
+  // The default glass and none at all (the palest card).
+  for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+    testWidgets('a missed reminder’s label reads in the light theme '
+        '(glass $glass)', (tester) async {
+      final now = DateTime(2026, 3, 10, 14);
+      await ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(2026, 3, 10, 9),
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: AppSettings(
+          themeMode: AppThemeMode.light,
+          glassIntensity: glass,
+        ),
+        overrides: [nowProvider.overrideWithValue(now)],
+      );
+      final missed = find.descendant(
+        of: find.byKey(const Key('today-schedule')),
+        matching: find.text('Missed'),
+      );
+      expect(missed, findsOneWidget);
+      expect(contrastBehind(tester, missed), greaterThanOrEqualTo(4.5));
+    });
+  }
 
   group('schedule (review regressions)', () {
     testWidgets('updates when a task changes after the page is open', (

@@ -580,7 +580,7 @@ class _Interpretation extends ConsumerWidget {
             'write it on the Notes page.',
             key: const Key('capture-too-long'),
             style: context.text.bodySmall?.copyWith(
-              color: AppPalette.warning,
+              color: AppPalette.warningText(isDark: g.isDark),
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -595,7 +595,7 @@ class _Interpretation extends ConsumerWidget {
             '${organising ? 'Shorten it here, or press Esc and make it a note (N).' : 'Alt+Enter keeps it all in your Inbox.'}',
             key: const Key('capture-too-long'),
             style: context.text.bodySmall?.copyWith(
-              color: AppPalette.warning,
+              color: AppPalette.warningText(isDark: g.isDark),
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -648,7 +648,7 @@ class _Interpretation extends ConsumerWidget {
                   reminder.problem!,
                   key: const Key('capture-reminder-problem'),
                   style: context.text.bodySmall?.copyWith(
-                    color: AppPalette.warning,
+                    color: AppPalette.warningText(isDark: g.isDark),
                     fontWeight: FontWeight.w600,
                   ),
                 ),

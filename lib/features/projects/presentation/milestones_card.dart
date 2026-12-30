@@ -150,7 +150,9 @@ class _MilestoneRow extends ConsumerWidget {
                           overflow: TextOverflow.ellipsis,
                           style: context.text.labelMedium?.copyWith(
                             fontWeight: FontWeight.w700,
-                            color: late ? AppPalette.warning : g.textSecondary,
+                            color: late
+                                ? AppPalette.warningText(isDark: g.isDark)
+                                : g.textSecondary,
                           ),
                         ),
                       ),

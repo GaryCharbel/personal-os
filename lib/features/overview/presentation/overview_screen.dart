@@ -399,7 +399,9 @@ class _ScheduleRow extends ConsumerWidget {
             Text(
               missed ? 'Missed' : 'Reminder',
               style: context.text.labelSmall?.copyWith(
-                color: missed ? AppPalette.warning : g.textSecondary,
+                color: missed
+                    ? AppPalette.warningText(isDark: g.isDark)
+                    : g.textSecondary,
                 fontWeight: missed ? FontWeight.w800 : null,
               ),
             ),

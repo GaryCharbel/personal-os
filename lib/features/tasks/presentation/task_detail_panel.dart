@@ -1450,7 +1450,9 @@ class _DependenciesEditor extends ConsumerWidget {
                 waiting == 0 ? 'clear' : '$waiting waiting',
                 style: context.text.labelMedium?.copyWith(
                   fontWeight: FontWeight.w800,
-                  color: waiting == 0 ? AppPalette.success : AppPalette.warning,
+                  color: waiting == 0
+                      ? AppPalette.success
+                      : AppPalette.warningText(isDark: g.isDark),
                 ),
               ),
             ),

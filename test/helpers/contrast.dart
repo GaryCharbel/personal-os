@@ -171,3 +171,32 @@ void expectReadablePill(
   final iconRatio = iconContrastBehind(tester, icon, glows: glows);
   expect(iconRatio, greaterThanOrEqualTo(3), reason: '"$label" icon');
 }
+
+/// The contrast of [text]'s colour against what is painted behind it in
+/// something that floats over the page (a dialog, a panel): its opaque fill
+/// and every box colour between that and the text. Sheens are left out
+/// (they only lighten a light panel and darken nothing).
+double contrastOnPanel(WidgetTester tester, Finder text) {
+  final colour = tester.renderObject<RenderParagraph>(text).text.style!.color!;
+  final layers = <Color>[];
+  tester.element(text).visitAncestorElements((e) {
+    final w = e.widget;
+    final c = switch (w) {
+      ColoredBox(:final color) => color,
+      DecoratedBox(:final BoxDecoration decoration)
+          when w.position == DecorationPosition.background =>
+        decoration.color,
+      _ => null,
+    };
+    if (c == null || c.a == 0) return true;
+    layers.add(c);
+    return c.a < 1;
+  });
+  expect(layers, isNotEmpty, reason: 'a fill behind the text');
+  expect(layers.last.a, 1.0, reason: 'an opaque panel behind the text');
+  var behind = layers.last;
+  for (final c in layers.reversed.skip(1)) {
+    behind = Color.alphaBlend(c, behind);
+  }
+  return contrastRatio(colour, behind);
+}
