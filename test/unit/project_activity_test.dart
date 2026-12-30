@@ -59,5 +59,14 @@ void main() {
       activityLine(_log(EntityType.task, 'moved to Personal', 'Copy')),
       'Task “Copy”: moved to Personal',
     );
+    // (an event that left the project when its task changed side)
+    expect(
+      activityLine(_log(EntityType.event, 'unlinked', 'Kickoff')),
+      'Event “Kickoff”: unlinked',
+    );
+    expect(
+      activityLine(_log(EntityType.event, 'unlinked')),
+      'An event: unlinked',
+    );
   });
 }

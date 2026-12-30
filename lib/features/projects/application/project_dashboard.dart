@@ -43,7 +43,7 @@ final projectActivityProvider = StreamProvider.autoDispose
 
 /// A history entry as a sentence: "Task “Copy”: completed", "Project
 /// created", "Status → On Hold", "Milestone added: Beta", "Note “Plan”:
-/// linked". Pure.
+/// linked", "Event “Kickoff”: unlinked". Pure.
 String activityLine(ActivityLog a) {
   String cap(String s) =>
       s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
@@ -56,6 +56,11 @@ String activityLine(ActivityLog a) {
     return a.details.isEmpty
         ? 'A note: ${a.action}'
         : 'Note “${a.details}”: ${a.action}';
+  }
+  if (a.entityType == EntityType.event) {
+    return a.details.isEmpty
+        ? 'An event: ${a.action}'
+        : 'Event “${a.details}”: ${a.action}';
   }
   if (a.entityType != EntityType.project) {
     return a.details.isEmpty ? cap(a.action) : '${cap(a.action)}: ${a.details}';
