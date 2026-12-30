@@ -88,3 +88,32 @@ List<ChatTurn> historyForRequest(
   }
   return kept.sublist(start);
 }
+
+/// A high estimate of how many input tokens [request] uses, for reserving
+/// its worst-case cost before it's sent (the real count replaces it once
+/// Anthropic reports it). Plain ASCII is counted at a token per three
+/// characters (real text averages about four), anything else at a token
+/// per character, plus a margin for each message and for the request.
+int estimatePromptTokens(ChatRequest request) {
+  var tokens = _requestOverhead + _textTokens(request.system);
+  for (final t in request.turns) {
+    tokens += _turnOverhead + _textTokens(t.text);
+  }
+  return tokens;
+}
+
+const _requestOverhead = 64;
+const _turnOverhead = 8;
+
+int _textTokens(String text) {
+  var ascii = 0;
+  var other = 0;
+  for (final unit in text.codeUnits) {
+    if (unit < 0x80) {
+      ascii++;
+    } else {
+      other++;
+    }
+  }
+  return (ascii + 2) ~/ 3 + other;
+}

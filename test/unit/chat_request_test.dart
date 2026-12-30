@@ -74,4 +74,33 @@ void main() {
       expect(historyForRequest([jarvis('x')]), isEmpty);
     });
   });
+
+  group('estimatePromptTokens', () {
+    ChatRequest req(String system, List<ChatTurn> turns) => ChatRequest(
+      model: 'sample-model',
+      system: system,
+      turns: turns,
+      maxTokens: 100,
+    );
+
+    test('counts on the high side of four characters a token', () {
+      final text = 'word ' * 400; // 2000 characters, about 500 tokens
+      final n = estimatePromptTokens(req('', [user(text)]));
+      expect(n, greaterThanOrEqualTo(2000 ~/ 3));
+    });
+
+    test('counts text beyond ASCII a token a character', () {
+      final n = estimatePromptTokens(req('', [user('日本語のテキスト')]));
+      expect(n, greaterThanOrEqualTo(8));
+    });
+
+    test('grows with the instructions and every message', () {
+      final one = estimatePromptTokens(req('abc', [user('hi')]));
+      final two = estimatePromptTokens(req('abc', [user('hi'), jarvis('yo')]));
+      final longer = estimatePromptTokens(req('abc' * 30, [user('hi')]));
+      expect(two, greaterThan(one));
+      expect(longer, greaterThan(one));
+      expect(estimatePromptTokens(req('', const [])), greaterThan(0));
+    });
+  });
 }
