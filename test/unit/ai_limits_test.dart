@@ -1,0 +1,227 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/domain/models/ai_limits.dart';
+import 'package:personal_os/domain/models/ai_model_defaults.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
+
+void main() {
+  group('the model table', () {
+    test('has one model per tier, the balanced one the default', () {
+      expect(AiModelDefaults.models.map((m) => m.tier), [
+        AiTier.economy,
+        AiTier.balanced,
+        AiTier.best,
+      ]);
+      expect(AiModelDefaults.defaultModel.tier, AiTier.balanced);
+      expect(
+        AiModelDefaults.models.map((m) => m.id).toSet(),
+        hasLength(AiModelDefaults.models.length),
+      );
+    });
+
+    test('every price is a positive whole number of micro-dollars', () {
+      for (final m in AiModelDefaults.models) {
+        for (final p in [m.prices, ?m.longPrompt?.prices]) {
+          for (final v in [p.input, p.output, p.cacheWrite, p.cacheRead]) {
+            expect(v, greaterThan(0), reason: m.id);
+          }
+          // A cache read is cheaper than a plain input token, a write dearer.
+          expect(p.cacheRead, lessThan(p.input), reason: m.id);
+          expect(p.cacheWrite, greaterThan(p.input), reason: m.id);
+        }
+      }
+    });
+
+    test('an unknown or missing id resolves to the default', () {
+      expect(AiModelDefaults.resolve(null), AiModelDefaults.defaultModel);
+      expect(
+        AiModelDefaults.resolve('no-such-model'),
+        AiModelDefaults.defaultModel,
+      );
+      final best = AiModelDefaults.models.last;
+      expect(AiModelDefaults.resolve(best.id), best);
+    });
+
+    test('no other file in lib/ names a model id', () {
+      final id = RegExp(r'claude-(haiku|sonnet|opus|fable|mythos)-[0-9]');
+      final offenders = <String>[];
+      for (final f in Directory('lib').listSync(recursive: true)) {
+        if (f is! File || !f.path.endsWith('.dart')) continue;
+        final path = f.path.replaceAll(r'\', '/');
+        if (path.endsWith('domain/models/ai_model_defaults.dart')) continue;
+        if (id.hasMatch(f.readAsStringSync())) offenders.add(path);
+      }
+      expect(offenders, isEmpty);
+    });
+  });
+
+  group('stored AI settings', () {
+    test('settings saved before these fields existed load the defaults', () {
+      final old = const AppSettings(userName: 'Alex Doe').toJson()
+        ..remove('aiModelId')
+        ..remove('aiWarnAtCents')
+        ..remove('aiStopAtCents')
+        ..remove('aiMaxOutputTokens')
+        ..remove('aiTimeoutSeconds')
+        ..remove('aiPriceOverrides');
+      final s = AppSettings.fromJson(old);
+      expect(s.userName, 'Alex Doe');
+      expect(s.aiModelId, isNull);
+      expect(s.aiWarnAtCents, 4000);
+      expect(s.aiStopAtCents, 5000);
+      expect(s.aiMaxOutputTokens, defaultAiMaxOutputTokens);
+      expect(s.aiTimeoutSeconds, defaultAiTimeoutSeconds);
+      expect(s.aiPriceOverrides, isEmpty);
+    });
+
+    test('chosen values survive a save and a load', () {
+      final model = AiModelDefaults.models.first;
+      const prices = ModelPrices(
+        input: 110000,
+        output: 550000,
+        cacheWrite: 137500,
+        cacheRead: 11000,
+      );
+      final saved = AppSettings(
+        aiModelId: model.id,
+        aiWarnAtCents: 1500,
+        aiStopAtCents: 2500,
+        aiMaxOutputTokens: 2000,
+        aiTimeoutSeconds: 120,
+        aiPriceOverrides: {model.id: prices},
+      );
+      final loaded = AppSettings.fromJson(saved.toJson());
+      expect(loaded.aiModelId, model.id);
+      expect(loaded.aiWarnAtCents, 1500);
+      expect(loaded.aiStopAtCents, 2500);
+      expect(loaded.aiMaxOutputTokens, 2000);
+      expect(loaded.aiTimeoutSeconds, 120);
+      expect(loaded.aiPriceOverrides, {model.id: prices});
+    });
+
+    test('bad stored values fall back one by one, keeping everything else', () {
+      final json =
+          const AppSettings(userName: 'Alex Doe', aiEnabled: true).toJson()
+            ..['aiModelId'] = 'retired-model'
+            ..['aiStopAtCents'] =
+                900000 // above the $50 cap
+            ..['aiWarnAtCents'] = 'lots'
+            ..['aiMaxOutputTokens'] = -1
+            ..['aiTimeoutSeconds'] = 1.5
+            ..['aiPriceOverrides'] = {
+              AiModelDefaults.models.first.id: {'input': 'x'},
+              'unknown-model': {
+                'input': 1,
+                'output': 1,
+                'cacheWrite': 1,
+                'cacheRead': 1,
+              },
+              AiModelDefaults.models.last.id: {
+                'input': 9000000,
+                'output': 45000000,
+                'cacheWrite': 11250000,
+                'cacheRead': 225000,
+              },
+            };
+      final s = AppSettings.fromJson(json);
+      expect(s.userName, 'Alex Doe');
+      expect(s.aiEnabled, isTrue);
+      expect(s.aiModelId, isNull);
+      expect(s.aiStopAtCents, 5000);
+      expect(s.aiWarnAtCents, 4000);
+      expect(s.aiMaxOutputTokens, defaultAiMaxOutputTokens);
+      expect(s.aiTimeoutSeconds, defaultAiTimeoutSeconds);
+      expect(s.aiPriceOverrides.keys, [AiModelDefaults.models.last.id]);
+    });
+
+    test('a whole override map of the wrong type is ignored', () {
+      for (final bad in [
+        <int>[1, 2],
+        'prices',
+        42,
+        true,
+      ]) {
+        final json = const AppSettings().toJson()..['aiPriceOverrides'] = bad;
+        expect(AppSettings.fromJson(json).aiPriceOverrides, isEmpty);
+      }
+    });
+  });
+
+  group('AiLimits', () {
+    test('keeps a warn amount below the stop amount', () {
+      final l = AiLimits.of(warnAtCents: 1000, stopAtCents: 2000);
+      expect((l.warnAtCents, l.stopAtCents), (1000, 2000));
+      expect(l.stopMicros, 20000000);
+      expect(l.warnMicros, 10000000);
+    });
+
+    test('a stored warn amount at or above the stop amount is moved '
+        'below it', () {
+      expect(
+        AiLimits.of(warnAtCents: 5000, stopAtCents: 5000).warnAtCents,
+        4000,
+      );
+      // The default $40 doesn't fit under $20: 80% of the stop amount.
+      expect(
+        AiLimits.of(warnAtCents: 4000, stopAtCents: 2000).warnAtCents,
+        1600,
+      );
+    });
+
+    test('a stop amount above \$50 is held at \$50', () {
+      expect(
+        AiLimits.of(warnAtCents: 4000, stopAtCents: 7000).stopAtCents,
+        aiStopCapCents,
+      );
+    });
+  });
+
+  group('typed amounts', () {
+    test('the stop amount takes dollars up to \$50', () {
+      expect(parseStopAmount('50').cents, 5000);
+      expect(parseStopAmount(r' $42.50 ').cents, 4250);
+      expect(parseStopAmount('1').cents, 100);
+      final over = parseStopAmount('50.01');
+      expect(over.cents, isNull);
+      expect(over.error, r'At most $50.00');
+      expect(parseStopAmount('0.50').error, r'At least $1.00');
+      expect(parseStopAmount('fifty').error, contains('like 50 or 42.50'));
+      expect(parseStopAmount('').error, contains('like 50 or 42.50'));
+    });
+
+    test('the warn amount must be below the stop amount', () {
+      expect(parseWarnAmount('40', stopCents: 5000).cents, 4000);
+      final same = parseWarnAmount('50', stopCents: 5000);
+      expect(same.cents, isNull);
+      expect(same.error, r'Below the stop amount ($50.00)');
+      expect(
+        parseWarnAmount('30', stopCents: 2500).error,
+        r'Below the stop amount ($25.00)',
+      );
+      expect(parseWarnAmount('0', stopCents: 5000).error, r'At least $0.01');
+    });
+
+    test('reply length and timeout are whole numbers in range', () {
+      expect(parseMaxOutputTokens('4000'), 4000);
+      expect(parseMaxOutputTokens('4,000'), 4000);
+      expect(parseMaxOutputTokens('${aiMaxOutputTokensRange.max + 1}'), isNull);
+      expect(parseMaxOutputTokens('${aiMaxOutputTokensRange.min - 1}'), isNull);
+      expect(parseMaxOutputTokens('12.5'), isNull);
+      expect(parseTimeoutSeconds('90'), 90);
+      expect(parseTimeoutSeconds('${aiTimeoutSecondsRange.max + 1}'), isNull);
+      expect(parseTimeoutSeconds('${aiTimeoutSecondsRange.min - 1}'), isNull);
+    });
+
+    test('a price per million takes up to six decimals', () {
+      expect(parsePricePerMillion('3'), 3000000);
+      expect(parsePricePerMillion(r'$0.125'), 125000);
+      expect(parsePricePerMillion('0.000001'), 1);
+      expect(parsePricePerMillion('0.0000001'), isNull);
+      expect(parsePricePerMillion('0'), isNull);
+      expect(parsePricePerMillion('1000'), 1000000000);
+      expect(parsePricePerMillion('1000.01'), isNull);
+      expect(parsePricePerMillion('-1'), isNull);
+    });
+  });
+}

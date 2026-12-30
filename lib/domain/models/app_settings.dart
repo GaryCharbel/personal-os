@@ -1,5 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import 'ai_limits.dart';
+import 'ai_model_defaults.dart';
 import 'enums.dart';
 
 part 'app_settings.freezed.dart';
@@ -70,6 +72,39 @@ abstract class AppSettings with _$AppSettings {
     /// in Settings › AI; the API key itself is never kept here (it lives in
     /// the system's credential store).
     @Default(false) bool aiEnabled,
+
+    /// The model JARVIS uses, an id from [AiModelDefaults]; null (or an id
+    /// the app no longer offers) means the default model.
+    @JsonKey(fromJson: aiModelIdFromJson) String? aiModelId,
+
+    /// A warning once this month's AI spend reaches this many cents. Always
+    /// below [aiStopAtCents] in use (see [AiLimits.of]).
+    @JsonKey(fromJson: aiWarnAtCentsFromJson)
+    @Default(defaultAiWarnAtCents)
+    int aiWarnAtCents,
+
+    /// No AI request that could take this month's spend past this many
+    /// cents is sent. At most [aiStopCapCents] ($50).
+    @JsonKey(fromJson: aiStopAtCentsFromJson)
+    @Default(defaultAiStopAtCents)
+    int aiStopAtCents,
+
+    /// The most tokens one reply may use (see [aiMaxOutputTokensRange]).
+    @JsonKey(fromJson: aiMaxOutputTokensFromJson)
+    @Default(defaultAiMaxOutputTokens)
+    int aiMaxOutputTokens,
+
+    /// How long to wait for Anthropic, in seconds (see
+    /// [aiTimeoutSecondsRange]).
+    @JsonKey(fromJson: aiTimeoutSecondsFromJson)
+    @Default(defaultAiTimeoutSeconds)
+    int aiTimeoutSeconds,
+
+    /// The user's corrections to a model's prices, by model id; a model
+    /// without one uses [AiModel.prices].
+    @JsonKey(fromJson: aiPriceOverridesFromJson, toJson: aiPriceOverridesToJson)
+    @Default(<String, ModelPrices>{})
+    Map<String, ModelPrices> aiPriceOverrides,
 
     // Startup & system
     @Default(false) bool launchAtStartup,

@@ -1,0 +1,219 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_os/domain/models/ai_model_defaults.dart';
+import 'package:personal_os/domain/services/ai_cost.dart';
+
+/// A made-up model with round prices, so the sums are easy to check by hand.
+const _model = AiModel(
+  id: 'sample-model',
+  name: 'Sample model',
+  tier: AiTier.balanced,
+  prices: ModelPrices(
+    input: 3000000, // $3 per million
+    output: 15000000, // $15 per million
+    cacheWrite: 3750000, // $3.75 per million
+    cacheRead: 300000, // $0.30 per million
+  ),
+);
+
+/// A made-up model with a second, dearer rate card above 1,000 tokens.
+const _tiered = AiModel(
+  id: 'sample-tiered',
+  name: 'Sample tiered',
+  tier: AiTier.economy,
+  prices: ModelPrices(
+    input: 1000000,
+    output: 2000000,
+    cacheWrite: 1250000,
+    cacheRead: 100000,
+  ),
+  longPrompt: LongPromptPrices(
+    aboveTokens: 1000,
+    prices: ModelPrices(
+      input: 5000000,
+      output: 10000000,
+      cacheWrite: 6250000,
+      cacheRead: 500000,
+    ),
+  ),
+);
+
+void main() {
+  group('responseCostMicros', () {
+    test('a million of each kind costs the per-million prices', () {
+      const usage = AiTokenUsage(
+        input: 1000000,
+        output: 1000000,
+        cacheWrite: 1000000,
+        cacheRead: 1000000,
+      );
+      expect(
+        responseCostMicros(usage, _model),
+        3000000 + 15000000 + 3750000 + 300000,
+      );
+    });
+
+    test('no tokens cost nothing', () {
+      expect(responseCostMicros(const AiTokenUsage(), _model), 0);
+    });
+
+    test('cache writes and reads are priced on their own', () {
+      expect(
+        responseCostMicros(const AiTokenUsage(cacheWrite: 2000), _model),
+        7500, // 2,000 x $3.75 / 1M = $0.0075
+      );
+      expect(
+        responseCostMicros(const AiTokenUsage(cacheRead: 2000), _model),
+        600, // 2,000 x $0.30 / 1M
+      );
+    });
+
+    test('a fraction of a micro-dollar rounds up, never down', () {
+      // 1 input token at $3 per million is 3 micro-dollars exactly; one
+      // cache read is 0.3 of one, which counts as a whole one.
+      expect(responseCostMicros(const AiTokenUsage(input: 1), _model), 3);
+      expect(responseCostMicros(const AiTokenUsage(cacheRead: 1), _model), 1);
+      // 1 input + 1 cache read = 3.3 micro-dollars: 4.
+      expect(
+        responseCostMicros(const AiTokenUsage(input: 1, cacheRead: 1), _model),
+        4,
+      );
+    });
+
+    test('negative counts (a bad reply) count as none', () {
+      expect(
+        responseCostMicros(
+          const AiTokenUsage(input: -5, output: 10, cacheRead: -1),
+          _model,
+        ),
+        150, // only the 10 output tokens
+      );
+    });
+
+    test('huge counts neither overflow nor go negative', () {
+      const usage = AiTokenUsage(
+        input: 9000000000000000000,
+        output: 9000000000000000000,
+        cacheWrite: 9000000000000000000,
+        cacheRead: 9000000000000000000,
+      );
+      final cost = responseCostMicros(usage, _model);
+      expect(cost, maxCostMicros);
+      // A large but real count is exact.
+      expect(
+        responseCostMicros(const AiTokenUsage(output: 4000000000), _model),
+        60000000000, // 4 billion x $15 / 1M = $60,000
+      );
+    });
+
+    test('an override replaces the model\'s prices', () {
+      const overrides = {
+        'sample-model': ModelPrices(
+          input: 1000000,
+          output: 1000000,
+          cacheWrite: 1000000,
+          cacheRead: 1000000,
+        ),
+      };
+      expect(
+        responseCostMicros(
+          const AiTokenUsage(input: 1000000, output: 1000000),
+          _model,
+          overrides: overrides,
+        ),
+        2000000,
+      );
+      // Another model's override changes nothing here.
+      expect(
+        responseCostMicros(
+          const AiTokenUsage(input: 1000000),
+          _model,
+          overrides: {'another': overrides.values.first},
+        ),
+        3000000,
+      );
+    });
+
+    test('a prompt over the threshold pays the long-prompt card, cache '
+        'tokens included in its length', () {
+      // 1,000 tokens: the normal card.
+      expect(
+        responseCostMicros(const AiTokenUsage(input: 1000), _tiered),
+        1000,
+      );
+      // 1,001 tokens, partly cache reads: every token at the long card.
+      expect(
+        responseCostMicros(
+          const AiTokenUsage(input: 1, cacheRead: 1000, output: 1000),
+          _tiered,
+        ),
+        5 + 500 + 10000,
+      );
+    });
+  });
+
+  group('worstCaseCostMicros', () {
+    test('prices input at the dearer of input and cache write, plus the '
+        'whole reply allowance', () {
+      expect(
+        worstCaseCostMicros(
+          inputTokens: 1000000,
+          maxOutputTokens: 1000,
+          model: _model,
+        ),
+        3750000 + 15000,
+      );
+    });
+
+    test('a tiered model is reserved at its dearer card', () {
+      expect(
+        worstCaseCostMicros(
+          inputTokens: 10,
+          maxOutputTokens: 10,
+          model: _tiered,
+        ),
+        // 10 x $6.25 / 1M = 62.5 -> 63; 10 x $10 / 1M = 100.
+        63 + 100,
+      );
+    });
+
+    test('rounds up and never comes out below the actual cost', () {
+      for (final (input, output) in [(1, 1), (7, 3), (999, 1001)]) {
+        final worst = worstCaseCostMicros(
+          inputTokens: input,
+          maxOutputTokens: output,
+          model: _model,
+        );
+        final actual = responseCostMicros(
+          AiTokenUsage(input: input, output: output),
+          _model,
+        );
+        expect(worst, greaterThanOrEqualTo(actual), reason: '$input/$output');
+      }
+    });
+  });
+
+  group('money on screen', () {
+    test('micro-dollars become cents rounding up', () {
+      expect(centsUp(0), 0);
+      expect(centsUp(1), 1);
+      expect(centsUp(10000), 1);
+      expect(centsUp(10001), 2);
+      expect(centsUp(-5), 0);
+    });
+
+    test('cents read as dollars with thousands marks', () {
+      expect(formatUsd(0), r'$0.00');
+      expect(formatUsd(5000), r'$50.00');
+      expect(formatUsd(4250), r'$42.50');
+      expect(formatUsd(123456789), r'$1,234,567.89');
+    });
+
+    test('per-million prices keep the decimals they need', () {
+      expect(formatPerMillion(2000000), r'$2.00');
+      expect(formatPerMillion(125000), r'$0.125');
+      expect(formatPerMillion(10000), r'$0.01');
+      expect(formatPerMillion(1), r'$0.000001');
+      expect(formatPerMillion(40000000), r'$40.00');
+    });
+  });
+}
