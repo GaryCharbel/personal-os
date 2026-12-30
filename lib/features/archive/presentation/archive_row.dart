@@ -15,6 +15,7 @@ IconData archiveKindIcon(ArchiveKind k) => switch (k) {
   ArchiveKind.note => Icons.sticky_note_2_rounded,
   ArchiveKind.habit => Icons.repeat_rounded,
   ArchiveKind.inbox => Icons.inbox_rounded,
+  ArchiveKind.finance => Icons.account_balance_wallet_rounded,
   ArchiveKind.archivedTask => Icons.inventory_2_rounded,
 };
 
