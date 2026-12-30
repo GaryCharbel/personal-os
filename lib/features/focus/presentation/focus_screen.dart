@@ -9,6 +9,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/repositories/focus_repository.dart';
 import '../application/focus.dart';
 import '../application/focus_actions.dart';
+import 'focus_history_card.dart';
 import 'focus_timer_card.dart';
 
 /// Space: pause or resume the running session.
@@ -17,8 +18,9 @@ class _PauseIntent extends Intent {
 }
 
 /// Focus: start a session (Pomodoro, custom or stopwatch, with or without a
-/// task), pause, count interruptions and stop it; today's sessions below.
-/// The list follows the Work/Personal view; the timer shows whatever runs.
+/// task), pause, count interruptions and stop it; today's sessions and
+/// the history below.
+/// Both follow the Work/Personal view; the timer shows whatever runs.
 class FocusScreen extends ConsumerStatefulWidget {
   const FocusScreen({super.key});
 
@@ -28,6 +30,7 @@ class FocusScreen extends ConsumerStatefulWidget {
 
 class _FocusScreenState extends ConsumerState<FocusScreen> {
   final _pageFocus = FocusNode(skipTraversal: true);
+  final _history = GlobalKey();
 
   @override
   void dispose() {
@@ -48,9 +51,11 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
         // A held key mustn't flip it back and forth.
         SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
             _PauseIntent(),
+        ...focusHistoryShortcuts,
       },
       child: Actions(
         actions: {
+          FocusHistoryIntent: FocusHistoryAction(ref, _history),
           _PauseIntent: _PauseAction(
             // Only when the page itself has the keyboard: a focused button
             // or field keeps Space for itself.
@@ -78,12 +83,17 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                     'is not an interruption. Ctrl+Shift+F starts or stops '
                     'from any page. Sessions under a minute are not saved. '
                     'A session still running when Personal OS closes is '
-                    'offered back at the next start. Today’s list follows '
-                    'the Work/Personal view.',
+                    'offered back at the next start. Today’s list and '
+                    'the history follow the Work/Personal view. Page Up / '
+                    'Page Down move through the history, Home comes back '
+                    'to now, D and W show it by day or week.',
               ),
               Expanded(
                 child: ListView(
                   key: const Key('focus-page'),
+                  // The history card is there however long today's list
+                  // is, so its keys can scroll to it.
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(100000),
                   // Room at the bottom, so a toast never covers the last
                   // session for good.
                   padding: const EdgeInsets.fromLTRB(
@@ -96,6 +106,8 @@ class _FocusScreenState extends ConsumerState<FocusScreen> {
                     FocusTimerCard(onSettled: _settle),
                     const SizedBox(height: Insets.lg),
                     const _TodayCard(),
+                    const SizedBox(height: Insets.lg),
+                    FocusHistoryCard(key: _history, onSettled: _settle),
                   ],
                 ),
               ),
