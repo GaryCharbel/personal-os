@@ -23,6 +23,17 @@ abstract final class AppPalette {
   static Color warningText({required bool isDark}) =>
       isDark ? warning : warningTextLight;
 
+  /// [danger] as text or an outline (a destructive button): darkened on the
+  /// light theme so it keeps its contrast.
+  static const dangerTextLight = Color(0xFFB42318);
+  static Color dangerText({required bool isDark}) =>
+      isDark ? danger : dangerTextLight;
+
+  /// A destructive button's fill (dark enough for white text in both
+  /// themes) and its text.
+  static const dangerFill = dangerTextLight;
+  static const onDanger = Color(0xFFFFFFFF);
+
   // Light mode counterparts.
   static const lightBackground = Color(0xFFEEF1F8);
   static const lightBackgroundAlt = Color(0xFFE2E7F2);
@@ -75,6 +86,20 @@ abstract final class AppPalette {
     LifeEnvironment.work => blue,
     LifeEnvironment.personal => violet,
   };
+
+  /// [environment] darkened for a pill on a light background, so its label
+  /// stays readable there.
+  static const workOnLight = Color(0xFF2E5599);
+  static const personalOnLight = Color(0xFF533794);
+
+  /// The colour of a Work/Personal pill in the current theme.
+  static Color environmentPill(LifeEnvironment e, {required bool isDark}) =>
+      isDark
+      ? environment(e)
+      : switch (e) {
+          LifeEnvironment.work => workOnLight,
+          LifeEnvironment.personal => personalOnLight,
+        };
 }
 
 /// Theme-dependent tokens for glass surfaces, exposed as a ThemeExtension so
@@ -119,6 +144,13 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
   /// over content (dialogs, menus, tooltips, floating panels), so nothing
   /// behind reads through.
   Color get solid => Color.alphaBlend(surfaceStrong, background);
+
+  /// The keyboard focus outline round buttons, pills and glass buttons: the
+  /// text colour, 16 to 18:1 on the page in both themes. Not the accent: the
+  /// user picks it (blue, violet, cyan, green, amber, rose), and several of
+  /// those fall to 1.5 to 3:1 on the light page and vanish round a button
+  /// filled in the accent.
+  Color get focusRing => textPrimary;
   final bool isDark;
 
   factory GlassTokens.build({

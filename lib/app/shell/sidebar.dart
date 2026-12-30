@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,17 +71,18 @@ class Sidebar extends ConsumerWidget {
                 _Brand(collapsed: compact),
                 const SizedBox(height: Insets.lg),
                 Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.zero,
+                  child: _PageList(
+                    activeId: appSections
+                        .where(_isActive)
+                        .map((s) => s.id)
+                        .firstOrNull,
                     children: [
-                      ...groups[SectionGroup.main]!.map(
-                        (s) => tile(s, compact),
-                      ),
+                      for (final s in groups[SectionGroup.main]!)
+                        (s.id, tile(s, compact)),
                       if (groups[SectionGroup.spaces]!.isNotEmpty) ...[
-                        _GroupLabel('SPACES', collapsed: compact),
-                        ...groups[SectionGroup.spaces]!.map(
-                          (s) => tile(s, compact),
-                        ),
+                        (null, _GroupLabel('SPACES', collapsed: compact)),
+                        for (final s in groups[SectionGroup.spaces]!)
+                          (s.id, tile(s, compact)),
                       ],
                     ],
                   ),
@@ -160,6 +162,199 @@ class _Brand extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// How tall the sidebar list's fade is at each edge: about half a row, so
+/// a row that ends on the edge stays crisp down to its middle and fades in
+/// its lower half, reading as going on rather than switched off.
+const sidebarFadeExtent = Insets.xl;
+
+/// How opaque the fade is halfway through it: low, so most of the fading
+/// happens in the outer half, close to the edge.
+const _fadeMidpoint = 0.35;
+
+/// The mask over the sidebar's list of pages, for a list [height] tall:
+/// opaque, fading out at the top by [top] and at the bottom by [bottom]
+/// (each 0 for none to 1 for fully clear at the edge). Only its opacity
+/// counts; it is drawn with [BlendMode.dstIn].
+LinearGradient sidebarEdgeFade({
+  required double height,
+  required double top,
+  required double bottom,
+}) {
+  final edge = height <= 0 ? 0.0 : (sidebarFadeExtent / height).clamp(0.0, 0.5);
+  const solid = Color(0xFF000000);
+  Color at(double fade, double opacity) =>
+      solid.withValues(alpha: 1 - fade * (1 - opacity));
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      at(top, 0),
+      at(top, _fadeMidpoint),
+      solid,
+      solid,
+      at(bottom, _fadeMidpoint),
+      at(bottom, 0),
+    ],
+    stops: [0, edge / 2, edge, 1 - edge, 1 - edge / 2, 1],
+  );
+}
+
+/// The scrolling list of pages. The open page is scrolled into view when the
+/// route changes or the window gets shorter, and a soft fade at the top or
+/// bottom edge shows there is more to scroll to that way.
+class _PageList extends StatefulWidget {
+  const _PageList({required this.activeId, required this.children});
+
+  /// The id of the open page's section, or null when none is open.
+  final String? activeId;
+
+  /// The rows in order, each with its section id (null for a label).
+  final List<(String?, Widget)> children;
+
+  @override
+  State<_PageList> createState() => _PageListState();
+}
+
+class _PageListState extends State<_PageList> {
+  /// A page revealed next to an edge is kept clear of its fade.
+  static const _fadeExtent = sidebarFadeExtent;
+
+  final _controller = ScrollController();
+  final _keys = <String, GlobalKey>{};
+  bool _moreAbove = false;
+  bool _moreBelow = false;
+  double? _viewport;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleReveal();
+  }
+
+  @override
+  void didUpdateWidget(_PageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeId != widget.activeId) _scheduleReveal();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _scheduleReveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    // A shorter window is noticed in a microtask after its frame, when
+    // nothing may ask for another one: ask, or the scroll waits for the
+    // next frame from any cause. During a build this asks for nothing:
+    // that frame already runs the callback.
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Scrolls as little as needed to show the open page whole, clear of the
+  /// fades where the list goes on past it.
+  void _reveal() {
+    if (!mounted || !_controller.hasClients) return;
+    final position = _controller.position;
+    _onMetrics(position);
+    final box = _keys[widget.activeId]?.currentContext?.findRenderObject();
+    final viewport = box == null ? null : RenderAbstractViewport.maybeOf(box);
+    if (box == null || viewport == null) return;
+    final atTop = viewport.getOffsetToReveal(box, 0).offset - _fadeExtent;
+    final atBottom = viewport.getOffsetToReveal(box, 1).offset + _fadeExtent;
+    var target = position.pixels;
+    if (target < atBottom) target = atBottom;
+    // When the row and both fades don't fit, its top wins.
+    if (target > atTop) target = atTop;
+    target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((target - position.pixels).abs() < 0.5) return;
+    if (context.reduceMotion) {
+      position.jumpTo(target);
+    } else {
+      position.animateTo(target, duration: Motion.medium, curve: Motion.curve);
+    }
+  }
+
+  /// Updates the fades and, when the list got shorter, reveals the open page.
+  void _onMetrics(ScrollMetrics metrics) {
+    final above = metrics.extentBefore > 0.5;
+    final below = metrics.extentAfter > 0.5;
+    if (above != _moreAbove || below != _moreBelow) {
+      setState(() {
+        _moreAbove = above;
+        _moreBelow = below;
+      });
+    }
+    final shrank =
+        _viewport != null && metrics.viewportDimension < _viewport! - 0.5;
+    _viewport = metrics.viewportDimension;
+    if (shrank) _scheduleReveal();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) {
+        if (n.depth == 0) _onMetrics(n.metrics);
+        return false;
+      },
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) {
+          if (n.depth == 0) _onMetrics(n.metrics);
+          return false;
+        },
+        child: SingleChildScrollView(
+          controller: _controller,
+          // Every row is built (there are a dozen), so the open one can be
+          // found and scrolled to even when it is far below the fold.
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (id, row) in widget.children)
+                id == null
+                    ? row
+                    : KeyedSubtree(
+                        key: _keys.putIfAbsent(id, GlobalKey.new),
+                        child: row,
+                      ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // The rows themselves fade out at an edge, into whatever the panel
+    // shows behind them, so the hint follows the theme. Painting only: it
+    // never takes a click.
+    final duration = context.motion(Motion.fast);
+    return TweenAnimationBuilder<double>(
+      key: const ValueKey('sidebar-fade-top'),
+      tween: Tween(end: _moreAbove ? 1 : 0),
+      duration: duration,
+      curve: Motion.curve,
+      child: list,
+      builder: (context, top, child) => TweenAnimationBuilder<double>(
+        key: const ValueKey('sidebar-fade-bottom'),
+        tween: Tween(end: _moreBelow ? 1 : 0),
+        duration: duration,
+        curve: Motion.curve,
+        child: child,
+        builder: (context, bottom, child) => ShaderMask(
+          key: const ValueKey('sidebar-fade-mask'),
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => sidebarEdgeFade(
+            height: bounds.height,
+            top: top,
+            bottom: bottom,
+          ).createShader(bounds),
+          child: child,
+        ),
+      ),
     );
   }
 }

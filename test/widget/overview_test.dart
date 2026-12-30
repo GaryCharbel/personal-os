@@ -239,6 +239,39 @@ void main() {
     });
   });
 
+  for (final scale in [1.5, 2.0]) {
+    testWidgets('at text size x$scale the tile labels are whole', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+      );
+      expect(tester.takeException(), isNull);
+      for (final (key, label) in [
+        ('tile-completed', 'Completed today'),
+        ('tile-remaining', 'Remaining today'),
+        ('tile-overdue', 'Overdue'),
+        ('tile-next-reminder', 'Next reminder'),
+        ('tile-percent', 'Today’s work'),
+      ]) {
+        final p = tester.renderObject<RenderParagraph>(
+          find.descendant(of: find.byKey(Key(key)), matching: find.text(label)),
+        );
+        expect(p.didExceedMaxLines, isFalse, reason: '"$label" is cut short');
+        expect(
+          p.size.height,
+          greaterThanOrEqualTo(p.getMaxIntrinsicHeight(p.size.width)),
+          reason: '"$label" is squeezed',
+        );
+      }
+    });
+  }
+
   testWidgets('wider: tiles stay balanced (3 + 2, not 4 + 1)', (tester) async {
     await pumpPersonalOs(
       tester,

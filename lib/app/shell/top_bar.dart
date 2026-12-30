@@ -104,7 +104,8 @@ class _PaletteButton extends StatelessWidget {
     final keys = paletteShortcutLabel(defaultTargetPlatform);
     final showKeys = MediaQuery.sizeOf(context).width >= _keysMinWidth;
     return Tooltip(
-      message: 'Go to a page (${keys.replaceAll(' + ', '+')})',
+      message:
+          'Find a page, task, project, note or habit (${keys.replaceAll(' + ', '+')})',
       child: Material(
         color: g.surface,
         shape: RoundedRectangleBorder(
@@ -115,20 +116,29 @@ class _PaletteButton extends StatelessWidget {
           key: const Key('open-palette'),
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: () => showCommandPalette(context),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.search_rounded, size: 18, color: g.textSecondary),
-                  if (showKeys) ...[
-                    const SizedBox(width: 2),
-                    KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+          child: FocusRing(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      size: 18,
+                      color: g.textSecondary,
+                    ),
+                    if (showKeys) ...[
+                      const SizedBox(width: 2),
+                      KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

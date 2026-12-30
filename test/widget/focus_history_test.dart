@@ -11,6 +11,8 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
@@ -21,6 +23,13 @@ import 'package:personal_os/features/focus/presentation/focus_history_card.dart'
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
+
+/// Deletes forever, the way the Archive does.
+Future<void> forever(AppDatabase db, EntityType type, String id) =>
+    ArchivePurgeRepository(
+      db,
+      AttachmentRepository(db, () async => Directory.systemTemp),
+    ).purge(type, id);
 
 void main() {
   late AppDatabase db;
@@ -339,7 +348,7 @@ void main() {
     expect(inside(list, 'Filed away'), findsOneWidget);
     expect(inside('focus-history-projects', 'Spring fair'), findsOneWidget);
     expect(inside('focus-history-projects', ' (deleted)'), findsOneWidget);
-    await tester.runAsync(() => tasks.purge([a]));
+    await tester.runAsync(() => forever(db, EntityType.task, a));
     await settleApp(tester);
     expect(inside(list, 'Old draft'), findsNothing);
     expect(inside(list, ' (deleted)'), findsOneWidget);

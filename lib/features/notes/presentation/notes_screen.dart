@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
@@ -44,7 +45,11 @@ class _KeyAction<T extends Intent> extends CallbackAction<T> {
 /// Every note as a card: pinned ones first, then the most recently edited.
 /// Follows the Work/Personal view; narrowed by the search and a tag.
 class NotesScreen extends ConsumerStatefulWidget {
-  const NotesScreen({super.key});
+  const NotesScreen({super.key, this.openNoteId});
+
+  /// A note to open to read as the page shows (a link from the palette);
+  /// if it's gone, the page says so.
+  final String? openNoteId;
 
   @override
   ConsumerState<NotesScreen> createState() => _NotesScreenState();
@@ -56,6 +61,48 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   );
   final _searchFocus = FocusNode();
   final _pageFocus = FocusNode(skipTraversal: true);
+
+  /// The latest link being opened: an earlier one still reading the
+  /// database gives way to it.
+  int _openToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _openLinkedSoon(widget.openNoteId);
+  }
+
+  @override
+  void didUpdateWidget(NotesScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.openNoteId != old.openNoteId) {
+      _openLinkedSoon(widget.openNoteId);
+    }
+  }
+
+  void _openLinkedSoon(String? id) {
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openLinked(id));
+  }
+
+  /// Opens note [id] to read, or says it's gone. The link is used up: the
+  /// address goes back to plain Notes, so the same note can be asked for
+  /// again.
+  Future<void> _openLinked(String id) async {
+    if (!mounted) return;
+    final token = ++_openToken;
+    final actions = NoteActions.of(context);
+    GoRouter.of(context).go('/notes');
+    final note = await ref.read(noteRepositoryProvider).getNote(id);
+    if (!mounted || token != _openToken) return;
+    if (note == null || note.deletedAt != null) {
+      actions.linkGone();
+      return;
+    }
+    // Something else is open on top: don't put the note over it.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    await showNoteEditor(context, note: note);
+  }
 
   @override
   void dispose() {

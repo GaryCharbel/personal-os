@@ -1,13 +1,24 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/services/focus_totals.dart';
 
 import '../helpers/test_db.dart';
+
+/// Deletes forever, the way the Archive does.
+Future<void> forever(AppDatabase db, EntityType type, String id) =>
+    ArchivePurgeRepository(
+      db,
+      AttachmentRepository(db, () async => Directory.systemTemp),
+    ).purge(type, id);
 
 void main() {
   late AppDatabase db;
@@ -131,8 +142,8 @@ void main() {
     expect((s.taskTitle, s.taskDeleted), ('Write the FAQ', true));
     expect((s.projectName, s.projectDeleted), ('Website relaunch', true));
 
-    await tasks.purge([t]);
-    await projects.purge(p);
+    await forever(db, EntityType.task, t);
+    await forever(db, EntityType.project, p);
     s = (await between()).single;
     expect((s.taskId, s.taskTitle, s.taskDeleted), (null, null, false));
     expect((s.projectId, s.projectName, s.projectDeleted), (null, null, false));
