@@ -343,6 +343,8 @@ class TaskActions {
       'Moved ${_count(ids.length)} to ${env.label}. Their projects, '
       'categories, tags and blocked-by links from the other side were '
       'removed.${movedAlongLine(along)}',
+      // Several sentences: it stays as long as an error does.
+      long: true,
     );
   }
 
@@ -560,6 +562,8 @@ class TaskActions {
       'Moved to ${env.label}. Its project, category, '
       '${task.environment.label.toLowerCase()} tags and blocked-by links '
       'were removed.${movedAlongLine(along)}',
+      // Several sentences: it stays as long as an error does.
+      long: true,
     );
   }
 
