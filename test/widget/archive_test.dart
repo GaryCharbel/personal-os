@@ -1723,6 +1723,40 @@ void main() {
       expect(find.textContaining('is no longer archived'), findsOneWidget);
     });
 
+    testWidgets('a failed unarchive logs the kind and id, never the title', (
+      tester,
+    ) async {
+      final logs = Directory(p.join(tmp.path, 'logs'));
+      await tester.runAsync(() => log.init(logs));
+      addTearDown(log.close);
+      final id = await archivedTask('Call Alex Doe', DateTime(2030, 3, 9));
+      // Every task update fails, the way a full disk would.
+      await db.customStatement(
+        'CREATE TRIGGER refuse_tasks BEFORE UPDATE ON tasks '
+        "BEGIN SELECT RAISE(ABORT, 'refused by test'); END",
+      );
+      await open(tester);
+      await tester.tap(
+        find.byKey(ValueKey('archive-restore-archivedTask:$id')),
+      );
+      await settleApp(tester);
+      expect(
+        find.textContaining('Couldn\'t unarchive “Call Alex Doe”'),
+        findsOneWidget,
+        reason: 'the toast still names it',
+      );
+      expect((await task(tester, id)).status, TaskStatus.archived);
+
+      await log.flush();
+      final written = File(
+        p.join(logs.path, 'personal_os.log'),
+      ).readAsStringSync();
+      expect(written, contains('archive action failed: unarchive'));
+      expect(written, contains('"kind":"archivedTask"'));
+      expect(written, contains('"id":"$id"'));
+      expect(written, isNot(contains('Alex Doe')));
+    });
+
     testWidgets('only archived tasks: no Empty button', (tester) async {
       await archivedTask('Pick a font', DateTime(2030, 3, 9));
       await open(tester);

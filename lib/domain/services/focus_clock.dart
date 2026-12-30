@@ -9,15 +9,40 @@ library;
 
 import '../models/enums.dart';
 
-/// The length of a Pomodoro block.
-const pomodoroMinutes = 25;
+/// The length of a Pomodoro block until another is chosen in Settings.
+const defaultPomodoroMinutes = 25;
+
+/// The Pomodoro lengths Settings accepts, in whole minutes.
+const pomodoroMinutesRange = (min: 5, max: 120);
+
+/// [text] as a Pomodoro length: whole minutes within
+/// [pomodoroMinutesRange] (spaces around it are ignored), or null when it
+/// isn't one.
+int? parsePomodoroMinutes(String text) {
+  final t = text.trim();
+  if (!RegExp(r'^[0-9]{1,4}$').hasMatch(t)) return null;
+  final minutes = int.parse(t);
+  return minutes >= pomodoroMinutesRange.min &&
+          minutes <= pomodoroMinutesRange.max
+      ? minutes
+      : null;
+}
+
+/// The Pomodoro length to use for a [stored] setting: itself when it's
+/// within [pomodoroMinutesRange], else [defaultPomodoroMinutes] (a
+/// settings file edited by hand can hold anything).
+int pomodoroLength(int stored) =>
+    stored >= pomodoroMinutesRange.min && stored <= pomodoroMinutesRange.max
+    ? stored
+    : defaultPomodoroMinutes;
 
 /// Custom sessions run from 1 minute to 10 hours.
 const customMinutesRange = (min: 1, max: 600);
 
 /// Whether [plannedMinutes] is a length a [mode] session can start with:
-/// any for a stopwatch (it has none), 25 for a Pomodoro, and within
-/// [customMinutesRange] for a custom block.
+/// any for a stopwatch (it has none), and within [customMinutesRange] for
+/// a Pomodoro (whose length Settings keeps within
+/// [pomodoroMinutesRange]) or a custom block.
 bool plannedLengthOk(FocusMode mode, int? plannedMinutes) => switch (mode) {
   FocusMode.stopwatch => true,
   FocusMode.pomodoro || FocusMode.custom =>

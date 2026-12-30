@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/utils/money.dart';
 import '../../../domain/models/enums.dart';
+import '../../../domain/services/focus_clock.dart';
 import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
 
@@ -22,13 +23,22 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
     text: ref.read(settingsProvider).currency,
   );
 
+  late final _pomodoro = TextEditingController(
+    text: '${pomodoroLength(ref.read(settingsProvider).pomodoroMinutes)}',
+  );
+
   /// Whether the currency typed isn't a code (it isn't saved until it is).
   bool _badCurrency = false;
+
+  /// Whether the Pomodoro length typed isn't one (it isn't saved until it
+  /// is).
+  bool _badPomodoro = false;
 
   @override
   void dispose() {
     _name.dispose();
     _currency.dispose();
+    _pomodoro.dispose();
     super.dispose();
   }
 
@@ -114,6 +124,52 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
                       ctrl.update((x) => x.copyWith(currency: code));
                     }
                   },
+                ),
+              ),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          title: 'Focus',
+          children: [
+            SettingRow(
+              label: 'Pomodoro length',
+              help:
+                  'How long a Pomodoro block runs on the Focus page, in '
+                  'whole minutes from ${pomodoroMinutesRange.min} to '
+                  '${pomodoroMinutesRange.max}. A session already running '
+                  'keeps the length it started with.',
+              control: SizedBox(
+                // Grows with the text size, so the message stays whole.
+                width: MediaQuery.textScalerOf(context).scale(200),
+                // Named for screen readers, which would otherwise hear only
+                // the number and "min".
+                child: Semantics(
+                  label: 'Pomodoro length',
+                  child: TextField(
+                    key: const Key('settings-pomodoro-minutes'),
+                    controller: _pomodoro,
+                    maxLength: 3,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      counterText: '',
+                      suffixText: 'min',
+                      errorMaxLines: 3,
+                      errorText: _badPomodoro
+                          ? 'Whole minutes, ${pomodoroMinutesRange.min} to '
+                                '${pomodoroMinutesRange.max}'
+                          : null,
+                    ),
+                    onChanged: (v) {
+                      final minutes = parsePomodoroMinutes(v);
+                      setState(() => _badPomodoro = minutes == null);
+                      if (minutes != null) {
+                        ctrl.update(
+                          (x) => x.copyWith(pomodoroMinutes: minutes),
+                        );
+                      }
+                    },
+                  ),
                 ),
               ),
             ),

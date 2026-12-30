@@ -16,7 +16,10 @@ String greetingFor(DateTime now) {
   return 'Good night';
 }
 
-/// Today's numbers: [completed] today; [remaining] = open tasks due today
+/// Today's numbers: [completed] = tasks finished today, by the same query
+/// and rule as Analytics (TaskRepository.watchCompletedBetween: archived
+/// finished tasks count, reopened and deleted ones don't); [remaining] =
+/// open tasks due today
 /// or on today's My Day list (not overdue); [overdue] = open and past due,
 /// by the same rule as Tasks (a timed task once its time has passed; a
 /// dated one from the next day). [percent] = completed share of all of
@@ -25,15 +28,18 @@ String greetingFor(DateTime now) {
 /// its list.
 typedef TodayStats = ({int completed, int remaining, int overdue, int percent});
 
-/// Pure: classifies [tasks] (as from watchDayTasks) at [now].
-TodayStats todayStatsOf(List<Task> tasks, DateTime now) {
+/// Pure: classifies the open ones of [tasks] (as from watchDayTasks) at
+/// [now]; [completed] is today's finished count, worked out elsewhere so
+/// it matches Analytics (finished tasks in [tasks] are skipped).
+TodayStats todayStatsOf(
+  List<Task> tasks,
+  DateTime now, {
+  required int completed,
+}) {
   final key = dayKey(now);
-  var completed = 0, remaining = 0, overdue = 0;
+  var remaining = 0, overdue = 0;
   for (final t in tasks) {
-    if (t.status == TaskStatus.completed) {
-      completed++;
-      continue;
-    }
+    if (!t.status.isOpen) continue;
     if (groupFor(t, now) == TaskGroup.overdue) {
       overdue++;
     } else if (t.dueAt != null || t.myDayDate == key) {
@@ -49,23 +55,48 @@ TodayStats todayStatsOf(List<Task> tasks, DateTime now) {
   );
 }
 
+/// How many tasks were finished today in the current Work/Personal view:
+/// the query Analytics counts its days with, over today's local bounds.
+final _finishedTodayProvider = StreamProvider<int>((ref) {
+  final today = ref.watch(todayProvider);
+  final end = DateTime(today.year, today.month, today.day + 1);
+  final env = ref.watch(environmentFilterProvider).environment;
+  return ref
+      .watch(taskRepositoryProvider)
+      .watchCompletedBetween(today, end)
+      .map(
+        (rows) => env == null
+            ? rows.length
+            : rows.where((r) => r.environment == env).length,
+      );
+});
+
 /// Today's numbers in the current Work/Personal view.
-final todayStatsProvider = StreamProvider<TodayStats>((ref) {
+final todayStatsProvider = StreamProvider<TodayStats>((ref) async* {
   final today = ref.watch(todayProvider);
   // Re-classified every minute: a timed task becomes overdue at its time.
   final now = ref.watch(nowProvider);
   final end = DateTime(today.year, today.month, today.day + 1);
   final env = ref.watch(environmentFilterProvider).environment;
-  return ref
-      .watch(taskRepositoryProvider)
+  final tasks = ref.watch(taskRepositoryProvider);
+  // The last use of ref: after an await this run may already be replaced.
+  final completed = await ref.watch(_finishedTodayProvider.future);
+  yield* tasks
       .watchDayTasks(today, end, dayKey(today))
       .map(
         (list) => todayStatsOf(
           env == null ? list : list.where((t) => t.environment == env).toList(),
           now,
+          completed: completed,
         ),
       );
 });
+
+/// Retries today's numbers and their finished count (after an error).
+void retryTodayStats(WidgetRef ref) {
+  ref.invalidate(_finishedTodayProvider);
+  ref.invalidate(todayStatsProvider);
+}
 
 /// The next reminder that will notify (title and time), or null.
 final nextReminderProvider = StreamProvider<({String title, DateTime at})?>(

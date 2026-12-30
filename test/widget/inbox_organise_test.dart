@@ -180,6 +180,58 @@ void main() {
     expect(focused()?.debugLabel, isNot(startsWith('inbox ')));
   });
 
+  testWidgets('organised from an unpicked row’s menu with the mouse: no row '
+      'is given the keyboard, cancelled or made', (tester) async {
+    final first = await add('First', ago: const Duration(minutes: 5));
+    final second = await add('Second', ago: const Duration(minutes: 10));
+    await open(tester);
+    final before = focused();
+
+    // Cancelled: the row isn't outlined.
+    await tester.tap(find.byKey(ValueKey('inbox-organise-$first')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-organise-note-$first')));
+    await settleApp(tester);
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(find.byKey(const Key('note-editor')), findsNothing);
+    expect(focused()?.debugLabel, isNot('inbox $first'));
+    expect(focused(), before);
+
+    // Made: the next row isn't outlined either.
+    await tester.tap(find.byKey(ValueKey('inbox-organise-$first')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-organise-note-$first')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('note-save')));
+    await settleApp(tester);
+    expect(row(first), findsNothing);
+    expect(focused()?.debugLabel, isNot('inbox $second'));
+    expect(focused(), before);
+  });
+
+  testWidgets('organised from the picked row’s menu with the mouse: the '
+      'next row takes the keyboard', (tester) async {
+    final first = await add('First', ago: const Duration(minutes: 5));
+    final second = await add('Second', ago: const Duration(minutes: 10));
+    await open(tester);
+    await pick(tester, 'First');
+    await tester.tap(find.byKey(ValueKey('inbox-organise-$first')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-organise-note-$first')));
+    await settleApp(tester);
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(focused()?.debugLabel, 'inbox $first');
+
+    await tester.tap(find.byKey(ValueKey('inbox-organise-$first')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(ValueKey('inbox-organise-note-$first')));
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('note-save')));
+    await settleApp(tester);
+    expect(row(first), findsNothing);
+    expect(focused()?.debugLabel, 'inbox $second');
+  });
+
   testWidgets('as a reminder with R, and as an event with E', (tester) async {
     await add('Call Alex Doe', ago: const Duration(minutes: 5));
     await add('Lunch with Alex Doe', ago: const Duration(minutes: 10));
