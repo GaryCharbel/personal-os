@@ -266,20 +266,18 @@ class FinanceRepository {
     return true;
   });
 
-  /// Brings a deleted transaction back. False when it no longer exists at
-  /// all.
+  /// Brings a deleted transaction back onto its month. False when it isn't
+  /// deleted (already back, or deleted for good): then nothing is written.
+  /// Deleting one forever is the Archive's (ArchivePurgeRepository).
   Future<bool> restore(String id) async {
-    final n = await (_db.update(_t)..where((t) => t.id.equals(id))).write(
-      const MoneyTransactionsCompanion(deletedAt: Value(null)),
-    );
+    final n =
+        await (_db.update(_t)
+              ..where((t) => t.id.equals(id) & t.deletedAt.isNotNull()))
+            .write(const MoneyTransactionsCompanion(deletedAt: Value(null)));
     return n > 0;
   }
 
-  /// Removes transaction [id] for good.
-  Future<void> purge(String id) =>
-      (_db.delete(_t)..where((t) => t.id.equals(id))).go();
-
-  /// Deleted transactions, the most recently deleted first.
+  /// Deleted transactions (the Archive's), the most recently deleted first.
   Stream<List<MoneyTransaction>> watchDeleted() =>
       (_db.select(_t)
             ..where((t) => t.deletedAt.isNotNull())

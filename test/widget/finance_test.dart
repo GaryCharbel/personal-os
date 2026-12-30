@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/sections.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 
@@ -686,9 +688,30 @@ void main() {
     await open(tester);
     await tester.tap(find.byKey(ValueKey('finance-delete-$id')));
     await settleApp(tester);
-    await tester.runAsync(() => finance.purge(id));
+    // Deleted forever from the Archive while the Undo was still shown.
+    await tester.runAsync(
+      () => ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => tmp),
+      ).purge(EntityType.finance, id),
+    );
     await tester.tap(find.text('Undo'));
     await settleApp(tester);
     expect(find.textContaining('removed for good'), findsOneWidget);
+  });
+
+  testWidgets('Undo after it was restored elsewhere: it is back, no error', (
+    tester,
+  ) async {
+    final id = await add(1000, category: 'Groceries');
+    await open(tester);
+    await tester.tap(find.byKey(ValueKey('finance-delete-$id')));
+    await settleApp(tester);
+    // Restored from the Archive while the Undo was still shown.
+    await tester.runAsync(() => finance.restore(id));
+    await tester.tap(find.text('Undo'));
+    await settleApp(tester);
+    expect(find.textContaining('removed for good'), findsNothing);
+    expect(find.byKey(ValueKey('finance-tx-$id')), findsOneWidget);
   });
 }
