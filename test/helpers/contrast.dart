@@ -7,11 +7,7 @@ import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/core/widgets/glass.dart';
 
-/// The WCAG contrast ratio of [a] against [b] (both opaque).
-double contrastRatio(Color a, Color b) {
-  final (la, lb) = (a.computeLuminance(), b.computeLuminance());
-  return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
-}
+export 'package:personal_os/core/theme/contrast.dart' show contrastRatio;
 
 /// How the page's ambient glows are counted behind a widget.
 enum Glows {
