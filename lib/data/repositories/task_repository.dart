@@ -1078,7 +1078,8 @@ class TaskRepository {
   }
 
   /// Moves tasks to the other environment, with their reminders and the
-  /// notes linked to them.
+  /// notes and calendar events (and those events' reminders) linked to
+  /// them.
   /// Project links and tags that belong to the old environment are dropped
   /// (environments never share them).
   Future<void> moveToEnvironment(
@@ -1122,6 +1123,32 @@ class TaskRepository {
       // its delivery depends only on its time, so the queue stays as is.
       await (_db.update(_db.reminders)..where((r) => r.taskId.equals(id)))
           .write(RemindersCompanion(environment: Value(env)));
+      // Its calendar events go with it, deleted ones too (an event is on
+      // its task's side), without the project that stays on the other
+      // side, and so do their reminders. Not an edit of the event.
+      final eventsLeaving = await (_db.select(
+        _db.events,
+      )..where((e) => e.taskId.equals(id) & e.projectId.isNotNull())).get();
+      await (_db.update(_db.events)..where((e) => e.taskId.equals(id))).write(
+        EventsCompanion(environment: Value(env), projectId: const Value(null)),
+      );
+      await (_db.update(_db.reminders)..where(
+            (r) => r.eventId.isInQuery(
+              _db.selectOnly(_db.events)
+                ..addColumns([_db.events.id])
+                ..where(_db.events.taskId.equals(id)),
+            ),
+          ))
+          .write(RemindersCompanion(environment: Value(env)));
+      for (final e in eventsLeaving) {
+        await _activity.log(
+          EntityType.event,
+          e.id,
+          'unlinked',
+          details: e.title,
+          projectId: e.projectId,
+        );
+      }
       // Its notes go with it (a note is on its task's side): without
       // the project and tags that stay on the other side. Each project a
       // note leaves says so in its history.

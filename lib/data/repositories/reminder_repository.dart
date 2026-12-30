@@ -953,6 +953,8 @@ class ReminderRepository {
   ///
   /// A task's reminder is on its task's side: one left on the other side
   /// (tasks moved before moves took their reminders along) follows its task.
+  /// Calendar events left behind the same way follow theirs
+  /// ([_repairEventSides]).
   Future<void> resyncAll() => _db.transaction(() async {
     for (final env in LifeEnvironment.values) {
       final tasksThere = _db.selectOnly(_db.tasks)
@@ -965,6 +967,7 @@ class ReminderRepository {
           ))
           .write(RemindersCompanion(environment: Value(env)));
     }
+    await _repairEventSides();
     final withReminder =
         await (_db.select(_db.events)..where(
               (e) => e.deletedAt.isNull() & e.reminderMinutesBefore.isNotNull(),
@@ -989,4 +992,55 @@ class ReminderRepository {
       await syncQueue(r.id);
     }
   });
+
+  /// Part of [resyncAll]: a linked calendar event is on its task's side,
+  /// or else its project's (tasks and projects moved before moves took
+  /// their events along left them on the old side). One whose project is
+  /// on the other side than its task leaves the project, which says so in
+  /// its history. Each event's reminders, deleted ones too, follow it.
+  /// Touches only rows that differ, so running it again changes nothing.
+  Future<void> _repairEventSides() async {
+    final taskSide = {
+      for (final t in await _db.select(_db.tasks).get()) t.id: t.environment,
+    };
+    final projectSide = {
+      for (final p in await _db.select(_db.projects).get()) p.id: p.environment,
+    };
+    final linked = await (_db.select(
+      _db.events,
+    )..where((e) => e.taskId.isNotNull() | e.projectId.isNotNull())).get();
+    for (final e in linked) {
+      final side = taskSide[e.taskId] ?? projectSide[e.projectId];
+      if (side == null) continue;
+      final project = projectSide[e.projectId];
+      final leaves = project != null && project != side;
+      if (side == e.environment && !leaves) continue;
+      await (_db.update(_db.events)..where((x) => x.id.equals(e.id))).write(
+        EventsCompanion(
+          environment: Value(side),
+          projectId: leaves ? const Value(null) : const Value.absent(),
+        ),
+      );
+      if (leaves) {
+        await _activity.log(
+          EntityType.event,
+          e.id,
+          'unlinked',
+          details: e.title,
+          projectId: e.projectId,
+        );
+      }
+    }
+    for (final env in LifeEnvironment.values) {
+      final eventsThere = _db.selectOnly(_db.events)
+        ..addColumns([_db.events.id])
+        ..where(_db.events.environment.equalsValue(env));
+      await (_db.update(_r)..where(
+            (r) =>
+                r.eventId.isInQuery(eventsThere) &
+                r.environment.equalsValue(env).not(),
+          ))
+          .write(RemindersCompanion(environment: Value(env)));
+    }
+  }
 }

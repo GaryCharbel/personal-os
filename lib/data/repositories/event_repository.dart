@@ -351,6 +351,17 @@ class EventRepository {
     if (changes.recurrence.present && changes.recurrence.value == null) {
       write = write.copyWith(skipped: const Value(null));
     }
+    // A linked event is on its task's side, or else its project's: the
+    // task or project may have moved while the editor was open.
+    if (changes.environment.present) {
+      write = await _onLinkedSide(
+        write,
+        taskId: changes.taskId.present ? changes.taskId.value : e.taskId,
+        projectId: changes.projectId.present
+            ? changes.projectId.value
+            : e.projectId,
+      );
+    }
     await (_db.update(_e)..where((e) => e.id.equals(id))).write(
       write.copyWith(updatedAt: Value(DateTime.now())),
     );
@@ -360,13 +371,40 @@ class EventRepository {
         id,
         log,
         details: changes.title.present ? changes.title.value : e.title,
-        projectId: changes.projectId.present
-            ? changes.projectId.value
+        projectId: write.projectId.present
+            ? write.projectId.value
             : e.projectId,
       );
     }
     await _syncReminder(id);
   });
+
+  /// [write] with the side of the event's task (or, without one, its
+  /// project) when that differs, and without a project from the other side
+  /// than its task. Unchanged when it links neither, or they're gone.
+  Future<EventsCompanion> _onLinkedSide(
+    EventsCompanion write, {
+    required String? taskId,
+    required String? projectId,
+  }) async {
+    final task = taskId == null
+        ? null
+        : await (_db.select(
+            _db.tasks,
+          )..where((t) => t.id.equals(taskId))).getSingleOrNull();
+    final project = projectId == null
+        ? null
+        : await (_db.select(
+            _db.projects,
+          )..where((p) => p.id.equals(projectId))).getSingleOrNull();
+    final side = task?.environment ?? project?.environment;
+    if (side == null) return write;
+    var out = write.copyWith(environment: Value(side));
+    if (project != null && project.environment != side) {
+      out = out.copyWith(projectId: const Value(null));
+    }
+    return out;
+  }
 
   /// Drag-and-drop reschedule: shifts the series/event keeping its duration.
   Future<void> reschedule(

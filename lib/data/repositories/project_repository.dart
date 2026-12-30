@@ -231,12 +231,13 @@ class ProjectRepository {
     activity: 'status → ${status.label}',
   );
 
-  /// Moves a project (and all its tasks, their reminders, and its notes) to
-  /// the other environment.
+  /// Moves a project (and all its tasks, their reminders, and its notes and
+  /// calendar events) to the other environment.
   /// A note is on its task's side: a note of the project whose task is not
   /// one of the project's stays with that task and leaves the project, and
   /// a note of one of its tasks comes along and leaves any other project.
-  /// Each project a note leaves says so in its history.
+  /// Calendar events follow the same rule ([_moveEvents]).
+  /// Each project a note or event leaves says so in its history.
   Future<void> moveToEnvironment(
     String id,
     LifeEnvironment env,
@@ -258,6 +259,7 @@ class ProjectRepository {
     await (_db.update(_db.reminders)
           ..where((r) => r.taskId.isInQuery(tasksOfProject)))
         .write(RemindersCompanion(environment: Value(env)));
+    await _moveEvents(id, env, tasksOfProject);
     // A note of the project linked to a task elsewhere stays with its task.
     final staying =
         await (_db.select(_db.notes)..where(
@@ -337,6 +339,75 @@ class ProjectRepository {
       const TasksCompanion(category: Value(null)),
     );
   });
+
+  /// Part of [moveToEnvironment], inside its transaction: the calendar
+  /// events of project [id] and of its tasks go to [env] with
+  /// their reminders, deleted ones too. An event is on its task's side: one
+  /// of the project for a task elsewhere stays with that task and leaves
+  /// the project, and one of its tasks filed under another project comes
+  /// along and leaves that project. Not an edit of the event.
+  Future<void> _moveEvents(
+    String id,
+    LifeEnvironment env,
+    BaseSelectStatement<TypedResult> tasksOfProject,
+  ) async {
+    final staying =
+        await (_db.select(_db.events)..where(
+              (e) =>
+                  e.projectId.equals(id) &
+                  e.taskId.isNotNull() &
+                  e.taskId.isNotInQuery(tasksOfProject),
+            ))
+            .get();
+    final leavingOther =
+        await (_db.select(_db.events)..where(
+              (e) =>
+                  e.taskId.isInQuery(tasksOfProject) &
+                  e.projectId.isNotNull() &
+                  e.projectId.equals(id).not(),
+            ))
+            .get();
+    if (staying.isNotEmpty) {
+      await (_db.update(_db.events)
+            ..where((e) => e.id.isIn(staying.map((s) => s.id))))
+          .write(const EventsCompanion(projectId: Value(null)));
+    }
+    await (_db.update(_db.events)..where((e) => e.projectId.equals(id))).write(
+      EventsCompanion(environment: Value(env)),
+    );
+    await (_db.update(_db.events)..where(
+          (e) =>
+              e.taskId.isInQuery(tasksOfProject) &
+              (e.projectId.isNull() | e.projectId.equals(id).not()),
+        ))
+        .write(
+          EventsCompanion(
+            environment: Value(env),
+            projectId: const Value(null),
+          ),
+        );
+    // Their reminders follow (the queue depends only on times).
+    await (_db.update(_db.reminders)..where(
+          (r) => r.eventId.isInQuery(
+            _db.selectOnly(_db.events)
+              ..addColumns([_db.events.id])
+              ..where(
+                _db.events.projectId.equals(id) |
+                    _db.events.taskId.isInQuery(tasksOfProject),
+              ),
+          ),
+        ))
+        .write(RemindersCompanion(environment: Value(env)));
+    for (final e in [...staying, ...leavingOther]) {
+      await _activity.log(
+        EntityType.event,
+        e.id,
+        'unlinked',
+        details: e.title,
+        projectId: e.projectId,
+      );
+    }
+  }
 
   Future<void> softDelete(String id) => _db.transaction(() async {
     final now = DateTime.now();
