@@ -53,12 +53,32 @@ ApiKeyProblem? keyProblem(String raw) {
 bool looksLikeAnthropicKey(String key) =>
     normalizeKey(key).startsWith('sk-ant-');
 
-/// [key] as Settings shows it once saved: its first 6 and last 4
-/// characters around a fixed run of dots (so the dots don't tell its
-/// length). A key too short for that shows only dots.
+/// The fixed run of dots that stands for the hidden part of a saved key.
+const maskDots = '••••••••';
+
+/// A key shorter than this shows only [maskDots].
+const _minMaskedLength = 12;
+
+/// [key] as Settings shows it once saved: at most its first 6 and last 4
+/// characters around [maskDots] (a fixed run, so the dots don't tell its
+/// length), and never more than a quarter of its characters in all: the
+/// end is shown first (up to 4), then the start. A key shorter than 12
+/// characters shows only dots.
 String maskKey(String key) {
-  const dots = '••••••••';
   final k = normalizeKey(key);
-  if (k.length < minApiKeyLength) return dots;
-  return '${k.substring(0, 6)}$dots${k.substring(k.length - 4)}';
+  if (k.length < _minMaskedLength) return maskDots;
+  final budget = k.length ~/ 4;
+  final tail = budget < 4 ? budget : 4;
+  final rest = budget - tail;
+  final head = rest < 6 ? rest : 6;
+  return '${k.substring(0, head)}$maskDots${k.substring(k.length - tail)}';
+}
+
+/// What a screen reader says for [masked] (from [maskKey]): "Saved key
+/// ending in" and its last 4 characters, or only "Saved key" when fewer
+/// are shown. Never the dots.
+String maskedKeyLabel(String masked) {
+  final at = masked.lastIndexOf(maskDots);
+  final tail = at < 0 ? '' : masked.substring(at + maskDots.length);
+  return tail.length >= 4 ? 'Saved key ending in $tail' : 'Saved key';
 }
