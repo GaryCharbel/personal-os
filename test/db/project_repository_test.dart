@@ -65,6 +65,42 @@ void main() {
     },
   );
 
+  test('moving a project drops blocked-by links to tasks that stay behind, '
+      'and keeps the ones between its own tasks', () async {
+    const work = LifeEnvironment.work;
+    final project = await projects.create(
+      name: 'Website relaunch',
+      environment: work,
+    );
+    final design = await tasks.create(
+      title: 'Design the home page',
+      environment: work,
+      projectId: project,
+    );
+    final build = await tasks.create(
+      title: 'Build the home page',
+      environment: work,
+      projectId: project,
+    );
+    final brief = await tasks.create(
+      title: 'Write the brief',
+      environment: work,
+    );
+    final launch = await tasks.create(title: 'Announce it', environment: work);
+    await tasks.addDependency(build, design); // both move: kept
+    await tasks.addDependency(design, brief); // brief stays: dropped
+    await tasks.addDependency(launch, build); // launch stays: dropped
+
+    await projects.moveToEnvironment(project, LifeEnvironment.personal);
+
+    expect((await tasks.watchDependencies(build).first).map((t) => t.id), [
+      design,
+    ]);
+    expect(await tasks.watchDependencies(design).first, isEmpty);
+    expect(await tasks.watchDependencies(launch).first, isEmpty);
+    expect(await tasks.watchBlockedIds().first, {build});
+  });
+
   test('progress counts completed and overdue tasks per project', () async {
     final projectId = await projects.create(
       name: 'Acme',
