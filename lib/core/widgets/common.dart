@@ -178,40 +178,42 @@ class EnvironmentToggle extends StatelessWidget {
     final options = includeAll
         ? EnvironmentFilter.values
         : const [EnvironmentFilter.work, EnvironmentFilter.personal];
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: g.surface,
-        borderRadius: BorderRadius.circular(Radii.md),
-        border: Border.all(color: g.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final o in options)
-            _Segment(
-              label: o.label.toUpperCase(),
-              selected: o == value,
-              color: switch (o) {
-                EnvironmentFilter.all => g.accent,
-                EnvironmentFilter.work => AppPalette.blue,
-                EnvironmentFilter.personal => AppPalette.violet,
-              },
-              onTap: () => onChanged(o),
-            ),
-        ],
-      ),
+    return _SegmentGroup<EnvironmentFilter>(
+      value: value,
+      onChanged: onChanged,
+      wrap: false,
+      segments: [
+        for (final o in options)
+          _SegmentSpec(
+            value: o,
+            label: o.label,
+            color: switch (o) {
+              EnvironmentFilter.all => g.accent,
+              EnvironmentFilter.work => AppPalette.blue,
+              EnvironmentFilter.personal => AppPalette.violet,
+            },
+          ),
+      ],
     );
   }
 }
 
 /// One option of a [SegmentToggle].
 class SegmentOption<T> {
-  const SegmentOption(this.value, this.label, {this.icon, this.tooltip});
+  const SegmentOption(
+    this.value,
+    this.label, {
+    this.icon,
+    this.tooltip,
+    this.enabled = true,
+  });
   final T value;
   final String label;
   final IconData? icon;
   final String? tooltip;
+
+  /// Off, the segment is dimmed, can't be picked, and the keys skip it.
+  final bool enabled;
 }
 
 /// A small segmented switch (same look as [EnvironmentToggle]), e.g. a view
@@ -230,39 +232,284 @@ class SegmentToggle<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final g = context.glass;
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: g.surface,
-        borderRadius: BorderRadius.circular(Radii.md),
-        border: Border.all(color: g.border),
-      ),
+    return _SegmentGroup<T>(
+      value: value,
+      onChanged: onChanged,
       // One line when it fits; with very large text it wraps rather than
       // overflow.
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (final o in options)
-            Tooltip(
-              message: o.tooltip ?? o.label,
-              child: Semantics(
-                button: true,
-                selected: o.value == value,
-                label: o.label,
-                // One clear label, not "Board" plus the upper-case text.
-                excludeSemantics: true,
-                onTap: () => onChanged(o.value),
-                child: _Segment(
-                  label: o.label.toUpperCase(),
-                  icon: o.icon,
-                  selected: o.value == value,
-                  color: g.accent,
-                  onTap: () => onChanged(o.value),
-                ),
-              ),
-            ),
-        ],
+      wrap: true,
+      segments: [
+        for (final o in options)
+          _SegmentSpec(
+            value: o.value,
+            label: o.label,
+            icon: o.icon,
+            tooltip: o.tooltip ?? o.label,
+            color: context.glass.accent,
+            enabled: o.enabled,
+          ),
+      ],
+    );
+  }
+}
+
+/// One segment as a [_SegmentGroup] draws it.
+class _SegmentSpec<T> {
+  const _SegmentSpec({
+    required this.value,
+    required this.label,
+    required this.color,
+    this.icon,
+    this.tooltip,
+    this.enabled = true,
+  });
+
+  final T value;
+
+  /// As a screen reader says it; shown in capitals.
+  final String label;
+  final Color color;
+  final IconData? icon;
+  final String? tooltip;
+  final bool enabled;
+}
+
+/// The segments of a toggle, run as one keyboard control, like a group of
+/// radio buttons: one Tab stop (the picked segment, or the first that can
+/// be picked when none is), Left and Right move to the next segment and
+/// pick it (going round at the ends; a held arrow picks once per press),
+/// Space and Enter pick the one with the keyboard. Switched-off segments
+/// are skipped. Any other key (Home and End too, which pages use, and any
+/// key held with Ctrl, Alt, Shift or the Windows key) goes on to the page,
+/// so its shortcuts keep working. A click picks without taking the
+/// keyboard, so the focus outline only ever shows for the keyboard. When
+/// the choice changes while the toggle has the keyboard (a click, or a page
+/// shortcut), the keyboard moves to the new choice, so the outline and the
+/// arrows go on from there.
+class _SegmentGroup<T> extends StatefulWidget {
+  const _SegmentGroup({
+    required this.value,
+    required this.segments,
+    required this.onChanged,
+    required this.wrap,
+  });
+
+  final T value;
+  final List<_SegmentSpec<T>> segments;
+  final ValueChanged<T> onChanged;
+
+  /// Whether the segments wrap onto more lines when they don't fit.
+  final bool wrap;
+
+  @override
+  State<_SegmentGroup<T>> createState() => _SegmentGroupState<T>();
+}
+
+class _SegmentGroupState<T> extends State<_SegmentGroup<T>> {
+  final _nodes = <FocusNode>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _fitNodes();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SegmentGroup<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _fitNodes();
+    if (widget.value != oldWidget.value) _followChoice(widget.value);
+  }
+
+  @override
+  void dispose() {
+    for (final n in _nodes) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// One focus node per segment.
+  void _fitNodes() {
+    while (_nodes.length < widget.segments.length) {
+      _nodes.add(FocusNode(debugLabel: 'segment ${_nodes.length}'));
+    }
+    while (_nodes.length > widget.segments.length) {
+      _nodes.removeLast().dispose();
+    }
+  }
+
+  /// While a segment has the keyboard, hands it to the one showing [value]
+  /// (when that one can be picked). Never takes the keyboard otherwise.
+  void _followChoice(T value) {
+    if (_focused == null) return;
+    final i = widget.segments.indexWhere((o) => o.value == value);
+    if (i < 0 || !widget.segments[i].enabled) return;
+    if (!_nodes[i].hasPrimaryFocus) _nodes[i].requestFocus();
+  }
+
+  /// A click: picks, and moves the keyboard along only if the toggle
+  /// already had it.
+  void _tapped(int i) {
+    _followChoice(widget.segments[i].value);
+    _pick(i);
+  }
+
+  /// The segment with the keyboard, if one has it.
+  int? get _focused {
+    final i = _nodes.indexWhere((n) => n.hasPrimaryFocus);
+    return i < 0 ? null : i;
+  }
+
+  /// The segment Tab lands on: the one with the keyboard, else the picked
+  /// one, else the first that can be picked (none when all are off).
+  int? get _tabStop {
+    final focused = _focused;
+    if (focused != null) return focused;
+    final s = widget.segments;
+    final picked = s.indexWhere((o) => o.value == widget.value);
+    if (picked >= 0 && s[picked].enabled) return picked;
+    final first = s.indexWhere((o) => o.enabled);
+    return first < 0 ? null : first;
+  }
+
+  /// The next segment that can be picked from [from], [step] at a time,
+  /// going round at the ends.
+  int? _next(int from, int step) {
+    final n = widget.segments.length;
+    for (var k = 1; k <= n; k++) {
+      final i = (from + step * k) % n;
+      if (widget.segments[i].enabled) return i;
+    }
+    return null;
+  }
+
+  void _pick(int i) {
+    final o = widget.segments[i];
+    if (!o.enabled || o.value == widget.value) return;
+    widget.onChanged(o.value);
+  }
+
+  void _moveTo(int i) {
+    _nodes[i].requestFocus();
+    _pick(i);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isShiftPressed ||
+        keys.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final at = _focused;
+    if (at == null) return KeyEventResult.ignored;
+    final forward = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
+    final int? to;
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowLeft:
+        // A held arrow picks once; its repeats are kept from the page.
+        if (event is KeyRepeatEvent) return KeyEventResult.handled;
+        final step = event.logicalKey == LogicalKeyboardKey.arrowRight
+            ? forward
+            : -forward;
+        to = _next(at, step);
+      case LogicalKeyboardKey.space ||
+          LogicalKeyboardKey.enter ||
+          LogicalKeyboardKey.numpadEnter:
+        // A held key picks once.
+        if (event is KeyDownEvent) _pick(at);
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
+    if (to != null) _moveTo(to);
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    final stop = _tabStop;
+    final segments = [
+      for (final (i, o) in widget.segments.indexed)
+        _segment(context, i, o, isStop: i == stop),
+    ];
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      role: SemanticsRole.radioGroup,
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        includeSemantics: false,
+        onKeyEvent: _onKey,
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: g.surface,
+            borderRadius: BorderRadius.circular(Radii.md),
+            border: Border.all(color: g.border),
+          ),
+          child: widget.wrap
+              ? Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: segments,
+                )
+              : Row(mainAxisSize: MainAxisSize.min, children: segments),
+        ),
+      ),
+    );
+  }
+
+  Widget _segment(
+    BuildContext context,
+    int i,
+    _SegmentSpec<T> o, {
+    required bool isStop,
+  }) {
+    final selected = o.value == widget.value;
+    Widget segment = _Segment(
+      label: o.label.toUpperCase(),
+      icon: o.icon,
+      selected: selected,
+      enabled: o.enabled,
+      color: o.color,
+      onTap: o.enabled ? () => _tapped(i) : null,
+    );
+    if (o.tooltip != null) {
+      segment = Tooltip(message: o.tooltip, child: segment);
+    }
+    return Focus(
+      focusNode: _nodes[i],
+      canRequestFocus: o.enabled,
+      // Only one segment is a Tab stop; the arrows reach the others.
+      skipTraversal: !isStop,
+      onFocusChange: (_) => setState(() {}),
+      // (Said below, on the segment's own node.)
+      includeSemantics: false,
+      child: Semantics(
+        container: true,
+        focusable: o.enabled,
+        focused: _nodes[i].hasFocus,
+        inMutuallyExclusiveGroup: true,
+        checked: selected,
+        enabled: o.enabled,
+        label: o.label,
+        // One clear label, not "Board" plus the upper-case text.
+        excludeSemantics: true,
+        onTap: o.enabled ? () => _tapped(i) : null,
+        // The shared focus outline, drawn outside the segment's edge.
+        child: FocusRing(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Radii.sm),
+          ),
+          child: segment,
+        ),
       ),
     );
   }
@@ -272,56 +519,64 @@ class _Segment extends StatelessWidget {
   const _Segment({
     required this.label,
     required this.selected,
+    required this.enabled,
     required this.color,
     required this.onTap,
     this.icon,
   });
   final String label;
   final bool selected;
+  final bool enabled;
   final Color color;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
     return MouseRegion(
-      cursor: SystemMouseCursors.click,
+      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
       child: GestureDetector(
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: context.motion(Motion.medium),
-          curve: Motion.curve,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected ? color.withValues(alpha: 0.2) : Colors.transparent,
-            borderRadius: BorderRadius.circular(Radii.sm),
-            border: Border.all(
+        child: Opacity(
+          // Switched off: dimmed.
+          opacity: enabled ? 1 : 0.4,
+          child: AnimatedContainer(
+            duration: context.motion(Motion.medium),
+            curve: Motion.curve,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
               color: selected
-                  ? color.withValues(alpha: 0.5)
+                  ? color.withValues(alpha: 0.2)
                   : Colors.transparent,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(
-                  icon,
-                  size: 15,
-                  color: selected ? g.textPrimary : g.textSecondary,
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                label,
-                style: context.text.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.8,
-                  color: selected ? g.textPrimary : g.textSecondary,
-                ),
+              borderRadius: BorderRadius.circular(Radii.sm),
+              border: Border.all(
+                color: selected
+                    ? color.withValues(alpha: 0.5)
+                    : Colors.transparent,
               ),
-            ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: 15,
+                    color: selected ? g.textPrimary : g.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: context.text.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: selected ? g.textPrimary : g.textSecondary,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
