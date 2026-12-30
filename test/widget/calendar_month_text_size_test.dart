@@ -11,6 +11,7 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/fonts.dart';
 import '../helpers/test_db.dart';
 
 /// The month view with larger text (an accessibility setting): the day
@@ -45,14 +46,7 @@ void main() {
 
   // The app's own font: how wide a day number or "+N" is decides what fits
   // beside what (the test font draws every letter a full square wide).
-  setUpAll(() async {
-    final loader = FontLoader('Inter');
-    for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold']) {
-      final bytes = File('assets/fonts/Inter-$w.ttf').readAsBytesSync();
-      loader.addFont(Future.value(ByteData.view(bytes.buffer)));
-    }
-    await loader.load();
-  });
+  setUpAll(loadAppFonts);
 
   setUp(() async {
     db = newTestDatabase();
@@ -118,10 +112,10 @@ void main() {
 
   final inMonth = [for (var d = 1; d <= 31; d++) DateTime(2026, 3, d)];
 
-  /// The weekday headers (short, "Mon", or one letter, "M").
+  /// The weekday headers (short, "Mon", or two letters, "Mo").
   const weekdays = {
     'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', //
-    'M', 'T', 'W', 'F', 'S',
+    'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su',
   };
   Finder headers() => find.descendant(
     of: find.byKey(const Key('calendar-month-grid')),
@@ -176,9 +170,10 @@ void main() {
             of: moreOf(d),
             matching: find.byType(Text),
           );
+          final n = items - shown;
           expect(
             tester.widget<Text>(more).data,
-            '+${items - shown}',
+            shown == 0 ? anyOf('+$n', n == 1 ? '1 item' : '$n items') : '+$n',
             reason: '$why: the "+N" counts what is not shown',
           );
           expectWhole(tester, more, cell, '$why +N');
@@ -224,8 +219,18 @@ void main() {
           }
         }
       }
-      if (size.height >= 1000) {
+      if (size.height >= 1000 || scale <= 1.5) {
         expect(chipsShown, greaterThan(0), reason: 'chips still fit');
+      }
+      if (scale <= 1.5) {
+        // One readable title on every day with something on it.
+        for (final d in inMonth) {
+          expect(
+            chipsIn(d).evaluate().length,
+            greaterThanOrEqualTo(1),
+            reason: '${dayKey(d)} shows no title',
+          );
+        }
       }
 
       // The weekday headers each on one line, whole, in their column.
@@ -284,6 +289,108 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  /// A day with five items (more than fit at large text).
+  final five = DateTime(2026, 3, 4);
+
+  for (final (scale, chips) in [(2.0, 2), (1.5, 3)]) {
+    testWidgets('1600x1000 at ${scale}x: a five-item day shows $chips '
+        'chip(s) and counts the rest', (tester) async {
+      await open(tester, const Size(1600, 1000), scale);
+      expect(count[dayKey(five)], 5);
+      expect(chipsIn(five), findsNWidgets(chips));
+      expect(
+        find.descendant(of: moreOf(five), matching: find.text('+${5 - chips}')),
+        findsOneWidget,
+      );
+    });
+  }
+
+  for (final scale in [2.25, 2.5]) {
+    testWidgets('1100x700 at ${scale}x: every cell holds its number, nothing '
+        'overflows', (tester) async {
+      await open(tester, const Size(1100, 700), scale);
+      expect(tester.takeException(), isNull);
+      for (final d in inMonth) {
+        final cell = tester.getRect(cellOf(d));
+        final number = find.descendant(
+          of: cellOf(d),
+          matching: find.text('${d.day}'),
+        );
+        expect(number, findsOneWidget, reason: dayKey(d));
+        final r = tester.getRect(number);
+        expect(r.height, greaterThan(0), reason: dayKey(d));
+        expect(r.top, greaterThanOrEqualTo(cell.top - 0.5), reason: dayKey(d));
+        expect(r.bottom, lessThanOrEqualTo(cell.bottom + 0.5));
+        expect(r.right, lessThanOrEqualTo(cell.right + 0.5));
+        // What isn't shown is still counted and reachable.
+        if (chipsIn(d).evaluate().length < count[dayKey(d)]!) {
+          expect(moreOf(d), findsOneWidget, reason: dayKey(d));
+        }
+      }
+    });
+  }
+
+  testWidgets('a tall, narrow window at 3x: where the count does not fit '
+      'beside the number it goes on its own line under the chips', (
+    tester,
+  ) async {
+    // (At 2.5x the count still fits beside the number here.)
+    await open(tester, const Size(1100, 1400), 3);
+    expect(tester.takeException(), isNull);
+    var ownLine = 0;
+    for (final d in inMonth) {
+      final more = moreOf(d);
+      if (more.evaluate().isEmpty) continue;
+      final cell = tester.getRect(cellOf(d));
+      final number = tester.getRect(
+        find.descendant(of: cellOf(d), matching: find.text('${d.day}')),
+      );
+      final r = tester.getRect(more);
+      expect(r.bottom, lessThanOrEqualTo(cell.bottom + 0.5), reason: dayKey(d));
+      expect(r.right, lessThanOrEqualTo(cell.right + 0.5), reason: dayKey(d));
+      if (r.top >= number.bottom) {
+        ownLine++;
+        // Under the last chip shown.
+        final chips = chipsIn(d).evaluate().toList();
+        if (chips.isNotEmpty) {
+          final last = tester.getRect(find.byWidget(chips.last.widget));
+          expect(r.top, greaterThanOrEqualTo(last.bottom), reason: dayKey(d));
+        }
+      }
+    }
+    expect(ownLine, greaterThan(0), reason: 'the own-line path was not used');
+  });
+
+  testWidgets('a day with no room for a chip says how many items it has, '
+      'or "+N" where that does not fit', (tester) async {
+    // A wide, short window at 2x: no chip fits under the number.
+    await open(tester, const Size(1600, 700), 2);
+    expect(tester.takeException(), isNull);
+    String label(DateTime d) => tester
+        .widget<Text>(
+          find.descendant(of: moreOf(d), matching: find.byType(Text)),
+        )
+        .data!;
+    String tip(DateTime d) => tester
+        .widget<Tooltip>(
+          find.ancestor(of: moreOf(d), matching: find.byType(Tooltip)).first,
+        )
+        .message!;
+
+    final one = DateTime(2026, 3, 5);
+    expect(count[dayKey(one)], 1);
+    for (final d in [five, one, busy]) {
+      expect(chipsIn(d), findsNothing, reason: dayKey(d));
+    }
+    expect(label(five), '5 items');
+    expect(tip(five), 'Show all 5 on 4 March');
+    expect(label(one), '1 item');
+    expect(tip(one), 'Show all 1 on 5 March');
+    // "12 items" is too wide beside the number.
+    expect(label(busy), '+12');
+    expect(tip(busy), 'Show all 12 on 11 March');
+  });
 
   for (final size in [const Size(1100, 700), const Size(1600, 1000)]) {
     testWidgets('${size.width.toInt()}x${size.height.toInt()} at normal size '

@@ -248,8 +248,9 @@ class _MonthViewState extends ConsumerState<_MonthView> {
         children: [
           LayoutBuilder(
             builder: (context, box) {
-              // "Mon", or "M" when a name doesn't fit its column (very
-              // large text): never broken over two lines.
+              // "Mon", or "Mo" when a name doesn't fit its column (very
+              // large text), as the side panel's month shows them: never
+              // broken over two lines.
               final week = days.take(7).toList();
               final column = box.maxWidth / 7;
               final short = week.any(
@@ -263,7 +264,9 @@ class _MonthViewState extends ConsumerState<_MonthView> {
               );
               Widget header(DateTime d) {
                 final text = Text(
-                  DateFormat(short ? 'EEEEE' : 'EEE').format(d),
+                  short
+                      ? DateFormat('E').format(d).substring(0, 2)
+                      : DateFormat('EEE').format(d),
                   textAlign: TextAlign.center,
                   maxLines: 1,
                   softWrap: false,
@@ -375,26 +378,44 @@ class _DayCell extends StatelessWidget {
   /// The number row's height at normal text size (and the least it is).
   static const _numberHeight = 22.0;
 
-  static TextStyle? _numberStyle(BuildContext context) =>
-      context.text.labelMedium?.copyWith(fontWeight: FontWeight.w800);
+  /// The day number's text style (before colour), drawn and measured with
+  /// it.
+  static TextStyle? _numberStyle(BuildContext context) => _tight(
+    context,
+    context.text.labelMedium?.copyWith(fontWeight: FontWeight.w800),
+  );
 
-  static TextStyle? _moreStyle(BuildContext context) =>
-      context.text.labelSmall?.copyWith(fontWeight: FontWeight.w800);
+  static TextStyle? _moreStyle(BuildContext context) => _tight(
+    context,
+    context.text.labelSmall?.copyWith(fontWeight: FontWeight.w800),
+  );
 
-  /// A chip's height at the current text size: its line of text with the
-  /// room it has at normal size, never less than [_chipHeight].
+  /// The room above and below a line of text in a chip or the number row:
+  /// less with larger text, so a chip still fits under the number.
+  static double _linePad(BuildContext context) => _largerText(context) ? 2 : 4;
+
+  /// A chip's height at the current text size: its line of text with a
+  /// little room, never less than [_chipHeight].
   static double chipHeightOf(BuildContext context) => math.max(
     _chipHeight,
-    _lineHeight(context, _ItemChip._titleStyle(context)) + 4,
+    _lineHeight(context, _ItemChip._titleStyle(context)) + _linePad(context),
   );
 
   /// The "+N" button's height: its line with a little room.
   static double _moreHeight(BuildContext context) =>
       _lineHeight(context, _moreStyle(context)) + 2;
 
-  /// The "+N" button's width.
-  static double _moreWidth(BuildContext context, int more) =>
-      _textWidth(context, '+$more', _moreStyle(context)) + 12;
+  /// The "+N" button's width with [label] in it.
+  static double _moreWidth(BuildContext context, String label) =>
+      _textWidth(context, label, _moreStyle(context)) + 12;
+
+  /// What the button for the items not shown can say, best first: with no
+  /// chip shown, "3 items" ("+3" alone reads oddly) or, where that doesn't
+  /// fit, "+3"; under shown chips, "+3".
+  List<String> _moreLabels(int shown) {
+    final more = items.length - shown;
+    return [if (shown == 0) more == 1 ? '1 item' : '$more items', '+$more'];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -428,8 +449,20 @@ class _DayCell extends StatelessWidget {
             builder: (context, box) {
               final layout = _layout(context, box);
               final shown = layout.shown;
-              final more = items.length - shown;
-              final moreButton = more > 0 ? _moreButton(context, more) : null;
+              final label = layout.more;
+              final moreButton = label == null
+                  ? null
+                  : _moreButton(context, label, shown: shown);
+              Widget number = _DayNumber(day: day, isToday: isToday);
+              if (layout.shrinkNumber) {
+                // Taller than the whole cell (huge text in a small window):
+                // made to fit rather than cut.
+                number = FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.topStart,
+                  child: number,
+                );
+              }
               return Opacity(
                 key: ValueKey('calendar-day-${dayKey(day)}'),
                 opacity: inMonth ? 1 : 0.5,
@@ -437,7 +470,7 @@ class _DayCell extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
-                      height: layout.numberHeight,
+                      height: layout.numberRow,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -452,13 +485,13 @@ class _DayCell extends StatelessWidget {
                                 context,
                                 listen: false,
                               ).read(calendarProvider.notifier).openDay(day),
-                              child: _DayNumber(day: day, isToday: isToday),
+                              child: number,
                             ),
                           ),
                           if (layout.shrinkMore && moreButton != null)
                             Expanded(
                               child: Align(
-                                alignment: Alignment.topRight,
+                                alignment: AlignmentDirectional.topEnd,
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   child: moreButton,
@@ -482,7 +515,13 @@ class _DayCell extends StatelessWidget {
                         ),
                       ),
                     if (layout.moreOnOwnLine && moreButton != null)
-                      Align(alignment: Alignment.centerLeft, child: moreButton),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: moreButton,
+                        ),
+                      ),
                   ],
                 ),
               );
@@ -521,69 +560,98 @@ class _DayCell extends StatelessWidget {
 
   /// How the day fills [box]: the number row and chip heights for the
   /// current text size (as at normal size, or taller), how many chips fit,
-  /// and where the "+N" goes. Every line goes to items; what doesn't fit is
-  /// counted beside the number, or, when the two don't fit side by side
-  /// (very large text), on a line of its own under the chips.
+  /// and what the button for the rest says and where it goes. Every line
+  /// goes to items; what doesn't fit is counted beside the number, or, when
+  /// the two don't fit side by side (very large text), on a line of its own
+  /// under the chips. The number row is never taller than the cell.
   ({
-    double numberHeight,
+    double numberRow,
     double chipHeight,
     int shown,
+    String? more,
     bool moreOnOwnLine,
     bool shrinkMore,
+    bool shrinkNumber,
   })
   _layout(BuildContext context, BoxConstraints box) {
     final chipHeight = chipHeightOf(context);
     final moreHeight = _moreHeight(context);
     final numberHeight = math.max(
       _numberHeight,
-      math.max(_lineHeight(context, _numberStyle(context)) + 4, moreHeight),
+      math.max(
+        _lineHeight(context, _numberStyle(context)) + _linePad(context),
+        moreHeight,
+      ),
     );
+    final shrinkNumber = numberHeight > box.maxHeight;
     int fit(double room) =>
         (room / (chipHeight + _gap)).floor().clamp(0, items.length);
-    final lines = fit(box.maxHeight - numberHeight);
-    final beside = (
-      numberHeight: numberHeight,
+    ({
+      double numberRow,
+      double chipHeight,
+      int shown,
+      String? more,
+      bool moreOnOwnLine,
+      bool shrinkMore,
+      bool shrinkNumber,
+    })
+    result(
+      int shown,
+      String? more, {
+      bool ownLine = false,
+      bool shrink = false,
+    }) => (
+      numberRow: math.min(numberHeight, box.maxHeight),
       chipHeight: chipHeight,
-      shown: lines,
-      moreOnOwnLine: false,
-      shrinkMore: false,
+      shown: shown,
+      more: more,
+      moreOnOwnLine: ownLine,
+      shrinkMore: shrink,
+      shrinkNumber: shrinkNumber,
     );
-    if (lines >= items.length) return beside;
+
+    final lines = fit(box.maxHeight - numberHeight);
+    if (lines >= items.length) return result(lines, null);
+    if (shrinkNumber) {
+      // Not even the number fits: the count beside it, made to fit too.
+      return result(0, _moreLabels(0).last, shrink: true);
+    }
     final numberWidth =
         _textWidth(context, '${day.day}', _numberStyle(context)) +
         (isToday ? 12 : 4);
-    if (numberWidth + _moreWidth(context, items.length - lines) <=
-        box.maxWidth) {
-      return beside;
+    for (final label in _moreLabels(lines)) {
+      if (numberWidth + _moreWidth(context, label) <= box.maxWidth) {
+        return result(lines, label);
+      }
     }
     final belowRoom = box.maxHeight - numberHeight - moreHeight;
     if (belowRoom >= 0) {
-      return (
-        numberHeight: numberHeight,
-        chipHeight: chipHeight,
-        shown: fit(belowRoom),
-        moreOnOwnLine: true,
-        shrinkMore: false,
+      final below = fit(belowRoom);
+      final labels = _moreLabels(below);
+      return result(
+        below,
+        labels.firstWhere(
+          (l) => _moreWidth(context, l) <= box.maxWidth,
+          orElse: () => labels.last,
+        ),
+        ownLine: true,
       );
     }
-    // No room for it anywhere at its size (text larger than double in the
-    // smallest window): beside the number, made to fit.
-    return (
-      numberHeight: numberHeight,
-      chipHeight: chipHeight,
-      shown: lines,
-      moreOnOwnLine: false,
-      shrinkMore: true,
-    );
+    // No room for it anywhere at its size (huge text in the smallest
+    // window): beside the number, made to fit.
+    return result(lines, _moreLabels(lines).last, shrink: true);
   }
 
-  /// "+N": how many more items the day has; opens the whole day.
-  Widget _moreButton(BuildContext context, int more) {
+  /// "+N" (or "N items" when no chip is shown): how many more items the
+  /// day has; opens the whole day.
+  Widget _moreButton(BuildContext context, String label, {required int shown}) {
     final g = context.glass;
+    final more = items.length - shown;
+    final on = DateFormat('d MMMM').format(day);
     return Tooltip(
-      message:
-          '$more more – show all ${items.length} '
-          'on ${DateFormat('d MMMM').format(day)}',
+      message: shown == 0
+          ? 'Show all ${items.length} on $on'
+          : '$more more – show all ${items.length} on $on',
       child: InkWell(
         key: ValueKey('calendar-more-${dayKey(day)}'),
         borderRadius: BorderRadius.circular(Radii.sm),
@@ -595,7 +663,7 @@ class _DayCell extends StatelessWidget {
             borderRadius: BorderRadius.circular(Radii.sm),
           ),
           child: Text(
-            '+$more',
+            label,
             maxLines: 1,
             softWrap: false,
             style: _moreStyle(context)?.copyWith(color: g.textPrimary),
@@ -614,17 +682,45 @@ double _lineHeight(BuildContext context, TextStyle? style) =>
 double _textWidth(BuildContext context, String text, TextStyle? style) =>
     _measure(context, text, style).width;
 
+/// Sizes already measured, by text and style, for one text size: the
+/// month's 42 cells ask the same few questions on every build, so each is
+/// measured once (a new text size starts afresh).
+(TextScaler, Map<(String, TextStyle?), Size>)? _measureMemo;
+
+/// The most sizes [_measureMemo] keeps before it starts afresh (titles
+/// come and go).
+const _measureMemoMax = 2000;
+
 Size _measure(BuildContext context, String text, TextStyle? style) {
-  final painter = TextPainter(
-    text: TextSpan(text: text, style: style),
-    textDirection: Directionality.of(context),
-    textScaler: MediaQuery.textScalerOf(context),
-    maxLines: 1,
-  )..layout();
-  final size = painter.size;
-  painter.dispose();
-  return size;
+  final scaler = MediaQuery.textScalerOf(context);
+  var memo = _measureMemo;
+  if (memo == null || memo.$1 != scaler || memo.$2.length >= _measureMemoMax) {
+    memo = (scaler, <(String, TextStyle?), Size>{});
+    _measureMemo = memo;
+  }
+  return memo.$2.putIfAbsent((text, style), () {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      // One line of text is as wide either way round.
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final size = painter.size;
+    painter.dispose();
+    return size;
+  });
 }
+
+/// Whether the text is set larger than normal (an accessibility setting).
+bool _largerText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(1) > 1;
+
+/// [style] with a tighter line (1.2 times the letter size) when the text is
+/// larger than normal, so a month cell still has room for a chip under the
+/// number; at normal size it is left exactly as it is.
+TextStyle? _tight(BuildContext context, TextStyle? style) =>
+    _largerText(context) ? style?.copyWith(height: 1.2) : style;
 
 /// [title] as it fits [maxWidth] on one line in [style], with larger text:
 /// whole, or as many whole words as fit followed by "…", so it is never
@@ -636,9 +732,7 @@ String _wholeWords(
   TextStyle? style,
   double maxWidth,
 ) {
-  if (MediaQuery.textScalerOf(context).scale(1) <= 1 || !maxWidth.isFinite) {
-    return title;
-  }
+  if (!_largerText(context) || !maxWidth.isFinite) return title;
   if (_textWidth(context, title, style) <= maxWidth) return title;
   final words = [
     for (final w in title.split(' '))
@@ -662,14 +756,20 @@ class _DayNumber extends StatelessWidget {
     final g = context.glass;
     final text = Text(
       '${day.day}',
-      style: context.text.labelMedium?.copyWith(
-        fontWeight: FontWeight.w800,
+      style: _DayCell._numberStyle(context)?.copyWith(
         color: isToday
             ? Theme.of(context).colorScheme.onPrimary
             : g.textPrimary,
       ),
     );
-    if (!isToday) return Padding(padding: const EdgeInsets.all(2), child: text);
+    if (!isToday) {
+      // [_DayCell._linePad] above and below, half on each side.
+      final v = _DayCell._linePad(context) / 2;
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2, vertical: v),
+        child: text,
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
@@ -699,8 +799,10 @@ class _ItemChip extends ConsumerWidget {
   final double height;
 
   /// Its title's text style (before colour).
-  static TextStyle? _titleStyle(BuildContext context) =>
-      context.text.labelSmall?.copyWith(fontWeight: FontWeight.w700);
+  static TextStyle? _titleStyle(BuildContext context) => _tight(
+    context,
+    context.text.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+  );
 
   final CalendarItem item;
 
@@ -774,10 +876,8 @@ class _ItemChip extends ConsumerWidget {
             Text(
               formats.compactTime(item.start),
               maxLines: 1,
-              style: context.text.labelSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: g.textSecondary,
-              ),
+              // The title's line, so it fits the chip at any text size.
+              style: _titleStyle(context)?.copyWith(color: g.textSecondary),
             ),
             const SizedBox(width: 3),
           ],
