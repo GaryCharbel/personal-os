@@ -89,4 +89,79 @@ void main() {
     expect(seen.first, 0);
     expect(seen.last, 700);
   });
+
+  test('a pending row reserves its worst case until it is finished', () async {
+    final id = await usage.recordPending(
+      model: 'sample-model',
+      feature: 'chat',
+      reservedMicros: 90000,
+      at: DateTime(2027, 1, 9),
+    );
+    expect(
+      await usage.monthSpend(from, to),
+      const MonthSpend(pendingMicros: 90000),
+    );
+    expect(
+      await usage.finish(
+        id,
+        status: AiUsageStatus.ok,
+        costMicros: 1234,
+        inputTokens: 40,
+        outputTokens: 33,
+        cacheReadTokens: 5,
+        cacheWriteTokens: 6,
+        model: 'sample-model-answered',
+        latencyMs: 820,
+      ),
+      isTrue,
+    );
+    expect(
+      await usage.monthSpend(from, to),
+      const MonthSpend(settledMicros: 1234),
+    );
+    final row = await db.select(db.aiUsage).getSingle();
+    expect(row.status, AiUsageStatus.ok);
+    expect(row.inputTokens, 40);
+    expect(row.outputTokens, 33);
+    expect(row.cacheReadTokens, 5);
+    expect(row.cacheWriteTokens, 6);
+    expect(row.model, 'sample-model-answered');
+    expect(row.feature, 'chat');
+    expect(row.latencyMs, 820);
+    expect(row.errorType, isNull);
+  });
+
+  test('a failure without usage keeps the counts at zero', () async {
+    final id = await usage.recordPending(
+      model: 'sample-model',
+      feature: 'chat',
+      reservedMicros: 90000,
+      at: DateTime(2027, 1, 9),
+    );
+    await usage.finish(
+      id,
+      status: AiUsageStatus.error,
+      costMicros: 90000,
+      errorType: 'cutOff',
+      latencyMs: 10,
+    );
+    final row = await db.select(db.aiUsage).getSingle();
+    expect(row.status, AiUsageStatus.error);
+    expect(row.costMicros, 90000);
+    expect(row.inputTokens, 0);
+    expect(row.model, 'sample-model');
+    expect(row.errorType, 'cutOff');
+  });
+
+  test('finishing a row that is gone says so', () async {
+    expect(
+      await usage.finish(
+        'missing',
+        status: AiUsageStatus.ok,
+        costMicros: 1,
+        latencyMs: 1,
+      ),
+      isFalse,
+    );
+  });
 }
