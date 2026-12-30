@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show protected;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -8,12 +9,35 @@ import '../../domain/services/key_store_errors.dart';
 /// Where the Anthropic API key lives: the operating system's key store,
 /// and nowhere else (never the settings row, the database, a backup or the
 /// log). Tests use an in-memory fake.
+///
+/// A saved key is locked until it's deleted: the only way in is
+/// [saveIfAbsent], which never writes over a saved key. Implementations
+/// extend this class (so they share that check) and supply [writeEntry].
 abstract class SecretStore {
   /// The saved key, or null when none is saved.
   Future<String?> read();
 
-  /// Saves [key], replacing any saved before.
-  Future<void> write(String key);
+  /// Saves [key] unless a key is already saved. Returns null when [key]
+  /// was saved, or the key already saved (and nothing was written). A
+  /// saved key the store had to clear because it couldn't be read (Windows
+  /// deletes a file it can't decrypt) counts as none; any other failure to
+  /// check is thrown, with nothing written.
+  Future<String?> saveIfAbsent(String key) async {
+    String? existing;
+    try {
+      existing = await read();
+    } on SecretStoreException catch (e) {
+      if (!e.failure.clearsEntry) rethrow;
+      existing = null;
+    }
+    if (existing != null && existing.isNotEmpty) return existing;
+    await writeEntry(key);
+    return null;
+  }
+
+  /// Writes [key] over whatever is saved. Only [saveIfAbsent] calls it.
+  @protected
+  Future<void> writeEntry(String key);
 
   /// Forgets the saved key. Nothing saved is not an error.
   Future<void> delete();
@@ -83,7 +107,7 @@ KeyStoreFailure secretStoreFailureOf(
 /// app's support folder; on macOS, the Keychain; on Linux, the system
 /// keyring (Secret Service: GNOME Keyring, KWallet). Every failure comes
 /// out as a [SecretStoreException].
-class SecureStorageSecretStore implements SecretStore {
+class SecureStorageSecretStore extends SecretStore {
   SecureStorageSecretStore({
     FlutterSecureStorage? storage,
     KeyStorePlatform? platform,
@@ -121,7 +145,8 @@ class SecureStorageSecretStore implements SecretStore {
   }
 
   @override
-  Future<void> write(String key) async {
+  @protected
+  Future<void> writeEntry(String key) async {
     try {
       await _storage.write(key: entry, value: key);
     } on Object catch (e) {

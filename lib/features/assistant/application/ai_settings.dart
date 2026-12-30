@@ -115,28 +115,16 @@ class SavedKeyController extends AsyncNotifier<String?> {
   }
 
   /// Saves [key] (already checked with [keyProblem]) in the store, unless
-  /// a key is already saved there: a saved key is locked until it's
-  /// deleted, so nothing overwrites it. False when refused (nothing is
-  /// written, and the saved key shows again). A saved key the store had to
-  /// clear because it couldn't be read counts as none.
+  /// a key is already saved there ([SecretStore.saveIfAbsent]): a saved key
+  /// is locked until it's deleted, so nothing overwrites it. False when
+  /// refused (nothing is written, and the saved key shows again).
   Future<bool> save(String key) async {
-    final store = ref.read(secretStoreProvider);
-    final String? existing;
-    try {
-      existing = await store.read();
-    } on SecretStoreException catch (e) {
-      if (!e.failure.clearsEntry) rethrow;
-      return _write(key);
-    }
-    if (existing != null && existing.isNotEmpty) {
-      if (ref.mounted) state = AsyncData(maskKey(existing));
+    final existing = await ref.read(secretStoreProvider).saveIfAbsent(key);
+    if (!ref.mounted) return existing == null;
+    if (existing != null) {
+      state = AsyncData(maskKey(existing));
       return false;
     }
-    return _write(key);
-  }
-
-  Future<bool> _write(String key) async {
-    await ref.read(secretStoreProvider).write(key);
     ref.read(keyClearedProvider.notifier).set(false);
     state = AsyncData(maskKey(key));
     return true;

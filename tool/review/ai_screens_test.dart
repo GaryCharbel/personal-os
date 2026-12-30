@@ -41,7 +41,7 @@ const outDir = String.fromEnvironment(
 /// Made up: it looks nothing like a real key.
 const sampleKey = 'sample-key-not-real';
 
-class _MemoryStore implements SecretStore {
+class _MemoryStore extends SecretStore {
   _MemoryStore(this.value, {this.unreadable = false});
   String? value;
 
@@ -60,7 +60,7 @@ class _MemoryStore implements SecretStore {
   }
 
   @override
-  Future<void> write(String key) async => value = key;
+  Future<void> writeEntry(String key) async => value = key;
 
   @override
   Future<void> delete() async => value = null;

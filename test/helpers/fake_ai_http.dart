@@ -100,7 +100,7 @@ class FakeAiHttp {
 /// failure that clears the entry, forgets the key first, as Windows does
 /// with a file it can't decrypt). A write waits for [writeGate] when one
 /// is set.
-class FakeSecretStore implements SecretStore {
+class FakeSecretStore extends SecretStore {
   FakeSecretStore([this.value]);
 
   String? value;
@@ -122,7 +122,7 @@ class FakeSecretStore implements SecretStore {
   }
 
   @override
-  Future<void> write(String key) async {
+  Future<void> writeEntry(String key) async {
     if (failing != null) throw failing!;
     await writeGate?.future;
     writes++;
