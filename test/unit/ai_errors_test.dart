@@ -149,6 +149,7 @@ void main() {
           status: _statusFor(k),
           offline: k == AiFailureKind.offline,
           timedOut: k == AiFailureKind.timeout,
+          cutOff: k == AiFailureKind.cutOff,
         );
         expect(f.kind, k, reason: '$k');
         expect(f.stopsSpending, k == AiFailureKind.billing, reason: '$k');
@@ -161,6 +162,7 @@ void main() {
           status: _statusFor(k),
           offline: k == AiFailureKind.offline,
           timedOut: k == AiFailureKind.timeout,
+          cutOff: k == AiFailureKind.cutOff,
         ).message;
         expect(m.split('. ').length, greaterThanOrEqualTo(2), reason: m);
         expect(m.toLowerCase(), isNot(contains('something went wrong')));
@@ -238,5 +240,6 @@ int? _statusFor(AiFailureKind k) => switch (k) {
   AiFailureKind.intercepted => 302,
   AiFailureKind.timeout => null,
   AiFailureKind.offline => null,
+  AiFailureKind.cutOff => null,
   AiFailureKind.unknown => 418,
 };
