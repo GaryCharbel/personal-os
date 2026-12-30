@@ -234,10 +234,17 @@ enum CalendarView {
 /// or day containing it).
 typedef CalendarState = ({CalendarView view, DateTime focus});
 
+/// A focus on today moves to the new day at midnight (keeping the view); a
+/// day, week or month the user moved to stays.
 class CalendarController extends Notifier<CalendarState> {
   @override
-  CalendarState build() =>
-      (view: CalendarView.month, focus: ref.read(todayProvider));
+  CalendarState build() {
+    // Listened, not watched: a rebuild would drop where the user went.
+    ref.listen(todayProvider, (was, today) {
+      if (was != null && state.focus.isSameDay(was)) show(today);
+    });
+    return (view: CalendarView.month, focus: ref.read(todayProvider));
+  }
 
   void setView(CalendarView view) => state = (view: view, focus: state.focus);
 

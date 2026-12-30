@@ -101,17 +101,20 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
     _focusAfter(next);
   }
 
-  /// Opens [kind]'s editor filled in from [item]. Once it's made, the
-  /// keyboard moves to the row that takes its place; when cancelled, it
-  /// goes back to [item]'s row.
+  /// Opens [kind]'s editor filled in from [item]. When the keyboard was on
+  /// its row (or a button in it) before ([hadFocus]), it moves to the row
+  /// that takes its place once it's made, or goes back to [item]'s row when
+  /// cancelled. Organised from an unpicked row's menu with the mouse, focus
+  /// stays where it was, as with Delete.
   Future<void> _organise(
     InboxItem item,
     OrganiseKind kind,
-    List<InboxItem> items,
-  ) async {
+    List<InboxItem> items, {
+    required bool hadFocus,
+  }) async {
     final next = _after(item, items);
     final left = await showOrganise(context, item, kind);
-    if (!mounted) return;
+    if (!hadFocus || !mounted) return;
     _focusAfter(left ? next : item);
   }
 
@@ -215,8 +218,12 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                             item: items[i],
                             focusNode: _focusOf(items[i].id),
                             onDelete: () => _delete(items[i], items),
-                            onOrganise: (kind) =>
-                                _organise(items[i], kind, items),
+                            onOrganise: (kind, hadFocus) => _organise(
+                              items[i],
+                              kind,
+                              items,
+                              hadFocus: hadFocus,
+                            ),
                           ),
                         ),
                 ),
@@ -244,7 +251,9 @@ class _InboxRow extends ConsumerStatefulWidget {
   final InboxItem item;
   final FocusNode focusNode;
   final VoidCallback onDelete;
-  final ValueChanged<OrganiseKind> onOrganise;
+
+  /// Called with the kind, and whether the row had the keyboard first.
+  final void Function(OrganiseKind kind, bool hadFocus) onOrganise;
 
   @override
   ConsumerState<_InboxRow> createState() => _InboxRowState();
@@ -279,7 +288,8 @@ class _InboxRowState extends ConsumerState<_InboxRow> {
               !keys.isShiftPressed) {
             for (final kind in OrganiseKind.values) {
               if (event.logicalKey == organiseKey(kind)) {
-                widget.onOrganise(kind);
+                // (a key here: the row has the keyboard)
+                widget.onOrganise(kind, true);
                 return KeyEventResult.handled;
               }
             }
@@ -367,7 +377,11 @@ class _InboxRowState extends ConsumerState<_InboxRow> {
                     ),
                   ),
                   const SizedBox(width: Insets.sm),
-                  OrganiseMenu(item: item, onPick: widget.onOrganise),
+                  OrganiseMenu(
+                    item: item,
+                    rowFocus: widget.focusNode,
+                    onPick: widget.onOrganise,
+                  ),
                   IconButton(
                     key: ValueKey('inbox-delete-${item.id}'),
                     tooltip: 'Delete (Del)',

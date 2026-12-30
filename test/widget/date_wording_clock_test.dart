@@ -364,4 +364,16 @@ void main() {
     await passMidnight(tester);
     expect(nextReminder('Today'), findsOneWidget);
   });
+
+  testWidgets('calendar page: a month on today turns to the new month', (
+    tester,
+  ) async {
+    await pumpApp(tester, location: '/calendar');
+    await setClock(tester, DateTime(_year, 3, 31, 23, 58));
+    final label = find.byKey(const Key('calendar-month'));
+    expect(tester.widget<Text>(label).data, 'March $_year');
+
+    await setClock(tester, DateTime(_year, 4, 1, 0, 1));
+    expect(tester.widget<Text>(label).data, 'April $_year');
+  });
 }

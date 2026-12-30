@@ -139,13 +139,26 @@ Future<bool> showOrganise(
 /// The row's Organise button: a menu of what the item can become, each
 /// with its key.
 class OrganiseMenu extends StatelessWidget {
-  const OrganiseMenu({super.key, required this.item, required this.onPick});
+  const OrganiseMenu({
+    super.key,
+    required this.item,
+    required this.rowFocus,
+    required this.onPick,
+  });
 
   final InboxItem item;
-  final ValueChanged<OrganiseKind> onPick;
+
+  /// The row's focus, noted when the menu opens.
+  final FocusNode rowFocus;
+
+  /// Called with the kind picked, and whether the keyboard was in the row
+  /// (on it or one of its buttons) when the menu opened. By the time a kind
+  /// is picked the menu still holds the keyboard, so it can't be asked then.
+  final void Function(OrganiseKind kind, bool hadFocus) onPick;
 
   /// Opens the menu under the button.
   Future<void> _open(BuildContext context) async {
+    final hadFocus = rowFocus.hasFocus;
     final button = context.findRenderObject()! as RenderBox;
     final overlay =
         Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
@@ -182,7 +195,7 @@ class OrganiseMenu extends StatelessWidget {
           ),
       ],
     );
-    if (kind != null) onPick(kind);
+    if (kind != null) onPick(kind, hadFocus);
   }
 
   @override
