@@ -25,7 +25,7 @@ final _openIn = Expando<bool>('command palette open');
 Future<void> showCommandPalette(BuildContext context) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   if (_openIn[navigator] == true) return;
-  if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+  if (!isTopRoute(context)) return;
   _openIn[navigator] = true;
   PaletteItem? picked;
   try {
