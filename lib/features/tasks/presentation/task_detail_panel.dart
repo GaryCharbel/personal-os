@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/attachment_repository.dart';
@@ -1003,7 +1004,7 @@ class _ProjectPicker extends ConsumerWidget {
   }
 
   Future<String?> _createProject(BuildContext context, WidgetRef ref) async {
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (dialogContext) => _withAppTheme(
         context,
@@ -1422,7 +1423,7 @@ class _DependenciesEditor extends ConsumerWidget {
 
   Future<void> _add(BuildContext context, List<Task> current) async {
     final actions = TaskActions.of(context);
-    final picked = await showDialog<Task>(
+    final picked = await showAppDialog<Task>(
       context: context,
       builder: (_) => _withAppTheme(
         context,
@@ -1539,7 +1540,7 @@ class _RepeatButton extends ConsumerWidget {
             ? () async {
                 final messenger = ScaffoldMessenger.of(context);
                 final repo = ref.read(taskRepositoryProvider);
-                final result = await showDialog<RepeatResult>(
+                final result = await showAppDialog<RepeatResult>(
                   context: context,
                   builder: (_) => _withAppTheme(
                     context,

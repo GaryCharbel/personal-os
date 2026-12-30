@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../application/palette.dart';
@@ -28,7 +29,7 @@ Future<void> showCommandPalette(BuildContext context) async {
   _openIn[navigator] = true;
   PaletteItem? picked;
   try {
-    picked = await showDialog<PaletteItem>(
+    picked = await showAppDialog<PaletteItem>(
       context: context,
       // A strong scrim: the page behind stays visible but not readable
       // enough to distract.

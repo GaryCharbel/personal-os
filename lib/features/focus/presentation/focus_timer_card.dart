@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -110,7 +111,7 @@ class _SetupState extends ConsumerState<_Setup> {
 
   Future<void> _pickTask(LifeEnvironment env) async {
     final setup = ref.read(focusSetupProvider);
-    final picked = await showDialog<Task>(
+    final picked = await showAppDialog<Task>(
       context: context,
       builder: (_) => TaskPickerDialog(
         environment: env,
