@@ -8,16 +8,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/theme/app_colors.dart';
 import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/projects/presentation/projects_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 import 'package:personal_os/services/logger.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -426,6 +430,52 @@ void main() {
       await settleApp(tester);
       expect(find.byKey(const Key('projects-empty')), findsOneWidget);
     });
+
+    for (final size in [const Size(1440, 900), const Size(1100, 700)]) {
+      // The default glass and none at all.
+      for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+        testWidgets('a late project’s status reads in the light theme '
+            '(${size.width.toInt()}x${size.height.toInt()}, glass $glass)', (
+          tester,
+        ) async {
+          final id = await projects.create(
+            name: 'Website relaunch',
+            environment: LifeEnvironment.work,
+            deadline: today.addDays(-2),
+          );
+          await pumpPersonalOs(
+            tester,
+            db: db,
+            dataDir: tmp,
+            location: '/projects',
+            size: size,
+            settings: AppSettings(
+              themeMode: AppThemeMode.light,
+              glassIntensity: glass,
+            ),
+          );
+          final status = (await get(tester, id)).status.label;
+          await tester.tap(find.byKey(ValueKey('project-open-$id')));
+          await settleApp(tester);
+          final pill = find.ancestor(
+            of: find.descendant(
+              of: find.byType(PageHeader),
+              matching: find.text(status),
+            ),
+            matching: find.byType(Pill),
+          );
+          expect(tester.widget<Pill>(pill).color, AppPalette.warning);
+          // It sits on the page itself, in the header: measured against the
+          // page's glows as painted there.
+          expectReadablePill(
+            tester,
+            status,
+            within: find.byType(PageHeader),
+            glows: Glows.asPainted,
+          );
+        });
+      }
+    }
 
     testWidgets('fits the smallest window', (tester) async {
       final id = await seeded();

@@ -68,10 +68,11 @@ class TaskRow extends ConsumerWidget {
           task.status == TaskStatus.inbox)
         Pill(label: task.status.label, color: AppPalette.cyan),
       if (blocked)
-        const Pill(
+        Pill(
           icon: Icons.lock_clock_rounded,
           label: 'Blocked',
           color: AppPalette.warning,
+          textColor: AppPalette.warningText(isDark: g.isDark),
         ),
       if (task.recurrence != null)
         const Pill(icon: Icons.repeat_rounded, label: 'Repeats'),

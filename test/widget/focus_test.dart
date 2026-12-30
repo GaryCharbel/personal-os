@@ -12,11 +12,13 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/focus/application/focus.dart';
 import 'package:personal_os/features/focus/application/focus_history.dart';
 import 'package:personal_os/features/focus/presentation/focus_screen.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -44,12 +46,14 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1440, 900),
     String location = '/focus',
+    AppSettings settings = const AppSettings(),
   }) => pumpPersonalOs(
     tester,
     db: db,
     dataDir: tmp,
     size: size,
     location: location,
+    settings: settings,
     overrides: [
       focusClockProvider.overrideWithValue(() => clock),
       todayProvider.overrideWithValue(day),
@@ -131,6 +135,47 @@ void main() {
     expect(find.text('1 interruption'), findsOneWidget);
     expect(find.byKey(const Key('focus-today-total')), findsOneWidget);
   });
+
+  for (final mode in [AppThemeMode.light, AppThemeMode.dark]) {
+    // The default glass and none at all (the palest card).
+    for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+      testWidgets('the interruption labels and the paused caption are '
+          'readable (${mode.name} theme, glass $glass)', (tester) async {
+        // A finished session with two interruptions, then one running with
+        // one, paused.
+        final done = await focus.start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: LifeEnvironment.work,
+        );
+        await focus.addInterruption(done);
+        await focus.addInterruption(done);
+        clock = clock.add(const Duration(minutes: 25));
+        await focus.stop(done);
+        final now = await focus.start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: LifeEnvironment.work,
+        );
+        await focus.addInterruption(now);
+        await open(
+          tester,
+          settings: AppSettings(themeMode: mode, glassIntensity: glass),
+        );
+        await tap(tester, 'focus-pause');
+
+        // Against the card, its tint and the pill's under every page glow
+        // at once: darker than anywhere on screen.
+        expectReadablePill(tester, '2 interruptions'); // the day's list
+        expectReadablePill(tester, '1 interruption'); // the running session
+        expect(
+          contrastBehind(tester, find.byKey(const Key('focus-clock-caption'))),
+          greaterThanOrEqualTo(4.5),
+          reason: 'the paused caption on its card',
+        );
+      });
+    }
+  }
 
   testWidgets('stopping under a minute throws it away and says so', (
     tester,
