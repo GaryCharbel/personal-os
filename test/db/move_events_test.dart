@@ -99,8 +99,10 @@ void main() {
       final queued = await queue();
       expect(await remindersOf(removed), isNotEmpty);
 
-      await tasks.moveToEnvironment([task], personal);
+      final along = await tasks.moveToEnvironment([task], personal);
 
+      // (for the message: the deleted one went too, but isn't counted)
+      expect(along, (events: 1, notes: 0, leftProject: 1));
       await expectOn(personal, [linked, removed]);
       await expectOn(work, [other]);
       final after = await get(linked);
@@ -134,6 +136,42 @@ void main() {
       await expectOn(work, [linked]);
       expect((await get(linked)).taskId, task);
     });
+  });
+
+  test('several tasks: what came along is counted across them, notes '
+      'too', () async {
+    final project = await projects.create(
+      name: 'Website relaunch',
+      environment: work,
+    );
+    final a = await tasks.create(
+      title: 'Send the brief',
+      environment: work,
+      projectId: project,
+    );
+    final b = await tasks.create(title: 'Book the room', environment: work);
+    await event(taskId: a, projectId: project);
+    await event(title: 'Kickoff', taskId: b);
+    await event(title: 'Retro', taskId: b);
+    await db
+        .into(db.notes)
+        .insert(
+          NotesCompanion.insert(
+            title: const Value('Agenda'),
+            environment: work,
+            taskId: Value(b),
+            projectId: Value(project),
+          ),
+        );
+
+    final along = await tasks.moveToEnvironment([a, b], personal);
+
+    expect(along, (events: 3, notes: 1, leftProject: 2));
+    expect(await tasks.moveToEnvironment([a, b], personal), (
+      events: 0,
+      notes: 0,
+      leftProject: 0,
+    ), reason: 'already there: nothing moved');
   });
 
   group('a project move', () {
@@ -176,8 +214,10 @@ void main() {
       final unrelated = await event(title: 'Call Alex Doe');
       final queued = await queue();
 
-      await projects.moveToEnvironment(project, personal);
+      final along = await projects.moveToEnvironment(project, personal);
 
+      // (for the message: not the deleted one, nor the one that stayed)
+      expect(along, (events: 3, notes: 0, leftProject: 1));
       await expectOn(personal, [ofProject, removed, ofTask, ofTaskElsewhere]);
       await expectOn(work, [staying, unrelated]);
       expect((await get(ofProject)).projectId, project);

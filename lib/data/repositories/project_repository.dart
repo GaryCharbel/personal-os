@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../db/app_database.dart';
 import 'activity_repository.dart';
+import 'task_repository.dart' show MovedAlong;
 
 /// Aggregated numbers for a project card / dashboard.
 class ProjectProgress {
@@ -238,7 +239,9 @@ class ProjectRepository {
   /// a note of one of its tasks comes along and leaves any other project.
   /// Calendar events follow the same rule ([_moveEvents]).
   /// Each project a note or event leaves says so in its history.
-  Future<void> moveToEnvironment(
+  /// Returns the events and notes that came along, for the message (one
+  /// that stays with its task isn't among them).
+  Future<MovedAlong> moveToEnvironment(
     String id,
     LifeEnvironment env,
   ) => _db.transaction(() async {
@@ -259,7 +262,7 @@ class ProjectRepository {
     await (_db.update(_db.reminders)
           ..where((r) => r.taskId.isInQuery(tasksOfProject)))
         .write(RemindersCompanion(environment: Value(env)));
-    await _moveEvents(id, env, tasksOfProject);
+    final events = await _moveEvents(id, env, tasksOfProject);
     // A note of the project linked to a task elsewhere stays with its task.
     final staying =
         await (_db.select(_db.notes)..where(
@@ -338,6 +341,21 @@ class ProjectRepository {
     await (_db.update(_db.tasks)..where((t) => t.projectId.equals(id))).write(
       const TasksCompanion(category: Value(null)),
     );
+    final notesAlong =
+        await (_db.select(_db.notes)..where(
+              (n) =>
+                  (n.projectId.equals(id) |
+                      n.taskId.isInQuery(tasksOfProject)) &
+                  n.deletedAt.isNull(),
+            ))
+            .get();
+    return (
+      events: events.along,
+      notes: notesAlong.length,
+      leftProject:
+          events.leftProject +
+          leavingOther.where((n) => n.deletedAt == null).length,
+    );
   });
 
   /// Part of [moveToEnvironment], inside its transaction: the calendar
@@ -345,8 +363,10 @@ class ProjectRepository {
   /// their reminders, deleted ones too. An event is on its task's side: one
   /// of the project for a task elsewhere stays with that task and leaves
   /// the project, and one of its tasks filed under another project comes
-  /// along and leaves that project. Not an edit of the event.
-  Future<void> _moveEvents(
+  /// along and leaves that project. Not an edit of the event. Returns how
+  /// many that aren't deleted came along, and how many of those left
+  /// another project.
+  Future<({int along, int leftProject})> _moveEvents(
     String id,
     LifeEnvironment env,
     BaseSelectStatement<TypedResult> tasksOfProject,
@@ -407,6 +427,18 @@ class ProjectRepository {
         projectId: e.projectId,
       );
     }
+    final along =
+        await (_db.select(_db.events)..where(
+              (e) =>
+                  (e.projectId.equals(id) |
+                      e.taskId.isInQuery(tasksOfProject)) &
+                  e.deletedAt.isNull(),
+            ))
+            .get();
+    return (
+      along: along.length,
+      leftProject: leavingOther.where((e) => e.deletedAt == null).length,
+    );
   }
 
   Future<void> softDelete(String id) => _db.transaction(() async {

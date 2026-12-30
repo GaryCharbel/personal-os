@@ -29,6 +29,12 @@ typedef CompletedTask = ({
   int? actualMinutes,
 });
 
+/// What a move to the other side took along (see
+/// [TaskRepository.moveToEnvironment]): the linked calendar [events] and
+/// [notes] that aren't deleted, and how many of those left a project that
+/// stayed on the old side ([leftProject]).
+typedef MovedAlong = ({int events, int notes, int leftProject});
+
 /// Declarative task filter used by every task view.
 class TaskQuery {
   const TaskQuery({
@@ -1082,11 +1088,13 @@ class TaskRepository {
   /// notes and calendar events (and those events' reminders) linked to
   /// them.
   /// Project links and tags that belong to the old environment are dropped
-  /// (environments never share them).
-  Future<void> moveToEnvironment(
+  /// (environments never share them). Returns what came along, for the
+  /// message.
+  Future<MovedAlong> moveToEnvironment(
     Iterable<String> ids,
     LifeEnvironment env,
   ) => _db.transaction(() async {
+    var events = 0, notes = 0, leftProject = 0;
     for (final id in ids) {
       final task = await getTask(id);
       if (task == null || task.environment == env) continue;
@@ -1127,9 +1135,13 @@ class TaskRepository {
       // Its calendar events go with it, deleted ones too (an event is on
       // its task's side), without the project that stays on the other
       // side, and so do their reminders. Not an edit of the event.
-      final eventsLeaving = await (_db.select(
+      final eventsOfTask = await (_db.select(
         _db.events,
-      )..where((e) => e.taskId.equals(id) & e.projectId.isNotNull())).get();
+      )..where((e) => e.taskId.equals(id))).get();
+      final eventsLeaving = [
+        for (final e in eventsOfTask)
+          if (e.projectId != null) e,
+      ];
       await (_db.update(_db.events)..where((e) => e.taskId.equals(id))).write(
         EventsCompanion(environment: Value(env), projectId: const Value(null)),
       );
@@ -1153,9 +1165,13 @@ class TaskRepository {
       // Its notes go with it (a note is on its task's side): without
       // the project and tags that stay on the other side. Each project a
       // note leaves says so in its history.
-      final leaving = await (_db.select(
+      final notesOfTask = await (_db.select(
         _db.notes,
-      )..where((n) => n.taskId.equals(id) & n.projectId.isNotNull())).get();
+      )..where((n) => n.taskId.equals(id))).get();
+      final leaving = [
+        for (final n in notesOfTask)
+          if (n.projectId != null) n,
+      ];
       await (_db.update(_db.notes)..where((n) => n.taskId.equals(id))).write(
         NotesCompanion(environment: Value(env), projectId: const Value(null)),
       );
@@ -1191,7 +1207,14 @@ class TaskRepository {
         // history shows the task going)
         projectId: task.projectId,
       );
+      // (the deleted ones went too, but aren't news)
+      events += eventsOfTask.where((e) => e.deletedAt == null).length;
+      notes += notesOfTask.where((n) => n.deletedAt == null).length;
+      leftProject +=
+          eventsLeaving.where((e) => e.deletedAt == null).length +
+          leaving.where((n) => n.deletedAt == null).length;
     }
+    return (events: events, notes: notes, leftProject: leftProject);
   });
 
   Future<String> duplicate(String id) async {

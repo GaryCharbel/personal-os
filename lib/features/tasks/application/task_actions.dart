@@ -22,6 +22,26 @@ Future<bool> hiddenByTaskFilters(ProviderContainer container, String id) async {
   return !matching.any((t) => t.id == id && matchesDue(t, filters.due, now));
 }
 
+/// The sentence a move's message adds about the linked events and notes
+/// that came along, with a leading space, or '' when none did: " 2 linked
+/// events came along; 1 left its project." Pure.
+String movedAlongLine(MovedAlong m) {
+  String n(int count, String one) => '$count $one${count == 1 ? '' : 's'}';
+  final what = [
+    if (m.events > 0) n(m.events, 'linked event'),
+    if (m.notes > 0) n(m.notes, m.events > 0 ? 'note' : 'linked note'),
+  ];
+  if (what.isEmpty) return '';
+  final total = m.events + m.notes;
+  final along = ' ${what.join(' and ')} came along';
+  if (m.leftProject == 0) return '$along.';
+  if (m.leftProject == total) {
+    return '$along and left ${total == 1 ? 'its project' : 'their projects'}.';
+  }
+  return '$along; ${m.leftProject} left '
+      '${m.leftProject == 1 ? 'its project' : 'their projects'}.';
+}
+
 /// User-facing task operations: each one reports success or an actionable
 /// error, so screens don't repeat that handling.
 ///
@@ -312,17 +332,17 @@ class TaskActions {
         if (t.environment != env) t.id,
     ];
     if (ids.isEmpty) return;
-    final ok = await _guard('move the tasks', () async {
-      await _repo.moveToEnvironment(ids, env);
-      return true;
-    });
-    if (ok == null) return;
+    final along = await _guard(
+      'move the tasks',
+      () => _repo.moveToEnvironment(ids, env),
+    );
+    if (along == null) return;
     _container.read(multiSelectionProvider.notifier).clear();
     Toast.successOn(
       _messenger,
       'Moved ${_count(ids.length)} to ${env.label}. Their projects, '
       'categories, tags and blocked-by links from the other side were '
-      'removed.',
+      'removed.${movedAlongLine(along)}',
     );
   }
 
@@ -530,16 +550,16 @@ class TaskActions {
     Task task,
     LifeEnvironment env,
   ) async {
-    final ok = await _guard('move the task', () async {
-      await _repo.moveToEnvironment([task.id], env);
-      return true;
-    });
-    if (ok == null || !_messenger.mounted) return;
+    final along = await _guard(
+      'move the task',
+      () => _repo.moveToEnvironment([task.id], env),
+    );
+    if (along == null || !_messenger.mounted) return;
     Toast.successOn(
       _messenger,
       'Moved to ${env.label}. Its project, category, '
       '${task.environment.label.toLowerCase()} tags and blocked-by links '
-      'were removed.',
+      'were removed.${movedAlongLine(along)}',
     );
   }
 
