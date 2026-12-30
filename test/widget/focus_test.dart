@@ -1,16 +1,20 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/theme/app_theme.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/focus/application/focus.dart';
 
 import '../helpers/app_harness.dart';
@@ -41,12 +45,14 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1440, 900),
     String location = '/focus',
+    AppSettings settings = const AppSettings(),
   }) => pumpPersonalOs(
     tester,
     db: db,
     dataDir: tmp,
     size: size,
     location: location,
+    settings: settings,
     overrides: [
       focusClockProvider.overrideWithValue(() => clock),
       todayProvider.overrideWithValue(day),
@@ -128,6 +134,79 @@ void main() {
     expect(find.text('1 interruption'), findsOneWidget);
     expect(find.byKey(const Key('focus-today-total')), findsOneWidget);
   });
+
+  for (final mode in [AppThemeMode.light, AppThemeMode.dark]) {
+    testWidgets('the interruption labels and the paused caption are readable '
+        '(${mode.name} theme)', (tester) async {
+      // A finished session with two interruptions, then one running with
+      // one, paused.
+      final done = await focus.start(
+        mode: FocusMode.pomodoro,
+        plannedMinutes: 25,
+        env: LifeEnvironment.work,
+      );
+      await focus.addInterruption(done);
+      await focus.addInterruption(done);
+      clock = clock.add(const Duration(minutes: 25));
+      await focus.stop(done);
+      final now = await focus.start(
+        mode: FocusMode.pomodoro,
+        plannedMinutes: 25,
+        env: LifeEnvironment.work,
+      );
+      await focus.addInterruption(now);
+      await open(tester, settings: AppSettings(themeMode: mode));
+      await tap(tester, 'focus-pause');
+
+      final g = tester.element(find.byType(AppShell)).glass;
+      // The cards' fill over the page.
+      final card = Color.alphaBlend(g.surface, g.background);
+
+      Color textColor(Finder text) =>
+          tester.renderObject<RenderParagraph>(text).text.style!.color!;
+
+      void readablePill(String label) {
+        final text = find.text(label);
+        expect(text, findsOneWidget);
+        final pill = find.ancestor(of: text, matching: find.byType(Pill));
+        final box =
+            tester
+                    .widget<Container>(
+                      find
+                          .descendant(
+                            of: pill,
+                            matching: find.byType(Container),
+                          )
+                          .first,
+                    )
+                    .decoration!
+                as BoxDecoration;
+        final behind = Color.alphaBlend(box.color!, card);
+        expect(
+          _contrast(textColor(text), behind),
+          greaterThanOrEqualTo(4.5),
+          reason: '"$label" text on its pill',
+        );
+        final icon = tester.widget<Icon>(
+          find.descendant(of: pill, matching: find.byType(Icon)),
+        );
+        expect(
+          _contrast(icon.color!, behind),
+          greaterThanOrEqualTo(3),
+          reason: '"$label" icon on its pill',
+        );
+      }
+
+      readablePill('2 interruptions'); // the day's list
+      readablePill('1 interruption'); // the running session
+      final caption = find.byKey(const Key('focus-clock-caption'));
+      expect(
+        _contrast(textColor(caption), card),
+        greaterThanOrEqualTo(4.5),
+        reason: 'the paused caption on its card',
+      );
+    });
+  }
 
   testWidgets('stopping under a minute throws it away and says so', (
     tester,
@@ -692,6 +771,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+}
+
+/// The WCAG contrast ratio of [a] against [b] (both opaque).
+double _contrast(Color a, Color b) {
+  final (la, lb) = (a.computeLuminance(), b.computeLuminance());
+  return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
 }
 
 /// The app's provider container, from the shell.
