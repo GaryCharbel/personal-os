@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
@@ -12,6 +13,8 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/features/focus/application/focus.dart';
+import 'package:personal_os/features/focus/application/focus_history.dart';
+import 'package:personal_os/features/focus/presentation/focus_screen.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -610,6 +613,83 @@ void main() {
       expect(
         (await running(tester))!.focusedAt(clock),
         const Duration(hours: 2, minutes: 30),
+      );
+      // The page has the keyboard back: Space pauses.
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await settleApp(tester);
+      expect((await running(tester))!.paused, isTrue);
+    });
+
+    testWidgets('the page behind never takes the keyboard, even when the app '
+        'goes to Focus under it', (tester) async {
+      await leftOpen();
+      await open(tester, location: '/overview');
+      final dialog = find.byKey(const Key('focus-recovery'));
+      expect(dialog, findsOneWidget);
+      final held = (await running(tester))!.pausedAt;
+
+      // The app changes page while the question is open (as a
+      // notification's Open or a shortcut could).
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/focus');
+      await settleApp(tester);
+      expect(find.byKey(const Key('focus-pause')), findsOneWidget);
+
+      bool inDialog() {
+        final at = FocusManager.instance.primaryFocus?.context;
+        if (at == null) return false;
+        var found = false;
+        at.visitAncestorElements((e) {
+          found = e.widget.key == const Key('focus-recovery');
+          return !found;
+        });
+        return found;
+      }
+
+      expect(inDialog(), isTrue, reason: 'the Focus page took the keyboard');
+      for (var i = 0; i < 6; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await settleApp(tester);
+        expect(inDialog(), isTrue, reason: 'Tab left the dialog');
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      for (var i = 0; i < 6; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await settleApp(tester);
+        expect(inDialog(), isTrue, reason: 'Shift+Tab left the dialog');
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+
+      // The page's keys do nothing behind it.
+      final c = containerOf(tester);
+      final span = c.read(focusHistorySpanProvider);
+      final anchor = c.read(focusHistoryAnchorProvider);
+      for (final key in [
+        LogicalKeyboardKey.keyD,
+        LogicalKeyboardKey.keyW,
+        LogicalKeyboardKey.pageUp,
+        LogicalKeyboardKey.home,
+      ]) {
+        await tester.sendKeyEvent(key);
+        await settleApp(tester);
+      }
+      await ctrlShiftF(tester);
+      await settleApp(tester);
+      expect(c.read(focusHistorySpanProvider), span);
+      expect(c.read(focusHistoryAnchorProvider), anchor);
+      expect(dialog, findsOneWidget);
+      final still = (await running(tester))!;
+      expect(still.pausedAt, held, reason: 'still held, not resumed');
+      expect(inDialog(), isTrue);
+
+      // Its own keys still work: Enter presses the focused choice.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(dialog, findsNothing);
+      // The page has the keyboard again (the one it took underneath).
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<FocusScreen>(),
+        isNotNull,
       );
     });
 
