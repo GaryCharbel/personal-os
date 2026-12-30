@@ -10,6 +10,7 @@ import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
@@ -286,6 +287,161 @@ void main() {
       (await allTasks(tester)).single.environment,
       LifeEnvironment.personal,
     );
+    // (nothing linked to it: the message says nothing about events)
+    expect(
+      find.text(
+        'Moved to Personal. Its project, category, work tags and '
+        'blocked-by links were removed.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  group('the move message says what came along', () {
+    /// Calendar events linked to task [taskId], on a fixed day; the first
+    /// [inProject] of them filed under [projectId].
+    Future<void> linkEvents(
+      WidgetTester tester,
+      String taskId,
+      int count, {
+      String? projectId,
+      int inProject = 0,
+    }) async {
+      final events = EventRepository(db, ActivityRepository(db));
+      final start = DateTime(2027, 3, 10, 15);
+      for (var i = 0; i < count; i++) {
+        await tester.runAsync(
+          () => events.create(
+            title: 'Design review ${i + 1}',
+            environment: LifeEnvironment.work,
+            startAt: start,
+            endAt: start.add(const Duration(hours: 1)),
+            taskId: taskId,
+            projectId: i < inProject ? projectId : null,
+          ),
+        );
+      }
+    }
+
+    Future<void> moveFromDetails(WidgetTester tester, String title) async {
+      await tester.tap(find.text(title));
+      await settle(tester);
+      await reveal(tester, find.text('Move to Personal'));
+      await tester.tap(find.text('Move to Personal'));
+      await settle(tester);
+    }
+
+    /// Ctrl-clicks [titles], then moves them with the bulk bar.
+    Future<void> moveFromBulkBar(
+      WidgetTester tester,
+      List<String> titles,
+    ) async {
+      for (final t in titles) {
+        await tester.ensureVisible(find.text(t).first);
+        await settle(tester);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.tap(find.text(t).first);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settle(tester);
+      }
+      await tester.tap(find.byTooltip('Move all selected to Work or Personal'));
+      await settle(tester);
+      await tester.tap(find.text('Move to Personal').last);
+      await settle(tester);
+    }
+
+    const removed =
+        'Moved to Personal. Its project, category, work tags and '
+        'blocked-by links were removed.';
+
+    testWidgets('one event', (tester) async {
+      final id = await seed(tester, 'Book dentist');
+      await linkEvents(tester, id, 1);
+      await pumpApp(tester);
+      await moveFromDetails(tester, 'Book dentist');
+      expect(find.text('$removed 1 linked event came along.'), findsOneWidget);
+    });
+
+    testWidgets('several events, one of them leaving its project', (
+      tester,
+    ) async {
+      final project = await tester.runAsync(
+        () => ProjectRepository(
+          db,
+          ActivityRepository(db),
+        ).create(name: 'Website relaunch', environment: LifeEnvironment.work),
+      );
+      final id = await seed(tester, 'Book dentist');
+      await linkEvents(tester, id, 2, projectId: project, inProject: 1);
+      await pumpApp(tester);
+      await moveFromDetails(tester, 'Book dentist');
+      expect(
+        find.text('$removed 2 linked events came along; 1 left its project.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an event that left its project, from the bulk bar', (
+      tester,
+    ) async {
+      final project = await tester.runAsync(
+        () => ProjectRepository(
+          db,
+          ActivityRepository(db),
+        ).create(name: 'Website relaunch', environment: LifeEnvironment.work),
+      );
+      final a = await seed(tester, 'One');
+      await seed(tester, 'Two');
+      await linkEvents(tester, a, 1, projectId: project, inProject: 1);
+      await pumpApp(tester);
+      await moveFromBulkBar(tester, ['One', 'Two']);
+      expect(
+        find.text(
+          'Moved 2 tasks to Personal. Their projects, categories, tags and '
+          'blocked-by links from the other side were removed. 1 linked '
+          'event came along and left its project.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the longest message fits the smallest window at double '
+        'text size', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final project = await tester.runAsync(
+        () => ProjectRepository(
+          db,
+          ActivityRepository(db),
+        ).create(name: 'Website relaunch', environment: LifeEnvironment.work),
+      );
+      // (from the bulk bar: its message is the longer one)
+      final id = await seed(tester, 'Book dentist');
+      await seed(tester, 'Call Alex Doe');
+      await linkEvents(tester, id, 3, projectId: project, inProject: 2);
+      await tester.runAsync(
+        () => db
+            .into(db.notes)
+            .insert(
+              NotesCompanion.insert(
+                title: const Value('Agenda'),
+                environment: LifeEnvironment.work,
+                taskId: Value(id),
+              ),
+            ),
+      );
+      await pumpApp(tester, size: const Size(1100, 700));
+      await moveFromBulkBar(tester, ['Book dentist', 'Call Alex Doe']);
+      expect(
+        find.text(
+          'Moved 2 tasks to Personal. Their projects, categories, tags and '
+          'blocked-by links from the other side were removed. 3 linked '
+          'events and 1 note came along; 2 left their projects.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('no overflow at the minimum window size with busy rows', (
