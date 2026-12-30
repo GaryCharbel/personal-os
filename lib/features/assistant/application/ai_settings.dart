@@ -4,6 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
+import '../../../domain/models/ai_limits.dart';
+import '../../../domain/models/ai_model_defaults.dart';
+import '../../../domain/models/app_settings.dart';
+import '../../../domain/services/ai_cost.dart';
 import '../../../domain/services/ai_errors.dart';
 import '../../../domain/services/api_key.dart';
 import '../../../domain/services/key_store_errors.dart';
@@ -11,6 +15,7 @@ import '../../../services/ai/anthropic_client.dart';
 import '../../../services/ai/secret_store.dart';
 import '../../../services/log_redaction.dart';
 import '../../../services/logger.dart';
+import 'ai_budget.dart';
 
 // =========================================================== infrastructure
 
@@ -301,6 +306,152 @@ class AiSettingsActions {
 
   Future<void> testConnection() =>
       _container.read(connectionTestProvider.notifier).run();
+
+  /// Saves [change] and reports [done], or an actionable error. True when
+  /// saved.
+  Future<bool> _save(
+    AppSettings Function(AppSettings s) change,
+    String done,
+  ) async {
+    try {
+      await _container.read(settingsProvider.notifier).update(change);
+      Toast.successOn(_messenger, done);
+      return true;
+    } on Object catch (e, st) {
+      log.error('ai setting save failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't save that change (${describeError(e)}). Try again; if it "
+        'keeps failing, restart Personal OS.',
+      );
+      return false;
+    }
+  }
+
+  /// JARVIS uses the model with [id] from now on.
+  Future<bool> setModel(String id) {
+    final model = AiModelDefaults.byId(id);
+    if (model == null) {
+      Toast.errorOn(
+        _messenger,
+        'That model isn’t offered any more. Pick one of the models listed.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiModelId: model.id),
+      'JARVIS will use ${model.name}.',
+    );
+  }
+
+  /// Requests stop at [cents] this month. A warn amount that isn't below
+  /// it any more moves below it, and the message says where.
+  Future<bool> setStopAt(int cents) {
+    if (cents > aiStopCapCents || cents < aiMinStopCents) {
+      Toast.errorOn(
+        _messenger,
+        'The stop amount must be from ${formatUsd(aiMinStopCents)} to '
+        '${formatUsd(aiStopCapCents)}. Type an amount in that range.',
+      );
+      return Future.value(false);
+    }
+    final warn = _container.read(settingsProvider).aiWarnAtCents;
+    final limits = AiLimits.of(warnAtCents: warn, stopAtCents: cents);
+    final moved = limits.warnAtCents != warn;
+    return _save(
+      (s) =>
+          s.copyWith(aiStopAtCents: cents, aiWarnAtCents: limits.warnAtCents),
+      'Requests stop at ${formatUsd(cents)} a month.'
+      '${moved ? ' The warning moved to ${formatUsd(limits.warnAtCents)} '
+                'to stay below it.' : ''}',
+    );
+  }
+
+  /// A warning comes at [cents], which must be below the stop amount.
+  Future<bool> setWarnAt(int cents) {
+    final stop = _container.read(aiLimitsProvider).stopAtCents;
+    if (cents < 1 || cents >= stop) {
+      Toast.errorOn(
+        _messenger,
+        'The warning must come below the stop amount (${formatUsd(stop)}). '
+        'Type a smaller amount, or raise the stop amount first.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiWarnAtCents: cents),
+      'A warning comes at ${formatUsd(cents)} a month.',
+    );
+  }
+
+  /// A reply may use up to [tokens] tokens.
+  Future<bool> setMaxOutputTokens(int tokens) {
+    const r = aiMaxOutputTokensRange;
+    if (tokens < r.min || tokens > r.max) {
+      Toast.errorOn(
+        _messenger,
+        'Max reply length must be from ${r.min} to ${r.max} tokens.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiMaxOutputTokens: tokens),
+      'Replies can use up to $tokens tokens.',
+    );
+  }
+
+  /// Requests give up after [seconds].
+  Future<bool> setTimeout(int seconds) {
+    const r = aiTimeoutSecondsRange;
+    if (seconds < r.min || seconds > r.max) {
+      Toast.errorOn(
+        _messenger,
+        'The timeout must be from ${r.min} to ${r.max} seconds.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiTimeoutSeconds: seconds),
+      'Requests give up after $seconds seconds.',
+    );
+  }
+
+  /// Uses [prices] for the model with [modelId] instead of its list prices.
+  Future<bool> setPrices(String modelId, ModelPrices prices) {
+    final model = AiModelDefaults.byId(modelId);
+    final valid = [
+      prices.input,
+      prices.output,
+      prices.cacheWrite,
+      prices.cacheRead,
+    ].every(ModelPrices.isValid);
+    if (model == null || !valid) {
+      Toast.errorOn(
+        _messenger,
+        'Prices must be above \$0 and at most '
+        '${formatPerMillion(ModelPrices.maxPerMillion)} per million tokens.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(
+        aiPriceOverrides: {...s.aiPriceOverrides, modelId: prices},
+      ),
+      'Prices for ${model.name} saved.',
+    );
+  }
+
+  /// Goes back to Anthropic's list prices for the model with [modelId].
+  Future<bool> resetPrices(String modelId) {
+    final model = AiModelDefaults.byId(modelId);
+    if (model == null) return Future.value(false);
+    return _save(
+      (s) => s.copyWith(
+        aiPriceOverrides: {...s.aiPriceOverrides}..remove(modelId),
+      ),
+      'Prices for ${model.name} are back to Anthropic’s list prices.',
+    );
+  }
 
   String _keyStoreMessage(Object error, KeyStoreAction action) =>
       keyStoreErrorMessage(
