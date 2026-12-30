@@ -76,6 +76,9 @@ class ArchiveActions {
       ArchiveKind.inbox => back(
         _container.read(inboxRepositoryProvider).restore(e.id),
       ),
+      ArchiveKind.finance => back(
+        _container.read(financeRepositoryProvider).restore(e.id),
+      ),
       ArchiveKind.archivedTask => back(
         _container.read(taskRepositoryProvider).unarchive([e.id]),
       ),
@@ -100,6 +103,8 @@ class ArchiveActions {
         await _container.read(habitRepositoryProvider).softDelete(e.id);
       case ArchiveKind.inbox:
         await _container.read(inboxRepositoryProvider).softDelete(e.id);
+      case ArchiveKind.finance:
+        await _container.read(financeRepositoryProvider).softDelete(e.id);
       case ArchiveKind.archivedTask:
         await _container.read(taskRepositoryProvider).archive([e.id]);
     }

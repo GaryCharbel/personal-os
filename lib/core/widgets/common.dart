@@ -1371,6 +1371,7 @@ abstract final class Toast {
     String message, {
     SnackBarAction? action,
     bool undo = false,
+    bool long = false,
   }) {
     if (!messenger.mounted) return;
     _present(
@@ -1379,7 +1380,8 @@ abstract final class Toast {
       Icons.check_circle_rounded,
       AppPalette.success,
       action,
-      Duration(seconds: undo ? 6 : 3),
+      // [long]: a message of several sentences needs as long as an error.
+      Duration(seconds: undo || long ? 6 : 3),
     );
   }
 

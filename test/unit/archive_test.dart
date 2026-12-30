@@ -147,8 +147,136 @@ InboxItem _inbox(
   processedAt: processedAt,
 );
 
+MoneyTransaction _money(
+  String id,
+  DateTime? deletedAt, {
+  LifeEnvironment env = _personal,
+  MoneyDirection direction = MoneyDirection.expense,
+  int minor = 4250,
+  String currency = 'USD',
+  String category = 'Groceries',
+  String description = '',
+  String day = '2026-11-20',
+}) => MoneyTransaction(
+  id: id,
+  createdAt: _made,
+  updatedAt: _made,
+  deletedAt: deletedAt,
+  environment: env,
+  direction: direction,
+  amountMinor: minor,
+  currency: currency,
+  category: category,
+  description: description,
+  day: day,
+);
+
 void main() {
   DateTime day(int d, [int hour = 9]) => DateTime(2026, 12, d, hour);
+
+  group('deleted Finance entries', () {
+    test('a group after Inbox, before archived tasks, newest first', () {
+      final groups = archiveGroupsOf(
+        inboxItems: [_inbox('i', day(2))],
+        archivedTasks: [_task('a', null).copyWith(status: TaskStatus.archived)],
+        financeEntries: [
+          _money('old', day(1)),
+          _money('live', null),
+          _money('new', day(5), env: _work),
+        ],
+      );
+      expect(groups.map((g) => g.kind), [
+        ArchiveKind.inbox,
+        ArchiveKind.finance,
+        ArchiveKind.archivedTask,
+      ]);
+      expect(groups[1].entries.map((e) => e.key), [
+        'finance:new',
+        'finance:old',
+      ]);
+      expect(ArchiveKind.finance.label, 'Finance');
+    });
+
+    test('a row says what it was, as the Finance page does', () {
+      final rows = archiveGroupsOf(
+        financeEntries: [
+          _money(
+            'e',
+            day(3),
+            minor: 123450,
+            category: 'Groceries',
+            description: 'Weekly shop',
+          ),
+          _money(
+            'i',
+            day(2),
+            env: _work,
+            direction: MoneyDirection.income,
+            minor: 150000,
+            currency: 'JPY',
+            category: 'Client invoice',
+            day: '2026-10-01',
+          ),
+        ],
+      ).single.entries;
+      final expense = rows.first;
+      expect(expense.title, 'Groceries');
+      expect(expense.environment, _personal);
+      expect(
+        expense.detail,
+        '-1,234.50 USD · Expense · 20 Nov 2026 · Weekly shop',
+      );
+      expect(expense.hoverText, 'Groceries: Weekly shop');
+      expect(expense.quote, '1,234.50 USD, Groceries');
+      expect(expense.heading, '1,234.50 USD, Groceries');
+      // An income: a plus sign, in its own currency's decimals.
+      final income = rows.last;
+      expect(income.detail, '+150,000 JPY · Income · 1 Oct 2026');
+      expect(income.hoverText, 'Client invoice');
+      expect(income.environment, _work);
+    });
+
+    test('follows the Work/Personal view', () {
+      final entries = [
+        _money('w', day(2), env: _work),
+        _money('p', day(3), env: _personal),
+      ];
+      List<String> ids(LifeEnvironment? env) => [
+        for (final g in archiveGroupsOf(financeEntries: entries, env: env))
+          for (final e in g.entries) e.id,
+      ];
+      expect(ids(null), ['p', 'w']);
+      expect(ids(_work), ['w']);
+      expect(ids(_personal), ['p']);
+    });
+
+    test('in words: restored onto its month, counted by Empty', () {
+      final e = archiveGroupsOf(
+        financeEntries: [_money('e', day(2), day: '2026-03-10')],
+      ).single.entries.single;
+      expect(
+        restoredMessage(e),
+        'Restored “42.50 USD, Groceries”. It’s back in Finance, in March '
+        '2026.',
+      );
+      expect(
+        emptyItems(
+          const EmptyImpact(items: {EntityType.finance: 2, EntityType.note: 1}),
+        ),
+        ['1 note', '2 Finance entries'],
+      );
+      expect(emptyItems(const EmptyImpact(items: {EntityType.finance: 1})), [
+        '1 Finance entry',
+      ]);
+      expect(
+        emptyTitle(
+          const EmptyImpact(items: {EntityType.finance: 3}),
+          LifeEnvironment.work,
+        ),
+        'Delete all 3 Work items in the Archive forever?',
+      );
+    });
+  });
 
   group('deleted Inbox items', () {
     test('a group after habits, before archived tasks, newest first', () {
@@ -392,7 +520,8 @@ void main() {
       );
       expect(
         archiveKindsInWords(),
-        'tasks, projects, events, reminders, notes, habits and Inbox items',
+        'tasks, projects, events, reminders, notes, habits, Inbox items and '
+        'Finance entries',
       );
       expect(
         emptyItems(
@@ -499,7 +628,8 @@ void main() {
     test('the kinds the Archive holds, in words', () {
       expect(
         archiveKindsInWords(),
-        'tasks, projects, events, reminders, notes, habits and Inbox items',
+        'tasks, projects, events, reminders, notes, habits, Inbox items and '
+        'Finance entries',
       );
     });
 
@@ -887,6 +1017,7 @@ void main() {
           EntityType.note,
           EntityType.habit,
           EntityType.inbox,
+          EntityType.finance,
         ],
       );
     });

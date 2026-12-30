@@ -7,7 +7,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +22,7 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
@@ -286,6 +287,124 @@ Future<void> main() async {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await shot('view_switch_keyboard');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Moving tasks to the other side: the message says which linked events
+  // and notes came along and which left their project.
+  for (final (name, size, scale) in [
+    ('move_1600', const Size(1600, 1000), 1.0),
+    ('move_min_1100', const Size(1100, 700), 1.0),
+    ('move_min_1100_text2x', const Size(1100, 700), 2.0),
+  ]) {
+    testWidgets('tasks $name', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() async {
+        final activity = ActivityRepository(db);
+        final tasks = TaskRepository(db, activity);
+        final events = EventRepository(db, activity);
+        final project = await ProjectRepository(
+          db,
+          activity,
+        ).create(name: 'Website relaunch', environment: LifeEnvironment.work);
+        final brief = await tasks.create(
+          title: 'Send the brief to Alex Doe',
+          environment: LifeEnvironment.work,
+          projectId: project,
+        );
+        await tasks.create(
+          title: 'Book the meeting room',
+          environment: LifeEnvironment.work,
+        );
+        final start = DateTime(2027, 3, 10, 15);
+        for (final (i, title) in ['Kickoff', 'Design review', 'Demo'].indexed) {
+          await events.create(
+            title: title,
+            environment: LifeEnvironment.work,
+            startAt: start.add(Duration(days: i)),
+            endAt: start.add(Duration(days: i, hours: 1)),
+            taskId: brief,
+            projectId: i < 2 ? project : null,
+          );
+        }
+        await db
+            .into(db.notes)
+            .insert(
+              NotesCompanion.insert(
+                title: const Value('Agenda'),
+                environment: LifeEnvironment.work,
+                taskId: Value(brief),
+              ),
+            );
+      });
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                const AppSettings(themeMode: AppThemeMode.dark),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      await settle();
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/tasks');
+      await settle();
+      for (final t in ['Send the brief to Alex Doe', 'Book the meeting room']) {
+        await tester.ensureVisible(find.text(t).first);
+        await settle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.tap(find.text(t).first);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settle();
+      }
+      await tester.tap(find.byTooltip('Move all selected to Work or Personal'));
+      await settle();
+      await tester.tap(find.text('Move to Personal').last);
+      await settle();
+      await tester.runAsync(() async {
+        final ro =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final image = await ro.toImage(pixelRatio: 1);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        File(
+          p.join(outDir, 'tasks_${name}_message.png'),
+        ).writeAsBytesSync(png!.buffer.asUint8List());
+        image.dispose();
+      });
       expect(tester.takeException(), isNull);
     });
   }

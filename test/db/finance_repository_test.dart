@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/archive_purge_repository.dart';
+import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
 
 import '../helpers/test_db.dart';
@@ -245,13 +249,19 @@ void main() {
     );
   });
 
-  test('purge removes it for good; restoring it then is false', () async {
-    final id = await add(100);
-    await finance.softDelete(id);
-    await finance.purge(id);
-    expect(await finance.getTransaction(id), isNull);
-    expect(await finance.restore(id), isFalse);
-  });
+  test(
+    'deleted forever from the Archive; restoring it then is false',
+    () async {
+      final id = await add(100);
+      await finance.softDelete(id);
+      await ArchivePurgeRepository(
+        db,
+        AttachmentRepository(db, () async => Directory.systemTemp),
+      ).purge(EntityType.finance, id);
+      expect(await finance.getTransaction(id), isNull);
+      expect(await finance.restore(id), isFalse);
+    },
+  );
 
   test('categories used, with how often, deleted ones left out', () async {
     await add(100, category: 'Groceries');
