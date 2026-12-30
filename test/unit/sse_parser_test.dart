@@ -95,8 +95,10 @@ void main() {
   });
 
   test('drops a byte order mark at the very start only', () {
-    expect(parseAll(['﻿data: x\n\n']), [const SseEvent('message', 'x')]);
-    expect(parseAll(['﻿', 'data: x\n\n']), [const SseEvent('message', 'x')]);
+    expect(parseAll(['\uFEFFdata: x\n\n']), [const SseEvent('message', 'x')]);
+    expect(parseAll(['\uFEFF', 'data: x\n\n']), [
+      const SseEvent('message', 'x'),
+    ]);
   });
 
   test('an event cut off before its blank line is not delivered', () {
