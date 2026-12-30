@@ -65,6 +65,9 @@ enum _Scene {
   loading,
   error,
   history,
+
+  /// A Pomodoro length chosen in Settings, and the setting itself.
+  pomodoro,
 }
 
 /// The test's world: database, clock, repositories.
@@ -238,6 +241,7 @@ Future<void> main() async {
       ('light_$label', size, true, _Scene.main),
       ('light_$label', size, true, _Scene.recovery),
       ('light_$label', size, true, _Scene.history),
+      ('light_$label', size, true, _Scene.pomodoro),
     ],
   ];
 
@@ -255,7 +259,7 @@ Future<void> main() async {
       String? launchTask;
       await tester.runAsync(() async {
         switch (scene) {
-          case _Scene.main || _Scene.loading || _Scene.error:
+          case _Scene.main || _Scene.loading || _Scene.error || _Scene.pomodoro:
             launchTask = await w.seedDay();
           case _Scene.history:
             await w.seedDay(deletedTask: true);
@@ -304,6 +308,8 @@ Future<void> main() async {
                 AppSettings(
                   userName: 'Alex Doe',
                   themeMode: light ? AppThemeMode.light : AppThemeMode.dark,
+                  // A length chosen in Settings, for the scene that shows it.
+                  pomodoroMinutes: scene == _Scene.pomodoro ? 45 : 25,
                 ),
               ),
               bootstrapConfigProvider.overrideWithValue(bootstrap!),
@@ -538,6 +544,18 @@ Future<void> main() async {
           w.clock = _at(22, 35);
           await tester.pump(const Duration(seconds: 1));
           await shot('recovery_sleep');
+        case _Scene.pomodoro:
+          // A 45-minute Pomodoro chosen in Settings, then the setting.
+          await shot('pomodoro_45_setup');
+          GoRouter.of(tester.element(find.byType(AppShell))).go('/settings');
+          await settle();
+          final field = find.byKey(const Key('settings-pomodoro-minutes'));
+          await tester.ensureVisible(field);
+          await settle();
+          await shot('settings_focus_group');
+          await tester.enterText(field, '4');
+          await settle();
+          await shot('settings_focus_invalid');
       }
     });
   }

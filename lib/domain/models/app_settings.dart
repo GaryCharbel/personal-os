@@ -58,6 +58,13 @@ abstract class AppSettings with _$AppSettings {
     /// Others can be picked per transaction; totals are never converted.
     @Default('USD') String currency,
 
+    // Focus
+    /// The length of a Pomodoro block in whole minutes (5 to 120; see
+    /// pomodoroLength for a stored value outside that range).
+    @JsonKey(fromJson: pomodoroMinutesFromJson)
+    @Default(25)
+    int pomodoroMinutes,
+
     // Startup & system
     @Default(false) bool launchAtStartup,
     @Default(false) bool startMinimized,
@@ -74,3 +81,15 @@ abstract class AppSettings with _$AppSettings {
   factory AppSettings.fromJson(Map<String, dynamic> json) =>
       _$AppSettingsFromJson(json);
 }
+
+/// A stored Pomodoro length read tolerantly: a whole number, or digits
+/// stored as text ("30"); anything else (missing, fractional, words) is 25,
+/// so one odd value never costs the user every other setting.
+int pomodoroMinutesFromJson(Object? value) => switch (value) {
+  final int n => n,
+  final double d when d == d.truncateToDouble() && d.isFinite => d.toInt(),
+  final String t when RegExp(r'^[0-9]{1,6}$').hasMatch(t.trim()) => int.parse(
+    t.trim(),
+  ),
+  _ => 25,
+};

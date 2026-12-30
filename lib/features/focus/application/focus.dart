@@ -32,18 +32,23 @@ final focusSetupTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
   (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
 );
 
-/// What the next session will be: its mode, its length when custom, its
-/// task (or none) and, without a task, the side it goes to.
+/// What the next session will be: its mode, its length when custom, the
+/// Pomodoro length from Settings, its task (or none) and, without a task,
+/// the side it goes to.
 class FocusSetup {
   const FocusSetup({
     this.mode = FocusMode.pomodoro,
     this.customMinutes = 50,
+    this.pomodoroMinutes = defaultPomodoroMinutes,
     this.task,
     this.environment,
   });
 
   final FocusMode mode;
   final int customMinutes;
+
+  /// The length of a Pomodoro block, as chosen in Settings.
+  final int pomodoroMinutes;
   final Task? task;
 
   /// Chosen side for a session without a task; null follows the view.
@@ -59,21 +64,37 @@ class FocusSetup {
   FocusSetup copyWith({
     FocusMode? mode,
     int? customMinutes,
+    int? pomodoroMinutes,
     Task? Function()? task,
     LifeEnvironment? Function()? environment,
   }) => FocusSetup(
     mode: mode ?? this.mode,
     customMinutes: customMinutes ?? this.customMinutes,
+    pomodoroMinutes: pomodoroMinutes ?? this.pomodoroMinutes,
     task: task == null ? this.task : task(),
     environment: environment == null ? this.environment : environment(),
   );
 }
 
 /// The next session's setup, kept while the app runs (Ctrl+Shift+F starts
-/// what the Focus page has set up).
+/// what the Focus page has set up). The Pomodoro length follows Settings:
+/// read once here and updated in place when it changes, so a change keeps
+/// the chosen task, mode and side (watching settings would rebuild the
+/// setup and lose them). A running session keeps the length it started
+/// with: it's stored on the session.
 class FocusSetupController extends Notifier<FocusSetup> {
   @override
-  FocusSetup build() => const FocusSetup();
+  FocusSetup build() {
+    ref.listen(
+      settingsProvider.select((s) => pomodoroLength(s.pomodoroMinutes)),
+      (_, minutes) => state = state.copyWith(pomodoroMinutes: minutes),
+    );
+    return FocusSetup(
+      pomodoroMinutes: pomodoroLength(
+        ref.read(settingsProvider).pomodoroMinutes,
+      ),
+    );
+  }
 
   void set(FocusSetup Function(FocusSetup s) change) => state = change(state);
 }
