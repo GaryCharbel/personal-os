@@ -21,8 +21,10 @@ class TopBar extends ConsumerWidget {
     final ctrl = ref.read(settingsProvider.notifier);
     final env = ref.watch(environmentFilterProvider);
 
-    return SizedBox(
-      height: 44,
+    // 44 tall at normal text size; taller when large text needs it, so the
+    // environment toggle is never clipped.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         children: [
           if (settings.sidebarCollapsed) ...[
@@ -40,6 +42,27 @@ class TopBar extends ConsumerWidget {
               child: EnvironmentToggle(
                 value: env,
                 onChanged: ref.read(environmentFilterProvider.notifier).set,
+              ),
+            )
+          else
+            // Pages without the toggle keep its height (it grows with large
+            // text), so the page doesn't jump when switching sections. Not
+            // shown, clickable, focusable or read out.
+            SizedBox(
+              width: 0,
+              child: UnconstrainedBox(
+                constrainedAxis: Axis.vertical,
+                alignment: Alignment.centerLeft,
+                clipBehavior: Clip.hardEdge,
+                child: ExcludeFocus(
+                  child: Visibility(
+                    visible: false,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: EnvironmentToggle(value: env, onChanged: (_) {}),
+                  ),
+                ),
               ),
             ),
           const Spacer(),
@@ -81,7 +104,8 @@ class _PaletteButton extends StatelessWidget {
     final keys = paletteShortcutLabel(defaultTargetPlatform);
     final showKeys = MediaQuery.sizeOf(context).width >= _keysMinWidth;
     return Tooltip(
-      message: 'Go to a page (${keys.replaceAll(' + ', '+')})',
+      message:
+          'Find a page, task, project, note or habit (${keys.replaceAll(' + ', '+')})',
       child: Material(
         color: g.surface,
         shape: RoundedRectangleBorder(
@@ -92,20 +116,29 @@ class _PaletteButton extends StatelessWidget {
           key: const Key('open-palette'),
           borderRadius: BorderRadius.circular(Radii.md),
           onTap: () => showCommandPalette(context),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.search_rounded, size: 18, color: g.textSecondary),
-                  if (showKeys) ...[
-                    const SizedBox(width: 2),
-                    KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+          child: FocusRing(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: showKeys ? 8 : 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      size: 18,
+                      color: g.textSecondary,
+                    ),
+                    if (showKeys) ...[
+                      const SizedBox(width: 2),
+                      KeyCaps(key: const Key('open-palette-keys'), keys: keys),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

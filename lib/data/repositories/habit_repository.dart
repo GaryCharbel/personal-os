@@ -175,10 +175,14 @@ class HabitRepository {
     return true;
   });
 
-  /// Brings a deleted habit back. False when it no longer exists at all.
+  /// Brings a deleted habit back, with every day it logged and archived or
+  /// not as it was. False when it isn't deleted (already back, or deleted
+  /// for good).
   Future<bool> restore(String id) async {
-    final n = await (_db.update(_db.habits)..where((h) => h.id.equals(id)))
-        .write(
+    final n =
+        await (_db.update(
+          _db.habits,
+        )..where((h) => h.id.equals(id) & h.deletedAt.isNotNull())).write(
           HabitsCompanion(
             deletedAt: const Value(null),
             updatedAt: Value(DateTime.now()),
@@ -187,8 +191,25 @@ class HabitRepository {
     return n > 0;
   }
 
-  Future<void> purge(String id) =>
-      (_db.delete(_db.habits)..where((h) => h.id.equals(id))).go();
-  Stream<List<Habit>> watchDeleted() =>
-      (_db.select(_db.habits)..where((h) => h.deletedAt.isNotNull())).watch();
+  /// Deleted habits, live, each with how many days it logged (the Archive).
+  Stream<List<DeletedHabit>> watchDeletedWithLogs() => _db
+      .customSelect(
+        'SELECT h.*, (SELECT COUNT(*) FROM habit_logs l '
+        'WHERE l.habit_id = h.id) AS logged_days '
+        'FROM habits h WHERE h.deleted_at IS NOT NULL',
+        readsFrom: {_db.habits, _db.habitLogs},
+      )
+      .watch()
+      .map(
+        (rows) => [
+          for (final r in rows)
+            (
+              habit: _db.habits.map(r.data),
+              loggedDays: r.read<int>('logged_days'),
+            ),
+        ],
+      );
 }
+
+/// A deleted habit and how many days it logged.
+typedef DeletedHabit = ({Habit habit, int loggedDays});

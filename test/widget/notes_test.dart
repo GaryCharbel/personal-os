@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -581,6 +582,19 @@ void main() {
       await settleApp(tester);
       expect(find.text('Ideas'), findsOneWidget);
       expect(find.text('Trip to Rome'), findsNothing);
+      // A picked tag keeps its own fill over the theme's chip colours.
+      final chip = find.byKey(ValueKey('notes-tag-${someday.id}'));
+      final fill =
+          tester
+                  .widget<Ink>(
+                    find.descendant(of: chip, matching: find.byType(Ink)),
+                  )
+                  .decoration!
+              as ShapeDecoration;
+      expect(
+        fill.color,
+        tester.element(chip).glass.accent.withValues(alpha: 0.35),
+      );
       await tester.tap(find.byKey(ValueKey('notes-tag-${someday.id}')));
       await settleApp(tester);
       expect(find.text('Trip to Rome'), findsOneWidget);
@@ -1276,4 +1290,54 @@ void main() {
       expect(find.byKey(ValueKey('note-footer-$id')), findsOneWidget);
     },
   );
+
+  testWidgets('a link to one note opens it to read; a link to a note that '
+      'is gone says so', (tester) async {
+    final id = await add(
+      'Relaunch retro',
+      body: 'What went well: the new menu.',
+    );
+    final gone = await add('Old plan', body: 'Out of date.');
+    await notes.softDelete(gone);
+    await open(tester);
+    void go(String location) =>
+        GoRouter.of(tester.element(find.byType(AppShell))).go(location);
+    String location() => GoRouter.of(
+      tester.element(find.byType(AppShell)),
+    ).routerDelegate.currentConfiguration.uri.toString();
+
+    go('/notes?id=$id');
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('note-reading')),
+        matching: find.textContaining('the new menu'),
+      ),
+      findsOneWidget,
+    );
+    // The link is used up: the page's address is plain Notes again, so the
+    // same note can be opened again later.
+    expect(location(), '/notes');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsNothing);
+    go('/notes?id=$id');
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+
+    go('/notes?id=$gone');
+    await settleApp(tester);
+    expect(find.byKey(const Key('note-reading')), findsNothing);
+    expect(
+      find.text(
+        'That note no longer exists, so there’s nothing to open. Write it '
+        'again if you still need it.',
+      ),
+      findsOneWidget,
+    );
+    expect(location(), '/notes');
+  });
 }

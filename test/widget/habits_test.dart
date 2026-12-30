@@ -244,9 +244,16 @@ void main() {
     await open(tester);
     await tester.tap(find.byKey(ValueKey('habit-delete-$id')));
     await settleApp(tester);
-    // It has days done: it asks first, and says how many go with it.
+    // It has days done: it asks first, and says they are kept with it in
+    // the Archive.
     expect(find.text('Delete “Gym”?'), findsOneWidget);
-    expect(find.text('The 2 days you ticked go with it.'), findsOneWidget);
+    expect(
+      find.text(
+        'It moves to the Archive with the 2 days you ticked, where you can '
+        'restore it.',
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Keep it'));
     await settleApp(tester);
     expect(find.text('Gym'), findsOneWidget);
@@ -366,6 +373,19 @@ void main() {
     expect(find.byKey(const Key('habit-editor')), findsOneWidget);
   });
 
+  testWidgets('archived with a click: focus stays put, no other habit’s '
+      'Archive is focused (so none shows the focus outline)', (tester) async {
+    final gym = await add('Gym');
+    final reading = await add('Reading');
+    await open(tester);
+    final before = FocusManager.instance.primaryFocus;
+    await tester.tap(find.byKey(ValueKey('habit-archive-$gym')));
+    await settleApp(tester);
+    expect(find.byKey(ValueKey('habit-$gym')), findsNothing);
+    expect(focusOf(tester, 'habit-archive-$reading').hasFocus, isFalse);
+    expect(FocusManager.instance.primaryFocus, before);
+  });
+
   testWidgets('a double click on Archive archives it once, quietly', (
     tester,
   ) async {
@@ -442,7 +462,13 @@ void main() {
     await open(tester);
     await tester.tap(find.byKey(ValueKey('habit-delete-$id')));
     await settleApp(tester);
-    expect(find.text('The day you ticked goes with it.'), findsOneWidget);
+    expect(
+      find.text(
+        'It moves to the Archive with the day you ticked, where you can '
+        'restore it.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('only archived habits: it says so, and shows them on asking', (
