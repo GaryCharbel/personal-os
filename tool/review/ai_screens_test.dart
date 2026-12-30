@@ -27,6 +27,7 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/services/key_store_errors.dart';
 import 'package:personal_os/features/assistant/application/ai_settings.dart';
 import 'package:personal_os/services/ai/secret_store.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
@@ -40,11 +41,22 @@ const outDir = String.fromEnvironment(
 const sampleKey = 'sample-key-not-real';
 
 class _MemoryStore implements SecretStore {
-  _MemoryStore(this.value);
+  _MemoryStore(this.value, {this.unreadable = false});
   String? value;
 
+  /// The first read fails the way Windows does with a key it can't
+  /// decrypt, and the key is gone afterwards.
+  bool unreadable;
+
   @override
-  Future<String?> read() async => value;
+  Future<String?> read() async {
+    if (unreadable) {
+      unreadable = false;
+      value = null;
+      throw const SecretStoreException(KeyStoreFailure.undecryptable);
+    }
+    return value;
+  }
 
   @override
   Future<void> write(String key) async => value = key;
@@ -98,6 +110,7 @@ Future<void> main() async {
     required String? key,
     required bool on,
     int status = 200,
+    bool unreadable = false,
     required Future<void> Function(
       WidgetTester tester,
       Future<void> Function(String) shot,
@@ -149,7 +162,12 @@ Future<void> main() async {
               ),
               bootstrapConfigProvider.overrideWithValue(bootstrap!),
               appDataDirProvider.overrideWithValue(() async => tmp),
-              secretStoreProvider.overrideWithValue(_MemoryStore(key)),
+              secretStoreProvider.overrideWithValue(
+                _MemoryStore(key, unreadable: unreadable),
+              ),
+              keyStorePlatformProvider.overrideWithValue(
+                KeyStorePlatform.windows,
+              ),
               aiHttpClientProvider.overrideWithValue(api),
             ],
             child: const PersonalOsApp(),
@@ -241,6 +259,19 @@ Future<void> main() async {
             t.platformDispatcher.textScaleFactorTestValue = 2;
             await shot('6_large_text');
           }
+        },
+      );
+      frames(
+        '${name}_unreadable',
+        size,
+        mode,
+        key: sampleKey,
+        on: true,
+        unreadable: true,
+        body: (t, shot) async {
+          await shot('7_key_unreadable');
+          await t.tap(find.byKey(const Key('ai-key-retry')));
+          await shot('8_key_cleared');
         },
       );
     }

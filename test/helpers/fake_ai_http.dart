@@ -75,6 +75,10 @@ class FakeAiHttp {
     _Answer(error: http.ClientException('Connection refused (sample)')),
   );
 
+  /// The next request fails with an error the client doesn't expect (a
+  /// bug, not a network failure).
+  void crash() => _answers.add(_Answer(error: StateError('sample crash')));
+
   /// The next request never gets an answer.
   void hang() => _answers.add(_Answer(hang: true));
 

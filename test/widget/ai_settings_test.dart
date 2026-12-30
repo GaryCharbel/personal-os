@@ -9,8 +9,10 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/services/key_store_errors.dart';
 import 'package:personal_os/features/settings/sections/ai_section.dart';
 import 'package:personal_os/services/ai/anthropic_client.dart';
+import 'package:personal_os/services/ai/secret_store.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/fake_ai_http.dart';
@@ -41,6 +43,7 @@ void main() {
     WidgetTester tester, {
     AppSettings settings = const AppSettings(),
     Size size = const Size(1440, 900),
+    KeyStorePlatform platform = KeyStorePlatform.linux,
   }) => pumpPersonalOs(
     tester,
     db: db,
@@ -50,6 +53,7 @@ void main() {
     location: '/settings?tab=ai',
     secretStore: store,
     aiHttp: api.client,
+    keyStorePlatform: platform,
   );
 
   Finder byKey(String k) => find.byKey(Key(k));
@@ -110,7 +114,9 @@ void main() {
     expect(store.value, sampleKey);
     expect(byKey('ai-key-field'), findsNothing);
     final masked = tester.widget<Text>(byKey('ai-key-masked')).data!;
-    expect(masked, startsWith('sample'));
+    // 24 characters: a quarter (6) shown, the last 4 and the first 2.
+    expect(masked, startsWith('sa'));
+    expect(masked, isNot(startsWith('sam')));
     expect(masked, endsWith('0001'));
     expect(masked, isNot(contains('not-real')));
     expect(find.textContaining('not-real'), findsNothing);
@@ -255,6 +261,64 @@ void main() {
       expect(r.headers['authorization'], 'Bearer $sampleKey');
       expect(r.headers['anthropic-version'], AnthropicClient.apiVersion);
       expect(r.body, isEmpty);
+      expect(r.followRedirects, isFalse, reason: 'the key is never sent on');
+    });
+
+    testWidgets('a redirect: something is in the way, and it is not '
+        'followed', (tester) async {
+      store.value = sampleKey;
+      await open(tester, settings: on);
+      api.answer(302);
+      await tester.tap(byKey('ai-test'));
+      await settleApp(tester);
+      expect(status('Failed'), findsOneWidget);
+      expect(find.textContaining('Wi-Fi sign-in page'), findsOneWidget);
+      expect(api.requests.single.followRedirects, isFalse);
+    });
+
+    testWidgets('a 200 that is not a model list does not pass', (tester) async {
+      store.value = sampleKey;
+      await open(tester, settings: on);
+      api.answer(200, '<html>Sign in to the network</html>');
+      await tester.tap(byKey('ai-test'));
+      await settleApp(tester);
+      expect(status('Failed'), findsOneWidget);
+      expect(
+        find.textContaining('did not come from Anthropic'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an unexpected error in the test itself is not blamed on '
+        'the key', (tester) async {
+      store.value = sampleKey;
+      await open(tester, settings: on);
+      api.crash();
+      await tester.tap(byKey('ai-test'));
+      await settleApp(tester);
+      expect(status('Failed'), findsOneWidget);
+      expect(
+        find.textContaining('unexpected problem in the app'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('read the'), findsNothing);
+      expect(find.textContaining('keyring'), findsNothing);
+    });
+
+    testWidgets('Windows clears a key it cannot decrypt while testing: the '
+        'field comes back with a notice', (tester) async {
+      store.value = sampleKey;
+      await open(tester, settings: on, platform: KeyStorePlatform.windows);
+      store.failing = const SecretStoreException(KeyStoreFailure.undecryptable);
+      await tester.tap(byKey('ai-test'));
+      await settleApp(tester);
+      expect(byKey('ai-key-masked'), findsNothing);
+      expect(byKey('ai-key-field'), findsOneWidget);
+      expect(
+        find.text(keyClearedMessage(KeyStorePlatform.windows)),
+        findsOneWidget,
+      );
+      expect(api.requests, isEmpty);
     });
 
     testWidgets('401: says the key was not accepted and what to do', (
@@ -328,16 +392,88 @@ void main() {
   testWidgets('a locked keyring: an actionable error, and Try again', (
     tester,
   ) async {
-    store.failing = PlatformException(code: 'locked');
+    store.failing = const SecretStoreException(KeyStoreFailure.locked);
     await open(tester);
     expect(byKey('ai-key-error'), findsOneWidget);
-    expect(find.textContaining('Unlock your keyring'), findsOneWidget);
+    expect(
+      find.text(
+        'The system keyring is locked or not running. Unlock it, then try '
+        'again.',
+      ),
+      findsOneWidget,
+    );
     store
       ..failing = null
       ..value = sampleKey;
     await tester.tap(byKey('ai-key-retry'));
     await settleApp(tester);
     expect(byKey('ai-key-masked'), findsOneWidget);
+    expect(byKey('ai-key-cleared'), findsNothing);
+  });
+
+  testWidgets('a locked macOS keychain says so in its own words', (
+    tester,
+  ) async {
+    store.failing = const SecretStoreException(KeyStoreFailure.locked);
+    await open(tester, platform: KeyStorePlatform.macos);
+    expect(
+      find.text(
+        "Keychain didn't release the key. Unlock your keychain, then try "
+        'again.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Windows: a key it cannot decrypt, then Try again says it was '
+      'cleared instead of showing an empty field silently', (tester) async {
+    store.failing = const SecretStoreException(KeyStoreFailure.undecryptable);
+    await open(tester, platform: KeyStorePlatform.windows);
+    expect(
+      find.text(
+        "The saved key can't be decrypted on this Windows account (it was "
+        'saved by another user or on another PC). Paste your key again.',
+      ),
+      findsOneWidget,
+    );
+    // The store deleted the file it couldn't decrypt.
+    store
+      ..failing = null
+      ..value = null;
+    await tester.tap(byKey('ai-key-retry'));
+    await settleApp(tester);
+    expect(byKey('ai-key-field'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: byKey('ai-key-cleared'),
+        matching: find.text(
+          "The saved key couldn't be decrypted on this Windows account, so "
+          'it was cleared. Paste your key again.',
+        ),
+      ),
+      findsOneWidget,
+    );
+
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.value, otherKey);
+    expect(byKey('ai-key-cleared'), findsNothing);
+  });
+
+  testWidgets('a screen reader hears the end of the key, not the dots', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    store.value = sampleKey;
+    await open(tester);
+    expect(find.bySemanticsLabel('Saved key ending in 0001'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('•')), findsNothing);
+    expect(
+      tester.widget<Text>(byKey('ai-key-masked')).data,
+      contains('••••'),
+      reason: 'the visible text keeps its dots',
+    );
+    semantics.dispose();
   });
 
   testWidgets('keyboard only: paste, Enter saves and focuses the test, '

@@ -5,13 +5,13 @@ import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../domain/services/api_key.dart';
-import '../../../services/log_redaction.dart';
+import '../../../domain/services/key_store_errors.dart';
 import '../../assistant/application/ai_settings.dart';
 import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
 
 /// Settings › AI: the switch that lets the app talk to Anthropic, the API
-/// key (kept in the system's credential store, shown masked), and the
+/// key (kept in the system's key store, shown masked), and the
 /// connection test. With AI off nothing is sent, so the test waits for
 /// the switch.
 class AiSection extends ConsumerStatefulWidget {
@@ -142,10 +142,12 @@ class _AiSectionState extends ConsumerState<AiSection> {
         SettingsGroup(
           title: 'API key',
           info:
-              'Your Anthropic API key, kept in your system’s credential store (Windows Credential '
-              'Manager, macOS Keychain or the Linux keyring), never in the '
-              'database, backups or logs. Anyone signed in to this computer as '
-              'you could still read it, so use a key with a spend limit.',
+              'Your Anthropic API key. On Windows it is encrypted for your '
+              'Windows account and kept in the app’s own folder; on macOS it '
+              'is kept in Keychain; on Linux, in the system keyring. Never in '
+              'the database, backups or logs. Anyone signed in to this '
+              'computer as you could still read it, so use a key with a spend '
+              'limit.',
           children: [_key(context, savedKey)],
         ),
         SettingsGroup(
@@ -166,19 +168,22 @@ class _AiSectionState extends ConsumerState<AiSection> {
 
   Widget _key(BuildContext context, AsyncValue<String?> savedKey) {
     final g = context.glass;
+    final platform = ref.watch(keyStorePlatformProvider);
+    final cleared = ref.watch(keyClearedProvider);
     return switch (savedKey) {
       AsyncError(:final error) => EmptyState(
         key: const Key('ai-key-error'),
         compact: true,
         icon: Icons.key_off_rounded,
         title: 'Couldn’t read the saved key',
-        message:
-            'The system’s credential store didn’t answer '
-            '(${describeError(error)}). Unlock your keyring or sign in again, '
-            'then try again.',
+        message: keyStoreErrorMessage(
+          error,
+          platform: platform,
+          action: KeyStoreAction.read,
+        ),
         action: OutlinedButton.icon(
           key: const Key('ai-key-retry'),
-          onPressed: () => ref.invalidate(savedKeyProvider),
+          onPressed: () => ref.read(savedKeyProvider.notifier).retry(),
           icon: const Icon(Icons.refresh_rounded, size: 18),
           label: const Text('Try again'),
         ),
@@ -192,7 +197,7 @@ class _AiSectionState extends ConsumerState<AiSection> {
           runSpacing: Insets.sm,
           children: [
             Semantics(
-              label: 'Saved key, masked: $masked',
+              label: maskedKeyLabel(masked),
               excludeSemantics: true,
               child: Text(
                 masked,
@@ -222,6 +227,18 @@ class _AiSectionState extends ConsumerState<AiSection> {
             ),
           ],
         ),
+      ),
+      AsyncData() when cleared => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _ResultLine(
+            key: const Key('ai-key-cleared'),
+            icon: Icons.warning_amber_rounded,
+            color: AppPalette.warningText(isDark: g.isDark),
+            message: keyClearedMessage(platform),
+          ),
+          _entry(context),
+        ],
       ),
       AsyncData() => _entry(context),
       _ => const SizedBox(

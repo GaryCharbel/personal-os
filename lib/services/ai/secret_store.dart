@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Where the Anthropic API key lives: the operating system's credential
-/// store, and nowhere else (never the settings row, the database, a
-/// backup or the log). Tests use an in-memory fake.
+import '../../domain/services/key_store_errors.dart';
+
+/// Where the Anthropic API key lives: the operating system's key store,
+/// and nowhere else (never the settings row, the database, a backup or the
+/// log). Tests use an in-memory fake.
 abstract class SecretStore {
   /// The saved key, or null when none is saved.
   Future<String?> read();
@@ -16,17 +19,81 @@ abstract class SecretStore {
   Future<void> delete();
 }
 
-/// [SecretStore] on flutter_secure_storage: Windows Credential Manager
-/// (the value is encrypted into a file in the app's support folder with a
-/// key held in Credential Manager), the macOS Keychain, and the Secret
-/// Service (libsecret: GNOME Keyring, KWallet) on Linux.
+/// A key-store failure, reduced to its kind before anything else sees it:
+/// it carries no plugin text and no key material, so it's safe to log.
+class SecretStoreException implements Exception {
+  const SecretStoreException(this.failure);
+
+  final KeyStoreFailure failure;
+
+  @override
+  String toString() => 'SecretStoreException(${failure.name})';
+}
+
+/// The platform this app runs on, as the key-store wording sees it.
+KeyStorePlatform currentKeyStorePlatform() => Platform.isWindows
+    ? KeyStorePlatform.windows
+    : Platform.isMacOS
+    ? KeyStorePlatform.macos
+    : Platform.isLinux
+    ? KeyStorePlatform.linux
+    : KeyStorePlatform.other;
+
+/// macOS security result codes that mean the keychain is locked or the
+/// person refused (errSecInteractionNotAllowed, errSecAuthFailed,
+/// errSecUserCanceled).
+const _keychainLockedStatuses = {-25308, -25293, -128};
+
+/// What [error], thrown by flutter_secure_storage on [platform], means.
+///
+/// - Linux reports a plugin code: "KeyringLocked", "SecretNotFound",
+///   "Libsecret error" or "StorageError" (the service isn't there).
+/// - macOS reports "Unexpected security result code" with the status.
+/// - Windows encrypts with data protection (CryptProtectData) into a file
+///   in the app's support folder; when it can't decrypt or parse that
+///   file, it deletes it and rethrows the WindowsException or the
+///   FormatException. (package:win32's type isn't a dependency of the app,
+///   so it's known by its wording, which names CryptUnprotectData.)
+KeyStoreFailure secretStoreFailureOf(
+  Object error, {
+  required KeyStorePlatform platform,
+}) {
+  if (error is SecretStoreException) return error.failure;
+  if (error is PlatformException) {
+    return switch (error.code) {
+      'KeyringLocked' => KeyStoreFailure.locked,
+      'SecretNotFound' => KeyStoreFailure.notFound,
+      'Libsecret error' || 'StorageError' => KeyStoreFailure.notRunning,
+      'Unexpected security result code'
+          when _keychainLockedStatuses.contains(error.details) =>
+        KeyStoreFailure.locked,
+      _ => KeyStoreFailure.unknown,
+    };
+  }
+  if (platform == KeyStorePlatform.windows &&
+      (error is FormatException ||
+          error.toString().contains('CryptUnprotectData'))) {
+    return KeyStoreFailure.undecryptable;
+  }
+  return KeyStoreFailure.unknown;
+}
+
+/// [SecretStore] on flutter_secure_storage: on Windows, encrypted with
+/// Windows data protection for the signed-in account into a file in the
+/// app's support folder; on macOS, the Keychain; on Linux, the system
+/// keyring (Secret Service: GNOME Keyring, KWallet). Every failure comes
+/// out as a [SecretStoreException].
 class SecureStorageSecretStore implements SecretStore {
-  SecureStorageSecretStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? _platformStorage();
+  SecureStorageSecretStore({
+    FlutterSecureStorage? storage,
+    KeyStorePlatform? platform,
+  }) : _platform = platform ?? currentKeyStorePlatform(),
+       _storage = storage ?? _platformStorage();
 
   final FlutterSecureStorage _storage;
+  final KeyStorePlatform _platform;
 
-  /// The entry's name in the credential store.
+  /// The entry's name in the key store.
   static const entry = 'anthropic_api_key';
 
   /// On macOS, the legacy keychain: the data-protection keychain needs the
@@ -39,12 +106,39 @@ class SecureStorageSecretStore implements SecretStore {
         )
       : const FlutterSecureStorage();
 
-  @override
-  Future<String?> read() => _storage.read(key: entry);
+  KeyStoreFailure _failureOf(Object e) =>
+      secretStoreFailureOf(e, platform: _platform);
 
   @override
-  Future<void> write(String key) => _storage.write(key: entry, value: key);
+  Future<String?> read() async {
+    try {
+      return await _storage.read(key: entry);
+    } on Object catch (e) {
+      final failure = _failureOf(e);
+      if (failure == KeyStoreFailure.notFound) return null;
+      throw SecretStoreException(failure);
+    }
+  }
 
   @override
-  Future<void> delete() => _storage.delete(key: entry);
+  Future<void> write(String key) async {
+    try {
+      await _storage.write(key: entry, value: key);
+    } on Object catch (e) {
+      throw SecretStoreException(_failureOf(e));
+    }
+  }
+
+  @override
+  Future<void> delete() async {
+    try {
+      await _storage.delete(key: entry);
+    } on Object catch (e) {
+      final failure = _failureOf(e);
+      // Gone either way: nothing was saved, or the store removed what it
+      // couldn't decrypt.
+      if (failure == KeyStoreFailure.notFound || failure.clearsEntry) return;
+      throw SecretStoreException(failure);
+    }
+  }
 }
