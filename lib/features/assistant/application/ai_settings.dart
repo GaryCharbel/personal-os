@@ -117,8 +117,24 @@ class SavedKeyController extends AsyncNotifier<String?> {
   /// Saves [key] (already checked with [keyProblem]) in the store, unless
   /// a key is already saved there ([SecretStore.saveIfAbsent]): a saved key
   /// is locked until it's deleted, so nothing overwrites it. False when
-  /// refused (nothing is written, and the saved key shows again).
+  /// refused (nothing is written, and the saved key shows again), or when
+  /// another save hasn't finished yet: two saves never interleave, even if
+  /// Settings was closed and opened again in between.
   Future<bool> save(String key) async {
+    if (_saving != null) return false;
+    final saving = _save(key);
+    _saving = saving;
+    try {
+      return await saving;
+    } finally {
+      _saving = null;
+    }
+  }
+
+  /// The save still writing, if any.
+  Future<bool>? _saving;
+
+  Future<bool> _save(String key) async {
     final existing = await ref.read(secretStoreProvider).saveIfAbsent(key);
     if (!ref.mounted) return existing == null;
     if (existing != null) {

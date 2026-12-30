@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -227,6 +230,37 @@ void main() {
     expect(store.writes, 1);
     expect(store.value, otherKey);
     expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0002'));
+  });
+
+  testWidgets('a second save while one is still writing is refused, even '
+      'after Settings was closed and opened again', (tester) async {
+    await open(tester);
+    final gate = Completer<void>();
+    store.writeGate = gate;
+    await typeKey(tester, sampleKey);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    final router = GoRouter.of(tester.element(find.byType(AppShell)));
+    router.go('/tasks');
+    await settleApp(tester);
+    expect(find.byType(AiSection), findsNothing);
+    router.go('/settings?tab=ai');
+    await settleApp(tester);
+    expect(byKey('ai-key-field'), findsOneWidget);
+    expect(store.writes, 0, reason: 'the first save is still writing');
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AiSection)),
+    );
+    final second = container.read(savedKeyProvider.notifier).save(otherKey);
+
+    gate.complete();
+    await settleApp(tester);
+    expect(await tester.runAsync(() => second), isFalse);
+    expect(store.writes, 1);
+    expect(store.value, sampleKey);
+    expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
   });
 
   testWidgets('to change the key: delete it, then paste the new one', (
