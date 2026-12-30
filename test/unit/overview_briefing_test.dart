@@ -280,6 +280,29 @@ void main() {
       );
     });
 
+    test('a title with typographic quotes in it is one title part, whole', () {
+      final b = brief(
+        today: stats(remaining: 1),
+        nextReminder: (
+          title: 'Ask about the ”final” “draft',
+          at: DateTime(2026, 12, 12, 16),
+        ),
+        topTask: task('The “big” launch”', Priority.high),
+      );
+      expect(b.lines.sublist(1), [
+        'Next reminder: “Ask about the ”final” “draft” at 16:00.',
+        'Your top priority is “The “big” launch””.',
+      ]);
+      List<String> titles(BriefingLine line) => [
+        for (final p in line)
+          if (p.title) p.text,
+      ];
+      expect(titles(b.parts[1]), ['“Ask about the ”final” “draft”']);
+      expect(titles(b.parts[2]), ['“The “big” launch””']);
+      // Figures and plain words are never title parts.
+      expect(titles(b.parts[0]), isEmpty);
+    });
+
     test('everything together, in order', () {
       final b = brief(
         today: stats(remaining: 3, overdue: 1, completed: 2),

@@ -6,13 +6,29 @@ import '../../../data/db/app_database.dart';
 import '../../../data/repositories/event_repository.dart';
 import 'overview.dart';
 
-/// The local startup briefing: a [greeting] ("Good evening, Alex.") and
-/// a few short [lines] about today, built on this computer from today's
-/// numbers. Nothing is sent anywhere.
-typedef DailyBriefing = ({String greeting, List<String> lines});
+/// One piece of a briefing sentence: plain words, or a quoted [title]
+/// (an event, reminder or task title, quotes included) that the card
+/// shows in bold. Carried apart so a title holding quote marks of its own
+/// is still bolded whole.
+typedef BriefingPart = ({String text, bool title});
 
-/// The whole briefing as one passage, as it would be read out.
+/// One sentence of the briefing, in pieces.
+typedef BriefingLine = List<BriefingPart>;
+
+/// The local startup briefing: a [greeting] ("Good evening, Alex.") and
+/// a few short sentences about today ([parts], read as text through
+/// `lines`), built on this computer from today's numbers. Nothing is sent
+/// anywhere.
+typedef DailyBriefing = ({String greeting, List<BriefingLine> parts});
+
+/// The briefing as text.
 extension DailyBriefingText on DailyBriefing {
+  /// Each sentence as plain text.
+  List<String> get lines => [
+    for (final line in parts) line.map((p) => p.text).join(),
+  ];
+
+  /// The whole briefing as one passage, as it would be read out.
   String get spoken => [greeting, ...lines].join(' ');
 }
 
@@ -40,7 +56,7 @@ DailyBriefing briefingFor({
   Task? topTask,
   required String Function(DateTime) timeOf,
 }) {
-  final lines = <String>[];
+  final lines = <BriefingLine>[];
 
   // Events still to come today or on now, soonest first; all-day ones
   // apart. Tomorrow is the next calendar day, not 24 hours on.
@@ -69,60 +85,83 @@ DailyBriefing briefingFor({
       reminder == null) {
     return (
       greeting: greetingWithName(now, userName),
-      lines: const ['Nothing is due today and your calendar is clear.'],
+      parts: [
+        [_plain('Nothing is due today and your calendar is clear.')],
+      ],
     );
   }
 
-  lines.add(switch ((stats.remaining, stats.overdue)) {
-    (0, 0) when stats.completed > 0 => 'Everything due today is done.',
-    (0, 0) => 'Nothing is due today.',
-    (final r, 0) => 'You have ${_count(r, 'task')} left today.',
-    (0, final o) => 'You have ${_count(o, 'overdue task')}.',
-    (final r, final o) =>
-      'You have ${_count(r, 'task')} left today and $o '
-          'overdue.',
-  });
+  lines.add([
+    _plain(switch ((stats.remaining, stats.overdue)) {
+      (0, 0) when stats.completed > 0 => 'Everything due today is done.',
+      (0, 0) => 'Nothing is due today.',
+      (final r, 0) => 'You have ${_count(r, 'task')} left today.',
+      (0, final o) => 'You have ${_count(o, 'overdue task')}.',
+      (final r, final o) =>
+        'You have ${_count(r, 'task')} left today and $o '
+            'overdue.',
+    }),
+  ]);
 
   if (timed.isNotEmpty) {
     final next = timed.first;
-    final title = _quoted(next.event.title);
+    final title = _title(next.event.title);
     final onNow = !next.start.isAfter(now);
     // The end only when it is today ("until 2:00 PM", not tomorrow's).
     final until = next.end.isSameDay(now) ? timeOf(next.end) : null;
     if (timed.length == 1) {
       lines.add(
         onNow
-            ? 'On now: $title${until == null ? '' : ', until $until'}.'
-            : '1 event left today: $title at ${timeOf(next.start)}.',
+            ? [
+                _plain('On now: '),
+                title,
+                _plain('${until == null ? '' : ', until $until'}.'),
+              ]
+            : [
+                _plain('1 event left today: '),
+                title,
+                _plain(' at ${timeOf(next.start)}.'),
+              ],
       );
     } else {
       final when = onNow
           ? ', on now${until == null ? '' : ' until $until'}'
           : ' at ${timeOf(next.start)}';
-      lines.add(
-        '${_count(timed.length, 'event')} left today, starting with '
-        '$title$when.',
-      );
+      lines.add([
+        _plain('${_count(timed.length, 'event')} left today, starting with '),
+        title,
+        _plain('$when.'),
+      ]);
     }
   }
 
   if (allDay.length == 1) {
-    lines.add('All day: ${_quoted(allDay.single.event.title)}.');
+    lines.add([
+      _plain('All day: '),
+      _title(allDay.single.event.title),
+      _plain('.'),
+    ]);
   } else if (allDay.length > 1) {
-    lines.add('${_count(allDay.length, 'all-day event')} today.');
+    lines.add([_plain('${_count(allDay.length, 'all-day event')} today.')]);
   }
 
   if (reminder != null) {
-    lines.add(
-      'Next reminder: ${_quoted(reminder.title)} at ${timeOf(reminder.at)}.',
-    );
+    lines.add([
+      _plain('Next reminder: '),
+      _title(reminder.title),
+      _plain(' at ${timeOf(reminder.at)}.'),
+    ]);
   }
 
   if (topTask != null && topTask.priority != Priority.none) {
-    lines.add('Your top priority is ${_quoted(topTask.title)}.');
+    lines.add([
+      _plain('Your top priority is '),
+      _title(topTask.title),
+      _plain('.'),
+    ]);
   }
 
-  return (greeting: greetingWithName(now, userName), lines: lines);
+  return (greeting: greetingWithName(now, userName), parts: lines);
 }
 
 /// Today's event occurrences (overlapping today) in the current
@@ -205,12 +244,15 @@ String _count(int n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
 /// word with "…" (a title can be 300 characters).
 const briefingTitleLimit = 60;
 
-String _quoted(String title) {
+BriefingPart _plain(String text) => (text: text, title: false);
+
+/// [title] in typographic quotes, shortened past [briefingTitleLimit].
+BriefingPart _title(String title) {
   var t = title.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (t.length > briefingTitleLimit) {
     final cut = t.substring(0, briefingTitleLimit);
     final space = cut.lastIndexOf(' ');
     t = '${(space > briefingTitleLimit ~/ 2 ? cut.substring(0, space) : cut).trimRight()}…';
   }
-  return '“$t”';
+  return (text: '“$t”', title: true);
 }

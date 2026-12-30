@@ -98,8 +98,9 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
 class _Briefing extends ConsumerWidget {
   const _Briefing();
 
-  /// Figures, times and quoted titles stand out in the text.
-  static final _highlight = RegExp(r'“[^”]*”|\d[\d:]*(?:\s?[AP]M)?');
+  /// Figures and times stand out in the plain words (titles are bold
+  /// whole, as the builder marks them).
+  static final _figure = RegExp(r'\d[\d:]*(?:\s?[AP]M)?');
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -123,7 +124,6 @@ class _Briefing extends ConsumerWidget {
           onRetry: () => retryTodayBriefing(ref),
         ),
         data: (b) {
-          final text = b.lines.join(' ');
           final base = context.text.bodyLarge?.copyWith(
             color: g.textPrimary,
             fontWeight: FontWeight.w500,
@@ -131,15 +131,27 @@ class _Briefing extends ConsumerWidget {
           );
           final strong = base?.copyWith(fontWeight: FontWeight.w800);
           final spans = <TextSpan>[];
-          var at = 0;
-          for (final m in _highlight.allMatches(text)) {
-            if (m.start > at) {
-              spans.add(TextSpan(text: text.substring(at, m.start)));
+          for (final (i, line) in b.parts.indexed) {
+            if (i > 0) spans.add(const TextSpan(text: ' '));
+            for (final part in line) {
+              if (part.title) {
+                spans.add(TextSpan(text: part.text, style: strong));
+                continue;
+              }
+              final text = part.text;
+              var at = 0;
+              for (final m in _figure.allMatches(text)) {
+                if (m.start > at) {
+                  spans.add(TextSpan(text: text.substring(at, m.start)));
+                }
+                spans.add(TextSpan(text: m[0], style: strong));
+                at = m.end;
+              }
+              if (at < text.length) {
+                spans.add(TextSpan(text: text.substring(at)));
+              }
             }
-            spans.add(TextSpan(text: m[0], style: strong));
-            at = m.end;
           }
-          if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
           return Text.rich(
             key: const Key('overview-briefing-text'),
             // Whole: titles are already shortened, and the page scrolls.

@@ -844,6 +844,31 @@ void main() {
       }
       expect(briefing(tester), contains('Call the bank'));
     });
+
+    testWidgets('a title with typographic quotes is bold as a whole', (
+      tester,
+    ) async {
+      await repo.create(
+        title: 'The “big” launch”',
+        environment: LifeEnvironment.work,
+        priority: Priority.high,
+        dueAt: today,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, overrides: overrides);
+      final bold = <String>[];
+      tester
+          .widget<Text>(find.byKey(const Key('overview-briefing-text')))
+          .textSpan!
+          .visitChildren((span) {
+            if (span is TextSpan &&
+                span.style?.fontWeight == FontWeight.w800 &&
+                span.text != null) {
+              bold.add(span.text!);
+            }
+            return true;
+          });
+      expect(bold, contains('“The “big” launch””'));
+    });
   });
 }
 
