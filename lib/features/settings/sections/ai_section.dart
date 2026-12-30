@@ -242,7 +242,7 @@ class _AiSectionState extends ConsumerState<AiSection> {
         keyProblem(typed) == null &&
         !looksLikeAnthropicKey(typed);
     return SettingRow(
-      label: _replacing ? 'New key' : 'API key',
+      label: _replacing ? 'New key' : 'Anthropic key',
       help:
           'Create a key in the Claude Console under API keys, then paste it '
           'here.',
