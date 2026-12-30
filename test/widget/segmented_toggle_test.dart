@@ -8,8 +8,7 @@ import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/domain/models/enums.dart';
 
 /// The segmented toggles ([SegmentToggle], [EnvironmentToggle]) are keyboard
-/// controls: one Tab stop, the arrows (and Home / End) move and pick like a
-/// radio group, Space or Enter picks, the shared focus outline shows on the
+/// controls: one Tab stop, the arrows move and pick like a radio group, Space or Enter picks, the shared focus outline shows on the
 /// segment that has the keyboard, and a screen reader hears a group of
 /// options with the picked one marked.
 void main() {
@@ -21,24 +20,28 @@ void main() {
   );
   final g = theme.extension<GlassTokens>()!;
 
-  /// A toggle between two buttons, holding its own value. [changes] records
+  /// A toggle between two buttons, its value held in [value] (so a test can
+  /// change it from outside, as a page shortcut does). [changes] records
   /// every value it was asked to switch to.
   Future<void> pumpToggle(
     WidgetTester tester, {
     required List<SegmentOption<int?>> options,
     int? initial = 1,
+    ValueNotifier<int?>? value,
     List<int?>? changes,
     Map<ShortcutActivator, VoidCallback> pageKeys = const {},
   }) async {
-    var value = initial;
+    final held = value ?? ValueNotifier<int?>(initial);
+    if (value == null) addTearDown(held.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: theme,
         home: Scaffold(
           body: CallbackShortcuts(
             bindings: pageKeys,
-            child: StatefulBuilder(
-              builder: (context, setState) => Row(
+            child: ValueListenableBuilder<int?>(
+              valueListenable: held,
+              builder: (context, value, _) => Row(
                 children: [
                   TextButton(
                     key: const Key('before'),
@@ -51,7 +54,7 @@ void main() {
                     options: options,
                     onChanged: (v) {
                       changes?.add(v);
-                      setState(() => value = v);
+                      held.value = v;
                     },
                   ),
                   TextButton(
@@ -128,8 +131,7 @@ void main() {
     expect(focusOn('BOARD'), isTrue, reason: 'Shift+Tab comes back to it');
   });
 
-  testWidgets('Left / Right move and pick, wrapping round; Home / End go to '
-      'the ends', (tester) async {
+  testWidgets('Left / Right move and pick, wrapping round', (tester) async {
     final changes = <int?>[];
     await pumpToggle(tester, options: views, changes: changes);
     await focusBefore(tester);
@@ -146,23 +148,19 @@ void main() {
     expect(changes.last, 1);
     expect(focusOn('BOARD'), isTrue);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pumpAndSettle();
-    expect(changes.last, 3);
-    expect(focusOn('TIMELINE'), isTrue);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pumpAndSettle();
-    expect(changes.last, 0, reason: 'past the end it wraps to the start');
+    expect(changes.last, 0);
     expect(focusOn('LIST'), isTrue);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pumpAndSettle();
     expect(changes.last, 3, reason: 'before the start it wraps to the end');
+    expect(focusOn('TIMELINE'), isTrue);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
-    expect(changes.last, 0);
+    expect(changes.last, 0, reason: 'past the end it wraps to the start');
     expect(focusOn('LIST'), isTrue);
 
     // Still one Tab stop after moving: Tab leaves the toggle.
@@ -224,9 +222,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(changes.last, 0, reason: 'Timeline is skipped, wraps to List');
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pumpAndSettle();
-    expect(changes.last, 2, reason: 'End is the last one that can be picked');
+    expect(changes.last, 2, reason: 'going back skips Timeline too');
 
     changes.clear();
     await tester.tap(find.text('BOARD'));
@@ -370,6 +368,128 @@ void main() {
     expect((digit, letter, save), (1, 1, 1));
     expect(changes, isEmpty, reason: 'none of those picked a segment');
     expect(focusOn('BOARD'), isTrue);
+  });
+
+  testWidgets('Home and End go on to the page; the toggle has no use for '
+      'them', (tester) async {
+    final changes = <int?>[];
+    var home = 0;
+    var end = 0;
+    await pumpToggle(
+      tester,
+      options: views,
+      changes: changes,
+      pageKeys: {
+        const SingleActivator(LogicalKeyboardKey.home): () => home++,
+        const SingleActivator(LogicalKeyboardKey.end): () => end++,
+      },
+    );
+    await focusBefore(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    expect((home, end), (1, 1));
+    expect(changes, isEmpty);
+    expect(focusOn('BOARD'), isTrue);
+  });
+
+  testWidgets('a held arrow picks once per press, and its repeats stay in '
+      'the toggle', (tester) async {
+    final changes = <int?>[];
+    var pageArrow = 0;
+    await pumpToggle(
+      tester,
+      options: views,
+      changes: changes,
+      pageKeys: {
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => pageArrow++,
+      },
+    );
+    await focusBefore(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    for (var k = 0; k < 3; k++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(changes, [2], reason: 'one press, one step');
+    expect(focusOn('CALENDAR'), isTrue);
+    expect(pageArrow, 0, reason: 'the repeats did not reach the page');
+  });
+
+  testWidgets('when the choice changes some other way while the toggle has '
+      'the keyboard, the outline moves to the new choice', (tester) async {
+    final value = ValueNotifier<int?>(1);
+    addTearDown(value.dispose);
+    final changes = <int?>[];
+    await pumpToggle(
+      tester,
+      options: views,
+      value: value,
+      changes: changes,
+      // The page's own shortcut, like D for Day on Calendar.
+      pageKeys: {
+        const SingleActivator(LogicalKeyboardKey.keyD): () => value.value = 3,
+      },
+    );
+    await focusBefore(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(focusOn('BOARD'), isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.pumpAndSettle();
+    expect(focusOn('TIMELINE'), isTrue);
+    expect(ringOver(tester, 'BOARD'), const BoxDecoration());
+    expect(ringOver(tester, 'TIMELINE'), isA<ShapeDecoration>());
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(changes, [0], reason: 'Right goes on from the new choice');
+    expect(focusOn('LIST'), isTrue);
+  });
+
+  testWidgets('a click while the toggle has the keyboard moves the outline; '
+      'a click while it has not still takes no keyboard', (tester) async {
+    final changes = <int?>[];
+    await pumpToggle(tester, options: views, changes: changes);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    Future<void> click(String text) async {
+      await mouse.moveTo(tester.getCenter(find.text(text)));
+      await mouse.down(tester.getCenter(find.text(text)));
+      await mouse.up();
+      await tester.pumpAndSettle();
+    }
+
+    await focusBefore(tester);
+    await click('CALENDAR');
+    expect(changes, [2]);
+    expect(hasFocus(const Key('before')), isTrue, reason: 'no keyboard taken');
+    expect(hasFocus(const Key('toggle')), isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(focusOn('CALENDAR'), isTrue);
+
+    await click('LIST');
+    expect(changes.last, 0);
+    expect(focusOn('LIST'), isTrue, reason: 'the outline follows the click');
+    expect(ringOver(tester, 'LIST'), isA<ShapeDecoration>());
+    expect(ringOver(tester, 'CALENDAR'), const BoxDecoration());
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(changes.last, 1, reason: 'Right goes on from the clicked one');
   });
 
   testWidgets('the Work / Personal toggle is a keyboard control too', (

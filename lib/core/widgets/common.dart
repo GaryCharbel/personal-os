@@ -277,12 +277,15 @@ class _SegmentSpec<T> {
 /// The segments of a toggle, run as one keyboard control, like a group of
 /// radio buttons: one Tab stop (the picked segment, or the first that can
 /// be picked when none is), Left and Right move to the next segment and
-/// pick it (going round at the ends), Home and End go to the first and the
-/// last, Space and Enter pick the one with the keyboard. Switched-off
-/// segments are skipped. Any other key (and any key held with Ctrl, Alt,
-/// Shift or the Windows key) goes on to the page, so its shortcuts keep
-/// working. A click picks without taking the keyboard, so the focus
-/// outline only ever shows for the keyboard.
+/// pick it (going round at the ends; a held arrow picks once per press),
+/// Space and Enter pick the one with the keyboard. Switched-off segments
+/// are skipped. Any other key (Home and End too, which pages use, and any
+/// key held with Ctrl, Alt, Shift or the Windows key) goes on to the page,
+/// so its shortcuts keep working. A click picks without taking the
+/// keyboard, so the focus outline only ever shows for the keyboard. When
+/// the choice changes while the toggle has the keyboard (a click, or a page
+/// shortcut), the keyboard moves to the new choice, so the outline and the
+/// arrows go on from there.
 class _SegmentGroup<T> extends StatefulWidget {
   const _SegmentGroup({
     required this.value,
@@ -315,6 +318,7 @@ class _SegmentGroupState<T> extends State<_SegmentGroup<T>> {
   void didUpdateWidget(covariant _SegmentGroup<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     _fitNodes();
+    if (widget.value != oldWidget.value) _followChoice(widget.value);
   }
 
   @override
@@ -333,6 +337,22 @@ class _SegmentGroupState<T> extends State<_SegmentGroup<T>> {
     while (_nodes.length > widget.segments.length) {
       _nodes.removeLast().dispose();
     }
+  }
+
+  /// While a segment has the keyboard, hands it to the one showing [value]
+  /// (when that one can be picked). Never takes the keyboard otherwise.
+  void _followChoice(T value) {
+    if (_focused == null) return;
+    final i = widget.segments.indexWhere((o) => o.value == value);
+    if (i < 0 || !widget.segments[i].enabled) return;
+    if (!_nodes[i].hasPrimaryFocus) _nodes[i].requestFocus();
+  }
+
+  /// A click: picks, and moves the keyboard along only if the toggle
+  /// already had it.
+  void _tapped(int i) {
+    _followChoice(widget.segments[i].value);
+    _pick(i);
   }
 
   /// The segment with the keyboard, if one has it.
@@ -389,17 +409,15 @@ class _SegmentGroupState<T> extends State<_SegmentGroup<T>> {
     final at = _focused;
     if (at == null) return KeyEventResult.ignored;
     final forward = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
-    final s = widget.segments;
     final int? to;
     switch (event.logicalKey) {
-      case LogicalKeyboardKey.arrowRight:
-        to = _next(at, forward);
-      case LogicalKeyboardKey.arrowLeft:
-        to = _next(at, -forward);
-      case LogicalKeyboardKey.home:
-        to = _next(s.length - 1, 1);
-      case LogicalKeyboardKey.end:
-        to = _next(0, -1);
+      case LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowLeft:
+        // A held arrow picks once; its repeats are kept from the page.
+        if (event is KeyRepeatEvent) return KeyEventResult.handled;
+        final step = event.logicalKey == LogicalKeyboardKey.arrowRight
+            ? forward
+            : -forward;
+        to = _next(at, step);
       case LogicalKeyboardKey.space ||
           LogicalKeyboardKey.enter ||
           LogicalKeyboardKey.numpadEnter:
@@ -461,7 +479,7 @@ class _SegmentGroupState<T> extends State<_SegmentGroup<T>> {
       selected: selected,
       enabled: o.enabled,
       color: o.color,
-      onTap: o.enabled ? () => widget.onChanged(o.value) : null,
+      onTap: o.enabled ? () => _tapped(i) : null,
     );
     if (o.tooltip != null) {
       segment = Tooltip(message: o.tooltip, child: segment);
@@ -484,7 +502,7 @@ class _SegmentGroupState<T> extends State<_SegmentGroup<T>> {
         label: o.label,
         // One clear label, not "Board" plus the upper-case text.
         excludeSemantics: true,
-        onTap: o.enabled ? () => widget.onChanged(o.value) : null,
+        onTap: o.enabled ? () => _tapped(i) : null,
         // The shared focus outline, drawn outside the segment's edge.
         child: FocusRing(
           shape: RoundedRectangleBorder(
