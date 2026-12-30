@@ -78,9 +78,10 @@ final todayStatsProvider = StreamProvider<TodayStats>((ref) async* {
   final now = ref.watch(nowProvider);
   final end = DateTime(today.year, today.month, today.day + 1);
   final env = ref.watch(environmentFilterProvider).environment;
+  final tasks = ref.watch(taskRepositoryProvider);
+  // The last use of ref: after an await this run may already be replaced.
   final completed = await ref.watch(_finishedTodayProvider.future);
-  yield* ref
-      .watch(taskRepositoryProvider)
+  yield* tasks
       .watchDayTasks(today, end, dayKey(today))
       .map(
         (list) => todayStatsOf(
