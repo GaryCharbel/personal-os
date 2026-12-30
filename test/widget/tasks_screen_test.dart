@@ -19,6 +19,7 @@ import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/task_calendar.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -1118,6 +1119,27 @@ void main() {
       await settle(tester);
       expect(find.text('Blocked'), findsNothing);
     });
+
+    // The default glass and none at all (the palest card).
+    for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+      testWidgets('the Blocked label reads in the light theme, in the list '
+          'and on the board (glass $glass)', (tester) async {
+        final blocker = await seed(tester, 'Write copy');
+        final blocked = await seed(tester, 'Publish page');
+        await tester.runAsync(() => repo.addDependency(blocked, blocker));
+        await pumpApp(
+          tester,
+          settings: AppSettings(
+            themeMode: AppThemeMode.light,
+            glassIntensity: glass,
+          ),
+        );
+        expectReadablePill(tester, 'Blocked');
+        await tester.tap(find.bySemanticsLabel('Board'));
+        await settle(tester);
+        expectReadablePill(tester, 'Blocked');
+      });
+    }
 
     testWidgets('a loop of tasks waiting on each other is refused', (
       tester,

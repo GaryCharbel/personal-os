@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import 'sections/about_section.dart';
+import 'sections/ai_section.dart';
 import 'sections/appearance_section.dart';
 import 'sections/data_section.dart';
 import 'sections/general_section.dart';
@@ -46,6 +47,7 @@ final settingsTabs = <SettingsTab>[
     Icons.desktop_windows_rounded,
     (_) => const SystemSection(),
   ),
+  SettingsTab('ai', 'AI', Icons.auto_awesome_rounded, (_) => const AiSection()),
   SettingsTab(
     'data',
     'Data & backups',

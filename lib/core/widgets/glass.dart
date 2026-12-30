@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -420,29 +421,51 @@ class _GlassCardState extends State<GlassCard> {
   }
 }
 
+/// One soft colour field of [AmbientBackground]: its centre as a fraction of
+/// the background's width and height, its radius as a fraction of the
+/// shorter side, and its colour at the centre (it fades to clear at the
+/// edge).
+typedef AmbientGlow = ({Offset center, double radius, Color color});
+
 /// Static ambient lighting behind the whole app: three soft colour fields on
 /// the base background. Painted once; no continuous animation.
 class AmbientBackground extends StatelessWidget {
   const AmbientBackground({super.key, required this.child});
   final Widget child;
 
+  /// The glows painted over [GlassTokens.background], in painting order.
+  /// Contrast tests composite them to measure what is on screen.
+  static List<AmbientGlow> glows(GlassTokens g) {
+    final strength = g.isDark ? 0.22 : 0.16;
+    return [
+      (
+        center: const Offset(0.15, 0.05),
+        radius: 0.9,
+        color: g.accent.withValues(alpha: strength),
+      ),
+      (
+        center: const Offset(0.95, 0.95),
+        radius: 0.85,
+        color: AppPalette.violet.withValues(alpha: strength * 0.9),
+      ),
+      (
+        center: const Offset(0.75, 0.15),
+        radius: 0.45,
+        color: AppPalette.cyan.withValues(alpha: strength * 0.35),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.glass;
-    final strength = g.isDark ? 0.22 : 0.16;
     return DecoratedBox(
       decoration: BoxDecoration(color: g.background),
       child: Stack(
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: CustomPaint(
-                painter: _AmbientPainter(
-                  a: g.accent.withValues(alpha: strength),
-                  b: AppPalette.violet.withValues(alpha: strength * 0.9),
-                  c: AppPalette.cyan.withValues(alpha: strength * 0.35),
-                ),
-              ),
+              child: CustomPaint(painter: _AmbientPainter(glows(g))),
             ),
           ),
           Positioned.fill(child: child),
@@ -453,28 +476,26 @@ class AmbientBackground extends StatelessWidget {
 }
 
 class _AmbientPainter extends CustomPainter {
-  _AmbientPainter({required this.a, required this.b, required this.c});
-  final Color a;
-  final Color b;
-  final Color c;
+  _AmbientPainter(this.glows);
+  final List<AmbientGlow> glows;
 
   @override
   void paint(Canvas canvas, Size size) {
-    void glow(Offset center, double radius, Color color) {
+    final m = size.shortestSide;
+    for (final glow in glows) {
+      final center = Offset(
+        size.width * glow.center.dx,
+        size.height * glow.center.dy,
+      );
+      final radius = m * glow.radius;
       final paint = Paint()
         ..shader = RadialGradient(
-          colors: [color, color.withValues(alpha: 0)],
+          colors: [glow.color, glow.color.withValues(alpha: 0)],
         ).createShader(Rect.fromCircle(center: center, radius: radius));
       canvas.drawCircle(center, radius, paint);
     }
-
-    final m = size.shortestSide;
-    glow(Offset(size.width * 0.15, size.height * 0.05), m * 0.9, a);
-    glow(Offset(size.width * 0.95, size.height * 0.95), m * 0.85, b);
-    glow(Offset(size.width * 0.75, size.height * 0.15), m * 0.45, c);
   }
 
   @override
-  bool shouldRepaint(_AmbientPainter old) =>
-      old.a != a || old.b != b || old.c != c;
+  bool shouldRepaint(_AmbientPainter old) => !listEquals(old.glows, glows);
 }
