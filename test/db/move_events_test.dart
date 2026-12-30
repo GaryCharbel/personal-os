@@ -129,6 +129,7 @@ void main() {
       );
       final linked = await event(taskId: task);
       await tasks.moveToEnvironment([task], personal);
+      await expectOn(personal, [linked]);
       await tasks.moveToEnvironment([task], work);
       await expectOn(work, [linked]);
       expect((await get(linked)).taskId, task);
@@ -206,6 +207,7 @@ void main() {
       );
       final linked = await event(projectId: project);
       await projects.moveToEnvironment(project, personal);
+      await expectOn(personal, [linked]);
       await projects.moveToEnvironment(project, work);
       await expectOn(work, [linked]);
       expect((await get(linked)).projectId, project);
