@@ -14,8 +14,8 @@
 
 <p align="center">
   <b>A premium desktop command center for work and life.</b><br>
-  Tasks, calendar, reminders, projects, notes and habits in one fast, private app,
-  with an optional voice assistant on the way.
+  Tasks, calendar, reminders, projects, notes, habits, focus sessions, an inbox and
+  finance in one fast, private app, with an optional voice assistant on the way.
 </p>
 
 <p align="center">
@@ -112,10 +112,12 @@ tested, and green in CI. No placeholder screens.
 | | Module | What it covers |
 |:-:|---|---|
 | ✅ | **Foundation** | Design system, app shell, SQLite schema & migrations, reminder engine, backups & recovery, tray & window persistence, settings |
-| ⏳ | **Tasks & Overview** | ✅ Task list, Kanban board, calendar and timeline views, details editor (filters, subtasks, checklist, tags, projects), bulk actions and dependencies, repeat and reminders, attachments, quick capture, *My Day* (the app opens on today's list). Next: the daily dashboard |
-| 🗓️ | Calendar · Reminders · Projects | Day / week / month / agenda, drag-to-reschedule, milestones and project progress |
-| 🗓️ | Notes · Habits · Analytics · Command palette | Markdown notes, streaks and heatmaps, real productivity stats, `Ctrl+K` everything |
-| 🗓️ | Focus · Inbox · Planner · Finance | Pomodoro and time tracking, universal inbox, daily planning and reviews, budgets |
+| ✅ | **Tasks & Overview** | Task list, Kanban board, calendar and timeline views, details editor (filters, subtasks, checklist, tags, projects), bulk actions and dependencies, repeat and reminders, attachments, quick capture, *My Day* and the Overview start page (today's numbers, schedule and priority tasks) |
+| ✅ | **Calendar · Reminders · Projects** | Month / week / day / agenda, drag-to-reschedule, a Reminders page, project dashboards with milestones and progress |
+| ✅ | **Notes** | Markdown notes with checklists, tags and search, linked to projects and tasks, and `note:` in quick capture |
+| ✅ | **Habits · Analytics** | Habits with streaks, a 26-week calendar and archiving; Analytics with a tasks-per-day chart and habit and project cards |
+| ⏳ | **Command palette** | ✅ `Ctrl+K` finds pages, tasks, projects, notes and habits. Next: finding events and reminders, and commands such as creating a task |
+| ⏳ | **Focus · Inbox · Planner · Finance · Archive** | ✅ Pomodoro and stopwatch sessions, the Inbox (organise an item into a task, note, reminder or event), a morning plan and evening review inside My Day, monthly income and expenses, and an Archive that restores deleted items or deletes them for good. Next: focus history and finance budgets |
 | 🗓️ | **JARVIS** | Voice assistant using Claude for reasoning, with validated actions, a strict monthly budget, and fully optional |
 | ✅ | **Releases & installers** | Versioned releases with a Windows installer, macOS disk image and Linux .deb, built and test-installed by CI |
 

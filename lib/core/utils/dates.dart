@@ -1,11 +1,15 @@
 import 'package:intl/intl.dart';
 
+import '../../domain/services/day_arithmetic.dart';
+
 /// Local-time date helpers. All "day" logic uses the device's local timezone.
 extension DateX on DateTime {
   DateTime get startOfDay => DateTime(year, month, day);
   DateTime get endOfDay => DateTime(year, month, day + 1);
-  DateTime addDays(int n) =>
-      DateTime(year, month, day + n, hour, minute, second);
+
+  /// [n] calendar days on, at the same time of day; a start of day gives
+  /// the start of that day (see [addCalendarDays]).
+  DateTime addDays(int n) => addCalendarDays(this, n);
 
   /// Monday (or [weekStart]) of this date's week, at midnight.
   DateTime startOfWeek([int weekStart = DateTime.monday]) {
@@ -85,6 +89,33 @@ class DateFormats {
     final day = relativeDay(dueAt, now: now);
     return hasTime ? '$day ${time(dueAt)}' : day;
   }
+}
+
+/// How long before [now] [at] was, in words: "just now", "5 minutes ago",
+/// "3 hours ago", "yesterday", "4 days ago", "2 weeks ago", "3 months ago",
+/// "1 year ago" (never "12 months"). Under a day it counts hours; past that, calendar days (so
+/// a daylight-saving change doesn't make it a day off). A time after [now]
+/// (the clock was changed) is "just now".
+String timeAgo(DateTime at, DateTime now) {
+  final a = at.toLocal();
+  final n = now.toLocal();
+  final elapsed = n.difference(a);
+  String plural(int count, String unit) =>
+      '$count $unit${count == 1 ? '' : 's'} ago';
+  if (elapsed.inMinutes < 1) return 'just now';
+  if (elapsed.inMinutes < 60) return plural(elapsed.inMinutes, 'minute');
+  if (elapsed.inHours < 24) return plural(elapsed.inHours, 'hour');
+  final days = DateTime.utc(
+    n.year,
+    n.month,
+    n.day,
+  ).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
+  if (days <= 1) return 'yesterday';
+  if (days < 7) return plural(days, 'day');
+  if (days < 30) return plural(days ~/ 7, 'week');
+  // (360-364 days is still "11 months", never "12 months")
+  if (days < 365) return plural(days ~/ 30 > 11 ? 11 : days ~/ 30, 'month');
+  return plural(days ~/ 365, 'year');
 }
 
 String formatMinutes(int minutes) {

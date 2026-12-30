@@ -34,6 +34,21 @@ enum SnoozeOption {
   }
 }
 
+/// What restoring a reminder did.
+enum ReminderRestore {
+  /// It's back and goes off as it would have.
+  restored,
+
+  /// It's back, but its time passed while it was deleted, so it counts as
+  /// delivered and won't go off.
+  restoredQuiet,
+
+  /// It wasn't deleted (already back, or deleted for good): nothing changed.
+  gone;
+
+  bool get isBack => this != gone;
+}
+
 /// A due delivery joined with its reminder.
 class DueNotification {
   const DueNotification(this.queued, this.reminder);
@@ -42,9 +57,13 @@ class DueNotification {
 }
 
 class ReminderRepository {
-  ReminderRepository(this._db, this._activity);
+  ReminderRepository(this._db, this._activity, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
   final AppDatabase _db;
   final ActivityRepository _activity;
+
+  /// "Now" for deleting and restoring (tests set it).
+  final DateTime Function() _clock;
 
   final _queueChanges = StreamController<void>.broadcast(sync: true);
 
@@ -52,6 +71,10 @@ class ReminderRepository {
   /// scheduler can re-plan at once (changes made elsewhere, e.g. a task
   /// being rescheduled, would otherwise wait for its next check).
   Stream<void> get queueChanges => _queueChanges.stream;
+
+  /// Tells the scheduler that queued notifications went some other way
+  /// (deleted for good from the Archive).
+  void queueChanged() => _queueChanges.add(null);
 
   $RemindersTable get _r => _db.reminders;
 
@@ -218,7 +241,9 @@ class ReminderRepository {
     final whenChanged = timeChanged || was != rule;
     var c = RemindersCompanion(
       title: Value(title.trim()),
-      environment: Value(environment),
+      // A task's reminder is on its task's side (the task may have moved
+      // while the editor was open).
+      environment: r.taskId != null ? const Value.absent() : Value(environment),
       notes: Value(notes),
       updatedAt: Value(DateTime.now()),
     );
@@ -397,27 +422,63 @@ class ReminderRepository {
   }
 
   Future<void> softDelete(String id) => _db.transaction(() async {
-    final now = DateTime.now();
+    final now = _clock();
     await (_db.update(_r)..where((r) => r.id.equals(id))).write(
       RemindersCompanion(deletedAt: Value(now), updatedAt: Value(now)),
     );
     await syncQueue(id);
   });
 
-  Future<void> restore(String id) => _db.transaction(() async {
+  /// How late a restore may come and a one-time reminder still go off (an
+  /// Undo a moment after its time).
+  static const restoreGrace = Duration(minutes: 2);
+
+  /// Whether deleted reminder [r], restored at [now], stays quiet: it is
+  /// one-time, not yet delivered, was deleted before its time (or its
+  /// snooze's) and that time passed more than [restoreGrace] ago. Then it
+  /// counts as delivered instead of going off late. Pure.
+  static bool passedWhileDeleted(Reminder r, DateTime now) {
+    final deletedAt = r.deletedAt;
+    if (deletedAt == null || r.recurrence != null) return false;
+    final due = r.snoozedUntil ?? r.remindAt;
+    final delivered =
+        r.snoozedUntil == null &&
+        r.lastFiredAt != null &&
+        !r.lastFiredAt!.isBefore(r.remindAt);
+    return !delivered &&
+        deletedAt.isBefore(due) &&
+        now.isAfter(due.add(restoreGrace));
+  }
+
+  /// Undeletes reminder [id] (Undo, or from the Archive). One whose time
+  /// passed while it was deleted counts as delivered (see
+  /// [passedWhileDeleted]); otherwise it goes off as it would have. Says
+  /// which, decided in the same transaction as the write, or
+  /// [ReminderRestore.gone] when it isn't deleted (already back, or deleted
+  /// for good).
+  Future<ReminderRestore> restore(String id) => _db.transaction(() async {
+    final r = await getReminder(id);
+    if (r == null || r.deletedAt == null) return ReminderRestore.gone;
+    final now = _clock();
+    final quiet = passedWhileDeleted(r, now);
     await (_db.update(_r)..where((r) => r.id.equals(id))).write(
       RemindersCompanion(
         deletedAt: const Value(null),
-        updatedAt: Value(DateTime.now()),
+        updatedAt: Value(now),
+        snoozedUntil: quiet ? const Value(null) : const Value.absent(),
+        lastFiredAt: quiet ? Value(r.remindAt) : const Value.absent(),
       ),
     );
     await syncQueue(id);
+    return quiet ? ReminderRestore.restoredQuiet : ReminderRestore.restored;
   });
 
-  Future<void> purge(String id) =>
-      (_db.delete(_r)..where((r) => r.id.equals(id))).go();
+  /// Deleted reminders, the most recently deleted first.
   Stream<List<Reminder>> watchDeleted() =>
-      (_db.select(_r)..where((r) => r.deletedAt.isNotNull())).watch();
+      (_db.select(_r)
+            ..where((r) => r.deletedAt.isNotNull())
+            ..orderBy([(r) => OrderingTerm.desc(r.deletedAt)]))
+          .watch();
 
   /// [start] less a reminder's lead of [minutes]. Whole days count by the
   /// calendar ("1 day before" a 9:00 event is 9:00 the day before, also
@@ -889,7 +950,21 @@ class ReminderRepository {
   /// First makes sure every event with a reminder has it (events saved
   /// before event reminders were armed, or restored from a backup);
   /// reminders already in step are left as they are.
+  ///
+  /// A task's reminder is on its task's side: one left on the other side
+  /// (tasks moved before moves took their reminders along) follows its task.
   Future<void> resyncAll() => _db.transaction(() async {
+    for (final env in LifeEnvironment.values) {
+      final tasksThere = _db.selectOnly(_db.tasks)
+        ..addColumns([_db.tasks.id])
+        ..where(_db.tasks.environment.equalsValue(env));
+      await (_db.update(_r)..where(
+            (r) =>
+                r.taskId.isInQuery(tasksThere) &
+                r.environment.equalsValue(env).not(),
+          ))
+          .write(RemindersCompanion(environment: Value(env)));
+    }
     final withReminder =
         await (_db.select(_db.events)..where(
               (e) => e.deletedAt.isNull() & e.reminderMinutesBefore.isNotNull(),
