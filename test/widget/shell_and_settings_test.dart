@@ -11,6 +11,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/settings/sections/about_section.dart';
+import 'package:personal_os/features/settings/sections/ai_section.dart';
 import 'package:personal_os/features/settings/sections/appearance_section.dart';
 import 'package:personal_os/features/settings/sections/data_section.dart';
 import 'package:personal_os/features/settings/sections/general_section.dart';
@@ -308,6 +309,7 @@ void main() {
         ('Appearance', AppearanceSection),
         ('Notifications', NotificationsSection),
         ('Startup & system', SystemSection),
+        ('AI', AiSection),
         ('Data & backups', DataSection),
         ('Keyboard shortcuts', ShortcutsSection),
         ('About', AboutSection),
