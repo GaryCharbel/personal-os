@@ -42,7 +42,8 @@ class _Chip extends ConsumerStatefulWidget {
 class _ChipState extends ConsumerState<_Chip> {
   Timer? _ticker;
 
-  /// With at least this much width the task's title is shown too.
+  /// With at least this much width (at normal text size) the task's title
+  /// is shown too.
   static const _withTitleFrom = 260.0;
 
   /// The widest it grows; a long title ends in an ellipsis.
@@ -159,7 +160,11 @@ class _ChipState extends ConsumerState<_Chip> {
       padding: const EdgeInsets.only(left: Insets.sm, right: Insets.sm),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final withTitle = constraints.maxWidth >= _withTitleFrom;
+          // (Grows with the text: at large sizes a title cut to a few
+          // letters says nothing; the tooltip names the task.)
+          final withTitle =
+              constraints.maxWidth >=
+              MediaQuery.textScalerOf(context).scale(_withTitleFrom);
           // Very little room: the icon and the time scale down rather than
           // overflow the bar.
           final content = withTitle

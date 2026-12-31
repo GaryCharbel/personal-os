@@ -278,6 +278,9 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(chip), findsOneWidget);
       expect(shown(tester), '+47:09');
+      // The title where it has room; at double text size the bar is too
+      // short for more than a few letters of it, so just the time.
+      expect(find.byKey(taskTitle), scale == 1 ? findsOneWidget : findsNothing);
       expect(tester.getSize(bar), before.$1, reason: 'the bar keeps its size');
       expect(tester.getRect(palette), before.$2);
       expect(tester.getRect(toggle), before.$3);
