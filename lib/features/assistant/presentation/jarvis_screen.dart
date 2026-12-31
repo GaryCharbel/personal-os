@@ -184,6 +184,9 @@ class _ChatState extends ConsumerState<_Chat> {
   /// scrolls up, true again once they scroll back down to the end.
   bool _follow = true;
 
+  /// The conversation whose messages were last shown from their end.
+  String? _openedAt;
+
   /// The message in the composer is to be cleared once it's kept.
   bool _clearWhenKept = false;
 
@@ -213,22 +216,27 @@ class _ChatState extends ConsumerState<_Chat> {
 
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0) return false;
-    if (n is UserScrollNotification) {
-      if (n.direction == ScrollDirection.forward) _follow = false;
-    }
-    if (n is ScrollEndNotification || n is UserScrollNotification) {
+    if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
+      // Scrolling up to read: stop following.
+      _follow = false;
+    } else if (n is ScrollEndNotification) {
       final p = n.metrics;
-      if (p.pixels >= p.maxScrollExtent - _endSlack) _follow = true;
+      _follow = p.pixels >= p.maxScrollExtent - _endSlack;
     }
     return false;
   }
 
-  /// After this frame, to the end, if the list is following it.
-  void _keepAtEnd() {
+  /// After this frame, to the end, if the list is following it. A lazily
+  /// built list only knows its true end once the last items are laid out,
+  /// so it jumps again until it's there (a few frames at most).
+  void _keepAtEnd([int tries = 4]) {
     if (!_follow) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || !_follow) return;
-      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      final p = _scroll.position;
+      if (p.pixels >= p.maxScrollExtent) return;
+      _scroll.jumpTo(p.maxScrollExtent);
+      if (tries > 1) _keepAtEnd(tries - 1);
     });
   }
 
@@ -276,10 +284,16 @@ class _ChatState extends ConsumerState<_Chat> {
         ? const AsyncData(<AiMessage>[])
         : ref.watch(conversationMessagesProvider(id));
     if (id != null) {
+      // Opens at the latest message, and follows new ones.
       ref.listen(
         conversationMessagesProvider(id).select((m) => m.value?.length),
         (_, _) => _keepAtEnd(),
       );
+    }
+    if (messages.hasValue && _openedAt != id) {
+      _openedAt = id;
+      _follow = true;
+      _keepAtEnd();
     }
     return CallbackShortcuts(
       bindings: {
@@ -289,30 +303,57 @@ class _ChatState extends ConsumerState<_Chat> {
           }
         },
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: switch (messages) {
-              AsyncError(:final error) => ErrorState(
-                error: error,
-                what: "Couldn't load the messages.",
-                onRetry: () => ref.invalidate(conversationMessagesProvider),
-              ),
-              AsyncData(:final value) when value.isEmpty => const EmptyState(
-                key: Key('jarvis-empty-chat'),
-                icon: Icons.auto_awesome_rounded,
-                title: 'Ask JARVIS anything',
-                message: "It can't see your tasks, notes or calendar yet.",
-              ),
-              AsyncData(:final value) => _list(value, chat),
-              _ => const LoadingState(),
-            },
-          ),
-          if (chat.notice case final notice?) _notice(notice, chat),
-          _composerBar(chat),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) => _layout(box, messages, chat),
       ),
+    );
+  }
+
+  /// The messages above, the notice and the composer below. In a short
+  /// space (a small window, large text) the bottom part takes at most a
+  /// little over half the height and scrolls, and the composer grows to
+  /// fewer lines.
+  Widget _layout(
+    BoxConstraints box,
+    AsyncValue<List<AiMessage>> messages,
+    ChatState chat,
+  ) {
+    final short = box.maxHeight < 560;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: switch (messages) {
+            AsyncError(:final error) => ErrorState(
+              error: error,
+              what: "Couldn't load the messages.",
+              onRetry: () => ref.invalidate(conversationMessagesProvider),
+            ),
+            AsyncData(:final value) when value.isEmpty => const EmptyState(
+              key: Key('jarvis-empty-chat'),
+              icon: Icons.auto_awesome_rounded,
+              title: 'Ask JARVIS anything',
+              message: "It can't see your tasks, notes or calendar yet.",
+            ),
+            AsyncData(:final value) => _list(value, chat),
+            _ => const LoadingState(),
+          },
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: box.maxHeight * 0.55),
+          child: SingleChildScrollView(
+            primary: false,
+            reverse: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (chat.notice case final notice?) _notice(notice, chat),
+                _composerBar(chat, maxLines: short ? 3 : 6),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -408,7 +449,7 @@ class _ChatState extends ConsumerState<_Chat> {
     );
   }
 
-  Widget _composerBar(ChatState chat) {
+  Widget _composerBar(ChatState chat, {required int maxLines}) {
     final streaming = chat.phase == ChatPhase.streaming;
     final canSend = !chat.busy && _text.text.trim().isNotEmpty;
     return Padding(
@@ -445,7 +486,7 @@ class _ChatState extends ConsumerState<_Chat> {
                     controller: _text,
                     focusNode: _composer,
                     minLines: 1,
-                    maxLines: 6,
+                    maxLines: maxLines,
                     keyboardType: TextInputType.multiline,
                     textInputAction: TextInputAction.newline,
                     decoration: const InputDecoration(
