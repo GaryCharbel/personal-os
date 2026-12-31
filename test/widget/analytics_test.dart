@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -5,14 +6,19 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/sections.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/widgets/charts.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/focus_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/services/focus_totals.dart';
 import 'package:personal_os/features/analytics/application/analytics.dart';
 
 import '../helpers/app_harness.dart';
@@ -440,5 +446,300 @@ void main() {
     await tester.pump();
     expect(tip(tester), 'Sat 14 Mar: 0 completed');
     expect(chartFocused(), isTrue);
+  });
+
+  group('time focused', () {
+    late FocusRepository focus;
+    late ProjectRepository projects;
+    // The focus repository's own clock, moved by hand.
+    var clock = _now;
+
+    setUp(() {
+      clock = _now;
+      focus = FocusRepository(db, clock: () => clock);
+      projects = ProjectRepository(db, ActivityRepository(db));
+    });
+
+    /// A finished focus session of [minutes] from [start].
+    Future<void> session(
+      WidgetTester tester,
+      DateTime start,
+      int minutes, {
+      String? taskId,
+      LifeEnvironment env = LifeEnvironment.work,
+    }) => tester.runAsync(() async {
+      clock = start;
+      final id = await focus.start(
+        mode: FocusMode.stopwatch,
+        taskId: taskId,
+        env: env,
+      );
+      clock = start.add(Duration(minutes: minutes));
+      await focus.stop(id);
+      clock = _now;
+    });
+
+    /// Two Work tasks (one in a project) and a Personal session without a
+    /// task in the last 7 days, and an hour before them.
+    Future<({String brief, String expenses})> seed(WidgetTester tester) async {
+      final ids = await tester.runAsync(() async {
+        final project = await projects.create(
+          name: 'Website relaunch',
+          environment: LifeEnvironment.work,
+        );
+        final brief = await repo.create(
+          title: 'Website relaunch brief',
+          environment: LifeEnvironment.work,
+          projectId: project,
+        );
+        final expenses = await repo.create(
+          title: 'Expense report',
+          environment: LifeEnvironment.work,
+        );
+        return (brief: brief, expenses: expenses);
+      });
+      await session(tester, DateTime(2026, 3, 18, 9), 50, taskId: ids!.brief);
+      await session(
+        tester,
+        DateTime(2026, 3, 16, 14),
+        30,
+        taskId: ids.expenses,
+      );
+      await session(
+        tester,
+        DateTime(2026, 3, 17, 20),
+        25,
+        env: LifeEnvironment.personal,
+      );
+      // Before the last 7 days, inside the last 30.
+      await session(tester, DateTime(2026, 3, 10, 9), 60, taskId: ids.expenses);
+      return ids;
+    }
+
+    Finder card() => find.byKey(const Key('analytics-focus'));
+
+    /// Scrolls the page until the card's [key] (the card itself unless
+    /// given) is in view.
+    Future<void> reveal(
+      WidgetTester tester, [
+      String key = 'analytics-focus',
+    ]) async {
+      await tester.scrollUntilVisible(
+        find.byKey(Key(key)),
+        200,
+        // (the page's own, not the lists inside its cards)
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('analytics-body')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+    }
+
+    Finder inside(String key, String text) =>
+        find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
+
+    testWidgets('the total, its Work/Personal split, and time by task and '
+        'by project', (tester) async {
+      await seed(tester);
+      await open(tester);
+      await reveal(tester);
+      expect(tile(tester, 'analytics-focus-total'), contains('1h 45m'));
+      expect(tile(tester, 'analytics-focus-total'), contains('Focused'));
+      expect(tile(tester, 'analytics-focus-work'), contains('1h 20m'));
+      expect(tile(tester, 'analytics-focus-personal'), contains('25m'));
+      await reveal(tester, 'analytics-focus-projects');
+      // Most time first; time without a task or project grouped.
+      expect(
+        tile(tester, 'analytics-focus-tasks'),
+        [
+          'By task',
+          'Website relaunch brief',
+          '50m',
+          'Expense report',
+          '30m',
+          'No task',
+          '25m',
+        ].join(' | '),
+      );
+      expect(
+        tile(tester, 'analytics-focus-projects'),
+        [
+          'By project',
+          'No project',
+          '55m',
+          'Website relaunch',
+          '50m',
+        ].join(' | '),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('follows the period switch and its keys', (tester) async {
+      await seed(tester);
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+      await settleApp(tester);
+      await reveal(tester);
+      expect(tile(tester, 'analytics-focus-total'), contains('2h 45m'));
+      expect(tile(tester, 'analytics-focus-work'), contains('2h 20m'));
+      expect(inside('analytics-focus-tasks', '1h 30m'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await settleApp(tester);
+      expect(tile(tester, 'analytics-focus-total'), contains('1h 45m'));
+    });
+
+    testWidgets('one side in view: its time only, without the split', (
+      tester,
+    ) async {
+      await seed(tester);
+      await open(
+        tester,
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await reveal(tester);
+      expect(tile(tester, 'analytics-focus-total'), contains('Focused · Work'));
+      expect(tile(tester, 'analytics-focus-total'), contains('1h 20m'));
+      // The other side's "0m" would be untrue.
+      expect(find.byKey(const Key('analytics-focus-work')), findsNothing);
+      expect(find.byKey(const Key('analytics-focus-personal')), findsNothing);
+      await reveal(tester, 'analytics-focus-tasks');
+      expect(inside('analytics-focus-tasks', 'No task'), findsNothing);
+    });
+
+    testWidgets('a deleted task keeps its time, marked deleted', (
+      tester,
+    ) async {
+      final ids = await seed(tester);
+      await tester.runAsync(() => repo.softDelete([ids.expenses]));
+      await open(tester);
+      await reveal(tester, 'analytics-focus-tasks');
+      expect(inside('analytics-focus-tasks', 'Expense report'), findsOneWidget);
+      expect(inside('analytics-focus-tasks', ' (deleted)'), findsOneWidget);
+    });
+
+    testWidgets('empty: says so for the period and leads to Focus', (
+      tester,
+    ) async {
+      // Only outside the last 7 days.
+      await session(tester, DateTime(2026, 3, 1, 9), 25);
+      await open(tester);
+      await reveal(tester);
+      expect(find.byKey(const Key('analytics-focus-empty')), findsOneWidget);
+      expect(find.text('No focus time in the last 7 days'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('analytics-open-focus')));
+      await settleApp(tester);
+      expect(card(), findsNothing);
+      expect(find.byKey(const Key('focus-history')), findsOneWidget);
+    });
+
+    testWidgets('shows that it is loading', (tester) async {
+      final never = StreamController<FocusTotals>();
+      addTearDown(never.close);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 1400),
+        overrides: [
+          nowProvider.overrideWithValue(_now),
+          focusInPeriodProvider.overrideWith((ref) => never.stream),
+        ],
+      );
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/analytics');
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(find.byKey(const Key('analytics-focus-loading')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a read error is explained, with Try again', (tester) async {
+      await open(
+        tester,
+        overrides: [
+          focusInPeriodProvider.overrideWith(
+            (ref) =>
+                Stream<FocusTotals>.error(StateError('database is locked')),
+          ),
+        ],
+      );
+      await reveal(tester);
+      expect(find.byKey(const Key('analytics-focus-error')), findsOneWidget);
+      expect(find.text('Couldn’t add up your focus time.'), findsOneWidget);
+      expect(
+        find.descendant(of: card(), matching: find.text('Try again')),
+        findsOneWidget,
+      );
+      // The rest of the page still shows.
+      expect(find.byKey(const Key('analytics-error')), findsNothing);
+    });
+
+    testWidgets('long names, many of them, at the smallest window with large '
+        'text: nothing clips, and "more" works from the keyboard', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.runAsync(() async {
+        for (var n = 0; n < 9; n++) {
+          final project = await projects.create(
+            name: 'A project with a name far too long to fit anywhere $n',
+            environment: LifeEnvironment.work,
+          );
+          final task = await repo.create(
+            title: 'A rather long task name that would never fit anywhere $n',
+            environment: n.isEven
+                ? LifeEnvironment.work
+                : LifeEnvironment.personal,
+            projectId: project,
+          );
+          clock = DateTime(2026, 3, 12 + n % 7, 8 + n);
+          final id = await focus.start(
+            mode: FocusMode.stopwatch,
+            taskId: task,
+            env: n.isEven ? LifeEnvironment.work : LifeEnvironment.personal,
+          );
+          clock = clock.add(Duration(minutes: 10 + 7 * n));
+          await focus.stop(id);
+        }
+        clock = _now;
+      });
+      await open(tester);
+      await reveal(tester, 'analytics-focus-projects');
+      expect(tester.takeException(), isNull);
+      expect(inside('analytics-focus-tasks', '3 more'), findsOneWidget);
+
+      bool onMore() {
+        final c = FocusManager.instance.primaryFocus?.context;
+        return c != null &&
+            find
+                .descendant(
+                  of: find.byKey(const Key('analytics-focus-tasks')),
+                  matching: find.byWidget(c.widget),
+                )
+                .evaluate()
+                .isNotEmpty;
+      }
+
+      for (var n = 0; n < 40 && !onMore(); n++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(onMore(), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(inside('analytics-focus-tasks', 'Show less'), findsOneWidget);
+      // The keyboard stays on the button.
+      expect(onMore(), isTrue);
+      await reveal(tester, 'analytics-focus-projects');
+      expect(tester.takeException(), isNull);
+    });
   });
 }
