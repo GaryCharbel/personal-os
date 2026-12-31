@@ -452,4 +452,134 @@ void main() {
       isNotNull,
     );
   });
+
+  group('watchTaskFocus', () {
+    late String task;
+    late String other;
+
+    setUp(() async {
+      task = await tasks.create(
+        title: 'Website relaunch',
+        environment: LifeEnvironment.work,
+      );
+      other = await tasks.create(
+        title: 'Plan the move',
+        environment: LifeEnvironment.personal,
+      );
+    });
+
+    /// A finished session on [taskId]: [focused] of work, with [paused]
+    /// of pause in the middle.
+    Future<String> session(
+      String? taskId,
+      Duration focused, {
+      Duration paused = Duration.zero,
+    }) async {
+      final id = await startPomodoro(taskId: taskId);
+      wait(focused ~/ 2);
+      if (paused > Duration.zero) {
+        await focus.pause(id);
+        wait(paused);
+        await focus.resume(id);
+      }
+      wait(focused - focused ~/ 2);
+      await focus.stop(id);
+      wait(const Duration(minutes: 5));
+      return id;
+    }
+
+    test('adds up the task\'s finished sessions, pauses left out', () async {
+      await session(task, const Duration(minutes: 25));
+      await session(
+        task,
+        const Duration(minutes: 45),
+        paused: const Duration(minutes: 20),
+      );
+      expect(
+        await focus.watchTaskFocus(task).first,
+        const Duration(minutes: 70),
+      );
+    });
+
+    test('nothing focused is zero', () async {
+      expect(await focus.watchTaskFocus(task).first, Duration.zero);
+    });
+
+    test(
+      'other tasks\' sessions and those without a task do not count',
+      () async {
+        await session(task, const Duration(minutes: 10));
+        await session(other, const Duration(minutes: 30));
+        await session(null, const Duration(minutes: 40));
+        expect(
+          await focus.watchTaskFocus(task).first,
+          const Duration(minutes: 10),
+        );
+        expect(
+          await focus.watchTaskFocus(other).first,
+          const Duration(minutes: 30),
+        );
+      },
+    );
+
+    test('a discarded session does not count', () async {
+      await session(task, const Duration(minutes: 10));
+      final gone = await session(task, const Duration(minutes: 30));
+      await focus.discard(gone);
+      expect(
+        await focus.watchTaskFocus(task).first,
+        const Duration(minutes: 10),
+      );
+    });
+
+    test('a running session does not count, paused or not', () async {
+      await session(task, const Duration(minutes: 10));
+      final id = await startPomodoro(taskId: task);
+      wait(const Duration(minutes: 15));
+      expect(
+        await focus.watchTaskFocus(task).first,
+        const Duration(minutes: 10),
+      );
+      await focus.pause(id);
+      expect(
+        await focus.watchTaskFocus(task).first,
+        const Duration(minutes: 10),
+      );
+    });
+
+    test('a session whose stop was undone does not count while it is open '
+        'again', () async {
+      await session(task, const Duration(minutes: 10));
+      final id = await startPomodoro(taskId: task);
+      wait(const Duration(minutes: 20));
+      final r = (await focus.stop(id))!;
+      expect(
+        await focus.watchTaskFocus(task).first,
+        const Duration(minutes: 30),
+      );
+      expect(await focus.restore(r.before, pausedAt: r.pausedAt), isTrue);
+      expect(
+        await focus.watchTaskFocus(task).first,
+        const Duration(minutes: 10),
+      );
+    });
+
+    test('re-emits when a session on the task stops, and not for a '
+        'heartbeat', () async {
+      await session(task, const Duration(minutes: 10));
+      final seen = <Duration>[];
+      final sub = focus.watchTaskFocus(task).listen(seen.add);
+      await pumpEventQueue();
+      final id = await startPomodoro(taskId: task);
+      await pumpEventQueue();
+      wait(const Duration(minutes: 1));
+      await focus.heartbeat(id);
+      await pumpEventQueue();
+      wait(const Duration(minutes: 24));
+      await focus.stop(id);
+      await pumpEventQueue();
+      await sub.cancel();
+      expect(seen, [const Duration(minutes: 10), const Duration(minutes: 35)]);
+    });
+  });
 }
