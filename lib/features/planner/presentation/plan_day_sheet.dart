@@ -539,7 +539,7 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
         count: offer == null || offer.count == 0 ? null : offer.count,
         info:
             'Open tasks nobody has changed for $neglectedDays days or more: '
-            'ones with no dates and ones already due or started. A task '
+            'ones with no dates, and ones due today or earlier. A task '
             'due or starting later isn’t listed until then. Oldest first, '
             'leaving out what is on the list or suggested already. '
             'Nothing is changed until you add one.',
