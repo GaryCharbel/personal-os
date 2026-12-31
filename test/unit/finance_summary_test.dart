@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/money.dart';
+import 'package:personal_os/core/widgets/charts.dart' show niceAxisMax;
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/features/finance/application/finance_summary.dart';
@@ -607,6 +608,71 @@ void main() {
       expect(compactAmount(-150000, 'USD'), '-1.5k');
     });
 
+    test('below 1,000 units a figure that is not whole keeps the '
+        'currency\'s decimals', () {
+      expect(compactAmount(150, 'USD'), '1.50');
+      expect(compactAmount(1500, 'KWD'), '1.500');
+      expect(compactAmount(50, 'USD'), '0.50');
+      expect(compactAmount(-150, 'USD'), '-1.50');
+      for (final code in ['USD', 'KWD', 'JPY']) {
+        expect(compactAmount(0, code), '0', reason: code);
+      }
+      expect(compactAmount(99999, 'USD'), '999.99');
+      expect(compactAmount(999999, 'KWD'), '999.999');
+      expect(compactAmount(999, 'JPY'), '999');
+      // Whole figures stay whole.
+      expect(compactAmount(100, 'USD'), '1');
+      expect(compactAmount(250000, 'KWD'), '250');
+    });
+
+    test('1,000 units and up are short, in each currency', () {
+      expect(compactAmount(100000, 'USD'), '1k');
+      expect(compactAmount(1000000, 'KWD'), '1k');
+      expect(compactAmount(1000, 'JPY'), '1k');
+      expect(compactAmount(150000, 'USD'), '1.5k');
+      expect(compactAmount(1500000, 'KWD'), '1.5k');
+      expect(compactAmount(1500, 'JPY'), '1.5k');
+      // Cut, never rounded up past the figure.
+      expect(compactAmount(199999, 'USD'), '1.9k');
+    });
+
+    test('every scale top the chart can pick reads back exactly', () {
+      /// [label] of [code] back in minor units.
+      int readBack(String label, String code) {
+        const sizes = {
+          'k': 1000,
+          'M': 1000000,
+          'B': 1000000000,
+          'T': 1000000000000,
+        };
+        final suffix = label.substring(label.length - 1);
+        final size = sizes[suffix];
+        if (size == null) return parseAmount(label, code)!;
+        final units = label.substring(0, label.length - 1);
+        final parts = units.split('.');
+        final tenths =
+            int.parse(parts[0]) * 10 +
+            (parts.length == 2 ? int.parse(parts[1]) : 0);
+        expect(parts.length < 2 || parts[1].length == 1, isTrue);
+        var unit = 1;
+        for (var i = 0; i < currencyDecimals(code); i++) {
+          unit *= 10;
+        }
+        return tenths * size ~/ 10 * unit;
+      }
+
+      for (final code in ['USD', 'KWD', 'JPY']) {
+        for (var top = 1; top < 100000000000000; top = top * 3 + 1) {
+          final scale = niceAxisMax(top);
+          expect(
+            readBack(compactAmount(scale, code), code),
+            scale,
+            reason: '$scale $code reads ${compactAmount(scale, code)}',
+          );
+        }
+      }
+    });
+
     test('the trend as a screen reader hears it: every month and figure', () {
       final text = trendDescription(personal, 'USD', [
         (
@@ -626,17 +692,31 @@ void main() {
       );
     });
 
-    test('a sum too large to add up says what to do', () {
+    test('a sum too large to add up says what can be done', () {
       for (final e in [
         const TotalTooLarge(),
         Exception('SqliteException(1): integer overflow'),
       ]) {
-        final text = summaryErrorText(e);
-        expect(text, contains('too large'));
-        expect(text, contains('shorter period'));
+        expect(isTotalTooLarge(e), isTrue);
+        final twelve = summaryErrorText(e, period: SummaryPeriod.twelve);
+        expect(twelve, contains('too large to add up'));
+        expect(twelve, contains('shorter period (1 or 2)'));
+        expect(twelve, contains('Month view'));
+        expect(twelve, contains('far too many digits'));
+        final six = summaryErrorText(e, period: SummaryPeriod.six);
+        expect(six, contains('3 months (1)'));
+        expect(six, isNot(contains('or 2')));
+        // Nothing shorter than 3 months to offer.
+        final three = summaryErrorText(e, period: SummaryPeriod.three);
+        expect(three, contains('too large to add up'));
+        expect(three, contains('Month view'));
+        expect(three, isNot(contains('shorter')));
+        expect(three, isNot(contains('months (')));
       }
+      final locked = StateError('the database file is locked');
+      expect(isTotalTooLarge(locked), isFalse);
       expect(
-        summaryErrorText(StateError('the database file is locked')),
+        summaryErrorText(locked, period: SummaryPeriod.three),
         contains('locked'),
       );
     });

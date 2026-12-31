@@ -364,8 +364,8 @@ class _FinanceTrendChartState extends State<FinanceTrendChart> {
               Text(
                 _readout(shown),
                 key: const Key('summary-trend-readout'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+                // The only place the exact figures are on screen: never
+                // cut, it wraps as far as it needs.
                 style: context.text.labelLarge?.copyWith(
                   color: g.textPrimary,
                   fontWeight: FontWeight.w700,

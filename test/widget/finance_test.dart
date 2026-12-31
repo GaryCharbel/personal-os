@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -1032,8 +1033,267 @@ void main() {
       await showSummary(tester);
       expect(find.byKey(const Key('summary-error')), findsOneWidget);
       expect(find.textContaining('too large to add up'), findsOneWidget);
+      expect(find.textContaining('3 months (1)'), findsOneWidget);
+      expect(find.textContaining('Month view'), findsOneWidget);
+      // A backup holds the same entries: no advice to restore one.
+      expect(find.textContaining('backup'), findsNothing);
       expect(find.text('Try again'), findsOneWidget);
+      // On 3 months there is no shorter period to offer.
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await settleApp(tester);
+      expect(find.byKey(const Key('summary-error')), findsOneWidget);
+      expect(find.textContaining('too large to add up'), findsOneWidget);
+      expect(find.textContaining('shorter'), findsNothing);
+      expect(find.textContaining('months ('), findsNothing);
+      expect(find.textContaining('backup'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('another error keeps the backup advice; Try again listens '
+        'again and recovers once the totals load', (tester) async {
+      var calls = 0;
+      await open(
+        tester,
+        overrides: [
+          financePeriodSummaryProvider.overrideWith((ref) {
+            calls++;
+            if (calls == 1) {
+              return Stream<List<SideBlock>>.error(
+                StateError('the database file is locked'),
+              );
+            }
+            return Stream.value(
+              periodSummary(
+                totals: const [
+                  (
+                    environment: LifeEnvironment.personal,
+                    direction: MoneyDirection.expense,
+                    currency: 'USD',
+                    totalMinor: 4200,
+                  ),
+                ],
+                monthTotals: const [
+                  (
+                    environment: LifeEnvironment.personal,
+                    direction: MoneyDirection.expense,
+                    currency: 'USD',
+                    month: '2026-03',
+                    totalMinor: 4200,
+                  ),
+                ],
+                categoryTotals: const [],
+                window: summaryWindow(today, SummaryPeriod.six),
+                first: 'USD',
+                sides: const [LifeEnvironment.personal],
+              ),
+            );
+          }),
+        ],
+      );
+      await showSummary(tester);
+      expect(find.byKey(const Key('summary-error')), findsOneWidget);
+      expect(find.textContaining('locked'), findsOneWidget);
+      expect(find.textContaining('restore the latest backup'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await settleApp(tester);
+      expect(calls, 2);
+      expect(find.byKey(const Key('summary-error')), findsNothing);
+      expect(
+        tileText(tester, 'summary-expenses-personal-USD'),
+        contains('42.00 USD'),
+      );
+    });
+
+    testWidgets('1 and 2 pick 3 and 6 months', (tester) async {
+      await seed();
+      await open(tester);
+      await showSummary(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await settleApp(tester);
+      expect(find.text('January 2026 – March 2026'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await settleApp(tester);
+      expect(find.text('April 2025 – March 2026'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+      await settleApp(tester);
+      expect(find.text('October 2025 – March 2026'), findsOneWidget);
+    });
+
+    testWidgets('a small amount: the scale\'s top keeps its cents', (
+      tester,
+    ) async {
+      await add(120, day: '2026-03-02', category: 'Coffee');
+      await open(tester);
+      await showSummary(tester);
+      final chart = find.byKey(const Key('summary-trend-personal-USD'));
+      // 1.20 spent: the scale goes to 1.50, never "1" or a second "0".
+      expect(
+        find.descendant(of: chart, matching: find.text('1.50')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: chart, matching: find.text('1')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: chart, matching: find.text('0')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the chart from the keyboard: Left, Right, Home and End move '
+        'an outline and the figures under the chart follow', (tester) async {
+      await seed();
+      // Tall enough for every block at once.
+      await open(tester, size: const Size(1440, 2600));
+      await showSummary(tester);
+      const id = 'personal-USD';
+      final chart = find.byKey(const Key('summary-trend-$id'));
+      final cursor = find.descendant(
+        of: chart,
+        matching: find.byKey(const Key('summary-trend-cursor')),
+      );
+      String readout() => tester
+          .widget<Text>(
+            find.descendant(
+              of: chart,
+              matching: find.byKey(const Key('summary-trend-readout')),
+            ),
+          )
+          .data!;
+      double cursorX() => tester.getCenter(cursor).dx;
+      double monthX(String m) => tester
+          .getCenter(find.descendant(of: chart, matching: find.text(m)))
+          .dx;
+
+      expect(cursor, findsNothing, reason: 'no outline until focused');
+      Focus.of(
+        tester.element(
+          find.descendant(of: chart, matching: find.byType(Column)).first,
+        ),
+      ).requestFocus();
+      // The focus lands, then the chart redraws with its outline.
+      await tester.pump();
+      await tester.pump();
+      // Starts on this month.
+      expect(cursor, findsOneWidget);
+      expect(cursorX(), moreOrLessEquals(monthX('Mar'), epsilon: 1));
+      expect(readout(), startsWith('March 2026: income 3,000.00 USD'));
+      // An outline drawn over the month, not a fill or a shadow.
+      final box = tester.widget<DecoratedBox>(
+        find.descendant(of: cursor, matching: find.byType(DecoratedBox)),
+      );
+      expect(box.position, DecorationPosition.foreground);
+      final deco = box.decoration as BoxDecoration;
+      expect(deco.border, isNotNull);
+      expect(deco.boxShadow, isNull);
+      expect(deco.color, isNull);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(cursorX(), moreOrLessEquals(monthX('Feb'), epsilon: 1));
+      expect(readout(), startsWith('February 2026: income 0.00 USD'));
+      expect(readout(), contains('expenses 1,200.00 USD'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await tester.pump();
+      expect(cursorX(), moreOrLessEquals(monthX('Oct'), epsilon: 1));
+      expect(readout(), startsWith('October 2025'));
+      // Left on the first month stays there.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(readout(), startsWith('October 2025'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(cursorX(), moreOrLessEquals(monthX('Nov'), epsilon: 1));
+      expect(readout(), startsWith('November 2025'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pump();
+      expect(cursorX(), moreOrLessEquals(monthX('Mar'), epsilon: 1));
+      expect(readout(), startsWith('March 2026'));
+      // Right on the last month stays there.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(readout(), startsWith('March 2026'));
+    });
+
+    testWidgets('the figures under the chart wrap in full at 2x text in the '
+        'smallest window', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await add(
+        999999999999999,
+        direction: MoneyDirection.income,
+        day: '2025-09-05',
+        category: 'Salary',
+      );
+      await add(999999999999998, day: '2025-09-06', category: 'Rent');
+      // Personal only, so its card is the first one.
+      await open(
+        tester,
+        size: const Size(1100, 700),
+        settings: const AppSettings(
+          defaultEnvironment: EnvironmentFilter.personal,
+        ),
+      );
+      await showSummary(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await settleApp(tester);
+      const id = 'personal-USD';
+      final chart = find.byKey(const Key('summary-trend-$id'));
+      await tester.ensureVisible(chart);
+      await settleApp(tester);
+      Focus.of(
+        tester.element(
+          find.descendant(of: chart, matching: find.byType(Column)).first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      // April 2025 is first: September is five months on.
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      for (var i = 0; i < 5; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      }
+      await tester.pump();
+      final readout = find.descendant(
+        of: chart,
+        matching: find.byKey(const Key('summary-trend-readout')),
+      );
+      await tester.ensureVisible(readout);
+      await settleApp(tester);
+      final text = tester.widget<Text>(readout);
+      expect(
+        text.data,
+        'September 2025: income 9,999,999,999,999.99 USD, expenses '
+        '9,999,999,999,999.98 USD, net 0.01 USD',
+      );
+      expect(text.maxLines, isNull);
+      expect(text.overflow, isNot(TextOverflow.ellipsis));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: readout, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse);
+      // Inside its card, on as many lines as it needs.
+      final card = tester.getRect(find.byKey(const Key('summary-block-$id')));
+      final rect = tester.getRect(readout);
+      expect(rect.left, greaterThanOrEqualTo(card.left));
+      expect(rect.right, lessThanOrEqualTo(card.right));
+      expect(rect.bottom, lessThanOrEqualTo(card.bottom));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the card\'s tooltip says what Top spending leaves out', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester, size: const Size(1440, 2600));
+      await showSummary(tester);
+      final card = tester.widget<SectionCard>(
+        find.byKey(const Key('summary-block-personal-USD')),
+      );
+      expect(card.info, contains('zero or below'));
+      expect(card.info, contains('counted in Expenses'));
     });
 
     for (final scale in [1.0, 2.0]) {

@@ -139,8 +139,10 @@ class _Body extends ConsumerWidget {
     if (summary.hasError) {
       return ErrorState(
         key: const Key('summary-error'),
-        error: summaryErrorText(summary.error!),
+        error: summaryErrorText(summary.error!, period: period),
         what: 'Couldn’t put the summary together.',
+        // A backup holds the same entries: it wouldn't add up either.
+        backupAdvice: !isTotalTooLarge(summary.error!),
         onRetry: retry,
       );
     }
@@ -294,7 +296,9 @@ class _CurrencyCard extends StatelessWidget {
           'Income bars are solid, expense bars outlined, the line is the '
           'net. Tab to the chart, then Left and Right for each month. Top '
           'spending: the largest categories and their share of what was '
-          'spent; the rest are added up under Other.',
+          'spent; the rest are added up under Other. A category whose '
+          'total is zero or below is counted in Expenses but left out of '
+          'Top spending, so the shares are of the spending listed.',
       trailing: Pill(
         label: environment.label,
         color: AppPalette.environment(environment),

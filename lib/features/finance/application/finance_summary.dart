@@ -465,17 +465,27 @@ String shareText(int basisPoints) {
   return '$whole.${hundredths.toString().padLeft(2, '0')}%';
 }
 
-/// [minor] of [currency] as a short axis figure in whole units: "950",
-/// "1.5k", "20k", "1.2M", "15B" (cut to one decimal, never rounded up
-/// past the figure). For a chart's scale only; amounts are written out in
-/// full everywhere else. Pure.
+/// [minor] of [currency] as a short figure for a chart's scale, without
+/// the code. Below 1,000 units it is exact: whole units when the figure is
+/// whole ("950"), otherwise with the currency's own decimals ("1.50",
+/// "1.500" in dinars, "0.50"). From 1,000 units it is short: "1.5k",
+/// "20k", "1.2M", "15B", cut (never rounded up) to one decimal, so a
+/// figure with more digits than that reads a little low ("1.9k" for
+/// 1,999). The tops [niceAxisMax] picks have at most two significant
+/// digits, so every scale label is exact in any currency; the exact
+/// monthly figures are written out under the chart. Integer arithmetic
+/// only. Pure.
 String compactAmount(int minor, String currency) {
   if (minor < 0) return '-${compactAmount(-minor, currency)}';
+  final decimals = currencyDecimals(currency);
   var unit = 1;
-  for (var i = 0; i < currencyDecimals(currency); i++) {
+  for (var i = 0; i < decimals; i++) {
     unit *= 10;
   }
   final whole = minor ~/ unit;
+  if (whole < 1000 && minor % unit != 0) {
+    return formatFigure(minor, decimals: decimals);
+  }
   for (final (size, suffix) in const [
     (1000000000000, 'T'),
     (1000000000, 'B'),
@@ -512,15 +522,25 @@ String trendDescription(
       '${parts.join(' ')}';
 }
 
-/// What went wrong loading a summary, said so it can be acted on: a sum
-/// too large to add up (SQLite's integer overflow or [TotalTooLarge])
-/// says to look at a shorter period or a mistyped amount; anything else
+/// Whether [error] is a sum too large to add up: [TotalTooLarge], or
+/// SQLite's integer overflow. Pure.
+bool isTotalTooLarge(Object error) =>
+    error is TotalTooLarge || '$error'.toLowerCase().contains('overflow');
+
+/// What went wrong loading a summary of [period], said so it can be acted
+/// on. A sum too large to add up ([isTotalTooLarge]) says so, offers the
+/// shorter periods there are (none on 3 months) and says to look in the
+/// Month view for an entry typed with far too many digits; anything else
 /// is passed on as it is. Pure.
-String summaryErrorText(Object error) {
-  if (error is TotalTooLarge || '$error'.toLowerCase().contains('overflow')) {
-    return 'The totals for this period are too large to add up. Pick a '
-        'shorter period (1 or 2), and look for an amount typed with too '
-        'many digits: change it on the Month view.';
-  }
-  return '$error';
+String summaryErrorText(Object error, {required SummaryPeriod period}) {
+  if (!isTotalTooLarge(error)) return '$error';
+  final shorter = switch (period) {
+    SummaryPeriod.three => '',
+    SummaryPeriod.six => 'Pick 3 months (1), or look',
+    SummaryPeriod.twelve => 'Pick a shorter period (1 or 2), or look',
+  };
+  final look = shorter.isEmpty ? 'Look' : shorter;
+  return 'The totals for this period are too large to add up. $look in '
+      'the Month view for an entry typed with far too many digits and '
+      'change it.';
 }

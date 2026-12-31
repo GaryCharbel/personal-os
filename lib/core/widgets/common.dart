@@ -1032,20 +1032,28 @@ class ErrorState extends StatelessWidget {
     required this.error,
     this.onRetry,
     this.what = 'Something went wrong loading this view.',
+    this.backupAdvice = true,
   });
 
   final Object error;
   final VoidCallback? onRetry;
   final String what;
 
+  /// Whether to add that the data is safe and to restore the latest backup
+  /// if it keeps failing. False when [error] already says what can be done
+  /// and a backup would not help.
+  final bool backupAdvice;
+
   @override
   Widget build(BuildContext context) {
     return EmptyState(
       icon: Icons.error_outline_rounded,
       title: what,
-      message:
-          '$error\n\nYour data is stored locally and is safe. Try again; if it '
-          'keeps failing, restore the latest backup from Settings → Data.',
+      message: !backupAdvice
+          ? '$error'
+          : '$error\n\nYour data is stored locally and is safe. Try again; '
+                'if it keeps failing, restore the latest backup from '
+                'Settings → Data.',
       action: onRetry == null
           ? null
           : OutlinedButton.icon(
