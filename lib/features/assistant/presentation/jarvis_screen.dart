@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -187,8 +190,9 @@ class _ChatState extends ConsumerState<_Chat> {
   /// The conversation whose messages were last shown from their end.
   String? _openedAt;
 
-  /// The message in the composer is to be cleared once it's kept.
-  bool _clearWhenKept = false;
+  /// The message sent, to be cleared from the composer once it's kept,
+  /// unless something else was typed meanwhile.
+  String? _clearWhenKept;
 
   @override
   void initState() {
@@ -255,9 +259,28 @@ class _ChatState extends ConsumerState<_Chat> {
       if (!saved || !mounted) return;
     }
     _follow = true;
-    _clearWhenKept = true;
+    _clearWhenKept = text;
     _composer.requestFocus();
     await ref.read(chatControllerProvider.notifier).send(text);
+  }
+
+  /// Tells a screen reader, once, how the answer that just ended went.
+  void _announce(ChatState chat) {
+    final message = switch (chat.ended!) {
+      AnswerOutcome.finished => answerFinishedAnnouncement,
+      AnswerOutcome.cutShort => answerCutShortAnnouncement,
+      AnswerOutcome.declined => answerDeclinedAnnouncement,
+      AnswerOutcome.stopped => answerStoppedAnnouncement,
+      AnswerOutcome.failed =>
+        'The answer failed. ${chat.failures[chat.endedId] ?? failedAnswerFallback}',
+    };
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        Directionality.of(context),
+      ),
+    );
   }
 
   Future<void> _retry(String answerId) async {
@@ -269,15 +292,22 @@ class _ChatState extends ConsumerState<_Chat> {
   Widget build(BuildContext context) {
     final chat = ref.watch(chatControllerProvider);
     ref.listen(chatControllerProvider, (was, now) {
-      // The message was kept and is on its way: the composer empties.
+      // The message was kept and is on its way: the composer empties,
+      // unless it holds something typed since.
       if (was?.phase == ChatPhase.starting &&
-          now.phase == ChatPhase.streaming &&
-          _clearWhenKept) {
-        _clearWhenKept = false;
-        _text.clear();
+          now.phase == ChatPhase.streaming) {
+        if (_clearWhenKept != null && _text.text == _clearWhenKept) {
+          _text.clear();
+        }
+        _clearWhenKept = null;
       }
-      if (now.phase == ChatPhase.idle) _clearWhenKept = false;
+      if (now.phase == ChatPhase.idle) _clearWhenKept = null;
       if (was?.liveText != now.liveText) _keepAtEnd();
+      if (was?.phase == ChatPhase.streaming &&
+          now.phase == ChatPhase.idle &&
+          now.ended != null) {
+        _announce(now);
+      }
     });
     final id = widget.conversation?.id;
     final messages = id == null

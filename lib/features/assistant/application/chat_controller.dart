@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
@@ -8,6 +9,7 @@ import '../../../data/repositories/ai_usage_repository.dart';
 import '../../../data/repositories/assistant_repository.dart';
 import '../../../domain/models/ai_limits.dart';
 import '../../../domain/models/ai_model_defaults.dart';
+import '../../../domain/models/app_settings.dart';
 import '../../../domain/services/ai_cost.dart';
 import '../../../domain/services/ai_errors.dart';
 import '../../../domain/services/budget_guard.dart';
@@ -27,38 +29,130 @@ String answerStatusOf(AnswerEnd end) => switch (end) {
   AnswerEnd.refused => AiMessageStatus.refused,
 };
 
-/// Whether a request that failed with [failure] can't have been billed:
-/// it never reached Anthropic (offline, or something else answered), or
-/// Anthropic refused it with an error status before answering.
-bool billedNothing(AiFailure failure) =>
-    failure.kind == AiFailureKind.offline ||
-    failure.kind == AiFailureKind.intercepted ||
-    (failure.status != null && failure.status != 200);
+/// What an answer's usage row is settled at.
+enum SettleBasis {
+  /// The usage Anthropic reported at the end of a complete answer.
+  reported,
 
-/// What a finished request is settled at: the cost of the [usage] Anthropic
-/// reported on [model]; nothing when [nothingBilled]; otherwise (it may
-/// have been billed but no usage came) the [reservedMicros] worst case.
-int settledCostMicros({
-  required AiTokenUsage? usage,
-  required bool nothingBilled,
-  required int reservedMicros,
+  /// The input (the real count when Anthropic reported it, otherwise the
+  /// estimate) plus every output token the request allowed: the request
+  /// may have been billed, but the real output count, which only comes
+  /// at the very end, never did.
+  maximumOutput,
+
+  /// Nothing: the request can't have been billed.
+  nothing,
+}
+
+/// The rule for an answer that ended with [last]. Only a complete answer
+/// (the final output count, then the end) is settled at what Anthropic
+/// reported. Nothing is billed only when the request never left this
+/// computer, or an error status came back with no answer stream, and never
+/// for a billing refusal (it locks AI, and its cost stays counted).
+/// Everything else (Stop, a timeout, a cut-off, an error in the stream, a
+/// 200 that wasn't a stream, a connection lost after it may have gone
+/// out) counts at its maximum output.
+SettleBasis settleBasisOf(StreamUpdate last) => switch (last) {
+  StreamDone(:final usageFinal) =>
+    usageFinal ? SettleBasis.reported : SettleBasis.maximumOutput,
+  StreamFailed(:final failure, :final reach)
+      when !failure.stopsSpending &&
+          (reach == RequestReach.notSent || reach == RequestReach.refused) =>
+    SettleBasis.nothing,
+  _ => SettleBasis.maximumOutput,
+};
+
+/// What a finished request is settled at: its [basis], its cost and the
+/// token counts it was counted with (null when none were reported and it
+/// counts at the estimate, or when nothing was billed).
+class SettledUsage {
+  const SettledUsage(this.basis, this.costMicros, this.tokens);
+
+  final SettleBasis basis;
+  final int costMicros;
+  final AiTokenUsage? tokens;
+}
+
+/// What a request that ended with [last] is settled at (see
+/// [settleBasisOf]), for a request whose input was estimated at
+/// [estimatedInputTokens] and that allowed [maxOutputTokens], priced on
+/// [model] with the person's [overrides] (through [responseCostMicros] or
+/// [worstCaseCostMicros], so the long-prompt card and corrections count).
+SettledUsage settledUsageOf(
+  StreamUpdate last, {
+  required int estimatedInputTokens,
+  required int maxOutputTokens,
   required AiModel model,
   Map<String, ModelPrices> overrides = const {},
 }) {
-  if (usage != null) {
-    return responseCostMicros(usage, model, overrides: overrides);
+  final reported = switch (last) {
+    StreamDone(:final usage) => usage,
+    StreamFailed(:final usage) => usage,
+    StreamCancelled(:final usage) => usage,
+    StreamText() => null,
+  };
+  switch (settleBasisOf(last)) {
+    case SettleBasis.nothing:
+      return const SettledUsage(SettleBasis.nothing, 0, null);
+    case SettleBasis.reported:
+      final tokens = _tokensOf(reported!);
+      return SettledUsage(
+        SettleBasis.reported,
+        responseCostMicros(tokens, model, overrides: overrides),
+        tokens,
+      );
+    case SettleBasis.maximumOutput:
+      if (reported == null) {
+        return SettledUsage(
+          SettleBasis.maximumOutput,
+          worstCaseCostMicros(
+            inputTokens: estimatedInputTokens,
+            maxOutputTokens: maxOutputTokens,
+            model: model,
+            overrides: overrides,
+          ),
+          null,
+        );
+      }
+      final tokens = AiTokenUsage(
+        input: reported.input,
+        output: reported.output > maxOutputTokens
+            ? reported.output
+            : maxOutputTokens,
+        cacheRead: reported.cacheRead,
+        cacheWrite: reported.cacheWrite,
+      );
+      return SettledUsage(
+        SettleBasis.maximumOutput,
+        responseCostMicros(tokens, model, overrides: overrides),
+        tokens,
+      );
   }
-  return nothingBilled ? 0 : reservedMicros;
 }
 
-AiTokenUsage? _tokensOf(StreamUsage? u) => u == null
-    ? null
-    : AiTokenUsage(
-        input: u.input,
-        output: u.output,
-        cacheRead: u.cacheRead,
-        cacheWrite: u.cacheWrite,
-      );
+/// What to say when a request whose worst case is [worstMicros] could
+/// never be sent under [limits], whatever was spent (so waiting for the
+/// month to reset wouldn't help); null when it fits. Landing exactly on
+/// the stop amount fits.
+String? neverFitsMessage({required int worstMicros, required AiLimits limits}) {
+  if (worstMicros <= limits.stopMicros) return null;
+  final limit = formatUsd(limits.stopAtCents);
+  final raise = limits.stopAtCents < aiStopCapCents
+      ? ', or raise the limit (up to ${formatUsd(aiStopCapCents)})'
+      : '';
+  return "This message can't be sent under the $limit monthly limit: with "
+      'the conversation so far it could cost up to '
+      '${formatUsd(centsUp(worstMicros))}. Start a New conversation or '
+      'shorten the message, or lower Max reply length or choose a cheaper '
+      'model in Settings › AI$raise.';
+}
+
+AiTokenUsage _tokensOf(StreamUsage u) => AiTokenUsage(
+  input: u.input,
+  output: u.output,
+  cacheRead: u.cacheRead,
+  cacheWrite: u.cacheWrite,
+);
 
 // ================================================================= state
 
@@ -68,14 +162,28 @@ enum ChatPhase {
   /// Checking the limit and the key, keeping the message: nothing sent yet.
   starting,
 
-  /// An answer is arriving.
+  /// An answer is arriving, or the one that arrived is being settled.
   streaming,
 }
 
+/// How an answer that was sent ended, as a screen reader is told.
+enum AnswerOutcome { finished, cutShort, declined, stopped, failed }
+
+/// The [AnswerOutcome] of an answer that ended with [last].
+AnswerOutcome answerOutcomeOf(StreamUpdate last) => switch (last) {
+  StreamDone(:final end) => switch (end) {
+    AnswerEnd.complete => AnswerOutcome.finished,
+    AnswerEnd.lengthLimit => AnswerOutcome.cutShort,
+    AnswerEnd.refused => AnswerOutcome.declined,
+  },
+  StreamCancelled() => AnswerOutcome.stopped,
+  StreamFailed() || StreamText() => AnswerOutcome.failed,
+};
+
 /// The JARVIS page's chat: whether a request is in flight, the answer
 /// arriving ([liveText] for [answerId]), a [notice] above the composer
-/// (a refusal, or a warning near the limit), and why answers failed in
-/// this session.
+/// (a refusal, or a warning near the limit), why answers failed in this
+/// session, and how the last answer sent ended ([ended], for [endedId]).
 class ChatState {
   const ChatState({
     this.phase = ChatPhase.idle,
@@ -84,6 +192,8 @@ class ChatState {
     this.notice,
     this.noticeIsWarning = false,
     this.failures = const {},
+    this.ended,
+    this.endedId,
   });
 
   final ChatPhase phase;
@@ -95,7 +205,13 @@ class ChatState {
   /// Answer id → what happened and what to do.
   final Map<String, String> failures;
 
-  /// Whether a request is in flight: only one at a time.
+  /// How the last answer sent in this session ended; null before one has.
+  final AnswerOutcome? ended;
+  final String? endedId;
+
+  /// Whether a request is in flight: only one at a time. It stays true
+  /// until the answer is settled (and, after a billing refusal, AI is
+  /// locked).
   bool get busy => phase != ChatPhase.idle;
 
   ChatState copyWith({
@@ -105,6 +221,8 @@ class ChatState {
     String? Function()? notice,
     bool? noticeIsWarning,
     Map<String, String>? failures,
+    AnswerOutcome? Function()? ended,
+    String? Function()? endedId,
   }) => ChatState(
     phase: phase ?? this.phase,
     answerId: answerId == null ? this.answerId : answerId(),
@@ -112,6 +230,8 @@ class ChatState {
     notice: notice == null ? this.notice : notice(),
     noticeIsWarning: noticeIsWarning ?? this.noticeIsWarning,
     failures: failures ?? this.failures,
+    ended: ended == null ? this.ended : ended(),
+    endedId: endedId == null ? this.endedId : endedId(),
   );
 }
 
@@ -133,26 +253,38 @@ enum SendOutcome {
 /// Sends messages to JARVIS, always in this order:
 ///
 /// 1. The spend guard first: a refusal sends nothing (zero requests) and
-///    says why.
+///    says why, as does a message whose worst case could never fit under
+///    the limit.
 /// 2. Only one request at a time: while one is in flight, send and retry
 ///    do nothing.
 /// 3. A usage row reserving the request's worst case is written before the
 ///    request goes out, so a crash can never lose spend.
-/// 4. The answer streams in, written to the database a few times a second.
-/// 5. The usage row is settled with the real token counts, or keeps the
-///    worst case when the answer died without any usage.
+/// 4. The settings are read again just before the request goes out; if
+///    they no longer allow it (AI turned off, a billing stop, a changed
+///    model or limit), nothing is sent.
+/// 5. The answer streams in, redrawn at most [showEvery] and written to
+///    the database a few times a second.
+/// 6. The usage row is settled ([settledUsageOf]): a complete answer at
+///    the real token counts, anything that may have been billed without
+///    a final count at its maximum output. Only then is the chat idle.
 ///
-/// A billing refusal (402, or Anthropic's spend cap) turns AI off and
-/// locks it until it's turned back on in Settings › AI; nothing retries on
-/// its own. Stop keeps the partial answer, marked stopped, at its real
-/// cost. A failed answer keeps what arrived and can be retried, through
-/// the guard again.
+/// A billing refusal (402, or Anthropic's spend cap) turns AI off first,
+/// and locks it until it's turned back on in Settings › AI; nothing
+/// retries on its own. Stop keeps the partial answer, marked stopped and
+/// counted at its maximum. A failed answer keeps what arrived and can be
+/// retried, through the guard again.
 class ChatController extends Notifier<ChatState> {
   /// How often the arriving answer is written to the database.
   static const writeEvery = Duration(milliseconds: 250);
 
+  /// How often, at most, the arriving answer is redrawn (its Markdown is
+  /// parsed again each time).
+  static const showEvery = Duration(milliseconds: 100);
+
   Completer<void>? _stop;
   Timer? _writeTimer;
+  Timer? _showTimer;
+  bool _showPending = false;
   bool _recovered = false;
 
   AssistantRepository get _repo => ref.read(assistantRepositoryProvider);
@@ -162,6 +294,7 @@ class ChatController extends Notifier<ChatState> {
   ChatState build() {
     ref.onDispose(() {
       _writeTimer?.cancel();
+      _showTimer?.cancel();
       if (_stop case final stop? when !stop.isCompleted) stop.complete();
     });
     if (!_recovered) {
@@ -232,6 +365,41 @@ class ChatController extends Notifier<ChatState> {
   /// Forgets the notice above the composer.
   void clearNotice() => state = state.copyWith(notice: () => null);
 
+  /// Why [settings] don't allow sending at all (AI off, paused over
+  /// billing, not accepted), or null when they do.
+  static String? _offReason(AppSettings settings) {
+    if (!settings.aiEnabled || settings.aiBillingStoppedAt != null) {
+      return settings.aiBillingStoppedAt != null
+          ? 'AI is paused because Anthropic refused a request over billing. '
+                'Check your credit and limits in the Claude Console, then '
+                'turn AI back on in Settings › AI.'
+          : 'AI is off. Turn it on in Settings › AI to send messages.';
+    }
+    if (settings.aiConsentAt == null) {
+      return 'Messages you send here go to Anthropic using your own key. '
+          'Accept the note above to start.';
+    }
+    return null;
+  }
+
+  /// Why the [latest] settings no longer allow a request prepared with
+  /// [before], or null when they still do.
+  static String? _changedReason(AppSettings before, AppSettings latest) {
+    final off = _offReason(latest);
+    if (off != null) return 'Nothing was sent. $off';
+    final same =
+        AiModelDefaults.resolve(latest.aiModelId).id ==
+            AiModelDefaults.resolve(before.aiModelId).id &&
+        latest.aiMaxOutputTokens == before.aiMaxOutputTokens &&
+        latest.aiWarnAtCents == before.aiWarnAtCents &&
+        latest.aiStopAtCents == before.aiStopAtCents &&
+        mapEquals(latest.aiPriceOverrides, before.aiPriceOverrides);
+    return same
+        ? null
+        : 'Your AI settings changed while this message was being sent, so '
+              'nothing was sent. Retry to send it with the new settings.';
+  }
+
   /// The steps after the message is chosen. [keep] writes it (and the
   /// pending answer) and returns the answer's id, or null when it's gone.
   Future<SendOutcome> _run({
@@ -239,21 +407,7 @@ class ChatController extends Notifier<ChatState> {
     required Future<String?> Function(String model, DateTime at) keep,
   }) async {
     final settings = ref.read(settingsProvider);
-    if (!settings.aiEnabled) {
-      return _refuse(
-        settings.aiBillingStoppedAt != null
-            ? 'AI is paused because Anthropic refused a request over billing. '
-                  'Check your credit and limits in the Claude Console, then '
-                  'turn AI back on in Settings › AI.'
-            : 'AI is off. Turn it on in Settings › AI to send messages.',
-      );
-    }
-    if (settings.aiConsentAt == null) {
-      return _refuse(
-        'Messages you send here go to Anthropic using your own key. Accept '
-        'the note above to start.',
-      );
-    }
+    if (_offReason(settings) case final reason?) return _refuse(reason);
     final model = AiModelDefaults.resolve(settings.aiModelId);
     final request = ChatRequest(
       model: model.id,
@@ -267,22 +421,29 @@ class ChatController extends Notifier<ChatState> {
 
     // 1. The guard, before anything else can reach the network.
     final now = ref.read(nowProvider);
-    final (monthStart, _) = spendMonth(now);
-    final spend = await _usage.monthSpend(monthStart);
+    final estimate = estimatePromptTokens(request);
     final worst = worstCaseCostMicros(
-      inputTokens: estimatePromptTokens(request),
+      inputTokens: estimate,
       maxOutputTokens: request.maxTokens,
       model: model,
       overrides: settings.aiPriceOverrides,
     );
+    final limits = AiLimits.of(
+      warnAtCents: settings.aiWarnAtCents,
+      stopAtCents: settings.aiStopAtCents,
+    );
+    if (neverFitsMessage(worstMicros: worst, limits: limits)
+        case final tooBig?) {
+      log.info('ai message refused: it can never fit under the limit');
+      return _refuse(tooBig);
+    }
+    final (monthStart, _) = spendMonth(now);
+    final spend = await _usage.monthSpend(monthStart);
     final check = checkBudget(
       spentMicros: spend.settledMicros,
       pendingMicros: spend.pendingMicros,
       nextCostMicros: worst,
-      limits: AiLimits.of(
-        warnAtCents: settings.aiWarnAtCents,
-        stopAtCents: settings.aiStopAtCents,
-      ),
+      limits: limits,
       now: now,
       billingLocked: settings.aiBillingStoppedAt != null,
       dayFirst: settings.dayFirst,
@@ -328,7 +489,17 @@ class ChatController extends Notifier<ChatState> {
       at: now,
     );
 
-    // 4. The answer.
+    // 4. The settings again, with nothing awaited between this and the
+    // request going out.
+    if (!ref.mounted) return SendOutcome.ignored;
+    if (_changedReason(settings, ref.read(settingsProvider))
+        case final reason?) {
+      log.info('ai message not sent: the settings changed');
+      await _abandon(answerId, usageId, reason);
+      return _refuse(reason);
+    }
+
+    // 5. The answer.
     final stop = Completer<void>();
     _stop = stop;
     final watch = Stopwatch()..start();
@@ -342,8 +513,11 @@ class ChatController extends Notifier<ChatState> {
           : () => null,
       noticeIsWarning: check.verdict == BudgetVerdict.warn,
       failures: failures,
+      ended: () => null,
+      endedId: () => null,
     );
     final text = StringBuffer();
+    StreamUpdate? last;
     final done = Completer<void>();
     final sub = ref
         .read(aiClientProvider)
@@ -354,13 +528,11 @@ class ChatController extends Notifier<ChatState> {
           timeout: Duration(seconds: settings.aiTimeoutSeconds),
         )
         .listen(
-          (update) async {
+          (update) {
             switch (update) {
               case StreamText(text: final piece):
                 text.write(piece);
-                if (ref.mounted) {
-                  state = state.copyWith(liveText: text.toString());
-                }
+                _show(text);
                 _writeTimer ??= Timer(writeEvery, () {
                   _writeTimer = null;
                   unawaited(
@@ -373,25 +545,11 @@ class ChatController extends Notifier<ChatState> {
                   );
                 });
               case StreamDone() || StreamFailed() || StreamCancelled():
-                _writeTimer?.cancel();
-                _writeTimer = null;
-                try {
-                  await _settle(
-                    update,
-                    answerId: answerId,
-                    usageId: usageId,
-                    text: text.toString(),
-                    reserved: worst,
-                    model: model,
-                    overrides: settings.aiPriceOverrides,
-                    ms: watch.elapsedMilliseconds,
-                  );
-                } on Object catch (e, st) {
-                  log.error('settling an answer', e, st);
-                } finally {
-                  if (!done.isCompleted) done.complete();
-                }
+                last = update;
             }
+          },
+          onError: (Object e, StackTrace st) {
+            log.error('the answer stream failed', e, st);
           },
           onDone: () {
             if (!done.isCompleted) done.complete();
@@ -400,107 +558,160 @@ class ChatController extends Notifier<ChatState> {
     await done.future;
     await sub.cancel();
     _stop = null;
+    _writeTimer?.cancel();
+    _writeTimer = null;
+    _showTimer?.cancel();
+    _showTimer = null;
+    _showPending = false;
+    // The whole text, however recently it was last redrawn.
+    if (ref.mounted) state = state.copyWith(liveText: text.toString());
+
+    // 6. Settled before the chat is idle, so nothing new can go out while
+    // a billing stop is being written.
+    final ending = last ?? StreamFailed(classifyAiFailure(cutOff: true));
+    try {
+      await _settle(
+        ending,
+        answerId: answerId,
+        usageId: usageId,
+        text: text.toString(),
+        estimate: estimate,
+        maxOutputTokens: request.maxTokens,
+        model: model,
+        overrides: settings.aiPriceOverrides,
+        ms: watch.elapsedMilliseconds,
+      );
+    } on Object catch (e, st) {
+      log.error('settling an answer', e, st);
+    }
     if (ref.mounted) {
       state = state.copyWith(
         phase: ChatPhase.idle,
         answerId: () => null,
         liveText: '',
+        ended: () => answerOutcomeOf(ending),
+        endedId: () => answerId,
       );
     }
     return SendOutcome.sent;
   }
 
-  /// 5. Writes how the answer ended and settles its usage row.
+  /// Shows [text] as the arriving answer: at once when it hasn't been
+  /// redrawn in the last [showEvery], otherwise once that time is up.
+  void _show(StringBuffer text) {
+    if (!ref.mounted) return;
+    if (_showTimer != null) {
+      _showPending = true;
+      return;
+    }
+    state = state.copyWith(liveText: text.toString());
+    void tick() {
+      _showTimer = null;
+      if (!_showPending || !ref.mounted) return;
+      _showPending = false;
+      state = state.copyWith(liveText: text.toString());
+      _showTimer = Timer(showEvery, tick);
+    }
+
+    _showTimer = Timer(showEvery, tick);
+  }
+
+  /// Gives up on a request before it was sent: the answer fails with
+  /// [reason] and its reservation is released.
+  Future<void> _abandon(String answerId, String usageId, String reason) async {
+    await _repo.finishAnswer(answerId, '', AiMessageStatus.failed);
+    await _usage.finish(
+      usageId,
+      status: AiUsageStatus.error,
+      costMicros: 0,
+      errorType: 'notSent',
+      latencyMs: 0,
+    );
+    if (ref.mounted) {
+      state = state.copyWith(failures: {...state.failures, answerId: reason});
+    }
+  }
+
+  /// 6. Writes how the answer ended and settles its usage row. A billing
+  /// refusal locks AI before anything else is written.
   Future<void> _settle(
     StreamUpdate last, {
     required String answerId,
     required String usageId,
     required String text,
-    required int reserved,
+    required int estimate,
+    required int maxOutputTokens,
     required AiModel model,
     required Map<String, ModelPrices> overrides,
     required int ms,
   }) async {
-    switch (last) {
-      case StreamDone(:final usage, :final end, model: final answeredBy):
-        await _repo.finishAnswer(answerId, text, answerStatusOf(end));
-        await _usage.finish(
-          usageId,
-          status: AiUsageStatus.ok,
-          costMicros: settledCostMicros(
-            usage: _tokensOf(usage),
-            nothingBilled: false,
-            reservedMicros: reserved,
-            model: model,
-            overrides: overrides,
-          ),
-          inputTokens: usage.input,
-          outputTokens: usage.output,
-          cacheReadTokens: usage.cacheRead,
-          cacheWriteTokens: usage.cacheWrite,
-          model: answeredBy,
-          latencyMs: ms,
-        );
-      case StreamCancelled(:final usage):
-        await _repo.finishAnswer(answerId, text, AiMessageStatus.stopped);
-        await _usage.finish(
-          usageId,
-          status: AiUsageStatus.ok,
-          costMicros: settledCostMicros(
-            usage: _tokensOf(usage),
-            nothingBilled: false,
-            reservedMicros: reserved,
-            model: model,
-            overrides: overrides,
-          ),
-          inputTokens: usage?.input,
-          outputTokens: usage?.output,
-          cacheReadTokens: usage?.cacheRead,
-          cacheWriteTokens: usage?.cacheWrite,
-          errorType: 'stopped',
-          latencyMs: ms,
-        );
-      case StreamFailed(:final failure, :final usage):
-        await _repo.finishAnswer(answerId, text, AiMessageStatus.failed);
-        await _usage.finish(
-          usageId,
-          status: AiUsageStatus.error,
-          costMicros: settledCostMicros(
-            usage: _tokensOf(usage),
-            nothingBilled: billedNothing(failure),
-            reservedMicros: reserved,
-            model: model,
-            overrides: overrides,
-          ),
-          inputTokens: usage?.input,
-          outputTokens: usage?.output,
-          cacheReadTokens: usage?.cacheRead,
-          cacheWriteTokens: usage?.cacheWrite,
-          errorType: failure.kind.name,
-          latencyMs: ms,
-        );
-        if (failure.stopsSpending) await _lockOverBilling();
-        if (ref.mounted) {
-          state = state.copyWith(
-            failures: {...state.failures, answerId: failure.message},
-          );
-        }
-      case StreamText():
-        break;
+    if (last case StreamFailed(:final failure) when failure.stopsSpending) {
+      await _lockOverBilling();
     }
+    final settled = settledUsageOf(
+      last,
+      estimatedInputTokens: estimate,
+      maxOutputTokens: maxOutputTokens,
+      model: model,
+      overrides: overrides,
+    );
+    final tokens = settled.tokens;
+    final (status, usageStatus, errorType) = switch (last) {
+      StreamDone(:final end) => (answerStatusOf(end), AiUsageStatus.ok, null),
+      StreamCancelled() => (
+        AiMessageStatus.stopped,
+        AiUsageStatus.ok,
+        'stopped',
+      ),
+      StreamFailed(:final failure) => (
+        AiMessageStatus.failed,
+        AiUsageStatus.error,
+        failure.kind.name,
+      ),
+      StreamText() => (AiMessageStatus.failed, AiUsageStatus.error, null),
+    };
+    if (last case StreamFailed(:final failure) when ref.mounted) {
+      state = state.copyWith(
+        failures: {
+          ...state.failures,
+          answerId: failure.stopsSpending
+              ? billingLockedMessage
+              : failure.message,
+        },
+      );
+    }
+    await _repo.finishAnswer(answerId, text, status);
+    await _usage.finish(
+      usageId,
+      status: usageStatus,
+      costMicros: settled.costMicros,
+      inputTokens: tokens?.input,
+      outputTokens: tokens?.output,
+      cacheReadTokens: tokens?.cacheRead,
+      cacheWriteTokens: tokens?.cacheWrite,
+      model: last is StreamDone ? last.model : null,
+      errorType: errorType,
+      latencyMs: ms,
+    );
   }
 
   /// Turns AI off after a billing refusal; Settings › AI turns it back on.
+  /// A failure to save is logged and the settling goes on (the usage row
+  /// still keeps the cost).
   Future<void> _lockOverBilling() async {
     if (!ref.mounted) return;
-    await ref
-        .read(settingsProvider.notifier)
-        .update(
-          (s) => s.copyWith(
-            aiEnabled: false,
-            aiBillingStoppedAt: ref.read(nowProvider),
-          ),
-        );
+    try {
+      await ref
+          .read(settingsProvider.notifier)
+          .update(
+            (s) => s.copyWith(
+              aiEnabled: false,
+              aiBillingStoppedAt: ref.read(nowProvider),
+            ),
+          );
+    } on Object catch (e, st) {
+      log.error('turning AI off after a billing refusal', e, st);
+    }
   }
 
   SendOutcome _refuse(String message) {

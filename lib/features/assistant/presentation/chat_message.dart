@@ -9,6 +9,26 @@ import '../../../data/repositories/assistant_repository.dart';
 import '../../../domain/services/chat_request.dart';
 import '../../notes/presentation/note_markdown_view.dart';
 
+/// The stopped marker's tooltip: why a stopped answer costs what it does.
+const stoppedAnswerTooltip =
+    'A stopped answer counts toward your monthly AI limit at its maximum '
+    'cost (every token of Max reply length): Anthropic reports what an '
+    'answer used only when it finishes.';
+
+/// What a screen reader hears when an answer finishes.
+const answerFinishedAnnouncement = 'JARVIS finished answering.';
+
+/// What a screen reader hears when an answer is stopped.
+const answerStoppedAnnouncement =
+    'Answer stopped. What arrived is kept; it counts at its maximum cost.';
+
+/// What a screen reader hears when an answer reached the length limit.
+const answerCutShortAnnouncement =
+    'JARVIS finished answering, cut short at the reply length limit.';
+
+/// What a screen reader hears when JARVIS declined to answer.
+const answerDeclinedAnnouncement = 'JARVIS declined to answer.';
+
 /// What a failed answer says when this session doesn't know why (it
 /// failed before the app was last closed).
 const failedAnswerFallback =
@@ -173,11 +193,14 @@ class ChatMessage extends StatelessWidget {
     switch (status) {
       case AiMessageStatus.stopped:
         return [
-          note(
-            Icons.stop_circle_outlined,
-            'Stopped. What arrived is kept.',
-            g.textSecondary,
-            key: const Key('jarvis-stopped'),
+          Tooltip(
+            message: stoppedAnswerTooltip,
+            child: note(
+              Icons.stop_circle_outlined,
+              'Stopped. What arrived is kept, counted at its maximum.',
+              g.textSecondary,
+              key: const Key('jarvis-stopped'),
+            ),
           ),
         ];
       case AiMessageStatus.cutShort:

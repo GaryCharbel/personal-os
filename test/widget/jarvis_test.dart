@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +20,9 @@ import 'package:personal_os/data/repositories/assistant_repository.dart';
 import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/ai_cost.dart';
+import 'package:personal_os/domain/services/ai_errors.dart';
 import 'package:personal_os/features/assistant/application/chat_controller.dart';
+import 'package:personal_os/features/assistant/presentation/chat_message.dart';
 import 'package:personal_os/features/assistant/presentation/jarvis_screen.dart';
 import 'package:personal_os/features/settings/sections/shortcuts_section.dart';
 
@@ -40,6 +44,42 @@ final on = AppSettings(
   userName: 'Alex',
   reduceMotion: true,
 );
+
+/// The usage repository with a gate in front of settling a row, so a test
+/// can act while an answer is being settled.
+class GatedUsageRepository extends AiUsageRepository {
+  GatedUsageRepository(super.db);
+
+  Completer<void>? gate;
+
+  @override
+  Future<bool> finish(
+    String id, {
+    required String status,
+    required int costMicros,
+    int? inputTokens,
+    int? outputTokens,
+    int? cacheReadTokens,
+    int? cacheWriteTokens,
+    String? model,
+    String? errorType,
+    required int latencyMs,
+  }) async {
+    await gate?.future;
+    return super.finish(
+      id,
+      status: status,
+      costMicros: costMicros,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+      cacheReadTokens: cacheReadTokens,
+      cacheWriteTokens: cacheWriteTokens,
+      model: model,
+      errorType: errorType,
+      latencyMs: latencyMs,
+    );
+  }
+}
 
 void main() {
   late AppDatabase db;
@@ -63,6 +103,7 @@ void main() {
     AppSettings? settings,
     Size size = const Size(1440, 900),
     String location = '/jarvis',
+    List<Override> extra = const [],
   }) => pumpPersonalOs(
     tester,
     db: db,
@@ -75,6 +116,7 @@ void main() {
     overrides: [
       nowProvider.overrideWithValue(now),
       todayProvider.overrideWithValue(DateTime(2027, 1, 9)),
+      ...extra,
     ],
   );
 
@@ -195,8 +237,8 @@ void main() {
     expect(settled.costMicros, lessThan(atRequest!.single.costMicros));
   });
 
-  testWidgets('Stop keeps the partial answer, marks it stopped and records '
-      'its real cost', (tester) async {
+  testWidgets('Stop keeps the partial answer, marks it stopped and counts '
+      'it at its maximum output', (tester) async {
     await open(tester);
     final sse = api.stream();
     await send(tester, 'Write a long sample story');
@@ -217,13 +259,17 @@ void main() {
     final u = (await usage(tester)).single;
     expect(u.status, AiUsageStatus.ok);
     expect(u.inputTokens, 30);
+    // The real input, and every output token the request allowed: the
+    // real output count only comes at the end, which never came.
+    expect(u.outputTokens, on.aiMaxOutputTokens);
     expect(
       u.costMicros,
       responseCostMicros(
-        const AiTokenUsage(input: 30, output: 1),
+        AiTokenUsage(input: 30, output: on.aiMaxOutputTokens),
         AiModelDefaults.defaultModel,
       ),
     );
+    expect(find.byTooltip(stoppedAnswerTooltip), findsOneWidget);
     expect(byKey('jarvis-send'), findsOneWidget);
   });
 
@@ -668,6 +714,210 @@ void main() {
       ..start()
       ..finish();
     await settleApp(tester);
+  });
+
+  testWidgets('a send while a 402 is being settled makes no request; the '
+      'lock comes first', (tester) async {
+    final gated = GatedUsageRepository(db)..gate = Completer<void>();
+    await open(
+      tester,
+      extra: [aiUsageRepositoryProvider.overrideWithValue(gated)],
+    );
+    api.error(402, 'billing_error');
+    await send(tester, 'Hello');
+    final c = container(tester);
+    expect(c.read(chatControllerProvider).busy, isTrue, reason: 'settling');
+    expect(settingsOf(tester).aiEnabled, isFalse, reason: 'locked first');
+    final outcome = await read(
+      tester,
+      () => c.read(chatControllerProvider.notifier).send('Again'),
+    );
+    expect(outcome, SendOutcome.ignored);
+    expect(api.requests, hasLength(1));
+
+    gated.gate!.complete();
+    await settleApp(tester);
+    expect(c.read(chatControllerProvider).busy, isFalse);
+    expect(api.requests, hasLength(1));
+    final u = (await usage(tester)).single;
+    expect(u.status, AiUsageStatus.error);
+    expect(u.costMicros, greaterThan(0), reason: 'a billing stop keeps it');
+    final failure = c.read(chatControllerProvider).failures.values.single;
+    expect(failure, billingLockedMessage);
+  });
+
+  testWidgets('settings are read again just before sending: AI turned off '
+      'meanwhile sends nothing', (tester) async {
+    await open(tester);
+    store.readGate = Completer<void>();
+    await tester.enterText(byKey('jarvis-composer'), 'Hello');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    final c = container(tester);
+    expect(c.read(chatControllerProvider).phase, ChatPhase.starting);
+    await read(
+      tester,
+      () => c
+          .read(settingsProvider.notifier)
+          .update((s) => s.copyWith(aiEnabled: false)),
+    );
+    store.readGate!.complete();
+    await settleApp(tester);
+    expect(api.requests, isEmpty);
+    expect(c.read(chatControllerProvider).busy, isFalse);
+    expect(
+      (await usage(tester)).map((u) => u.costMicros),
+      everyElement(0),
+      reason: 'nothing went out',
+    );
+  });
+
+  testWidgets('text typed while a message is starting is kept', (tester) async {
+    await open(tester);
+    store.readGate = Completer<void>();
+    await tester.enterText(byKey('jarvis-composer'), 'Hello');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    await tester.enterText(byKey('jarvis-composer'), 'The next question');
+    final sse = api.stream();
+    store.readGate!.complete();
+    await settleApp(tester);
+    expect(byKey('jarvis-streaming'), findsOneWidget);
+    expect(composerText(tester), 'The next question');
+    sse
+      ..start()
+      ..finish();
+    await settleApp(tester);
+  });
+
+  testWidgets('the arriving text is redrawn at most about ten times a '
+      'second, and the final text is always shown', (tester) async {
+    await open(tester);
+    final sse = api.stream();
+    await send(tester, 'Count to thirty');
+    final shown = <String>[];
+    final sub = container(tester).listen(
+      chatControllerProvider.select((s) => s.liveText),
+      (_, text) => shown.add(text),
+    );
+    addTearDown(sub.close);
+    sse.start();
+    for (var i = 0; i < 30; i++) {
+      sse.text('$i ');
+    }
+    await settleApp(tester);
+    final all = [for (var i = 0; i < 30; i++) '$i '].join();
+    expect(shown.where((t) => t.isNotEmpty).length, lessThanOrEqualTo(3));
+    expect(shown.last, all);
+    sse.finish();
+    await settleApp(tester);
+    expect((await messages(tester)).last.content, all);
+    expect(find.textContaining('28 29', findRichText: true), findsWidgets);
+  });
+
+  /// Collects what the app announces to screen readers.
+  List<String> listenToAnnouncements(WidgetTester tester) {
+    final said = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+      SystemChannels.accessibility,
+      (message) async {
+        final m = message as Map<dynamic, dynamic>;
+        if (m['type'] == 'announce') {
+          said.add((m['data'] as Map<dynamic, dynamic>)['message'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<dynamic>(
+            SystemChannels.accessibility,
+            null,
+          ),
+    );
+    return said;
+  }
+
+  testWidgets('a screen reader hears once that an answer finished, was '
+      'stopped or failed', (tester) async {
+    await open(tester);
+    final said = listenToAnnouncements(tester);
+    var sse = api.stream();
+    await send(tester, 'One');
+    sse
+      ..start()
+      ..text('Some ')
+      ..text('words.');
+    await settleApp(tester);
+    expect(said, isEmpty, reason: 'nothing per piece');
+    sse.finish();
+    await settleApp(tester);
+    expect(said, [answerFinishedAnnouncement]);
+
+    sse = api.stream();
+    await send(tester, 'Two');
+    sse
+      ..start()
+      ..text('Part');
+    await settleApp(tester);
+    await tester.tap(byKey('jarvis-stop'));
+    await settleApp(tester);
+    expect(said, [answerFinishedAnnouncement, answerStoppedAnnouncement]);
+
+    api.offline();
+    await send(tester, 'Three');
+    expect(said, hasLength(3));
+    expect(said.last, contains('Could not reach Anthropic'));
+  });
+
+  testWidgets('links in an answer read as text, with the address shown', (
+    tester,
+  ) async {
+    await open(tester);
+    final sse = api.stream();
+    await send(tester, 'A link please');
+    sse
+      ..start()
+      ..text('See [the sample site](https://example.com/sample) for more.')
+      ..finish();
+    await settleApp(tester);
+    final rich = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .where((r) => r.text.toPlainText().contains('the sample site'))
+        .single;
+    expect(
+      rich.text.toPlainText(),
+      contains('the sample site (https://example.com/sample)'),
+    );
+    var underlined = false;
+    rich.text.visitChildren((span) {
+      if (span is TextSpan &&
+          span.style?.decoration == TextDecoration.underline) {
+        underlined = true;
+      }
+      return true;
+    });
+    expect(underlined, isFalse);
+  });
+
+  testWidgets('a message whose worst case can never fit under the limit '
+      'says so before sending', (tester) async {
+    await open(
+      tester,
+      settings: on.copyWith(
+        aiModelId: 'claude-fable-5-2',
+        aiMaxOutputTokens: 64000,
+        aiWarnAtCents: 50,
+        aiStopAtCents: 100,
+      ),
+    );
+    await send(tester, 'Hello');
+    expect(api.requests, isEmpty);
+    expect(byKey('jarvis-notice'), findsOneWidget);
+    expect(find.textContaining("can't be sent under"), findsOneWidget);
+    expect(composerText(tester), 'Hello', reason: 'the message is kept');
+    expect(await messages(tester), isEmpty);
+    expect(await usage(tester), isEmpty);
   });
 
   for (final (size, scale) in [
