@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/domain/services/chat_request.dart';
 
@@ -83,15 +85,47 @@ void main() {
       maxTokens: 100,
     );
 
-    test('counts on the high side of four characters a token', () {
-      final text = 'word ' * 400; // 2000 characters, about 500 tokens
-      final n = estimatePromptTokens(req('', [user(text)]));
-      expect(n, greaterThanOrEqualTo(2000 ~/ 3));
+    // The bounds below are stated by hand: a byte-level tokenizer can
+    // never use more tokens than the text has UTF-8 bytes, so a token per
+    // byte (plus the allowances) is safe whatever the text.
+    int bytes(String t) => utf8.encode(t).length;
+    int alone(String t) => estimatePromptTokens(req('', [user(t)]));
+
+    test('at least a token per ASCII character, whatever it is', () {
+      for (final t in [
+        '!?.,;:()[]{}<>' * 50, // dense punctuation
+        'a b c d e f g h i j ' * 40, // single letters
+        '31415926535897932384' * 40, // long digit runs
+        'word ' * 400, // ordinary words
+      ]) {
+        expect(alone(t), greaterThanOrEqualTo(t.length), reason: t);
+        expect(alone(t), greaterThanOrEqualTo(bytes(t)), reason: t);
+      }
     });
 
-    test('counts text beyond ASCII a token a character', () {
-      final n = estimatePromptTokens(req('', [user('日本語のテキスト')]));
-      expect(n, greaterThanOrEqualTo(8));
+    test('at least a token per UTF-8 byte beyond ASCII', () {
+      for (final t in [
+        '日本語のテキストとかな漢字' * 20, // CJK: three bytes each
+        'Ελληνικά και русский' * 20, // two bytes each
+        '👨‍👩‍👧‍👦👩🏽‍💻🏳️‍🌈' * 20, // emoji with joiners and modifiers
+        'é' * 300, // single accented letters
+      ]) {
+        expect(alone(t), greaterThanOrEqualTo(bytes(t)), reason: t);
+        expect(
+          alone(t),
+          greaterThanOrEqualTo(2 * t.codeUnits.where((u) => u > 0x7F).length),
+          reason: t,
+        );
+      }
+    });
+
+    test('adds an allowance for each message and for the instructions', () {
+      final empty = estimatePromptTokens(req('', const []));
+      expect(empty, greaterThanOrEqualTo(promptAllowanceTokens));
+      final one = estimatePromptTokens(req('', [user('')]));
+      expect(one - empty, greaterThanOrEqualTo(messageAllowanceTokens));
+      final system = estimatePromptTokens(req('Be brief.', const []));
+      expect(system - empty, greaterThanOrEqualTo(bytes('Be brief.')));
     });
 
     test('grows with the instructions and every message', () {

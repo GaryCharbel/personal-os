@@ -89,31 +89,52 @@ List<ChatTurn> historyForRequest(
   return kept.sublist(start);
 }
 
-/// A high estimate of how many input tokens [request] uses, for reserving
+/// An upper bound on how many input tokens [request] uses, for reserving
 /// its worst-case cost before it's sent (the real count replaces it once
-/// Anthropic reports it). Plain ASCII is counted at a token per three
-/// characters (real text averages about four), anything else at a token
-/// per character, plus a margin for each message and for the request.
+/// Anthropic reports it). Claude's tokenizer works on bytes and never
+/// makes a token of less than one, so a token per UTF-8 byte can't be
+/// beaten: a token per ASCII character, two for a code unit up to U+07FF,
+/// three above it (CJK, a zero-width joiner), and two for each half of a
+/// surrogate pair (an emoji's four bytes). On top come
+/// [promptAllowanceTokens] for the request and its instructions and
+/// [messageAllowanceTokens] for each message (the role markers and the
+/// separators between them).
 int estimatePromptTokens(ChatRequest request) {
-  var tokens = _requestOverhead + _textTokens(request.system);
+  var tokens = promptAllowanceTokens + _textTokens(request.system);
   for (final t in request.turns) {
-    tokens += _turnOverhead + _textTokens(t.text);
+    tokens += messageAllowanceTokens + _textTokens(t.text);
   }
   return tokens;
 }
 
-const _requestOverhead = 64;
-const _turnOverhead = 8;
+/// Tokens allowed for the request itself and the wrapping of its
+/// instructions, whatever they say.
+const promptAllowanceTokens = 64;
 
+/// Tokens allowed for each message's role and separators.
+const messageAllowanceTokens = 16;
+
+/// [text]'s UTF-8 length, counted from its code units (an unpaired
+/// surrogate, which is encoded as three bytes, counts three).
 int _textTokens(String text) {
-  var ascii = 0;
-  var other = 0;
-  for (final unit in text.codeUnits) {
-    if (unit < 0x80) {
-      ascii++;
+  var tokens = 0;
+  final units = text.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final u = units[i];
+    if (u < 0x80) {
+      tokens += 1;
+    } else if (u < 0x800) {
+      tokens += 2;
+    } else if (u >= 0xD800 &&
+        u <= 0xDBFF &&
+        i + 1 < units.length &&
+        units[i + 1] >= 0xDC00 &&
+        units[i + 1] <= 0xDFFF) {
+      tokens += 4;
+      i++;
     } else {
-      other++;
+      tokens += 3;
     }
   }
-  return (ascii + 2) ~/ 3 + other;
+  return tokens;
 }
