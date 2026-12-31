@@ -71,6 +71,25 @@ void main() {
     expect(find.byKey(const Key('overview-capture')), findsOneWidget);
   });
 
+  for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+    testWidgets('the date in the page header reads straight on the light '
+        'page, with no card behind it (glass $glass)', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: AppSettings(
+          themeMode: AppThemeMode.light,
+          glassIntensity: glass,
+        ),
+      );
+      final pill = find.byKey(const Key('overview-date'));
+      expect(tester.widget<Pill>(pill).onCard, isFalse);
+      // Against the page and its tint under every glow at full strength.
+      expectReadablePill(tester, tester.widget<Pill>(pill).label, within: pill);
+    });
+  }
+
   testWidgets('the default name is left out of the greeting', (tester) async {
     await pumpPersonalOs(tester, db: db, dataDir: tmp);
     expect(find.textContaining(', You.'), findsNothing);

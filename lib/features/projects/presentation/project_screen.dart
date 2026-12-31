@@ -171,6 +171,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
               label: p.status.label,
               color: late ? AppPalette.warning : null,
               textColor: late ? AppPalette.warningText(isDark: g.isDark) : null,
+              // In the page header, straight on the page.
+              onCard: false,
             ),
             Tooltip(
               message: 'Change its name, status, dates, colour…',

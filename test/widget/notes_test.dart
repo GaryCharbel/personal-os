@@ -16,10 +16,12 @@ import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/notes/application/note_actions.dart';
 import 'package:personal_os/features/notes/presentation/notes_screen.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -37,12 +39,17 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
-  Future<void> open(WidgetTester tester, {Size? size}) => pumpPersonalOs(
+  Future<void> open(
+    WidgetTester tester, {
+    Size? size,
+    AppSettings settings = const AppSettings(),
+  }) => pumpPersonalOs(
     tester,
     db: db,
     dataDir: tmp,
     location: '/notes',
     size: size ?? const Size(1440, 900),
+    settings: settings,
   );
 
   Future<String> add(
@@ -116,6 +123,25 @@ void main() {
       tester.widget<Text>(find.byKey(ValueKey('note-preview-$untitled'))).data,
       'Milk',
     );
+  });
+
+  testWidgets('the section counts read straight on the light page, with no '
+      'card behind them (glass 0)', (tester) async {
+    await add('Trip');
+    await add('Ideas', pinned: true);
+    await open(
+      tester,
+      settings: const AppSettings(
+        themeMode: AppThemeMode.light,
+        glassIntensity: 0,
+      ),
+    );
+    for (final section in ['pinned', 'others']) {
+      final pill = find.byKey(ValueKey('notes-count-$section'));
+      expect(tester.widget<Pill>(pill).onCard, isFalse, reason: section);
+      // Against the page and its tint under every glow at full strength.
+      expectReadablePill(tester, '1', within: pill);
+    }
   });
 
   testWidgets('nothing pinned: no section titles', (tester) async {

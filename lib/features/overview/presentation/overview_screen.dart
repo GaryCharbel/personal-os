@@ -62,6 +62,8 @@ class _OverviewScreenState extends ConsumerState<OverviewScreen>
               key: const Key('overview-date'),
               icon: Icons.calendar_today_rounded,
               label: formats.longDate(now),
+              // In the page header, straight on the page.
+              onCard: false,
             ),
           ],
         ),

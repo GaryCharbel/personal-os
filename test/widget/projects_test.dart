@@ -465,14 +465,11 @@ void main() {
             matching: find.byType(Pill),
           );
           expect(tester.widget<Pill>(pill).color, AppPalette.warning);
-          // It sits on the page itself, in the header: measured against the
-          // page's glows as painted there.
-          expectReadablePill(
-            tester,
-            status,
-            within: find.byType(PageHeader),
-            glows: Glows.asPainted,
-          );
+          expect(tester.widget<Pill>(pill).onCard, isFalse);
+          // It sits on the page itself, in the header, with no card behind
+          // it: measured against the page and its tint under every glow at
+          // full strength.
+          expectReadablePill(tester, status, within: find.byType(PageHeader));
         });
       }
     }
