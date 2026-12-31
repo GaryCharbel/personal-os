@@ -31,23 +31,41 @@ class AiTokenUsage {
       _plus(_plus(_n(input), _n(cacheWrite)), _n(cacheRead));
 }
 
-/// [model]'s own prices, or the user's correction from [overrides].
+/// [model]'s prices with the user's correction from [overrides]: each of
+/// the four is the higher of the correction and the list price, so a
+/// correction can only make the app more cautious. (If Anthropic really
+/// cuts a price, the app over-counts until an update: the safe direction.)
 ModelPrices effectivePrices(
   AiModel model, [
   Map<String, ModelPrices> overrides = const {},
-]) => overrides[model.id] ?? model.prices;
+]) => _higher(model.prices, overrides[model.id]);
 
 /// The rate card a request with [promptTokens] pays: the long-prompt card
-/// above its threshold, otherwise [effectivePrices]. (A correction applies
-/// to the normal card; the long-prompt card stays Anthropic's.)
+/// above its threshold, otherwise [effectivePrices]. A correction reaches
+/// the long-prompt card the same way, price by price: one above its rate
+/// raises it, one below leaves it.
 ModelPrices pricesForPrompt(
   AiModel model,
   int promptTokens, [
   Map<String, ModelPrices> overrides = const {},
 ]) {
   final long = model.longPrompt;
-  if (long != null && promptTokens > long.aboveTokens) return long.prices;
+  if (long != null && promptTokens > long.aboveTokens) {
+    return _higher(long.prices, overrides[model.id]);
+  }
   return effectivePrices(model, overrides);
+}
+
+/// [list] with each price raised to [correction]'s where that is higher.
+ModelPrices _higher(ModelPrices list, ModelPrices? correction) {
+  if (correction == null) return list;
+  int max(int a, int b) => a > b ? a : b;
+  return ModelPrices(
+    input: max(list.input, correction.input),
+    output: max(list.output, correction.output),
+    cacheWrite: max(list.cacheWrite, correction.cacheWrite),
+    cacheRead: max(list.cacheRead, correction.cacheRead),
+  );
 }
 
 /// What a response with [usage] costs on [model], rounded up to a whole
@@ -69,9 +87,10 @@ int responseCostMicros(
 
 /// The most a request can cost before it's sent: [inputTokens] (the
 /// caller's estimate of the whole prompt, on the high side) each at the
-/// dearer of a plain input token and a cache write, plus the whole
-/// [maxOutputTokens] allowance. A model with a long-prompt card is
-/// reserved at the dearer card, so a low estimate can't slip under it.
+/// dearest of a plain input token, a cache write and a cache read, plus
+/// the whole [maxOutputTokens] allowance. A model with a long-prompt card
+/// is reserved at the dearer card, so a low estimate can't slip under it.
+/// Corrections count as in [pricesForPrompt].
 int worstCaseCostMicros({
   required int inputTokens,
   required int maxOutputTokens,
@@ -79,15 +98,19 @@ int worstCaseCostMicros({
   Map<String, ModelPrices> overrides = const {},
 }) {
   final normal = effectivePrices(model, overrides);
-  final long = model.longPrompt?.prices;
+  final longCard = model.longPrompt;
+  final long = longCard == null
+      ? null
+      : pricesForPrompt(model, longCard.aboveTokens + 1, overrides);
   int dearest(int Function(ModelPrices p) price) {
     final a = price(normal);
     final b = long == null ? 0 : price(long);
     return a > b ? a : b;
   }
 
+  int max(int a, int b) => a > b ? a : b;
   final inputPrice = dearest(
-    (p) => p.input > p.cacheWrite ? p.input : p.cacheWrite,
+    (p) => max(max(p.input, p.cacheWrite), p.cacheRead),
   );
   return _costOf([
     (inputTokens, inputPrice),

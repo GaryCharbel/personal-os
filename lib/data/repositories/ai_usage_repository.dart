@@ -41,19 +41,22 @@ class AiUsageRepository {
   AiUsageRepository(this._db);
   final AppDatabase _db;
 
-  /// The spend of rows created from [from] (inclusive) to [to] (exclusive),
-  /// split into settled and pending. A row with a negative cost (which the
-  /// app never writes) is left out rather than lowering the total.
-  Future<MonthSpend> monthSpend(DateTime from, DateTime to) =>
-      _query(from, to).get().then(_spendOf);
+  /// The spend of every row created from [from] (the start of the month
+  /// the clock shows) on, split into settled and pending. There's no upper
+  /// bound: a row stamped later than this month (the PC's clock was moved
+  /// back) still counts, so turning the clock back never hides spend. A row
+  /// with a negative cost (which the app never writes) is left out rather
+  /// than lowering the total.
+  Future<MonthSpend> monthSpend(DateTime from) =>
+      _query(from).get().then(_spendOf);
 
   /// [monthSpend], again whenever the table changes.
-  Stream<MonthSpend> watchMonthSpend(DateTime from, DateTime to) =>
-      _query(from, to).watch().map(_spendOf).distinct();
+  Stream<MonthSpend> watchMonthSpend(DateTime from) =>
+      _query(from).watch().map(_spendOf).distinct();
 
   /// Everything counted against the month: settled plus pending.
-  Future<int> monthSpendMicros(DateTime from, DateTime to) async =>
-      (await monthSpend(from, to)).totalMicros;
+  Future<int> monthSpendMicros(DateTime from) async =>
+      (await monthSpend(from)).totalMicros;
 
   /// Reserves [reservedMicros] (the request's worst case) for a request to
   /// [model] from [feature], made [at], before it's sent, and returns the
@@ -120,13 +123,12 @@ class AiUsageRepository {
   /// that selected it.
   late final Expression<int> _sum = _db.aiUsage.costMicros.sum();
 
-  Selectable<TypedResult> _query(DateTime from, DateTime to) {
+  Selectable<TypedResult> _query(DateTime from) {
     final u = _db.aiUsage;
     return _db.selectOnly(u)
       ..addColumns([u.status, _sum])
       ..where(
         u.createdAt.isBiggerOrEqualValue(from) &
-            u.createdAt.isSmallerThanValue(to) &
             u.costMicros.isBiggerThanValue(0),
       )
       ..groupBy([u.status]);

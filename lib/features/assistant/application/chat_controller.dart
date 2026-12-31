@@ -267,8 +267,8 @@ class ChatController extends Notifier<ChatState> {
 
     // 1. The guard, before anything else can reach the network.
     final now = ref.read(nowProvider);
-    final (from, to) = spendMonth(now);
-    final spend = await _usage.monthSpend(from, to);
+    final (monthStart, _) = spendMonth(now);
+    final spend = await _usage.monthSpend(monthStart);
     final worst = worstCaseCostMicros(
       inputTokens: estimatePromptTokens(request),
       maxOutputTokens: request.maxTokens,

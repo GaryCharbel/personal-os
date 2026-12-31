@@ -139,6 +139,8 @@ final focusRepositoryProvider = Provider(
 final assistantRepositoryProvider = Provider(
   (ref) => AssistantRepository(ref.watch(databaseProvider)),
 );
+
+/// What AI requests have cost (Settings › AI and the spend guard).
 final aiUsageRepositoryProvider = Provider(
   (ref) => AiUsageRepository(ref.watch(databaseProvider)),
 );

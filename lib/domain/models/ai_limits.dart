@@ -28,8 +28,20 @@ const defaultAiTimeoutSeconds = 60;
 /// refused past [stopAtCents]. The warn amount is always below the stop
 /// amount, and the stop amount at most [aiStopCapCents].
 class AiLimits {
-  const AiLimits({required this.warnAtCents, required this.stopAtCents})
-    : assert(warnAtCents < stopAtCents);
+  /// Unchecked, so private: every public way in goes through [AiLimits.of].
+  const AiLimits._({required this.warnAtCents, required this.stopAtCents});
+
+  /// The limits from [warnAtCents] and [stopAtCents], held in range the
+  /// same way as [AiLimits.of]: no caller can build a warning at zero or
+  /// a stop amount above [aiStopCapCents].
+  factory AiLimits({required int warnAtCents, required int stopAtCents}) =
+      AiLimits.of;
+
+  /// The defaults: a warning at $40, requests stopped at $50.
+  static const defaults = AiLimits._(
+    warnAtCents: defaultAiWarnAtCents,
+    stopAtCents: defaultAiStopAtCents,
+  );
 
   /// The limits from two stored amounts: a stop amount out of range is
   /// held within it, and a warn amount that isn't below it moves to the
@@ -42,7 +54,7 @@ class AiLimits {
         : defaultAiWarnAtCents < stop
         ? defaultAiWarnAtCents
         : stop * 4 ~/ 5;
-    return AiLimits(warnAtCents: warn, stopAtCents: stop);
+    return AiLimits._(warnAtCents: warn, stopAtCents: stop);
   }
 
   final int warnAtCents;
@@ -117,6 +129,39 @@ int? parseTimeoutSeconds(String text) {
 int? parsePricePerMillion(String text) {
   final micros = _units(text, decimals: 6);
   return micros != null && ModelPrices.isValid(micros) ? micros : null;
+}
+
+/// A typed price correction: [micros] when it's usable, otherwise [error]
+/// says what to type instead.
+typedef PriceInput = ({int? micros, String? error});
+
+/// A typed correction to a price whose built-in (list) price is
+/// [listMicros]: a usable price ([parsePricePerMillion]) no lower than the
+/// list price, since a correction can only raise a price.
+PriceInput parsePriceCorrection(String text, {required int listMicros}) {
+  final micros = parsePricePerMillion(text);
+  if (micros == null) {
+    return (micros: null, error: r'Above $0, at most $1,000, up to 6 decimals');
+  }
+  if (micros < listMicros) {
+    return (
+      micros: null,
+      error:
+          "Can't be lower than the built-in price "
+          '(${_perMillion(listMicros)}). Corrections can only raise a price.',
+    );
+  }
+  return (micros: micros, error: null);
+}
+
+/// [micros] per million as dollars with the decimals it needs, at least
+/// two: "$10.00", "$0.125".
+String _perMillion(int micros) {
+  var fraction = (micros % 1000000).toString().padLeft(6, '0');
+  while (fraction.length > 2 && fraction.endsWith('0')) {
+    fraction = fraction.substring(0, fraction.length - 1);
+  }
+  return '\$${micros ~/ 1000000}.$fraction';
 }
 
 final _amount = RegExp(

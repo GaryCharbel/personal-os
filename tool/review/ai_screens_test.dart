@@ -5,13 +5,13 @@
 // Output: build/review_frames/ai_*.png
 //
 // Made-up data only: an in-memory key store holding a sample key that looks
-// nothing like a real one, and a stand-in for Anthropic's API (nothing is
-// sent anywhere).
+// nothing like a real one, a stand-in for Anthropic's API (nothing is
+// sent anywhere), and made-up spend on a fixed day in January 2027.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +26,8 @@ import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/ai_usage_repository.dart';
+import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/key_store_errors.dart';
 import 'package:personal_os/features/assistant/application/ai_settings.dart';
@@ -111,6 +113,10 @@ Future<void> main() async {
     required bool on,
     int status = 200,
     bool unreadable = false,
+    AppSettings Function(AppSettings s)? tweak,
+
+    /// Made-up requests this month: (when, cost in micro-dollars, status).
+    List<(DateTime, int, String)> usage = const [],
     required Future<void> Function(
       WidgetTester tester,
       Future<void> Function(String) shot,
@@ -132,6 +138,26 @@ Future<void> main() async {
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      await tester.runAsync(() async {
+        for (final (at, micros, status) in usage) {
+          await db
+              .into(db.aiUsage)
+              .insert(
+                AiUsageCompanion.insert(
+                  model: AiModelDefaults.defaultModel.id,
+                  feature: 'chat',
+                  costMicros: Value(micros),
+                  status: Value(status),
+                  createdAt: Value(at),
+                ),
+              );
+        }
+      });
+      final base = AppSettings(
+        userName: 'Alex Doe',
+        themeMode: theme,
+        aiEnabled: on,
+      );
       final api = MockClient(
         (request) async => http.Response(
           status == 200
@@ -154,12 +180,10 @@ Future<void> main() async {
             overrides: [
               databaseProvider.overrideWithValue(db),
               initialSettingsProvider.overrideWithValue(
-                AppSettings(
-                  userName: 'Alex Doe',
-                  themeMode: theme,
-                  aiEnabled: on,
-                ),
+                tweak?.call(base) ?? base,
               ),
+              // A fixed made-up day, so the month shown never changes.
+              nowProvider.overrideWithValue(DateTime(2027, 1, 20, 10, 30)),
               bootstrapConfigProvider.overrideWithValue(bootstrap!),
               appDataDirProvider.overrideWithValue(() async => tmp),
               secretStoreProvider.overrideWithValue(
@@ -272,6 +296,69 @@ Future<void> main() async {
           await shot('7_key_unreadable');
           await t.tap(find.byKey(const Key('ai-key-retry')));
           await shot('8_key_cleared');
+        },
+      );
+      final economy = AiModelDefaults.models.first;
+      frames(
+        '${name}_limits',
+        size,
+        mode,
+        key: sampleKey,
+        on: true,
+        tweak: (s) => s.copyWith(
+          aiPriceOverrides: {
+            economy.id: economy.prices.copyWith(input: 110000),
+          },
+        ),
+        usage: [
+          (DateTime(2027, 1, 4, 9), 8120000, AiUsageStatus.ok),
+          (DateTime(2027, 1, 18, 17), 4100000, AiUsageStatus.ok),
+          (DateTime(2027, 1, 20, 8), 420000, AiUsageStatus.pending),
+        ],
+        body: (t, shot) async {
+          await t.ensureVisible(find.byKey(const Key('ai-model-group')));
+          await shot('9_model_and_limits');
+          await t.ensureVisible(find.byKey(const Key('ai-prices-toggle')));
+          await t.tap(find.byKey(const Key('ai-prices-toggle')));
+          await t.pump(const Duration(milliseconds: 300));
+          await t.ensureVisible(
+            find.byKey(Key('ai-prices-${AiModelDefaults.models.first.id}')),
+          );
+          await shot('10_prices');
+          // A slip: $1 typed for Sonnet's $10 output price.
+          final output = find.byKey(
+            Key('ai-price-${AiModelDefaults.defaultModel.id}-output'),
+          );
+          await t.ensureVisible(output);
+          await t.tap(output);
+          await t.enterText(output, '1');
+          await shot('10b_price_refused');
+          await t.testTextInput.receiveAction(TextInputAction.done);
+          await t.ensureVisible(find.byKey(const Key('ai-limit-group')));
+          await t.tap(find.byKey(const Key('ai-stop-at')));
+          await t.enterText(find.byKey(const Key('ai-stop-at')), '75');
+          await shot('11_stop_refused');
+          if (label == 'min_1100') {
+            t.platformDispatcher.textScaleFactorTestValue = 2;
+            await t.ensureVisible(find.byKey(const Key('ai-model-group')));
+            await shot('12_large_text');
+            await t.ensureVisible(
+              find.byKey(Key('ai-prices-reset-${economy.id}')),
+            );
+            await shot('13_large_text_prices');
+          }
+        },
+      );
+      frames(
+        '${name}_near_limit',
+        size,
+        mode,
+        key: sampleKey,
+        on: false,
+        usage: [(DateTime(2027, 1, 12, 10), 46870000, AiUsageStatus.ok)],
+        body: (t, shot) async {
+          await t.ensureVisible(find.byKey(const Key('ai-model-group')));
+          await shot('14_near_limit_ai_off');
         },
       );
     }

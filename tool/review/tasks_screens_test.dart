@@ -281,6 +281,12 @@ Future<void> main() async {
       await shot('calendar');
       await tester.tap(find.bySemanticsLabel('Timeline'));
       await shot('timeline');
+      // The view switch from the keyboard: Left from Timeline picks
+      // Calendar, with the focus outline on it.
+      Focus.of(tester.element(find.text('TIMELINE'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await shot('view_switch_keyboard');
       expect(tester.takeException(), isNull);
     });
   }

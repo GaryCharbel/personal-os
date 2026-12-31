@@ -8,7 +8,7 @@ import '../helpers/gap_zone.dart';
 const _dollar = 1000000;
 
 void main() {
-  const limits = AiLimits(warnAtCents: 4000, stopAtCents: 5000);
+  const limits = AiLimits.defaults;
   final jan = DateTime(2027, 1, 20, 15);
 
   BudgetCheck check({
@@ -58,7 +58,7 @@ void main() {
     test(r'below the $50 cap, the refusal says the limit can be raised', () {
       final c = check(
         spent: 20 * _dollar,
-        l: const AiLimits(warnAtCents: 1000, stopAtCents: 2000),
+        l: AiLimits(warnAtCents: 1000, stopAtCents: 2000),
       );
       expect(c.refusal, BudgetRefusal.limitReached);
       expect(c.message, contains(r'$20.00'));

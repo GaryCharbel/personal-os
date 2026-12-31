@@ -1,5 +1,7 @@
 /// The one place the app names Claude models and their prices. Nothing
-/// else may hard-code a model id or a price (a test checks `lib/`): the
+/// else may hard-code a model id or a price (a test scans `lib/` for model
+/// ids in Anthropic's old and new forms, `ModelPrices` built from numbers,
+/// and lines about a price or "per million" that hold an amount): the
 /// rest of the app asks [AiModelDefaults], and Settings › AI lets the user
 /// pick a model and correct a price without an update.
 library;
@@ -102,6 +104,7 @@ class ModelPrices {
 enum AiTier {
   economy('Economy'),
   balanced('Balanced'),
+  advanced('Advanced'),
   best('Best');
 
   const AiTier(this.label);
@@ -134,7 +137,7 @@ class AiModel {
   final String name;
   final AiTier tier;
 
-  /// Anthropic's list prices (a user's override replaces them).
+  /// Anthropic's list prices. A user's correction can only raise them.
   final ModelPrices prices;
 
   /// Dearer prices for long prompts, for the models that have them.
@@ -184,6 +187,18 @@ abstract final class AiModelDefaults {
     ),
   );
 
+  static const _advanced = AiModel(
+    id: 'claude-opus-5-6',
+    name: 'Claude Opus 5.6',
+    tier: AiTier.advanced,
+    prices: ModelPrices(
+      input: 4000000, // $4
+      output: 20000000, // $20
+      cacheWrite: 5000000, // $5
+      cacheRead: 200000, // $0.20
+    ),
+  );
+
   static const _best = AiModel(
     id: 'claude-fable-5-2',
     name: 'Claude Fable 5.2',
@@ -197,7 +212,7 @@ abstract final class AiModelDefaults {
   );
 
   /// From cheapest to strongest.
-  static const models = <AiModel>[_economy, _balanced, _best];
+  static const models = <AiModel>[_economy, _balanced, _advanced, _best];
 
   /// The model used until another is chosen: the balanced one.
   static const defaultModel = _balanced;
