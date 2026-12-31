@@ -49,14 +49,15 @@ const answer =
     "Here's a light plan for the week:\n\n"
     '- **Monday:** review the sample brief with Alex Doe\n'
     '- **Tuesday:** draft the homepage copy\n'
-    '- **Wednesday:** build the contact form\n\n'
+    '- **Wednesday:** build the contact form (see the '
+    '[sample guide](https://example.com/forms))\n\n'
     'A small helper for the form:\n\n'
     '```dart\n'
     "bool looksLikeEmail(String s) => s.contains('@') && s.contains('.');\n"
     '```\n\n'
     'Shall I break Wednesday down further?';
 
-class _MemoryStore implements SecretStore {
+class _MemoryStore extends SecretStore {
   _MemoryStore(this.value);
   String? value;
 
@@ -64,7 +65,7 @@ class _MemoryStore implements SecretStore {
   Future<String?> read() async => value;
 
   @override
-  Future<void> write(String key) async => value = key;
+  Future<void> writeEntry(String key) async => value = key;
 
   @override
   Future<void> delete() async => value = null;
