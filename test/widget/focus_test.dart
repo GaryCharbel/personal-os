@@ -177,6 +177,26 @@ void main() {
     }
   }
 
+  testWidgets('the clock turns over on the whole second of the app clock, '
+      'as the top bar chip does', (tester) async {
+    await open(tester);
+    await tap(tester, 'focus-start');
+    // The app clock moves to 0.4 s into a second; the next tick shows it.
+    final start = clock;
+    clock = start.add(const Duration(seconds: 5, milliseconds: 400));
+    for (var i = 0; i < 1100 && face(tester) != '24:54'; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    expect(face(tester), '24:54');
+    // The next whole second is 0.6 s away: the clock turns over then, not a
+    // second after its last tick.
+    clock = start.add(const Duration(seconds: 7));
+    await tester.pump(const Duration(milliseconds: 590));
+    expect(face(tester), '24:54');
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(face(tester), '24:53');
+  });
+
   testWidgets('stopping under a minute throws it away and says so', (
     tester,
   ) async {
