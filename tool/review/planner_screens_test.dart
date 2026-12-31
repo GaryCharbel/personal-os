@@ -24,6 +24,7 @@ import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/core/utils/dates.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/planning_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
@@ -173,6 +174,79 @@ Future<void> _seedNeglected(AppDatabase db, {bool many = false}) async {
   }
 }
 
+/// Today's calendar for the time blocks sheet: a standup, lunch, two
+/// calls that overlap, and an all-day event. [full] adds tasks that can't
+/// all fit.
+Future<void> _seedBlocks(AppDatabase db, {bool full = false}) async {
+  final activity = ActivityRepository(db);
+  final events = EventRepository(db, activity);
+  final tasks = TaskRepository(db, activity);
+  final now = DateTime.now();
+  DateTime at(int h, [int m = 0]) =>
+      DateTime(now.year, now.month, now.day, h, m);
+  final key = dayKey(now);
+  await events.create(
+    title: 'Team standup',
+    environment: LifeEnvironment.work,
+    startAt: at(10, 30),
+    endAt: at(11),
+  );
+  await events.create(
+    title: 'Lunch with Alex Doe',
+    environment: LifeEnvironment.personal,
+    startAt: at(12, 30),
+    endAt: at(13, 30),
+  );
+  await events.create(
+    title: 'Website relaunch client call',
+    environment: LifeEnvironment.work,
+    startAt: at(15),
+    endAt: at(16),
+  );
+  await events.create(
+    title: 'Design review for the sample site',
+    environment: LifeEnvironment.work,
+    startAt: at(15, 30),
+    endAt: at(16, 30),
+  );
+  await events.create(
+    title: 'Website relaunch week',
+    environment: LifeEnvironment.work,
+    startAt: at(0),
+    endAt: DateTime(now.year, now.month, now.day + 1),
+    allDay: true,
+  );
+  await tasks.create(
+    title: 'Call the printer about the flyers',
+    environment: LifeEnvironment.work,
+    myDayDate: key,
+  );
+  if (full) {
+    await tasks.create(
+      title:
+          'Rewrite the whole pricing page for the website relaunch, with '
+          'every plan and the comparison table',
+      environment: LifeEnvironment.work,
+      priority: Priority.critical,
+      estimatedMinutes: 8 * 60,
+      myDayDate: key,
+    );
+    for (final (t, m) in [
+      ('Prepare the slides for the quarterly review', 120),
+      ('Clean up the shared drive', 90),
+      ('Answer the support inbox', 60),
+      ('Plan the weekend trip', 45),
+    ]) {
+      await tasks.create(
+        title: t,
+        environment: LifeEnvironment.work,
+        estimatedMinutes: m,
+        myDayDate: key,
+      );
+    }
+  }
+}
+
 /// Scrolls the open plan sheet so "Not touched in two weeks" is at the top.
 Future<void> _toNeglected(WidgetTester tester) async {
   await Scrollable.ensureVisible(
@@ -224,6 +298,9 @@ Future<(_Shot, AppDatabase, Future<void> Function())> _open(
 
   /// More made-up data, written before the app opens.
   Future<void> Function(AppDatabase db)? alsoSeed,
+
+  /// The hour of today the app's clock shows (null: the real time).
+  int? hour,
 }) async {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final db = AppDatabase(NativeDatabase.memory());
@@ -255,6 +332,11 @@ Future<(_Shot, AppDatabase, Future<void> Function())> _open(
           bootstrapConfigProvider.overrideWithValue(bootstrap!),
           appDataDirProvider.overrideWithValue(() async => tmp),
           todayProvider.overrideWith((ref) => ref.watch(_day)),
+          if (hour != null)
+            nowProvider.overrideWith((ref) {
+              final d = ref.watch(_day);
+              return DateTime(d.year, d.month, d.day, hour);
+            }),
           if (planning != null)
             planningRepositoryProvider.overrideWithValue(planning(db)),
         ],
@@ -435,6 +517,101 @@ Future<void> main() async {
       expect(tester.takeException(), isNull);
     });
   }
+
+  // The time blocks sheet (from My Day) at 09:00: a normal day, after
+  // adding the blocks, and opened again.
+  for (final (name, size, theme) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    testWidgets('planner time blocks $name', (tester) async {
+      final (shot, _, settle) = await _open(
+        tester,
+        name,
+        size,
+        theme,
+        hour: 9,
+        alsoSeed: _seedBlocks,
+      );
+      await tester.tap(find.byKey(const Key('day-time-blocks')));
+      await settle();
+      await shot('b1_blocks');
+      await tester.tap(find.byKey(const Key('blocks-add')));
+      await settle();
+      await shot('b2_added');
+      await tester.tap(find.byKey(const Key('day-time-blocks')));
+      await settle();
+      await shot('b3_reopened');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('planner time blocks full day $name', (tester) async {
+      final (shot, _, settle) = await _open(
+        tester,
+        name,
+        size,
+        theme,
+        hour: 9,
+        alsoSeed: (db) => _seedBlocks(db, full: true),
+      );
+      await tester.tap(find.byKey(const Key('day-time-blocks')));
+      await settle();
+      await shot('b4_full_day');
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('blocks-left-out-title'))),
+      );
+      await shot('b5_full_day_not_placed');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('planner time blocks: 2x text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (shot, _, settle) = await _open(
+      tester,
+      'dark_min_1100',
+      const Size(1100, 700),
+      AppThemeMode.dark,
+      hour: 9,
+      alsoSeed: _seedBlocks,
+    );
+    await shot('b6_my_day_2x');
+    await tester.tap(find.byKey(const Key('day-time-blocks')));
+    await settle();
+    await shot('b7_blocks_2x');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('planner time blocks: the workday is over', (tester) async {
+    final (shot, _, settle) = await _open(
+      tester,
+      'dark_min_1100',
+      const Size(1100, 700),
+      AppThemeMode.dark,
+      hour: 19,
+      alsoSeed: _seedBlocks,
+    );
+    await tester.tap(find.byKey(const Key('day-time-blocks')));
+    await settle();
+    await shot('b8_workday_over');
+  });
+
+  testWidgets('planner time blocks: from Plan today, light', (tester) async {
+    final (shot, _, settle) = await _open(
+      tester,
+      'light_min_1100',
+      const Size(1100, 700),
+      AppThemeMode.light,
+      hour: 9,
+      alsoSeed: _seedBlocks,
+    );
+    await tester.tap(find.byKey(const Key('day-plan-button')));
+    await settle();
+    await shot('b9_plan_sheet_button');
+  });
 
   const name = 'dark_min_1100';
   const size = Size(1100, 700);
