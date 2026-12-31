@@ -31,9 +31,10 @@ typedef CompletedTask = ({
 
 /// What a move to the other side took along (see
 /// [TaskRepository.moveToEnvironment]): the linked calendar [events] and
-/// [notes] that aren't deleted, and how many of those left a project that
-/// stayed on the old side ([leftProject]).
-typedef MovedAlong = ({int events, int notes, int leftProject});
+/// [notes] that aren't deleted, how many of those left a project that
+/// stayed on the old side ([leftProject]), and how many blocked-by links
+/// to tasks on the old side were removed ([links]).
+typedef MovedAlong = ({int events, int notes, int leftProject, int links});
 
 /// Declarative task filter used by every task view.
 class TaskQuery {
@@ -1088,13 +1089,15 @@ class TaskRepository {
   /// notes and calendar events (and those events' reminders) linked to
   /// them.
   /// Project links and tags that belong to the old environment are dropped
-  /// (environments never share them). Returns what came along, for the
-  /// message.
+  /// (environments never share them), and so are blocked-by links to tasks
+  /// that stay on the old side; links between two of the moved tasks stay.
+  /// Returns what came along, for the message.
   Future<MovedAlong> moveToEnvironment(
     Iterable<String> ids,
     LifeEnvironment env,
   ) => _db.transaction(() async {
     var events = 0, notes = 0, leftProject = 0;
+    final moved = <String>[];
     for (final id in ids) {
       final task = await getTask(id);
       if (task == null || task.environment == env) continue;
@@ -1116,17 +1119,7 @@ class TaskRepository {
                 ),
           ))
           .go();
-      // Blocked-by links only ever join tasks of one environment: drop
-      // links (either way) to tasks that stay on the other side.
-      final otherSide = _db.selectOnly(_t)
-        ..addColumns([_t.id])
-        ..where(_t.environment.equalsValue(env).not());
-      await (_db.delete(_db.taskDependencies)..where(
-            (d) =>
-                (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
-                (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
-          ))
-          .go();
+      moved.add(id);
       // Its reminders go with it, dismissed and archived ones too (a
       // reminder is on its task's side). Not an edit of the reminder, and
       // its delivery depends only on its time, so the queue stays as is.
@@ -1214,7 +1207,29 @@ class TaskRepository {
           eventsLeaving.where((e) => e.deletedAt == null).length +
           leaving.where((n) => n.deletedAt == null).length;
     }
-    return (events: events, notes: notes, leftProject: leftProject);
+    // Blocked-by links only ever join tasks of one environment: drop links
+    // (either way) to tasks that stay on the other side. Only now that all
+    // of them have moved, so a link between two moved tasks stays (#280).
+    var links = 0;
+    if (moved.isNotEmpty) {
+      final otherSide = _db.selectOnly(_t)
+        ..addColumns([_t.id])
+        ..where(_t.environment.equalsValue(env).not());
+      links =
+          await (_db.delete(_db.taskDependencies)..where(
+                (d) =>
+                    (d.taskId.isIn(moved) &
+                        d.dependsOnId.isInQuery(otherSide)) |
+                    (d.dependsOnId.isIn(moved) & d.taskId.isInQuery(otherSide)),
+              ))
+              .go();
+    }
+    return (
+      events: events,
+      notes: notes,
+      leftProject: leftProject,
+      links: links,
+    );
   });
 
   Future<String> duplicate(String id) async {
