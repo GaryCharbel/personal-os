@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/domain/models/ai_limits.dart';
 import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/services/ai_failed_save.dart';
 
 void main() {
   group('the model table', () {
@@ -319,6 +320,182 @@ void main() {
         parsePriceCorrection('abc', listMicros: 10000).error,
         contains('up to 6 decimals'),
       );
+    });
+  });
+
+  group('after a failed save, the stricter value stays in force', () {
+    final economy = AiModelDefaults.models.first;
+    final list = economy.prices;
+    const stored = AppSettings(
+      aiEnabled: true,
+      aiWarnAtCents: 3000,
+      aiStopAtCents: 4000,
+      aiMaxOutputTokens: 4000,
+      aiTimeoutSeconds: 60,
+    );
+
+    test('AI off wins over on, whichever was stored', () {
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored.copyWith(aiEnabled: false),
+        ).aiEnabled,
+        isFalse,
+      );
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiEnabled: false),
+          attempted: stored,
+        ).aiEnabled,
+        isFalse,
+      );
+    });
+
+    test('the lower stop and warn amounts win, the warning below the stop', () {
+      final lower = stricterAiSettings(
+        stored: stored,
+        attempted: stored.copyWith(aiStopAtCents: 2000, aiWarnAtCents: 1500),
+      );
+      expect((lower.aiWarnAtCents, lower.aiStopAtCents), (1500, 2000));
+      final higher = stricterAiSettings(
+        stored: stored,
+        attempted: stored.copyWith(aiStopAtCents: 5000, aiWarnAtCents: 4500),
+      );
+      expect((higher.aiWarnAtCents, higher.aiStopAtCents), (3000, 4000));
+      // A lower stop with a higher warning: each keeps its lower value.
+      final mixed = stricterAiSettings(
+        stored: stored,
+        attempted: stored.copyWith(aiStopAtCents: 3500, aiWarnAtCents: 3400),
+      );
+      expect((mixed.aiWarnAtCents, mixed.aiStopAtCents), (3000, 3500));
+      expect(mixed.aiWarnAtCents, lessThan(mixed.aiStopAtCents));
+    });
+
+    test('the shorter max reply wins; timeout and model stay as stored', () {
+      final shorter = stricterAiSettings(
+        stored: stored,
+        attempted: stored.copyWith(
+          aiMaxOutputTokens: 1000,
+          aiTimeoutSeconds: 20,
+          aiModelId: economy.id,
+        ),
+      );
+      expect(shorter.aiMaxOutputTokens, 1000);
+      expect(shorter.aiTimeoutSeconds, 60);
+      expect(shorter.aiModelId, isNull);
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored.copyWith(aiMaxOutputTokens: 9000),
+        ).aiMaxOutputTokens,
+        4000,
+      );
+    });
+
+    test('the higher price wins, one price at a time', () {
+      final raisedInput = list.copyWith(input: list.input * 2);
+      final raisedOutput = list.copyWith(output: list.output * 2);
+      // A raise that failed holds.
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored.copyWith(
+            aiPriceOverrides: {economy.id: raisedInput},
+          ),
+        ).aiPriceOverrides[economy.id],
+        raisedInput,
+      );
+      // A Reset that failed keeps the stored correction.
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiPriceOverrides: {economy.id: raisedInput}),
+          attempted: stored,
+        ).aiPriceOverrides[economy.id],
+        raisedInput,
+      );
+      // Two corrections: each price takes the higher one.
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiPriceOverrides: {economy.id: raisedInput}),
+          attempted: stored.copyWith(
+            aiPriceOverrides: {economy.id: raisedOutput},
+          ),
+        ).aiPriceOverrides[economy.id],
+        list.copyWith(input: list.input * 2, output: list.output * 2),
+      );
+    });
+
+    test('settings that aren\'t about AI are the attempted ones', () {
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored.copyWith(use24h: !stored.use24h),
+        ).use24h,
+        !stored.use24h,
+      );
+    });
+
+    group('rolling back one failed change', () {
+      test('only what the change made moves', () {
+        // The stop was lowered (and failed); the timeout was changed by
+        // someone else meanwhile.
+        final attempted = stored.copyWith(aiStopAtCents: 2000);
+        final now = settingsAfterFailedAiSave(
+          before: stored,
+          attempted: attempted,
+          current: attempted.copyWith(aiTimeoutSeconds: 90, use24h: true),
+          stored: stored,
+        );
+        expect(now.aiStopAtCents, 2000);
+        expect(now.aiTimeoutSeconds, 90);
+        expect(now.use24h, isTrue);
+      });
+
+      test('a looser value goes back to the stored one, not to the value '
+          'before an earlier unsaved change', () {
+        // A lowered the stop to 30 and failed while held; B, started from
+        // A's value, raises it to 45 and fails: the stored 40 is in force.
+        final a = stored.copyWith(aiStopAtCents: 3000, aiWarnAtCents: 2000);
+        final b = a.copyWith(aiStopAtCents: 4500);
+        final now = settingsAfterFailedAiSave(
+          before: a,
+          attempted: b,
+          current: b,
+          stored: stored,
+        );
+        expect(now.aiStopAtCents, 4000);
+        expect(now.aiWarnAtCents, 2000);
+      });
+
+      test('a value changed again since is left alone', () {
+        final attempted = stored.copyWith(aiStopAtCents: 4500);
+        final later = attempted.copyWith(aiStopAtCents: 1000);
+        expect(
+          settingsAfterFailedAiSave(
+            before: stored,
+            attempted: attempted,
+            current: later,
+            stored: stored,
+          ).aiStopAtCents,
+          1000,
+        );
+      });
+
+      test('a failed Reset keeps the stored correction', () {
+        final raised = list.copyWith(input: list.input * 2);
+        final withCorrection = stored.copyWith(
+          aiPriceOverrides: {economy.id: raised},
+        );
+        expect(
+          settingsAfterFailedAiSave(
+            before: withCorrection,
+            attempted: stored,
+            current: stored,
+            stored: withCorrection,
+          ).aiPriceOverrides,
+          {economy.id: raised},
+        );
+      });
     });
   });
 }
