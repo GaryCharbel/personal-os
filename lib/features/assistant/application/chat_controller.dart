@@ -475,6 +475,10 @@ class ChatController extends Notifier<ChatState> {
       return _refuse(tooBig);
     }
     final (monthStart, _) = spendMonth(now);
+    // Between a restore and the end of a request that was running during
+    // it, that request's reservation is not in the pending total (the
+    // restore took its row; its cost is recorded when it finishes). That is
+    // safe only while one request can be in flight at a time.
     final spend = await _usage.monthSpend(monthStart);
     final check = checkBudget(
       spentMicros: spend.settledMicros,
@@ -664,6 +668,7 @@ class ChatController extends Notifier<ChatState> {
       errorType: 'notSent',
       latencyMs: 0,
     );
+    await _noteMonthSpend();
     if (ref.mounted) {
       state = state.copyWith(failures: {...state.failures, answerId: reason});
     }
@@ -730,6 +735,20 @@ class ChatController extends Notifier<ChatState> {
       errorType: errorType,
       latencyMs: ms,
     );
+    await _noteMonthSpend();
+  }
+
+  /// Counts the month right after a usage row is settled, so its cost
+  /// reaches the figure kept outside the database (which a restore can't
+  /// lower) even while nothing is showing the month. A failure is logged:
+  /// the next count records it.
+  Future<void> _noteMonthSpend() async {
+    if (!ref.mounted) return;
+    try {
+      await _usage.noteMonthSpend(ref.read(nowProvider));
+    } on Object catch (e, st) {
+      log.error('ai spend not noted after a request', e, st);
+    }
   }
 
   /// Turns AI off after a billing refusal; Settings › AI turns it back on.

@@ -22,6 +22,7 @@ import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/ai_cost.dart';
 import 'package:personal_os/domain/services/ai_errors.dart';
+import 'package:personal_os/domain/services/budget_guard.dart';
 import 'package:personal_os/features/assistant/application/chat_controller.dart';
 import 'package:personal_os/features/assistant/presentation/chat_message.dart';
 import 'package:personal_os/features/assistant/presentation/jarvis_screen.dart';
@@ -250,6 +251,45 @@ void main() {
     final settled = (await usage(tester)).single;
     expect(settled.status, AiUsageStatus.ok);
     expect(settled.costMicros, lessThan(atRequest!.single.costMicros));
+  });
+
+  testWidgets('a backup restored while an answer arrives: the request is '
+      'still recorded and the month counts it', (tester) async {
+    await open(tester);
+    final backup = container(tester).read(backupServiceProvider);
+    // A backup from before anything was spent.
+    final older = await read(tester, backup.exportData);
+    final sse = api.stream();
+    await send(tester, 'Plan a sample week');
+    sse
+      ..start(input: 40)
+      ..text('Monday: ');
+    await settleApp(tester);
+    expect(await usage(tester), hasLength(1));
+
+    await read(tester, () => backup.importData(older));
+    await settleApp(tester);
+    expect(await usage(tester), isEmpty, reason: 'the restore took the row');
+
+    sse.finish(output: 33);
+    await settleApp(tester);
+    expect(tester.takeException(), isNull);
+    final cost = responseCostMicros(
+      const AiTokenUsage(input: 40, output: 33),
+      AiModelDefaults.defaultModel,
+    );
+    final u = (await usage(tester)).single;
+    expect(u.status, AiUsageStatus.ok);
+    expect(u.costMicros, cost);
+    expect(u.feature, 'chat');
+    final month = await read(
+      tester,
+      () => container(
+        tester,
+      ).read(aiUsageRepositoryProvider).monthSpend(spendMonth(now).$1),
+    );
+    expect(month.settledMicros, cost);
+    expect(month.pendingMicros, 0);
   });
 
   testWidgets('Stop keeps the partial answer, marks it stopped and counts '

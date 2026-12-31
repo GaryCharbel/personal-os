@@ -17,6 +17,7 @@ import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
 import 'features/capture/application/capture.dart';
 import 'features/settings/application/licences.dart';
+import 'services/ai/spend_ledger.dart';
 import 'services/bootstrap_config.dart';
 import 'services/desktop/autostart_service.dart';
 import 'services/desktop/hotkey_service.dart';
@@ -47,6 +48,8 @@ Future<void> main(List<String> args) async {
 Future<void> _start(List<String> args, Directory appDir) async {
   final bootstrap = await BootstrapConfig.load(appDir);
   final moveError = await bootstrap.applyPendingMove();
+  // Beside bootstrap.json, so it stays put when the data folder moves.
+  final spendLedger = await SpendLedger.load(SpendFileOnDisk.inFolder(appDir));
 
   // Open and sanity-check the database before showing anything. A corrupt or
   // unreadable file leads to the recovery screen instead of a crash.
@@ -86,11 +89,24 @@ Future<void> _start(List<String> args, Directory appDir) async {
       databaseProvider.overrideWithValue(db),
       initialSettingsProvider.overrideWithValue(settings),
       bootstrapConfigProvider.overrideWithValue(bootstrap),
+      spendLedgerProvider.overrideWithValue(spendLedger),
       notificationServiceProvider.overrideWithValue(notifications),
       windowServiceProvider.overrideWithValue(window),
       globalHotkeysProvider.overrideWithValue(SystemGlobalHotkeys()),
     ],
   );
+
+  // AI requests a crash left pending (nothing can be running yet, so every
+  // pending row, whatever its age) are settled at their reserved worst
+  // case, and the month is counted into the spend file, before anything
+  // can send a new one. A failure is logged: the guard still counts them.
+  try {
+    await container
+        .read(aiUsageRepositoryProvider)
+        .noteMonthSpend(container.read(nowProvider), atStart: true);
+  } on Object catch (e, st) {
+    log.error('ai spend not counted at start', e, st);
+  }
 
   final tray = TrayService();
   // A focus session still running is left open: the next launch offers
@@ -111,6 +127,12 @@ Future<void> _start(List<String> args, Directory appDir) async {
     await keepUnsavedCapture(container);
     await window.save();
     await tray.dispose();
+    // The month's AI spend reaches its file before the app goes.
+    try {
+      await spendLedger.flush().timeout(const Duration(seconds: 2));
+    } on Object catch (e) {
+      log.warn('saving the ai spend file on quit', e);
+    }
     await db.close();
     await log.flush();
     log.close();

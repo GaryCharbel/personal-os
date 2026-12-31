@@ -33,6 +33,7 @@ import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/key_store_errors.dart';
 import 'package:personal_os/features/assistant/application/ai_settings.dart';
 import 'package:personal_os/services/ai/secret_store.dart';
+import 'package:personal_os/services/ai/spend_ledger.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = String.fromEnvironment(
@@ -118,6 +119,10 @@ Future<void> main() async {
 
     /// Made-up requests this month: (when, cost in micro-dollars, status).
     List<(DateTime, int, String)> usage = const [],
+
+    /// This month's spend counted before a backup was restored, in
+    /// micro-dollars (0: none).
+    int restoredMicros = 0,
     required Future<void> Function(
       WidgetTester tester,
       Future<void> Function(String) shot,
@@ -194,6 +199,10 @@ Future<void> main() async {
                 KeyStorePlatform.windows,
               ),
               aiHttpClientProvider.overrideWithValue(api),
+              if (restoredMicros > 0)
+                spendLedgerProvider.overrideWithValue(
+                  SpendLedger.memory()..raise('2027-01', restoredMicros),
+                ),
             ],
             child: const PersonalOsApp(),
           ),
@@ -403,6 +412,39 @@ Future<void> main() async {
           await shot('17_move_to_today_confirm');
           await t.tap(find.widgetWithText(FilledButton, 'Move to today'));
           await shot('18_moved');
+        },
+      );
+      frames(
+        '${name}_restored',
+        size,
+        mode,
+        key: sampleKey,
+        on: true,
+        // An older backup was restored: the database holds $3.41 of the
+        // $21.75 counted this month.
+        usage: [(DateTime(2027, 1, 6, 11), 3410000, AiUsageStatus.ok)],
+        restoredMicros: 21750000,
+        body: (t, shot) async {
+          await t.ensureVisible(find.byKey(const Key('ai-limit-group')));
+          await shot('19_spend_before_restore');
+          final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+          await mouse.addPointer(location: Offset.zero);
+          await t.pump();
+          await mouse.moveTo(
+            t.getCenter(find.byKey(const Key('ai-restored-spend'))),
+          );
+          await t.pump();
+          await t.pump(const Duration(seconds: 1));
+          await shot('20_restore_tooltip');
+          await mouse.moveTo(Offset.zero);
+          await mouse.removePointer();
+          await t.pump(const Duration(seconds: 2));
+          if (label == 'min_1100') {
+            t.platformDispatcher.textScaleFactorTestValue = 2;
+            await t.pump();
+            await t.ensureVisible(find.byKey(const Key('ai-restored-spend')));
+            await shot('21_large_text');
+          }
         },
       );
     }

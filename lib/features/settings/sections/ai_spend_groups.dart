@@ -431,6 +431,8 @@ class _MonthSpendMeter extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _meter(context, value),
+          if (value.carriedMicros > 0)
+            _RestoredSpendNote(micros: value.carriedMicros),
           _FutureSpendNote(onMoving: onMoving),
         ],
       ),
@@ -554,6 +556,60 @@ class _MonthSpendMeter extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Under the meter, only when the spend in force includes [micros] the
+/// database no longer holds (a backup was restored, another database file
+/// opened, or usage rows went missing): the meter counts it, and this says
+/// why. The amount stays as new spend settles; it resets with the month.
+class _RestoredSpendNote extends StatelessWidget {
+  const _RestoredSpendNote({required this.micros});
+
+  final int micros;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return SizedBox(
+      width: MediaQuery.textScalerOf(context).scale(260),
+      child: Padding(
+        padding: const EdgeInsets.only(top: Insets.sm),
+        child: Tooltip(
+          message:
+              'Personal OS keeps this month’s spend outside the database '
+              'too. Restoring an older backup or opening another database '
+              'file takes rows away, but never lowers the month: what they '
+              'held still counts, and new spend adds to it. This only '
+              'resets when the new month starts.',
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.history_rounded,
+                  size: 16,
+                  color: g.textSecondary,
+                ),
+              ),
+              const SizedBox(width: Insets.xs),
+              Expanded(
+                child: Text(
+                  'Includes ${formatUsd(centsUp(micros))} counted earlier '
+                  'this month that the database no longer holds.',
+                  key: const Key('ai-restored-spend'),
+                  style: context.text.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: g.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
