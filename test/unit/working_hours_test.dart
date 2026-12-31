@@ -84,9 +84,15 @@ void main() {
       expect(workdayError(540, 541), isNull);
     });
 
-    test('an end at or before the start says what to do', () {
-      expect(workdayError(540, 540), 'The workday must end after it starts.');
-      expect(workdayError(1080, 540), 'The workday must end after it starts.');
+    test('an end at or before the start says nothing was saved and why', () {
+      expect(
+        workdayError(540, 540),
+        'Not saved: the workday must end after it starts.',
+      );
+      expect(
+        workdayError(1080, 540),
+        'Not saved: the workday must end after it starts.',
+      );
     });
   });
 }

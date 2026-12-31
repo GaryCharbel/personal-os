@@ -153,7 +153,7 @@ void main() {
     final start = find.byKey(const Key('settings-workday-start'));
     final end = find.byKey(const Key('settings-workday-end'));
     final error = find.byKey(const Key('settings-workday-error'));
-    const message = 'The workday must end after it starts.';
+    const message = 'Not saved: the workday must end after it starts.';
 
     Finder label(Finder button, String text) =>
         find.descendant(of: button, matching: find.text(text));

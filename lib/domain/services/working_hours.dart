@@ -27,6 +27,7 @@ bool isMinuteOfDay(int minutes) => minutes >= 0 && minutes <= lastMinuteOfDay;
     : (start: defaultWorkdayStartMinutes, end: defaultWorkdayEndMinutes);
 
 /// What is wrong with working hours from [start] to [end], said so the
-/// user knows what to change, or null when they can be saved.
+/// user knows that nothing was saved and what to change, or null when they
+/// can be saved.
 String? workdayError(int start, int end) =>
-    end > start ? null : 'The workday must end after it starts.';
+    end > start ? null : 'Not saved: the workday must end after it starts.';
