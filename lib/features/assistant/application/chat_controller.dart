@@ -475,6 +475,10 @@ class ChatController extends Notifier<ChatState> {
       return _refuse(tooBig);
     }
     final (monthStart, _) = spendMonth(now);
+    // Between a restore and the end of a request that was running during
+    // it, that request's reservation is not in the pending total (the
+    // restore took its row; its cost is recorded when it finishes). That is
+    // safe only while one request can be in flight at a time.
     final spend = await _usage.monthSpend(monthStart);
     final check = checkBudget(
       spentMicros: spend.settledMicros,
