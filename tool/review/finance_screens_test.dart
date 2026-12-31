@@ -413,6 +413,89 @@ Future<void> main() async {
       );
     });
 
+    testWidgets('finance $name summary small amounts', (tester) async {
+      // Coffee money: the scale's figures keep their cents (and a dinar's
+      // fils), and a net below zero has its own guide.
+      MonthTotal m(
+        String month,
+        int minor, {
+        String currency = 'USD',
+        MoneyDirection direction = MoneyDirection.expense,
+      }) => (
+        environment: LifeEnvironment.personal,
+        direction: direction,
+        currency: currency,
+        month: month,
+        totalMinor: minor,
+      );
+      final months = [
+        m('2026-01', 80),
+        m('2026-02', 120),
+        m('2026-03', 200, direction: MoneyDirection.income),
+        m('2026-03', 45),
+        m('2026-02', 750, currency: 'KWD'),
+        m('2026-03', 1250, currency: 'KWD'),
+      ];
+      final totals = <MoneyTotal>[
+        (
+          environment: LifeEnvironment.personal,
+          direction: MoneyDirection.expense,
+          currency: 'USD',
+          totalMinor: 245,
+        ),
+        (
+          environment: LifeEnvironment.personal,
+          direction: MoneyDirection.income,
+          currency: 'USD',
+          totalMinor: 200,
+        ),
+        (
+          environment: LifeEnvironment.personal,
+          direction: MoneyDirection.expense,
+          currency: 'KWD',
+          totalMinor: 2000,
+        ),
+      ];
+      CategoryTotal c(String name, int minor, String currency) => (
+        environment: LifeEnvironment.personal,
+        direction: MoneyDirection.expense,
+        currency: currency,
+        category: name,
+        totalMinor: minor,
+        count: 1,
+      );
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) async {
+          await tester.tap(find.text('PERSONAL').first);
+          await s.settle();
+          await tester.tap(find.text('SUMMARY'));
+          await s.shot('summary_small_amounts');
+        },
+        overrides: [
+          financePeriodSummaryProvider.overrideWith(
+            (ref) => Stream.value(
+              periodSummary(
+                totals: totals,
+                monthTotals: months,
+                categoryTotals: [
+                  c('Coffee', 200, 'USD'),
+                  c('Snacks', 45, 'USD'),
+                  c('Tea', 2000, 'KWD'),
+                ],
+                window: summaryWindow(now, SummaryPeriod.six),
+                first: 'USD',
+                sides: const [LifeEnvironment.personal],
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+
     testWidgets('finance $name summary large text', (tester) async {
       await run(tester, name, size, theme, textScale: 2, (s) async {
         await tester.tap(find.text('SUMMARY'));
