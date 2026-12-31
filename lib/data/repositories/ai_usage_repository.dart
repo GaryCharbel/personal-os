@@ -163,9 +163,10 @@ class AiUsageRepository {
   /// [figureBeforeRestore]), never lower and no higher unless the restored
   /// rows add up to more. Rows a restore brings back are then not counted
   /// on top of the carry they used to need. One exception, on the high
-  /// side: a backup that brings back as pending a row this database had
-  /// already settled counts it twice until it is settled again. Returns
-  /// the month as it now stands.
+  /// side (allowed): a row the backup brings back as pending that this
+  /// database had already settled, or that was pending in both, is counted
+  /// twice for the rest of the month, since the carry never shrinks.
+  /// Returns the month as it now stands.
   Future<MonthSpend> keepFigureAfterRestore(
     DateTime now,
     int figureBeforeMicros,
