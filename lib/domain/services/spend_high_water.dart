@@ -58,14 +58,16 @@ class MonthHighWater {
 /// Remembers a month's spend and gives the figure in force.
 abstract interface class SpendHighWater {
   /// Counts [settledMicros] (the database's settled sum) for [month] (a
-  /// [spendMonthKey]) with [countMonth] against [keptForMonth] and returns
+  /// [spendMonthKey]) with [countKeptMonth] and returns
   /// the figure in force for settled spend: the sum plus the month's
   /// carry. Never throws.
   int raise(String month, int settledMicros);
 
   /// Records that a restore replaced the database: [figureBefore] was the
   /// figure in force just before it and [settledAfter] is the database's
-  /// settled sum after it (see [afterRestore]). Never throws.
+  /// settled sum after it (see [restoredMonth]). A restore made while the
+  /// clock is set back does not correct later months' carries, so it can
+  /// count high (allowed). Never throws.
   void restored(
     String month, {
     required int figureBefore,
@@ -100,12 +102,12 @@ int _bounded(int micros) => micros.clamp(0, maxBelievableMonthMicros);
 }
 
 /// What counts as kept for [month] (a [spendMonthKey]) when it is counted:
-/// the largest high and the largest carry among the kept months from
+/// the largest high and the SUM of the carries among the kept months from
 /// [month] onward, or null when none is kept. The month's rows are every
 /// row from its first day on (there is no upper bound), so they include
-/// every later month's: its figure can never be below a later month's, and
-/// rows a later month lost were lost to it too. This matters when the
-/// clock is set back a month after a restore.
+/// every later month's: its figure can never be below a later month's,
+/// and each later month's lost rows (a separate loss) are missing from it
+/// too. This matters when the clock is set back a month after a restore.
 MonthHighWater? keptForMonth(Map<String, MonthHighWater> months, String month) {
   MonthHighWater? kept;
   for (final MapEntry(:key, :value) in months.entries) {
@@ -114,10 +116,58 @@ MonthHighWater? keptForMonth(Map<String, MonthHighWater> months, String month) {
         ? value
         : MonthHighWater(
             high: value.high > kept.high ? value.high : kept.high,
-            carry: value.carry > kept.carry ? value.carry : kept.carry,
+            carry: kept.carry + value.carry,
           );
   }
   return kept;
+}
+
+/// The sum of the carries kept for the months after [month].
+int laterCarry(Map<String, MonthHighWater> months, String month) => months
+    .entries
+    .where((e) => e.key.compareTo(month) > 0)
+    .fold(0, (sum, e) => sum + e.value.carry);
+
+/// Counts [month] at the database's settled sum [settledMicros] against
+/// [keptForMonth], and gives the figure in force and what to store for
+/// [month]: its own part only, the carry less the later months' carries
+/// (never below 0), so a later month's carry is never stored twice after
+/// the clock goes forward and back. Within a month the figure never goes
+/// down.
+({MonthHighWater own, int figure}) countKeptMonth(
+  Map<String, MonthHighWater> months,
+  String month,
+  int settledMicros,
+) {
+  final counted = countMonth(keptForMonth(months, month), settledMicros);
+  return (
+    own: MonthHighWater(
+      high: counted.next.high,
+      carry: _bounded(counted.next.carry - laterCarry(months, month)),
+    ),
+    figure: counted.figure,
+  );
+}
+
+/// What to store for [month] right after a restore (see [afterRestore]):
+/// its own part of the carry, less the later months' carries (never below
+/// 0). A restore made while the clock is set back to an earlier month does
+/// not correct the later months' carries, so it can count high (allowed:
+/// never low).
+MonthHighWater restoredMonth(
+  Map<String, MonthHighWater> months,
+  String month, {
+  required int figureBefore,
+  required int settledAfter,
+}) {
+  final whole = afterRestore(
+    figureBefore: figureBefore,
+    settledAfter: settledAfter,
+  );
+  return MonthHighWater(
+    high: whole.high,
+    carry: _bounded(whole.carry - laterCarry(months, month)),
+  );
 }
 
 /// The month right after a restore: the figure stays what it was just

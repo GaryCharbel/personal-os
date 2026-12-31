@@ -101,37 +101,125 @@ void main() {
     });
   });
 
-  group('keptForMonth', () {
+  group('keptForMonth and countKeptMonth (months counted with the clock '
+      'set back)', () {
+    // A ledger in a map: counts [month] at [settled] and keeps the result.
+    int count(Map<String, MonthHighWater> months, String month, int settled) {
+      final c = countKeptMonth(months, month, settled);
+      months[month] = c.own;
+      return c.figure;
+    }
+
+    void restore(
+      Map<String, MonthHighWater> months,
+      String month, {
+      required int before,
+      required int after,
+    }) => months[month] = restoredMonth(
+      months,
+      month,
+      figureBefore: before,
+      settledAfter: after,
+    );
+
     test('is the month\'s own entry when no later month is kept', () {
       expect(keptForMonth({'2027-01': kept(5, 1)}, '2027-01'), kept(5, 1));
       expect(keptForMonth({'2026-12': kept(9, 9)}, '2027-01'), isNull);
     });
 
-    test('takes the largest high and carry from the month onward: the '
-        'month\'s rows include every later month\'s', () {
+    test('takes the largest high and the SUM of the carries from the month '
+        'onward: each month\'s lost rows are missing from earlier months '
+        'too', () {
       final months = {
         '2026-11': kept(70, 70),
         '2026-12': kept(20, 0),
         '2027-01': kept(45, 45),
         '2027-02': kept(30, 2),
       };
-      expect(keptForMonth(months, '2026-12'), kept(45, 45));
-      expect(keptForMonth(months, '2027-01'), kept(45, 45));
+      expect(keptForMonth(months, '2026-12'), kept(45, 47));
+      expect(keptForMonth(months, '2027-01'), kept(45, 47));
       expect(keptForMonth(months, '2027-02'), kept(30, 2));
+      expect(laterCarry(months, '2026-12'), 47);
+      expect(laterCarry(months, '2027-02'), 0);
       // A month with no entry of its own, behind a kept one.
       expect(keptForMonth({'2027-02': kept(30, 2)}, '2027-01'), kept(30, 2));
     });
 
     test('December \$20 and January \$45, a 31 December backup restored, '
         'the clock set to 15 December: the figure is \$65', () {
-      final months = {
-        '2026-12': kept(20 * usd, 0),
-        '2027-01': kept(45 * usd, 45 * usd),
-      };
-      expect(
-        countMonth(keptForMonth(months, '2026-12'), 20 * usd).figure,
-        65 * usd,
-      );
+      final months = <String, MonthHighWater>{};
+      expect(count(months, '2026-12', 20 * usd), 20 * usd);
+      expect(count(months, '2027-01', 45 * usd), 45 * usd);
+      restore(months, '2027-01', before: 45 * usd, after: 0);
+      expect(count(months, '2026-12', 20 * usd), 65 * usd);
+    });
+
+    test('with no restore at all, the clock set back counts \$65, not '
+        '\$85', () {
+      final months = <String, MonthHighWater>{};
+      expect(count(months, '2026-12', 20 * usd), 20 * usd);
+      expect(count(months, '2027-01', 45 * usd), 45 * usd);
+      expect(count(months, '2026-12', 65 * usd), 65 * usd);
+    });
+
+    test('two restores in different months, then the clock set back: '
+        '\$45', () {
+      final months = <String, MonthHighWater>{};
+      // December: \$20 spent, a restore leaves \$8.
+      expect(count(months, '2026-12', 20 * usd), 20 * usd);
+      restore(months, '2026-12', before: 20 * usd, after: 8 * usd);
+      expect(count(months, '2026-12', 8 * usd), 20 * usd);
+      // January: \$25 spent, a restore leaves \$5 of it.
+      expect(count(months, '2027-01', 25 * usd), 25 * usd);
+      restore(months, '2027-01', before: 25 * usd, after: 5 * usd);
+      expect(count(months, '2027-01', 5 * usd), 25 * usd);
+      // Back to December: \$13 in the database from December on.
+      expect(count(months, '2026-12', 13 * usd), 45 * usd);
+    });
+
+    test('a round trip December, January, December, January, December with '
+        'nothing spent or lost does not grow the figure', () {
+      final months = <String, MonthHighWater>{};
+      count(months, '2026-12', 20 * usd);
+      restore(months, '2026-12', before: 20 * usd, after: 8 * usd);
+      count(months, '2027-01', 25 * usd);
+      restore(months, '2027-01', before: 25 * usd, after: 5 * usd);
+      final seen = [
+        for (var i = 0; i < 3; i++) ...[
+          count(months, '2026-12', 13 * usd),
+          count(months, '2027-01', 5 * usd),
+        ],
+      ];
+      expect(seen, [
+        for (var i = 0; i < 3; i++) ...[45 * usd, 25 * usd],
+      ]);
+      // Only December's own part is stored in December.
+      expect(months['2026-12']!.carry, 12 * usd);
+    });
+
+    test('with a later month kept, the figure still never goes down within '
+        'a month (every sequence of 0..4 of length 6)', () {
+      void check(List<int> totals) {
+        final months = {'2027-02': kept(3, 2)};
+        var last = 0;
+        for (final t in totals) {
+          final c = countKeptMonth(months, '2027-01', t);
+          expect(c.figure, greaterThanOrEqualTo(last), reason: '$totals');
+          expect(c.figure, greaterThanOrEqualTo(t + 2), reason: '$totals');
+          expect(c.own.carry, greaterThanOrEqualTo(0));
+          months['2027-01'] = c.own;
+          last = c.figure;
+        }
+      }
+
+      void every(List<int> prefix) {
+        if (prefix.length == 6) return check(prefix);
+        for (var v = 0; v <= 4; v++) {
+          every([...prefix, v]);
+        }
+      }
+
+      every([]);
     });
   });
 

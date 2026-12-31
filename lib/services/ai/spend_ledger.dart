@@ -88,8 +88,8 @@ class SpendLedger implements SpendHighWater {
 
   @override
   int raise(String month, int settledMicros) {
-    final counted = countMonth(keptForMonth(_months, month), settledMicros);
-    _keep(month, counted.next);
+    final counted = countKeptMonth(_months, month, settledMicros);
+    _keep(month, counted.own);
     return counted.figure;
   }
 
@@ -100,7 +100,12 @@ class SpendLedger implements SpendHighWater {
     required int settledAfter,
   }) => _keep(
     month,
-    afterRestore(figureBefore: figureBefore, settledAfter: settledAfter),
+    restoredMonth(
+      _months,
+      month,
+      figureBefore: figureBefore,
+      settledAfter: settledAfter,
+    ),
   );
 
   /// Waits until every write asked for so far is done (or has failed).

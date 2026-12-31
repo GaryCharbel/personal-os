@@ -285,6 +285,45 @@ void main() {
     );
   });
 
+  test('two restores in different months, then the clock set back to the '
+      'first: both losses count', () async {
+    final decemberNow = DateTime(2026, 12, 20, 10);
+    final (december, _) = spendMonth(decemberNow);
+    final inDecember = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        appDataDirProvider.overrideWithValue(() async => tmp),
+        nowProvider.overrideWithValue(decemberNow),
+        spendLedgerProvider.overrideWithValue(ledger),
+      ],
+    );
+    addTearDown(inDecember.dispose);
+    final decemberUsage = inDecember.read(aiUsageRepositoryProvider);
+    final decemberBackup = inDecember.read(backupServiceProvider);
+
+    // December: $20 spent, then a backup holding $8 of it restored.
+    await spend(db, DateTime(2026, 12, 3), 8 * usd);
+    final early = await decemberBackup.exportData();
+    await spend(db, DateTime(2026, 12, 10), 12 * usd);
+    expect((await decemberUsage.monthSpend(december)).settledMicros, 20 * usd);
+    await decemberBackup.importData(early);
+    expect((await decemberUsage.monthSpend(december)).settledMicros, 20 * usd);
+
+    // January: $25 spent, then a backup holding $5 of it restored.
+    await spend(db, DateTime(2027, 1, 5), 5 * usd);
+    final janEarly = await backup.exportData();
+    await spend(db, DateTime(2027, 1, 12), 20 * usd);
+    expect((await usage.monthSpend(from)).settledMicros, 25 * usd);
+    await backup.importData(janEarly);
+    expect((await usage.monthSpend(from)).settledMicros, 25 * usd);
+
+    // The clock set back to December: $13 in the database from December
+    // on, $32 lost in the two restores.
+    final s = await decemberUsage.monthSpend(december);
+    expect(s.settledMicros, 45 * usd);
+    expect(s.carriedMicros, 32 * usd);
+  });
+
   test('a restore whose after-hook fails still restores, and the figure is '
       'at least what it was before', () async {
     await spend(db, DateTime(2027, 1, 3), 10 * usd);

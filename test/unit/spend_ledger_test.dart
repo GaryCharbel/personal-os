@@ -59,6 +59,25 @@ void main() {
     );
   });
 
+  test('two restores in different months, then the clock set back and '
+      'forth: each month\'s loss counts once, and only its own part is '
+      'stored', () async {
+    final f = _FakeSpendFile();
+    final ledger = await SpendLedger.load(f);
+    ledger.raise('2026-12', 20000000);
+    ledger.restored('2026-12', figureBefore: 20000000, settledAfter: 8000000);
+    ledger.raise(january, 25000000);
+    ledger.restored(january, figureBefore: 25000000, settledAfter: 5000000);
+    for (var i = 0; i < 3; i++) {
+      expect(ledger.raise('2026-12', 13000000), 45000000);
+      expect(ledger.raise(january, 5000000), 25000000);
+    }
+    await ledger.flush();
+    final months = readSpendFile(f.text).months;
+    expect(months['2026-12']!.carry, 12000000);
+    expect(months[january]!.carry, 20000000);
+  });
+
   test('a version-1 file is upgraded: its figure kept, no carry, written '
       'in the new format at the first count', () async {
     final f = _FakeSpendFile(
