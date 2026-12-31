@@ -131,13 +131,24 @@ void main() {
     expect(stored(f), {january: 45000000, february: 2000000});
   });
 
-  test('the clock moved back: the month it shows applies, a later one is '
-      'kept but not used', () async {
+  test('the clock moved back: a later month\'s figure still counts, since '
+      'the month it shows includes the later rows', () async {
     final f = _FakeSpendFile(fileOf({january: 3000000, february: 40000000}));
     final ledger = await SpendLedger.load(f);
-    expect(ledger.raise(january, 1000000), 3000000);
+    expect(ledger.raise(january, 1000000), 40000000);
     await ledger.flush();
     expect(stored(f)[february], 40000000);
+  });
+
+  test('the clock moved back after a restore: the later month\'s carry '
+      'counts on top of this month\'s rows', () async {
+    final ledger = SpendLedger.memory();
+    expect(ledger.raise('2026-12', 20000000), 20000000);
+    expect(ledger.raise(january, 45000000), 45000000);
+    // A 31 December backup restored in January: January's rows are gone.
+    ledger.restored(january, figureBefore: 45000000, settledAfter: 0);
+    // The clock shows 15 December: December's rows plus January's carry.
+    expect(ledger.raise('2026-12', 20000000), 65000000);
   });
 
   test('a missing file is zero and written from the database', () async {

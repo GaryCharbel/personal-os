@@ -101,6 +101,40 @@ void main() {
     });
   });
 
+  group('keptForMonth', () {
+    test('is the month\'s own entry when no later month is kept', () {
+      expect(keptForMonth({'2027-01': kept(5, 1)}, '2027-01'), kept(5, 1));
+      expect(keptForMonth({'2026-12': kept(9, 9)}, '2027-01'), isNull);
+    });
+
+    test('takes the largest high and carry from the month onward: the '
+        'month\'s rows include every later month\'s', () {
+      final months = {
+        '2026-11': kept(70, 70),
+        '2026-12': kept(20, 0),
+        '2027-01': kept(45, 45),
+        '2027-02': kept(30, 2),
+      };
+      expect(keptForMonth(months, '2026-12'), kept(45, 45));
+      expect(keptForMonth(months, '2027-01'), kept(45, 45));
+      expect(keptForMonth(months, '2027-02'), kept(30, 2));
+      // A month with no entry of its own, behind a kept one.
+      expect(keptForMonth({'2027-02': kept(30, 2)}, '2027-01'), kept(30, 2));
+    });
+
+    test('December \$20 and January \$45, a 31 December backup restored, '
+        'the clock set to 15 December: the figure is \$65', () {
+      final months = {
+        '2026-12': kept(20 * usd, 0),
+        '2027-01': kept(45 * usd, 45 * usd),
+      };
+      expect(
+        countMonth(keptForMonth(months, '2026-12'), 20 * usd).figure,
+        65 * usd,
+      );
+    });
+  });
+
   group('afterRestore', () {
     test('right after a restore the figure is what it was just before', () {
       // Older backup restored (\$10 of \$45): the carry makes up the rest.

@@ -58,8 +58,9 @@ class MonthHighWater {
 /// Remembers a month's spend and gives the figure in force.
 abstract interface class SpendHighWater {
   /// Counts [settledMicros] (the database's settled sum) for [month] (a
-  /// [spendMonthKey]) with [countMonth] and returns the figure in force
-  /// for settled spend: the sum plus the month's carry. Never throws.
+  /// [spendMonthKey]) with [countMonth] against [keptForMonth] and returns
+  /// the figure in force for settled spend: the sum plus the month's
+  /// carry. Never throws.
   int raise(String month, int settledMicros);
 
   /// Records that a restore replaced the database: [figureBefore] was the
@@ -96,6 +97,27 @@ int _bounded(int micros) => micros.clamp(0, maxBelievableMonthMicros);
     ),
     figure: figure,
   );
+}
+
+/// What counts as kept for [month] (a [spendMonthKey]) when it is counted:
+/// the largest high and the largest carry among the kept months from
+/// [month] onward, or null when none is kept. The month's rows are every
+/// row from its first day on (there is no upper bound), so they include
+/// every later month's: its figure can never be below a later month's, and
+/// rows a later month lost were lost to it too. This matters when the
+/// clock is set back a month after a restore.
+MonthHighWater? keptForMonth(Map<String, MonthHighWater> months, String month) {
+  MonthHighWater? kept;
+  for (final MapEntry(:key, :value) in months.entries) {
+    if (key.compareTo(month) < 0) continue;
+    kept = kept == null
+        ? value
+        : MonthHighWater(
+            high: value.high > kept.high ? value.high : kept.high,
+            carry: value.carry > kept.carry ? value.carry : kept.carry,
+          );
+  }
+  return kept;
 }
 
 /// The month right after a restore: the figure stays what it was just

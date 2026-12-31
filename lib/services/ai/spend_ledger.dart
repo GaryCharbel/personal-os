@@ -88,7 +88,7 @@ class SpendLedger implements SpendHighWater {
 
   @override
   int raise(String month, int settledMicros) {
-    final counted = countMonth(_months[month], settledMicros);
+    final counted = countMonth(keptForMonth(_months, month), settledMicros);
     _keep(month, counted.next);
     return counted.figure;
   }
