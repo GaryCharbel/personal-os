@@ -741,7 +741,7 @@ void main() {
     expect(api.requests, hasLength(1));
     final u = (await usage(tester)).single;
     expect(u.status, AiUsageStatus.error);
-    expect(u.costMicros, greaterThan(0), reason: 'a billing stop keeps it');
+    expect(u.costMicros, 0, reason: 'Anthropic refused it before answering');
     final failure = c.read(chatControllerProvider).failures.values.single;
     expect(failure, billingLockedMessage);
   });

@@ -44,20 +44,28 @@ enum SettleBasis {
   nothing,
 }
 
-/// The rule for an answer that ended with [last]. Only a complete answer
-/// (the final output count, then the end) is settled at what Anthropic
-/// reported. Nothing is billed only when the request never left this
-/// computer, or an error status came back with no answer stream, and never
-/// for a billing refusal (it locks AI, and its cost stays counted).
-/// Everything else (Stop, a timeout, a cut-off, an error in the stream, a
-/// 200 that wasn't a stream, a connection lost after it may have gone
-/// out) counts at its maximum output.
+/// The rule for an answer that ended with [last]:
+///
+/// | How it ended                                         | Settled at    |
+/// |------------------------------------------------------|---------------|
+/// | Complete, with an input count and the final output    | reported      |
+/// | Complete, without either count                        | maximumOutput |
+/// | Never left this computer                              | nothing       |
+/// | An error status with no answer stream (any 4xx/5xx,   | nothing       |
+/// | a redirect, and a billing refusal: 402 or the spend   |               |
+/// | cap's 429, which still locks AI first)                |               |
+/// | A billing error inside a stream                       | maximumOutput |
+/// | Stop, a timeout, a cut-off, another error in the      | maximumOutput |
+/// | stream, a 200 that wasn't a stream, a connection lost |               |
+/// | after it may have gone out                            |               |
+///
+/// An error status means Anthropic refused the request before working on
+/// it; once a stream has started, it may have been billed.
 SettleBasis settleBasisOf(StreamUpdate last) => switch (last) {
   StreamDone(:final usageFinal) =>
     usageFinal ? SettleBasis.reported : SettleBasis.maximumOutput,
-  StreamFailed(:final failure, :final reach)
-      when !failure.stopsSpending &&
-          (reach == RequestReach.notSent || reach == RequestReach.refused) =>
+  StreamFailed(:final reach)
+      when reach == RequestReach.notSent || reach == RequestReach.refused =>
     SettleBasis.nothing,
   _ => SettleBasis.maximumOutput,
 };

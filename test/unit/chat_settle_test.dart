@@ -173,7 +173,7 @@ void main() {
       }
     });
 
-    test('but never for a billing refusal, which locks', () {
+    test('when a billing refusal came back as a status, with no stream', () {
       for (final f in [
         classifyAiFailure(status: 402),
         classifyAiFailure(
@@ -182,11 +182,23 @@ void main() {
           errorCode: spendLimitErrorCode,
         ),
       ]) {
+        expect(f.stopsSpending, isTrue);
         final s = settle(StreamFailed(f, reach: RequestReach.refused));
-        expect(s.basis, SettleBasis.maximumOutput, reason: '${f.status}');
-        expect(s.costMicros, maximum(null));
+        expect(s.basis, SettleBasis.nothing, reason: '${f.status}');
+        expect(s.costMicros, 0);
       }
     });
+  });
+
+  test('a billing error inside a stream counts at its maximum output', () {
+    final f = classifyAiFailure(errorType: 'billing_error');
+    expect(f.stopsSpending, isTrue);
+    final withUsage = settle(StreamFailed(f, usage: early));
+    expect(withUsage.basis, SettleBasis.maximumOutput);
+    expect(withUsage.costMicros, maximum(early));
+    final without = settle(StreamFailed(f));
+    expect(without.basis, SettleBasis.maximumOutput);
+    expect(without.costMicros, maximum(null));
   });
 
   group('neverFitsMessage', () {
