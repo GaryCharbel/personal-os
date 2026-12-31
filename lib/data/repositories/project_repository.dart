@@ -239,6 +239,8 @@ class ProjectRepository {
   /// a note of one of its tasks comes along and leaves any other project.
   /// Calendar events follow the same rule ([_moveEvents]).
   /// Each project a note or event leaves says so in its history.
+  /// Blocked-by links between its tasks and tasks that stay on the old side
+  /// are dropped, as when a task moves on its own.
   /// Returns the events and notes that came along, for the message (one
   /// that stays with its task isn't among them).
   Future<MovedAlong> moveToEnvironment(
@@ -257,6 +259,20 @@ class ProjectRepository {
     final tasksOfProject = _db.selectOnly(_db.tasks)
       ..addColumns([_db.tasks.id])
       ..where(_db.tasks.projectId.equals(id));
+    // Blocked-by links only ever join tasks of one environment (same rule
+    // as TaskRepository.moveToEnvironment): drop links (either way) to
+    // tasks that stay on the other side. Links between its own tasks stay.
+    final otherSide = _db.selectOnly(_db.tasks)
+      ..addColumns([_db.tasks.id])
+      ..where(_db.tasks.environment.equalsValue(env).not());
+    await (_db.delete(_db.taskDependencies)..where(
+          (d) =>
+              (d.taskId.isInQuery(tasksOfProject) &
+                  d.dependsOnId.isInQuery(otherSide)) |
+              (d.dependsOnId.isInQuery(tasksOfProject) &
+                  d.taskId.isInQuery(otherSide)),
+        ))
+        .go();
     // Its tasks' reminders go with them, dismissed and archived ones too
     // (a reminder is on its task's side; the queue depends only on times).
     await (_db.update(_db.reminders)

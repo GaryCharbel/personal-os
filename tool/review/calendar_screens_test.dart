@@ -211,11 +211,19 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size) in [
-    ('dark_1600', const Size(1600, 1000)),
-    ('dark_min_1100', const Size(1100, 700)),
+  // (name, window, text scale)
+  for (final (name, size, scale) in [
+    ('dark_1600', const Size(1600, 1000), 1.0),
+    ('dark_min_1100', const Size(1100, 700), 1.0),
+    // Larger text (an accessibility setting): the month view only.
+    ('dark_1600_text1_5x', const Size(1600, 1000), 1.5),
+    ('dark_min_1100_text1_5x', const Size(1100, 700), 1.5),
+    ('dark_1600_text2x', const Size(1600, 1000), 2.0),
+    ('dark_min_1100_text2x', const Size(1100, 700), 2.0),
   ]) {
     testWidgets('calendar $name', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       final db = AppDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('pos_review');
@@ -275,6 +283,18 @@ Future<void> main() async {
       await settle();
       GoRouter.of(tester.element(find.byType(AppShell))).go('/calendar');
       await shot('month');
+      if (scale != 1) {
+        // The busy day's "+N", which lists the whole day.
+        final more = find.byKey(ValueKey('calendar-more-${dayKey(busy)}'));
+        if (more.evaluate().isNotEmpty) {
+          await tester.tap(more);
+          await shot('day_list');
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle();
+        }
+        expect(tester.takeException(), isNull);
+        return;
+      }
       // The editor: a new event, then an existing one.
       await tester.tap(find.byKey(const Key('calendar-new-event')));
       await settle();
