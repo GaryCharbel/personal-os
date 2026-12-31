@@ -100,14 +100,25 @@ void main() {
     for (final glass in _glasses) {
       for (final (ai, accent) in AppPalette.accents.indexed) {
         test('every tone reads at 4.5:1 on its tint over a light card '
-            '(glass $glass, accent $ai)', () {
+            'and straight over the page (glass $glass, accent $ai)', () {
           final g = _tokens(dark: false, glass: glass, accent: accent);
           for (final MapEntry(key: name, value: tone) in _tones.entries) {
             final label = Pill.labelColor(tone, tint: tone, g: g);
             expect(
               contrastRatio(label, _behindPill(tone, g)),
               greaterThanOrEqualTo(4.5),
-              reason: name,
+              reason: '$name on a card',
+            );
+            final onPage = Pill.labelColor(
+              tone,
+              tint: tone,
+              g: g,
+              onCard: false,
+            );
+            expect(
+              contrastRatio(onPage, _behindPill(tone, g, onCard: false)),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name on the page',
             );
           }
         });

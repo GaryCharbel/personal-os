@@ -1144,9 +1144,15 @@ class Pill extends StatelessWidget {
     this.icon,
     this.onTap,
     this.semanticLabel,
+    this.onCard = true,
   });
   final String label;
   final Color? color;
+
+  /// Whether the pill sits on a card (the usual place) or straight on the
+  /// page, which the label's colour is worked out against (see
+  /// [labelColor]).
+  final bool onCard;
 
   /// The label's and icon's colour instead of [color]: for an icon that
   /// must read too (the label alone is darkened to read on its own, see
@@ -1162,20 +1168,22 @@ class Pill extends StatelessWidget {
   /// lightened toward white. Light theme: [fg] darkened within its own hue
   /// and saturation (a red label stays a bold red, never a greyed brown;
   /// a grey stays grey), only as far as it takes to read at 4.5:1 on the
-  /// tint over a card at the current glass setting, under every page glow
-  /// at full strength (darker than anywhere a card sits). Worked out once
-  /// per colour and setting, then remembered.
+  /// tint over a card ([onCard], the default) or straight over the page
+  /// (`onCard: false`) at the current glass setting, under every page glow
+  /// at full strength (darker than anywhere it sits). Worked out once per
+  /// colour and setting, then remembered.
   static Color labelColor(
     Color fg, {
     required Color tint,
     required GlassTokens g,
+    bool onCard = true,
   }) {
     if (g.isDark) return Color.lerp(fg, Colors.white, 0.35)!;
     var behind = g.background;
     for (final glow in AmbientBackground.glows(g)) {
       behind = Color.alphaBlend(glow.color, behind);
     }
-    behind = Color.alphaBlend(g.surface, behind);
+    if (onCard) behind = Color.alphaBlend(g.surface, behind);
     behind = Color.alphaBlend(tint.withValues(alpha: 0.14), behind);
     // (a few dozen colours at most, but the glass slider makes a new card
     // colour at every step while it is dragged)
@@ -1211,7 +1219,7 @@ class Pill extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.text.labelSmall?.copyWith(
-                color: labelColor(fg, tint: c, g: g),
+                color: labelColor(fg, tint: c, g: g, onCard: onCard),
                 letterSpacing: 0.2,
               ),
             ),
