@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/app/shell/right_panel.dart';
+import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
@@ -1956,6 +1957,271 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'the message');
     });
   });
+
+  group('Focused time beside the estimate', () {
+    // A fixed day and clock: real time never matters.
+    final day = DateTime(2026, 5, 4);
+    final clock = DateTime(2026, 5, 4, 15);
+    const row = Key('task-focused');
+    const figure = Key('task-focused-figure');
+    const over = Key('task-focused-over');
+    const now = Key('task-focused-now');
+    const meter = Key('task-focused-meter');
+
+    Future<void> pumpFocus(
+      WidgetTester tester, {
+      Size size = const Size(1440, 900),
+    }) => pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: size,
+      location: '/tasks',
+      overrides: [
+        focusClockProvider.overrideWithValue(() => clock),
+        todayProvider.overrideWithValue(day),
+      ],
+    );
+
+    FocusRepository focus() => FocusRepository(db, clock: () => clock);
+
+    /// A task with [estimate] minutes estimated and [actual] typed.
+    Future<String> task(
+      WidgetTester tester,
+      String title, {
+      int? estimate,
+      int? actual,
+    }) async {
+      final id = await seed(tester, title);
+      await tester.runAsync(
+        () => repo.update(
+          id,
+          TasksCompanion(
+            estimatedMinutes: Value(estimate),
+            actualMinutes: Value(actual),
+          ),
+        ),
+      );
+      return id;
+    }
+
+    /// A finished session on [taskId]: [minutes] focused, with [paused]
+    /// minutes of pause, ended an hour before the clock.
+    Future<void> finished(
+      WidgetTester tester,
+      String? taskId,
+      int minutes, {
+      int paused = 0,
+    }) => tester.runAsync(() async {
+      final end = clock.subtract(const Duration(hours: 1));
+      await db
+          .into(db.focusSessions)
+          .insert(
+            FocusSessionsCompanion.insert(
+              environment: LifeEnvironment.work,
+              taskId: Value(taskId),
+              startedAt: end.subtract(Duration(minutes: minutes + paused)),
+              endedAt: Value(end),
+              pausedSeconds: Value(paused * 60),
+            ),
+          );
+    });
+
+    Future<void> openDetails(WidgetTester tester, String title) async {
+      await tester.tap(find.text(title).first);
+      await settle(tester);
+    }
+
+    String text(WidgetTester tester, Key key) =>
+        tester.widget<Text>(find.byKey(key)).data!;
+
+    testWidgets('with an estimate: "Focused 1h 10m of 2h", a meter, read '
+        'as one sentence', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final id = await task(tester, 'Website relaunch', estimate: 120);
+      await finished(tester, id, 25);
+      await finished(tester, id, 45, paused: 15);
+      await finished(tester, null, 50); // no task: not counted
+      await pumpFocus(tester);
+      await openDetails(tester, 'Website relaunch');
+
+      expect(text(tester, figure), '1h 10m of 2h');
+      expect(find.byKey(over), findsNothing);
+      expect(find.byKey(now), findsNothing);
+      expect(find.byKey(meter), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(row), matching: find.text('Focused')),
+        findsOneWidget,
+      );
+      // Bold, never light.
+      final style = tester.widget<Text>(find.byKey(figure)).style!;
+      expect(style.fontWeight!.value, greaterThanOrEqualTo(700));
+      expect(find.bySemanticsLabel('Focused 1h 10m of 2h'), findsOneWidget);
+      final tip = tester.widget<Tooltip>(
+        find.descendant(of: find.byKey(row), matching: find.byType(Tooltip)),
+      );
+      expect(tip.message, contains('Actual'));
+      semantics.dispose();
+    });
+
+    testWidgets('without an estimate: the figure alone, no meter', (
+      tester,
+    ) async {
+      final id = await task(tester, 'Website relaunch');
+      await finished(tester, id, 70);
+      await pumpFocus(tester);
+      await openDetails(tester, 'Website relaunch');
+      expect(text(tester, figure), '1h 10m');
+      expect(find.byKey(meter), findsNothing);
+    });
+
+    testWidgets('over the estimate: says by how much, in the warning text '
+        'colour', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final id = await task(tester, 'Website relaunch', estimate: 120);
+      await finished(tester, id, 150);
+      await pumpFocus(tester);
+      await openDetails(tester, 'Website relaunch');
+      expect(text(tester, figure), '2h 30m of 2h');
+      expect(text(tester, over), '30m over');
+      final g = tester.element(find.byKey(over)).glass;
+      expect(
+        tester.widget<Text>(find.byKey(over)).style!.color,
+        AppPalette.warningText(isDark: g.isDark),
+      );
+      expect(
+        find.bySemanticsLabel('Focused 2h 30m of 2h, 30m over'),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('no focus time: no row at all, not even "0m"', (tester) async {
+      final other = await task(tester, 'Plan the move');
+      await task(tester, 'Website relaunch', estimate: 120);
+      await finished(tester, other, 30); // another task's
+      await pumpFocus(tester);
+      await openDetails(tester, 'Website relaunch');
+      expect(find.byKey(const Key('estimate')), findsOneWidget);
+      expect(find.byKey(row), findsNothing);
+      expect(find.text('0m'), findsNothing);
+    });
+
+    testWidgets('a session finishing updates the row without reopening the '
+        'panel, and leaves the typed Actual alone', (tester) async {
+      final id = await task(
+        tester,
+        'Website relaunch',
+        estimate: 120,
+        actual: 45,
+      );
+      await finished(tester, id, 30);
+      await pumpFocus(tester);
+      await openDetails(tester, 'Website relaunch');
+      expect(text(tester, figure), '30m of 2h');
+
+      // A session on the task, started 40 minutes before the clock.
+      final open = (await tester.runAsync(
+        () =>
+            FocusRepository(
+              db,
+              clock: () => clock.subtract(const Duration(minutes: 40)),
+            ).start(
+              mode: FocusMode.stopwatch,
+              taskId: id,
+              env: LifeEnvironment.work,
+            ),
+      ))!;
+      await settle(tester);
+      expect(text(tester, figure), '30m of 2h', reason: 'not until it stops');
+      expect(text(tester, now), 'focusing now');
+
+      await tester.runAsync(() => focus().stop(open));
+      await settle(tester);
+      expect(text(tester, figure), '1h 10m of 2h');
+      expect(find.byKey(now), findsNothing);
+      // The typed Actual is the user's: unchanged, stored and shown.
+      expect((await allTasks(tester)).single.actualMinutes, 45);
+      expect(
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: find.byKey(const Key('actual')),
+                matching: find.byType(TextField),
+              ),
+            )
+            .controller!
+            .text,
+        '45m',
+      );
+    });
+
+    testWidgets('a failed read says so and offers to try again', (
+      tester,
+    ) async {
+      final id = await task(tester, 'Website relaunch', estimate: 120);
+      await finished(tester, id, 30);
+      final failing = _FailingTaskFocusRepo(db, clock: () => clock);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/tasks',
+        overrides: [
+          focusClockProvider.overrideWithValue(() => clock),
+          todayProvider.overrideWithValue(day),
+          focusRepositoryProvider.overrideWithValue(failing),
+        ],
+      );
+      await openDetails(tester, 'Website relaunch');
+      expect(find.text("Couldn't add up the focus time."), findsOneWidget);
+      expect(find.byKey(figure), findsNothing);
+      failing.fail = false;
+      await tester.tap(find.byKey(const Key('task-focused-retry')));
+      await settle(tester);
+      expect(text(tester, figure), '30m of 2h');
+    });
+
+    testWidgets('completed and archived tasks still show it', (tester) async {
+      final id = await task(tester, 'Website relaunch', estimate: 60);
+      await finished(tester, id, 40);
+      await tester.runAsync(() => repo.setStatus(id, TaskStatus.completed));
+      await pumpFocus(tester);
+      await tester.tap(find.byKey(const Key('show-completed')));
+      await settle(tester);
+      await openDetails(tester, 'Website relaunch');
+      expect(text(tester, figure), '40m of 1h');
+      await tester.runAsync(() => repo.setStatus(id, TaskStatus.archived));
+      await settle(tester);
+      expect(text(tester, figure), '40m of 1h');
+    });
+
+    testWidgets('fits the smallest window at double text size, over the '
+        'estimate and focusing now', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const long =
+          'Prepare the quarterly planning workshop materials for the whole '
+          'regional team, with the budget appendix and the speaker notes';
+      final id = await task(tester, long, estimate: 95);
+      await finished(tester, id, 23 * 60 + 59);
+      await pumpFocus(tester, size: const Size(1100, 700));
+      await tester.runAsync(
+        () => focus().start(
+          mode: FocusMode.stopwatch,
+          taskId: id,
+          env: LifeEnvironment.work,
+        ),
+      );
+      await settle(tester);
+      await openDetails(tester, long);
+      await reveal(tester, find.byKey(row));
+      expect(text(tester, figure), '23h 59m of 1h 35m');
+      expect(text(tester, over), '22h 24m over');
+      expect(find.byKey(now), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 /// A focus repository that runs [beforeStart] first: a task deleted, or the
@@ -1980,4 +2246,16 @@ class _FocusRepoWithHook extends FocusRepository {
       env: env,
     );
   }
+}
+
+/// A focus repository whose task total fails to read while [fail] is set.
+class _FailingTaskFocusRepo extends FocusRepository {
+  _FailingTaskFocusRepo(super.db, {super.clock});
+
+  bool fail = true;
+
+  @override
+  Stream<Duration> watchTaskFocus(String taskId) => fail
+      ? Stream.error(StateError('the database is locked'))
+      : super.watchTaskFocus(taskId);
 }
