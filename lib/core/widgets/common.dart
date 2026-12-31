@@ -1590,6 +1590,8 @@ Future<bool> confirmAction(
 }
 
 /// Glass icon button with tooltip (all icon-only buttons need a label).
+/// Without [onPressed] it's off: faded and skipped by Tab, with its
+/// tooltip still shown on hover.
 class GlassIconButton extends StatelessWidget {
   const GlassIconButton({
     super.key,
@@ -1632,7 +1634,13 @@ class GlassIconButton extends StatelessWidget {
               child: Icon(
                 icon,
                 size: size * 0.5,
-                color: selected ? g.textPrimary : g.textSecondary,
+                // Off (no [onPressed]): faded, so it doesn't read as one to
+                // press; the tooltip says why.
+                color: onPressed == null
+                    ? g.textSecondary.withValues(alpha: 0.4)
+                    : selected
+                    ? g.textPrimary
+                    : g.textSecondary,
               ),
             ),
           ),

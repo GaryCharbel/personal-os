@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
@@ -7,6 +8,7 @@ import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/task_repository.dart';
 import '../../../services/logger.dart';
+import '../../focus/application/focus_actions.dart';
 import 'task_list.dart';
 
 /// Whether the task list's narrowing filters (search, priority, due...)
@@ -511,6 +513,21 @@ class TaskActions {
         onPressed: () =>
             _guard('undo', () => _repo.restoreMyDay(before, today)),
       ),
+    );
+  }
+
+  /// "Focus on this": starts a Pomodoro on [task] now and opens the Focus
+  /// page, closing the floating side panel of a narrow window so it
+  /// doesn't cover the timer. A session already open is never replaced
+  /// (see [FocusActions.startOn]). True when it started.
+  Future<bool> focusOn(BuildContext context, Task task) {
+    final router = GoRouter.of(context);
+    return FocusActions.of(context).startOn(
+      task,
+      openFocus: () {
+        _container.read(panelOverlayProvider.notifier).close();
+        router.go('/focus');
+      },
     );
   }
 

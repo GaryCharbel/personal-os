@@ -19,6 +19,7 @@ import '../../../domain/models/recurrence_rule.dart';
 import '../../../services/logger.dart';
 import '../../calendar/application/calendar.dart';
 import '../../calendar/presentation/event_editor.dart';
+import '../../focus/application/focus.dart';
 import '../../notes/application/notes.dart';
 import '../../notes/presentation/note_editor.dart';
 import '../application/task_actions.dart';
@@ -146,43 +147,58 @@ class _Editor extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.all(Insets.lg),
           children: [
-            Row(
+            // The side on the left, the actions on the right; at large
+            // text sizes the actions move under the side instead of
+            // overflowing.
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: Insets.sm,
               children: [
                 Pill(
                   label: task.environment.label,
                   color: AppPalette.environment(task.environment),
                 ),
-                const Spacer(),
-                GlassIconButton(
-                  icon: Icons.copy_rounded,
-                  tooltip: 'Duplicate',
-                  size: 32,
-                  onPressed: () => actions.duplicate(context, task),
-                ),
-                const SizedBox(width: 4),
-                GlassIconButton(
-                  icon: archived
-                      ? Icons.unarchive_rounded
-                      : Icons.archive_rounded,
-                  tooltip: archived ? 'Unarchive' : 'Archive',
-                  size: 32,
-                  onPressed: () =>
-                      actions.setArchived(context, task, archived: !archived),
-                ),
-                const SizedBox(width: 4),
-                GlassIconButton(
-                  icon: Icons.delete_outline_rounded,
-                  tooltip: 'Delete…',
-                  size: 32,
-                  onPressed: () => actions.delete(context, task),
-                ),
-                const SizedBox(width: 4),
-                GlassIconButton(
-                  icon: Icons.close_rounded,
-                  tooltip: 'Close details',
-                  size: 32,
-                  onPressed: () =>
-                      ref.read(selectedTaskProvider.notifier).select(null),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _FocusOnThisButton(task: task),
+                    const SizedBox(width: 4),
+                    GlassIconButton(
+                      icon: Icons.copy_rounded,
+                      tooltip: 'Duplicate',
+                      size: 32,
+                      onPressed: () => actions.duplicate(context, task),
+                    ),
+                    const SizedBox(width: 4),
+                    GlassIconButton(
+                      icon: archived
+                          ? Icons.unarchive_rounded
+                          : Icons.archive_rounded,
+                      tooltip: archived ? 'Unarchive' : 'Archive',
+                      size: 32,
+                      onPressed: () => actions.setArchived(
+                        context,
+                        task,
+                        archived: !archived,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    GlassIconButton(
+                      icon: Icons.delete_outline_rounded,
+                      tooltip: 'Delete…',
+                      size: 32,
+                      onPressed: () => actions.delete(context, task),
+                    ),
+                    const SizedBox(width: 4),
+                    GlassIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: 'Close details',
+                      size: 32,
+                      onPressed: () =>
+                          ref.read(selectedTaskProvider.notifier).select(null),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -391,6 +407,48 @@ class _Editor extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Focus on this": starts a Pomodoro on the task now and opens Focus.
+/// Off for a completed or archived task, with the reason in its tooltip.
+/// A second press while the first is still starting does nothing.
+class _FocusOnThisButton extends ConsumerStatefulWidget {
+  const _FocusOnThisButton({required this.task});
+  final Task task;
+
+  @override
+  ConsumerState<_FocusOnThisButton> createState() => _FocusOnThisState();
+}
+
+class _FocusOnThisState extends ConsumerState<_FocusOnThisButton> {
+  bool _starting = false;
+
+  Future<void> _start() async {
+    if (_starting) return;
+    setState(() => _starting = true);
+    await TaskActions.of(context).focusOn(context, widget.task);
+    if (mounted) setState(() => _starting = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+    final minutes = ref.watch(
+      focusSetupProvider.select((s) => s.pomodoroMinutes),
+    );
+    final tooltip = switch (task.status) {
+      TaskStatus.completed => 'Completed: reopen it to focus on it',
+      TaskStatus.archived => 'Archived: unarchive it to focus on it',
+      _ => 'Focus on this: start a ${formatMinutes(minutes)} Pomodoro',
+    };
+    return GlassIconButton(
+      key: const Key('focus-on-task'),
+      icon: Icons.center_focus_strong_rounded,
+      tooltip: tooltip,
+      size: 32,
+      onPressed: task.status.isOpen ? _start : null,
     );
   }
 }
