@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/sections.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -134,6 +136,23 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the count in the page header reads straight on the light '
+      'page, with no card behind it (glass 0)', (tester) async {
+    await add('Book the dentist');
+    await add('Idea for the launch video');
+    await open(
+      tester,
+      settings: const AppSettings(
+        themeMode: AppThemeMode.light,
+        glassIntensity: 0,
+      ),
+    );
+    final pill = find.byKey(const Key('inbox-count'));
+    expect(tester.widget<Pill>(pill).onCard, isFalse);
+    // Against the page and its tint under every glow at full strength.
+    expectReadablePill(tester, '2', within: pill);
   });
 
   testWidgets('follows the Work/Personal view; items without a side show in '

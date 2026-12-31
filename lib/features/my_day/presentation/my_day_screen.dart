@@ -81,6 +81,8 @@ class _MyDayScreenState extends ConsumerState<MyDayScreen>
                   key: const Key('my-day-date'),
                   icon: Icons.wb_sunny_rounded,
                   label: formats.longDate(today),
+                  // In the page header, straight on the page.
+                  onCard: false,
                 ),
               ],
             ),

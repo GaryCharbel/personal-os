@@ -304,8 +304,28 @@ class GlassCard extends StatefulWidget {
   final Color? accent;
   final bool selected;
 
+  /// How strongly [accent] tints the card: this at the top-left corner,
+  /// fading to nothing at the bottom-right.
+  static const accentStrength = 0.10;
+
+  /// The [accent] of the nearest tinted card around [context], or null when
+  /// it isn't on one: what sits on the card (a pill) reads against that
+  /// tint too.
+  static Color? accentOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_CardAccent>()?.accent;
+
   @override
   State<GlassCard> createState() => _GlassCardState();
+}
+
+/// Hands a tinted [GlassCard]'s accent down to what sits on it.
+class _CardAccent extends InheritedWidget {
+  const _CardAccent({required this.accent, required super.child});
+
+  final Color accent;
+
+  @override
+  bool updateShouldNotify(_CardAccent old) => accent != old.accent;
 }
 
 /// Opens a card's context menu from the keyboard (Shift+F10 / Menu key).
@@ -404,13 +424,23 @@ class _GlassCardState extends State<GlassCard> {
                       end: Alignment.bottomRight,
                       colors: [
                         (widget.accent ?? g.highlight).withValues(
-                          alpha: widget.accent != null ? 0.10 : g.highlight.a,
+                          alpha: widget.accent != null
+                              ? GlassCard.accentStrength
+                              : g.highlight.a,
                         ),
                         g.highlight.withValues(alpha: 0),
                       ],
                     ),
                   ),
-                  child: Padding(padding: widget.padding, child: widget.child),
+                  child: Padding(
+                    padding: widget.padding,
+                    child: widget.accent == null
+                        ? widget.child
+                        : _CardAccent(
+                            accent: widget.accent!,
+                            child: widget.child,
+                          ),
+                  ),
                 ),
               ),
             ),
