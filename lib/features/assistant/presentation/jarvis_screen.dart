@@ -108,13 +108,18 @@ class JarvisScreen extends ConsumerWidget {
     );
     if (!settings.aiEnabled) {
       if (settings.aiBillingStoppedAt != null) {
+        final notSaved = ref.watch(
+          chatControllerProvider.select((c) => c.pauseNotSaved),
+        );
         return EmptyState(
           key: const Key('jarvis-empty-billing'),
           icon: Icons.money_off_rounded,
           title: 'AI is paused over billing',
-          message:
-              'Anthropic refused a request over billing or a spend limit. '
-              'Check your credit in the Claude Console, then turn AI back on.',
+          message: notSaved
+              ? billingPauseNotSavedMessage
+              : 'Anthropic refused a request over billing or a spend limit. '
+                    'Check your credit in the Claude Console, then turn AI '
+                    'back on.',
           action: toSettings('Open Settings › AI'),
         );
       }

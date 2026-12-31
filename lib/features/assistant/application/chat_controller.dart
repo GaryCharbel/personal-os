@@ -162,6 +162,13 @@ AiTokenUsage _tokensOf(StreamUsage u) => AiTokenUsage(
   cacheWrite: u.cacheWrite,
 );
 
+/// What the page says when AI was paused over billing but the pause could
+/// not be saved.
+const billingPauseNotSavedMessage =
+    'Anthropic refused a request over billing. AI is paused for now, but '
+    'the pause could not be saved and will be lifted when the app '
+    'restarts. Turn AI off in Settings › AI.';
+
 // ================================================================= state
 
 enum ChatPhase {
@@ -202,6 +209,7 @@ class ChatState {
     this.failures = const {},
     this.ended,
     this.endedId,
+    this.pauseNotSaved = false,
   });
 
   final ChatPhase phase;
@@ -217,6 +225,10 @@ class ChatState {
   final AnswerOutcome? ended;
   final String? endedId;
 
+  /// Whether AI was paused over billing for this session only, because
+  /// the pause could not be saved ([billingPauseNotSavedMessage]).
+  final bool pauseNotSaved;
+
   /// Whether a request is in flight: only one at a time. It stays true
   /// until the answer is settled (and, after a billing refusal, AI is
   /// locked).
@@ -231,6 +243,7 @@ class ChatState {
     Map<String, String>? failures,
     AnswerOutcome? Function()? ended,
     String? Function()? endedId,
+    bool? pauseNotSaved,
   }) => ChatState(
     phase: phase ?? this.phase,
     answerId: answerId == null ? this.answerId : answerId(),
@@ -240,6 +253,7 @@ class ChatState {
     failures: failures ?? this.failures,
     ended: ended == null ? this.ended : ended(),
     endedId: endedId == null ? this.endedId : endedId(),
+    pauseNotSaved: pauseNotSaved ?? this.pauseNotSaved,
   );
 }
 
@@ -704,8 +718,8 @@ class ChatController extends Notifier<ChatState> {
   }
 
   /// Turns AI off after a billing refusal; Settings › AI turns it back on.
-  /// A failure to save is logged and the settling goes on (the usage row
-  /// still keeps the cost).
+  /// The pause holds for this session at once; when it can't be saved the
+  /// page says so ([ChatState.pauseNotSaved]) and the settling goes on.
   Future<void> _lockOverBilling() async {
     if (!ref.mounted) return;
     try {
@@ -717,8 +731,10 @@ class ChatController extends Notifier<ChatState> {
               aiBillingStoppedAt: ref.read(nowProvider),
             ),
           );
+      if (ref.mounted) state = state.copyWith(pauseNotSaved: false);
     } on Object catch (e, st) {
       log.error('turning AI off after a billing refusal', e, st);
+      if (ref.mounted) state = state.copyWith(pauseNotSaved: true);
     }
   }
 

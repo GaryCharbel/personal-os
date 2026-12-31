@@ -17,6 +17,7 @@ import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/ai_usage_repository.dart';
 import 'package:personal_os/data/repositories/assistant_repository.dart';
+import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/ai_cost.dart';
@@ -78,6 +79,20 @@ class GatedUsageRepository extends AiUsageRepository {
       errorType: errorType,
       latencyMs: latencyMs,
     );
+  }
+}
+
+/// A settings store whose writes fail once [failing] is set, as a full or
+/// locked disk would.
+class FailingSettingsRepository extends SettingsRepository {
+  FailingSettingsRepository(super.db);
+
+  bool failing = false;
+
+  @override
+  Future<void> save(AppSettings settings) async {
+    if (failing) throw StateError('sample: the disk is full');
+    return super.save(settings);
   }
 }
 
@@ -356,6 +371,36 @@ void main() {
     expect(outcome, SendOutcome.refused);
     await settleApp(tester);
     expect(api.requests, hasLength(1));
+  });
+
+  testWidgets('a billing pause that could not be saved says so and what to '
+      'do', (tester) async {
+    final settingsRepo = FailingSettingsRepository(db);
+    await open(
+      tester,
+      extra: [settingsRepositoryProvider.overrideWithValue(settingsRepo)],
+    );
+    settingsRepo.failing = true;
+    api.error(402, 'billing_error');
+    await send(tester, 'Hello');
+    expect(settingsOf(tester).aiEnabled, isFalse, reason: 'paused for now');
+    expect(byKey('jarvis-empty-billing'), findsOneWidget);
+    expect(find.text(billingPauseNotSavedMessage), findsOneWidget);
+    expect(billingPauseNotSavedMessage, contains('Settings › AI'));
+    expect(billingPauseNotSavedMessage, contains('restarts'));
+    final u = (await usage(tester)).single;
+    expect(u.status, AiUsageStatus.error, reason: 'still settled');
+    expect(api.requests, hasLength(1));
+  });
+
+  testWidgets('a 402 whose pause is saved shows no warning about saving', (
+    tester,
+  ) async {
+    await open(tester);
+    api.error(402, 'billing_error');
+    await send(tester, 'Hello');
+    expect(byKey('jarvis-empty-billing'), findsOneWidget);
+    expect(find.text(billingPauseNotSavedMessage), findsNothing);
   });
 
   testWidgets('at the limit the guard refuses before anything is sent', (
