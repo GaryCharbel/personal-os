@@ -288,14 +288,12 @@ class AiSettingsActions {
   /// the last test; on lifts a billing stop (the person has dealt with it).
   Future<void> setEnabled(bool on) async {
     try {
-      await _container
-          .read(settingsProvider.notifier)
-          .update(
-            (s) => s.copyWith(
-              aiEnabled: on,
-              aiBillingStoppedAt: on ? null : s.aiBillingStoppedAt,
-            ),
-          );
+      await _apply(
+        (s) => s.copyWith(
+          aiEnabled: on,
+          aiBillingStoppedAt: on ? null : s.aiBillingStoppedAt,
+        ),
+      );
       if (!on) _container.read(connectionTestProvider.notifier).reset();
       Toast.successOn(
         _messenger,
@@ -359,14 +357,40 @@ class AiSettingsActions {
   Future<void> testConnection() =>
       _container.read(connectionTestProvider.notifier).run();
 
+  /// Applies [change] to the settings and stores them. When the write
+  /// fails, the settings go back to what they were (unless something else
+  /// changed them meanwhile) and the error is rethrown: the value in force,
+  /// which the budget guard and the screen read, is always the stored one,
+  /// and a later save of another setting never writes the failed value.
+  Future<void> _apply(AppSettings Function(AppSettings s) change) async {
+    final controller = _container.read(settingsProvider.notifier);
+    final before = _container.read(settingsProvider);
+    final after = change(before);
+    try {
+      await controller.update((_) => after);
+    } on Object {
+      if (identical(_container.read(settingsProvider), after)) {
+        // The shared controller has no way to set the state without a
+        // write: this writes back what was stored, and the settings are
+        // back in memory whether or not that write succeeds.
+        try {
+          await controller.update((_) => before);
+        } on Object catch (e, st) {
+          log.error('ai setting restore could not be written', e, st);
+        }
+      }
+      rethrow;
+    }
+  }
+
   /// Saves [change] and reports [done], or an actionable error. True when
-  /// saved.
+  /// saved; when not, the setting in force is still the stored one.
   Future<bool> _save(
     AppSettings Function(AppSettings s) change,
     String done,
   ) async {
     try {
-      await _container.read(settingsProvider.notifier).update(change);
+      await _apply(change);
       Toast.successOn(_messenger, done);
       return true;
     } on Object catch (e, st) {
@@ -494,8 +518,8 @@ class AiSettingsActions {
         prices.cacheRead < list.cacheRead) {
       Toast.errorOn(
         _messenger,
-        'A correction can’t be lower than Anthropic’s list price. Type the '
-        'list price or higher, or press Reset to go back to it.',
+        'A correction can’t be lower than the built-in price. Type the '
+        'built-in price or higher, or press Reset to go back to it.',
       );
       return Future.value(false);
     }

@@ -42,8 +42,11 @@ ModelPrices effectivePrices(
 
 /// The rate card a request with [promptTokens] pays: the long-prompt card
 /// above its threshold, otherwise [effectivePrices]. A correction reaches
-/// the long-prompt card the same way, price by price: one above its rate
-/// raises it, one below leaves it.
+/// the long-prompt card in proportion, price by price: each long-prompt
+/// price is multiplied by the correction over the list price (so doubling
+/// the input price doubles the long-prompt input price), rounded up to a
+/// whole micro-dollar, never below the long-prompt list price and held at
+/// [maxCostMicros].
 ModelPrices pricesForPrompt(
   AiModel model,
   int promptTokens, [
@@ -51,16 +54,37 @@ ModelPrices pricesForPrompt(
 ]) {
   final long = model.longPrompt;
   if (long != null && promptTokens > long.aboveTokens) {
-    return _higher(long.prices, overrides[model.id]);
+    final correction = overrides[model.id];
+    if (correction == null) return long.prices;
+    final list = model.prices;
+    final l = long.prices;
+    return l.copyWith(
+      input: _scaled(l.input, correction.input, list.input),
+      output: _scaled(l.output, correction.output, list.output),
+      cacheWrite: _scaled(l.cacheWrite, correction.cacheWrite, list.cacheWrite),
+      cacheRead: _scaled(l.cacheRead, correction.cacheRead, list.cacheRead),
+    );
   }
   return effectivePrices(model, overrides);
+}
+
+/// [longList] x [corrected] / [list], rounded up, never below [longList]
+/// and held at [maxCostMicros]. BigInt, so no product overflows.
+int _scaled(int longList, int corrected, int list) {
+  if (corrected <= list || list <= 0) return longList;
+  final product = BigInt.from(longList) * BigInt.from(corrected);
+  final divisor = BigInt.from(list);
+  final up = (product + divisor - BigInt.one) ~/ divisor;
+  if (up > BigInt.from(maxCostMicros)) return maxCostMicros;
+  final scaled = up.toInt();
+  return scaled < longList ? longList : scaled;
 }
 
 /// [list] with each price raised to [correction]'s where that is higher.
 ModelPrices _higher(ModelPrices list, ModelPrices? correction) {
   if (correction == null) return list;
   int max(int a, int b) => a > b ? a : b;
-  return ModelPrices(
+  return list.copyWith(
     input: max(list.input, correction.input),
     output: max(list.output, correction.output),
     cacheWrite: max(list.cacheWrite, correction.cacheWrite),

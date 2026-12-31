@@ -9,8 +9,11 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/ai_usage_repository.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
+import 'package:personal_os/domain/models/ai_limits.dart';
 import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/services/budget_guard.dart';
+import 'package:personal_os/features/assistant/application/ai_budget.dart';
 import 'package:personal_os/features/settings/sections/ai_section.dart';
 
 import '../helpers/app_harness.dart';
@@ -25,8 +28,12 @@ class _CountingSettingsRepository extends SettingsRepository {
   final saved = <AppSettings>[];
   int failures = 0;
 
+  /// How long each save takes, so the screen can redraw in the middle.
+  Duration delay = Duration.zero;
+
   @override
   Future<void> save(AppSettings settings) async {
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
     if (failures > 0) {
       failures--;
       throw const FileSystemException('disk full (made up)');
@@ -304,17 +311,161 @@ void main() {
     repo.failures = 1;
     await type(tester, 'ai-stop-at', '30');
     await submit(tester);
-    expect(repo.saved, isEmpty);
+    // Nothing with the new amount is stored (what was stored may be
+    // written back while the setting is put back).
+    expect(repo.saved.map((s) => s.aiStopAtCents), everyElement(5000));
     expect(find.textContaining("Couldn't save that change"), findsOneWidget);
     expect(find.text('Not saved. Press Enter to try again.'), findsOneWidget);
 
     // Enter again tries again, and this time it's saved.
     await submit(tester);
-    expect(repo.saved, hasLength(1));
-    expect(repo.saved.single.aiStopAtCents, 3000);
+    expect(repo.saved.last.aiStopAtCents, 3000);
     expect(find.text('Not saved. Press Enter to try again.'), findsNothing);
     final stored = await tester.runAsync(() => SettingsRepository(db).load());
     expect(stored!.aiStopAtCents, 3000);
+  });
+
+  group('after a failed save, the setting in force is the stored one', () {
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(AiSection)));
+    const notSaved = 'Not saved. Press Enter to try again.';
+
+    testWidgets('a raise that failed lets the guard allow nothing more', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        settings: const AppSettings(
+          aiEnabled: true,
+          aiWarnAtCents: 1500,
+          aiStopAtCents: 2000,
+        ),
+      );
+      repo.failures = 1;
+      await type(tester, 'ai-stop-at', '50');
+      await submit(tester);
+      expect(repo.saved.map((s) => s.aiStopAtCents), everyElement(2000));
+      expect(find.text(notSaved), findsOneWidget);
+      // The field still holds what was typed, to try again.
+      expect(field(tester, 'ai-stop-at').controller!.text, '50');
+
+      final c = containerOf(tester);
+      expect(c.read(settingsProvider).aiStopAtCents, 2000);
+      expect(c.read(aiLimitsProvider).stopAtCents, 2000);
+      // The guard, with $19 spent, refuses a request that could cost $2.
+      final check = checkBudget(
+        spentMicros: 19000000,
+        pendingMicros: 0,
+        nextCostMicros: 2000000,
+        limits: c.read(aiLimitsProvider),
+        now: today,
+      );
+      expect(check.allowed, isFalse);
+      // The meter counts against the stored stop too.
+      expect(find.textContaining(r'of $20.00'), findsOneWidget);
+    });
+
+    testWidgets('a cut that failed is not saved later by another setting', (
+      tester,
+    ) async {
+      await open(tester);
+      repo.failures = 1;
+      await type(tester, 'ai-stop-at', '20');
+      await submit(tester);
+      final c = containerOf(tester);
+      expect(c.read(aiLimitsProvider).stopAtCents, 5000);
+      expect(find.text(notSaved), findsOneWidget);
+
+      // Any other setting saved afterwards writes the stored stop amount.
+      await tester.runAsync(
+        () => c
+            .read(settingsProvider.notifier)
+            .update((s) => s.copyWith(aiTimeoutSeconds: 90)),
+      );
+      await settleApp(tester);
+      expect(repo.saved.map((s) => s.aiStopAtCents), everyElement(5000));
+      expect(repo.saved.last.aiTimeoutSeconds, 90);
+      expect(find.text(notSaved), findsOneWidget);
+
+      // Enter tries the cut again, and this time it holds.
+      await submit(tester);
+      expect(repo.saved.last.aiStopAtCents, 2000);
+      expect(c.read(aiLimitsProvider).stopAtCents, 2000);
+      expect(find.text(notSaved), findsNothing);
+    });
+
+    testWidgets('a slow save that fails keeps the typed value on the field', (
+      tester,
+    ) async {
+      await open(tester);
+      // Slower than a frame, so the screen redraws with the new amount and
+      // again with the stored one before the save reports back.
+      repo
+        ..delay = const Duration(milliseconds: 30)
+        ..failures = 1;
+      await type(tester, 'ai-stop-at', '30');
+      await submit(tester);
+      final c = containerOf(tester);
+      expect(c.read(aiLimitsProvider).stopAtCents, 5000);
+      expect(find.text(notSaved), findsOneWidget);
+      expect(field(tester, 'ai-stop-at').controller!.text, '30');
+
+      await submit(tester);
+      expect(c.read(aiLimitsProvider).stopAtCents, 3000);
+      expect(repo.saved.last.aiStopAtCents, 3000);
+      expect(find.text(notSaved), findsNothing);
+    });
+
+    testWidgets('a model or price that failed to save is not in force', (
+      tester,
+    ) async {
+      await open(tester);
+      final c = containerOf(tester);
+      // The disk stays full: every save in this test fails.
+      repo.failures = 1000;
+      await tester.ensureVisible(byKey('ai-model-${economy.id}'));
+      await tester.tap(byKey('ai-model-${economy.id}'));
+      await settleApp(tester);
+      expect(c.read(aiModelProvider).id, balanced.id);
+      expect(c.read(settingsProvider).aiModelId, isNull);
+
+      await tester.ensureVisible(byKey('ai-prices-toggle'));
+      await tester.tap(byKey('ai-prices-toggle'));
+      await settleApp(tester);
+      await type(tester, 'ai-price-${balanced.id}-input', '4');
+      await submit(tester);
+      expect(c.read(settingsProvider).aiPriceOverrides, isEmpty);
+      expect(find.text(notSaved), findsOneWidget);
+      expect(find.text('Corrected'), findsNothing);
+
+      await type(tester, 'ai-timeout', '90');
+      await submit(tester);
+      expect(
+        c.read(settingsProvider).aiTimeoutSeconds,
+        defaultAiTimeoutSeconds,
+      );
+      await type(tester, 'ai-max-output', '2000');
+      await submit(tester);
+      expect(
+        c.read(settingsProvider).aiMaxOutputTokens,
+        defaultAiMaxOutputTokens,
+      );
+      expect(repo.saved, isEmpty);
+    });
+
+    testWidgets('a Use AI switch that failed to save stays as stored', (
+      tester,
+    ) async {
+      await open(tester);
+      repo.failures = 1;
+      await tester.ensureVisible(byKey('ai-enabled'));
+      await tester.tap(
+        find.descendant(of: byKey('ai-enabled'), matching: find.byType(Switch)),
+      );
+      await settleApp(tester);
+      expect(containerOf(tester).read(settingsProvider).aiEnabled, isTrue);
+      expect(find.textContaining("Couldn't save that change"), findsOneWidget);
+    });
   });
 
   testWidgets('a price correction below the list price is refused on the '
