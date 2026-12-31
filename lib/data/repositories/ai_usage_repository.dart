@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../../domain/services/budget_guard.dart' show spendMonth;
+import '../../domain/services/spend_high_water.dart';
 import '../db/app_database.dart';
 
 /// The values of `ai_usage.status`.
@@ -19,10 +21,22 @@ abstract final class AiUsageStatus {
 /// This month's AI spend: [settledMicros] from finished requests (failed
 /// ones included) and [pendingMicros] reserved for unfinished ones.
 class MonthSpend {
-  const MonthSpend({this.settledMicros = 0, this.pendingMicros = 0});
+  const MonthSpend({
+    this.settledMicros = 0,
+    this.pendingMicros = 0,
+    this.carriedMicros = 0,
+  });
 
+  /// The settled spend in force: the higher of the database's sum and the
+  /// month's highest ever counted (kept outside the database), so it
+  /// includes [carriedMicros].
   final int settledMicros;
   final int pendingMicros;
+
+  /// The part of [settledMicros] the database no longer holds: spend
+  /// counted earlier this month whose rows a restored backup (or another
+  /// database file) replaced. 0 when the database holds all of it.
+  final int carriedMicros;
 
   int get totalMicros => settledMicros + pendingMicros;
 
@@ -30,29 +44,48 @@ class MonthSpend {
   bool operator ==(Object other) =>
       other is MonthSpend &&
       other.settledMicros == settledMicros &&
-      other.pendingMicros == pendingMicros;
+      other.pendingMicros == pendingMicros &&
+      other.carriedMicros == carriedMicros;
 
   @override
-  int get hashCode => Object.hash(settledMicros, pendingMicros);
+  int get hashCode => Object.hash(settledMicros, pendingMicros, carriedMicros);
 }
 
 /// What AI requests have cost, from the `ai_usage` table.
+///
+/// With [highWater] (the app always passes it), the month's settled spend
+/// is never lower than the highest it has been counted this month: each
+/// sum is recorded there and the higher figure is the one returned, so a
+/// restored backup, another database file or lost rows can't lower it.
 class AiUsageRepository {
-  AiUsageRepository(this._db);
+  AiUsageRepository(this._db, {SpendHighWater? highWater})
+    : _highWater = highWater;
   final AppDatabase _db;
+  final SpendHighWater? _highWater;
 
   /// The spend of every row created from [from] (the start of the month
   /// the clock shows) on, split into settled and pending. There's no upper
   /// bound: a row stamped later than this month (the PC's clock was moved
   /// back) still counts, so turning the clock back never hides spend. A row
   /// with a negative cost (which the app never writes) is left out rather
-  /// than lowering the total.
+  /// than lowering the total. The settled part is never below the month's
+  /// highest ever counted (see [MonthSpend.carriedMicros]).
+  ///
+  /// This, [watchMonthSpend] and `monthSpendProvider` are the month's spend
+  /// every reader uses: the spend guard, Settings and the chat.
   Future<MonthSpend> monthSpend(DateTime from) =>
-      _query(from).get().then(_spendOf);
+      _query(from).get().then((rows) => _spendOf(rows, from));
 
   /// [monthSpend], again whenever the table changes.
   Stream<MonthSpend> watchMonthSpend(DateTime from) =>
-      _query(from).watch().map(_spendOf).distinct();
+      _query(from).watch().map((rows) => _spendOf(rows, from)).distinct();
+
+  /// Adds up the month [now] falls in, which records its settled spend
+  /// outside the database too. Called after spend is settled and before a
+  /// restore replaces the table, so the figure is kept even when nothing
+  /// is showing the month.
+  Future<MonthSpend> noteMonthSpend(DateTime now) =>
+      monthSpend(spendMonth(now).$1);
 
   /// Everything counted against the month: settled plus pending.
   Future<int> monthSpendMicros(DateTime from) async =>
@@ -108,7 +141,7 @@ class AiUsageRepository {
       ..groupBy([u.status]);
   }
 
-  MonthSpend _spendOf(List<TypedResult> rows) {
+  MonthSpend _spendOf(List<TypedResult> rows, DateTime from) {
     var settled = 0;
     var pending = 0;
     for (final r in rows) {
@@ -119,6 +152,12 @@ class AiUsageRepository {
         settled += micros;
       }
     }
-    return MonthSpend(settledMicros: settled, pendingMicros: pending);
+    final kept = _highWater?.raise(spendMonthKey(from), settled) ?? settled;
+    final inForce = kept > settled ? kept : settled;
+    return MonthSpend(
+      settledMicros: inForce,
+      pendingMicros: pending,
+      carriedMicros: inForce - settled,
+    );
   }
 }

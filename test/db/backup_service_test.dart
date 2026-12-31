@@ -166,6 +166,44 @@ void main() {
     expect(p.basename(files.first.path), contains('2026-12-04'));
   });
 
+  test('beforeReplace runs once a valid backup is about to replace the data, '
+      'while the old rows are still there; never for a refused file', () async {
+    // An empty backup, restored over seeded data: tasks the hook sees can
+    // only be the current ones.
+    final data = await backup.exportData();
+    await seed();
+    final tasksBefore = (await db.select(db.tasks).get()).length;
+    final tasksSeen = <int>[];
+    final hooked = BackupService(
+      db,
+      backupDir: () async => Directory(p.join(tmp.path, 'backups')),
+      beforeReplace: () async =>
+          tasksSeen.add((await db.select(db.tasks).get()).length),
+    );
+    await expectLater(
+      hooked.importData({'format': 'other'}),
+      throwsA(isA<BackupException>()),
+    );
+    expect(tasksSeen, isEmpty);
+    await hooked.importData(data);
+    expect(tasksBefore, greaterThan(0));
+    expect(tasksSeen, [tasksBefore]);
+    expect(await db.select(db.tasks).get(), isEmpty);
+  });
+
+  test('an export holds only the database tables (never the spend file)', () {
+    return backup.exportData().then((data) {
+      expect(
+        data.keys,
+        unorderedEquals(['format', 'schemaVersion', 'exportedAt', 'tables']),
+      );
+      expect(
+        (data['tables']! as Map).keys,
+        unorderedEquals(db.allTables.map((t) => t.actualTableName)),
+      );
+    });
+  });
+
   test('isDue respects the frequency', () {
     final now = DateTime(2026, 12, 10);
     expect(BackupService.isDue(null, 1, now), isTrue);

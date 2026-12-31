@@ -19,10 +19,15 @@ class BackupException implements Exception {
 /// The export format is table → list of raw rows (SQL column names, dates as
 /// UTC epoch seconds), so it round-trips losslessly and stays readable.
 class BackupService {
-  BackupService(this._db, {required this.backupDir});
+  BackupService(this._db, {required this.backupDir, this.beforeReplace});
 
   final AppDatabase _db;
   final Future<Directory> Function() backupDir;
+
+  /// Runs once a backup has passed its checks, just before it replaces the
+  /// data, while the current rows are still there (the app records this
+  /// month's AI spend outside the database, so the restore can't lower it).
+  final Future<void> Function()? beforeReplace;
 
   static const format = 'personal-os-backup';
   static const backupPrefix = 'personal_os_backup_';
@@ -81,6 +86,7 @@ class BackupService {
     }
     final known = {for (final t in _db.allTables) t.actualTableName: t};
     var count = 0;
+    await beforeReplace?.call();
 
     await _db.customStatement('PRAGMA foreign_keys = OFF');
     try {

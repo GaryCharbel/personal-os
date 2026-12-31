@@ -30,6 +30,7 @@ import '../data/repositories/task_reminder_sync.dart';
 import '../data/repositories/task_repository.dart';
 import '../domain/models/app_settings.dart';
 import '../features/tasks/presentation/widgets/day_tasks_card.dart';
+import '../services/ai/spend_ledger.dart';
 import '../services/bootstrap_config.dart';
 import '../services/desktop/autostart_service.dart';
 import '../services/desktop/hotkey_service.dart';
@@ -136,9 +137,21 @@ final focusRepositoryProvider = Provider(
   ),
 );
 
-/// What AI requests have cost (Settings › AI and the spend guard).
+/// This month's AI spend kept outside the database (`ai_spend.json`
+/// beside `bootstrap.json`), so restoring a backup never lowers it.
+/// Overridden in main() with the one loaded from disk; tests get one that
+/// keeps it in memory.
+final spendLedgerProvider = Provider<SpendLedger>(
+  (ref) => SpendLedger.memory(),
+);
+
+/// What AI requests have cost (Settings › AI and the spend guard). Its
+/// month figure is the higher of the database and [spendLedgerProvider].
 final aiUsageRepositoryProvider = Provider(
-  (ref) => AiUsageRepository(ref.watch(databaseProvider)),
+  (ref) => AiUsageRepository(
+    ref.watch(databaseProvider),
+    highWater: ref.watch(spendLedgerProvider),
+  ),
 );
 final settingsRepositoryProvider = Provider(
   (ref) => SettingsRepository(ref.watch(databaseProvider)),
@@ -164,6 +177,18 @@ final backupServiceProvider = Provider((ref) {
   return BackupService(
     ref.watch(databaseProvider),
     backupDir: () async => Directory(p.join((await root()).path, 'backups')),
+    // The month's AI spend is recorded before the restore replaces it. If
+    // that fails the restore still goes ahead: the figure counted earlier
+    // in the session (or last written to the file) still holds.
+    beforeReplace: () async {
+      try {
+        await ref
+            .read(aiUsageRepositoryProvider)
+            .noteMonthSpend(ref.read(nowProvider));
+      } on Object catch (e, st) {
+        log.error('ai spend not noted before a restore', e, st);
+      }
+    },
   );
 });
 
