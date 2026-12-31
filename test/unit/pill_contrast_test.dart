@@ -42,15 +42,35 @@ final _glasses = {const AppSettings().glassIntensity, 0.5, 0.0};
 
 /// A pill's own tint over a card (or straight over the page, when not
 /// [onCard]) over the page with every glow at full strength: darker than
-/// anywhere it sits on screen.
-Color _behindPill(Color tint, GlassTokens g, {bool onCard = true}) {
+/// anywhere it sits on screen. A card tinted [cardAccent] adds that tint as
+/// strong as the card paints it (its top-left corner).
+Color _behindPill(
+  Color tint,
+  GlassTokens g, {
+  bool onCard = true,
+  Color? cardAccent,
+}) {
   var c = g.background;
   for (final glow in AmbientBackground.glows(g)) {
     c = Color.alphaBlend(glow.color, c);
   }
   if (onCard) c = Color.alphaBlend(g.surface, c);
+  if (cardAccent != null) {
+    c = Color.alphaBlend(
+      cardAccent.withValues(alpha: GlassCard.accentStrength),
+      c,
+    );
+  }
   return Color.alphaBlend(tint.withValues(alpha: 0.14), c);
 }
+
+/// The colours a card is tinted with: Work, Personal and the amber of
+/// what needs attention.
+final _cardAccents = <String, Color>{
+  'work': AppPalette.environment(LifeEnvironment.work),
+  'personal': AppPalette.environment(LifeEnvironment.personal),
+  'warning': AppPalette.warning,
+};
 
 void main() {
   group('darkenedToRead', () {
@@ -124,6 +144,38 @@ void main() {
         });
       }
     }
+
+    for (final glass in _glasses) {
+      test('every tone reads at 4.5:1 on a tinted light card, counting the '
+          "card's tint at its strongest (glass $glass)", () {
+        final g = _tokens(dark: false, glass: glass);
+        for (final MapEntry(key: card, value: accent) in _cardAccents.entries) {
+          for (final MapEntry(key: name, value: tone) in _tones.entries) {
+            final label = Pill.labelColor(
+              tone,
+              tint: tone,
+              g: g,
+              cardAccent: accent,
+            );
+            expect(
+              contrastRatio(label, _behindPill(tone, g, cardAccent: accent)),
+              greaterThanOrEqualTo(4.5),
+              reason: '$name on a $card card',
+            );
+          }
+        }
+      });
+    }
+
+    test('a plain card leaves the label as it was', () {
+      final g = _tokens(dark: false, glass: 0);
+      for (final tone in _tones.values) {
+        expect(
+          Pill.labelColor(tone, tint: tone, g: g, cardAccent: null),
+          Pill.labelColor(tone, tint: tone, g: g),
+        );
+      }
+    });
 
     test('every tone has room to darken: its darkest shade reads with '
         'room to spare straight over the page', () {

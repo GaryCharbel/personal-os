@@ -1171,28 +1171,45 @@ class Pill extends StatelessWidget {
   /// a grey stays grey), only as far as it takes to read at 4.5:1 on the
   /// tint over a card ([onCard], the default) or straight over the page
   /// (`onCard: false`) at the current glass setting, under every page glow
-  /// at full strength (darker than anywhere it sits). Worked out once per
-  /// colour and setting, then remembered.
+  /// at full strength (darker than anywhere it sits). A card tinted
+  /// [cardAccent] (see [GlassCard.accent]) counts that tint as strong as
+  /// the card paints it anywhere. Worked out once per colour, card tint and
+  /// setting, then remembered.
   static Color labelColor(
     Color fg, {
     required Color tint,
     required GlassTokens g,
     bool onCard = true,
+    Color? cardAccent,
   }) {
     if (g.isDark) return Color.lerp(fg, Colors.white, 0.35)!;
     var behind = g.background;
     for (final glow in AmbientBackground.glows(g)) {
       behind = Color.alphaBlend(glow.color, behind);
     }
+    // (a card's tint only counts on a card)
+    final accent = onCard ? cardAccent : null;
     if (onCard) behind = Color.alphaBlend(g.surface, behind);
+    if (accent != null) {
+      behind = Color.alphaBlend(
+        accent.withValues(alpha: GlassCard.accentStrength),
+        behind,
+      );
+    }
     behind = Color.alphaBlend(tint.withValues(alpha: 0.14), behind);
     // (a few dozen colours at most, but the glass slider makes a new card
     // colour at every step while it is dragged)
     if (_labels.length > 256) _labels.clear();
-    return _labels.putIfAbsent((fg, behind), () => darkenedToRead(fg, behind));
+    return _labels.putIfAbsent((
+      fg,
+      behind,
+      accent,
+    ), () => darkenedToRead(fg, behind));
   }
 
-  static final _labels = <(Color, Color), Color>{};
+  /// Labels by colour, what is behind them and the card's tint (the tint is
+  /// already in what is behind; keyed on too so two tints never share).
+  static final _labels = <(Color, Color, Color?), Color>{};
 
   @override
   Widget build(BuildContext context) {
@@ -1220,7 +1237,13 @@ class Pill extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.text.labelSmall?.copyWith(
-                color: labelColor(fg, tint: c, g: g, onCard: onCard),
+                color: labelColor(
+                  fg,
+                  tint: c,
+                  g: g,
+                  onCard: onCard,
+                  cardAccent: onCard ? GlassCard.accentOf(context) : null,
+                ),
                 letterSpacing: 0.2,
               ),
             ),
