@@ -664,6 +664,7 @@ class ChatController extends Notifier<ChatState> {
       errorType: 'notSent',
       latencyMs: 0,
     );
+    await _noteMonthSpend();
     if (ref.mounted) {
       state = state.copyWith(failures: {...state.failures, answerId: reason});
     }
@@ -730,6 +731,20 @@ class ChatController extends Notifier<ChatState> {
       errorType: errorType,
       latencyMs: ms,
     );
+    await _noteMonthSpend();
+  }
+
+  /// Counts the month right after a usage row is settled, so its cost
+  /// reaches the figure kept outside the database (which a restore can't
+  /// lower) even while nothing is showing the month. A failure is logged:
+  /// the next count records it.
+  Future<void> _noteMonthSpend() async {
+    if (!ref.mounted) return;
+    try {
+      await _usage.noteMonthSpend(ref.read(nowProvider));
+    } on Object catch (e, st) {
+      log.error('ai spend not noted after a request', e, st);
+    }
   }
 
   /// Turns AI off after a billing refusal; Settings › AI turns it back on.
