@@ -18,6 +18,7 @@ import 'package:personal_os/features/assistant/application/ai_budget.dart';
 import 'package:personal_os/features/assistant/application/ai_settings.dart';
 import 'package:personal_os/features/settings/sections/ai_section.dart';
 import 'package:personal_os/services/ai/secret_store.dart';
+import 'package:personal_os/services/ai/spend_ledger.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/fake_ai_http.dart';
@@ -84,6 +85,7 @@ void main() {
     AppSettings settings = const AppSettings(aiEnabled: true),
     Size size = const Size(1440, 900),
     SecretStore? secretStore,
+    SpendLedger? ledger,
   }) => pumpPersonalOs(
     tester,
     db: db,
@@ -97,8 +99,13 @@ void main() {
       todayProvider.overrideWithValue(today),
       nowProvider.overrideWithValue(now),
       settingsRepositoryProvider.overrideWithValue(repo),
+      if (ledger != null) spendLedgerProvider.overrideWithValue(ledger),
     ],
   );
+
+  /// A ledger that remembers [micros] spent this month before a restore.
+  SpendLedger restoredFrom(int micros) =>
+      SpendLedger.memory()..raise('2027-01', micros);
 
   Finder byKey(String k) => find.byKey(Key(k));
   AppSettings settingsOf(WidgetTester tester) => ProviderScope.containerOf(
@@ -370,6 +377,41 @@ void main() {
       await settleApp(tester);
       expect(find.textContaining("Couldn't change the dates"), findsOneWidget);
       expect(find.text(line), findsOneWidget);
+    });
+  });
+
+  group('spend from before a restored backup', () {
+    testWidgets('counts in the meter and says so in a line with a tooltip', (
+      tester,
+    ) async {
+      await tester.runAsync(() => spend(DateTime(2027, 1, 19), 2000000));
+      await open(tester, ledger: restoredFrom(12000000));
+      final text = tester.widget<RichText>(
+        find.descendant(
+          of: byKey('ai-month-spend'),
+          matching: find.byType(RichText),
+        ),
+      );
+      expect(text.text.toPlainText(), r'$12.00 of $50.00');
+      expect(
+        find.text(r'Includes $10.00 spent before a backup was restored.'),
+        findsOneWidget,
+      );
+      final tip = tester.widget<Tooltip>(
+        find.ancestor(
+          of: byKey('ai-restored-spend'),
+          matching: find.byType(Tooltip),
+        ),
+      );
+      expect(tip.message, contains('never lowers'));
+    });
+
+    testWidgets('shows nothing while the database holds all of it', (
+      tester,
+    ) async {
+      await tester.runAsync(() => spend(DateTime(2027, 1, 19), 2000000));
+      await open(tester, ledger: restoredFrom(2000000));
+      expect(byKey('ai-restored-spend'), findsNothing);
     });
   });
 
@@ -830,6 +872,8 @@ void main() {
         await open(
           tester,
           size: size,
+          // Some of it from before a restore: that line shows as well.
+          ledger: restoredFrom(48500000),
           settings: AppSettings(
             aiEnabled: true,
             aiPriceOverrides: {economy.id: economy.prices},
@@ -839,6 +883,7 @@ void main() {
         await tester.tap(byKey('ai-prices-toggle'));
         await settleApp(tester);
         expect(byKey('ai-future-move'), findsOneWidget);
+        expect(byKey('ai-restored-spend'), findsOneWidget);
         await type(tester, 'ai-stop-at', '75');
         expect(tester.takeException(), isNull);
         await tester.ensureVisible(byKey('ai-prices-reset-${economy.id}'));

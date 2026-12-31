@@ -431,6 +431,8 @@ class _MonthSpendMeter extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _meter(context, value),
+          if (value.carriedMicros > 0)
+            _RestoredSpendNote(micros: value.carriedMicros),
           _FutureSpendNote(onMoving: onMoving),
         ],
       ),
@@ -554,6 +556,57 @@ class _MonthSpendMeter extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Under the meter, only when the spend in force includes [micros] the
+/// database no longer holds (a backup was restored, or another database
+/// file opened): the meter counts it, and this says why.
+class _RestoredSpendNote extends StatelessWidget {
+  const _RestoredSpendNote({required this.micros});
+
+  final int micros;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.glass;
+    return SizedBox(
+      width: MediaQuery.textScalerOf(context).scale(260),
+      child: Padding(
+        padding: const EdgeInsets.only(top: Insets.sm),
+        child: Tooltip(
+          message:
+              'Personal OS keeps this month’s spend outside the database '
+              'too, so restoring a backup or opening another database never '
+              'lowers it. It stops counting when the month ends.',
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.history_rounded,
+                  size: 16,
+                  color: g.textSecondary,
+                ),
+              ),
+              const SizedBox(width: Insets.xs),
+              Expanded(
+                child: Text(
+                  'Includes ${formatUsd(centsUp(micros))} spent before a '
+                  'backup was restored.',
+                  key: const Key('ai-restored-spend'),
+                  style: context.text.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: g.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
