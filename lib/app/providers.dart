@@ -23,6 +23,7 @@ import '../data/repositories/inbox_results.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/planning_repository.dart';
 import '../data/repositories/project_repository.dart';
+import '../data/repositories/recurring_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/search_repository.dart';
 import '../data/repositories/settings_repository.dart';
@@ -95,6 +96,9 @@ final noteRepositoryProvider = Provider(
 );
 final financeRepositoryProvider = Provider(
   (ref) => FinanceRepository(ref.watch(databaseProvider)),
+);
+final recurringRepositoryProvider = Provider(
+  (ref) => RecurringRepository(ref.watch(databaseProvider)),
 );
 final inboxRepositoryProvider = Provider(
   (ref) => InboxRepository(ref.watch(databaseProvider)),
