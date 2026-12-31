@@ -140,10 +140,7 @@ TimeBlockPlan planTimeBlocks({
           t.status != TaskStatus.archived)
         t,
   ];
-  final linked = {
-    for (final o in events)
-      if (o.event.taskId case final id?) id,
-  };
+  final linked = {for (final o in events) ?o.event.taskId};
   final toPlace = [
     for (final t in open)
       if (!linked.contains(t.id)) t,
@@ -195,8 +192,8 @@ TimeBlockPlan planTimeBlocks({
     for (final t in open)
       if (linked.contains(t.id))
         LeftOut(t, LeftOutReason.alreadyOnCalendar)
-      else if (unplaced[t.id] case final l?)
-        l,
+      else
+        ?unplaced[t.id],
   ];
 
   final entries =
