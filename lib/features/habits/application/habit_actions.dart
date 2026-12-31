@@ -95,12 +95,30 @@ class HabitActions {
       _gone(name, 'it wasn’t saved');
       return false;
     }
-    if (_messenger.mounted) {
-      Toast.successOn(
-        _messenger,
-        editing == null ? 'Habit added: “$name”.' : 'Saved “$name”.',
-      );
+    if (!_messenger.mounted) return true;
+    if (editing != null) {
+      Toast.successOn(_messenger, 'Saved “$name”.');
+      return true;
     }
+    // Say where it went when the current view wouldn't show it, so it
+    // never seems lost (as tasks and notes do).
+    final side = draft.environment;
+    final view = _container.read(environmentFilterProvider);
+    if (view.matches(side)) {
+      Toast.successOn(_messenger, 'Habit added: “$name”.');
+      return true;
+    }
+    Toast.successOn(
+      _messenger,
+      'Habit added to ${side.label}: “$name”. You’re viewing '
+      '${view.label}; Open switches to it.',
+      action: SnackBarAction(
+        label: 'Open',
+        onPressed: () => _container
+            .read(environmentFilterProvider.notifier)
+            .set(EnvironmentFilter.values.byName(side.name)),
+      ),
+    );
     return true;
   }
 
