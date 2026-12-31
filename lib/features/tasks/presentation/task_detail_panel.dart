@@ -23,6 +23,7 @@ import '../../focus/application/focus.dart';
 import '../../notes/application/notes.dart';
 import '../../notes/presentation/note_editor.dart';
 import '../application/task_actions.dart';
+import '../application/task_focus.dart';
 import '../application/task_list.dart';
 import 'widgets/repeat_dialog.dart';
 import 'widgets/task_picker_dialog.dart';
@@ -317,6 +318,7 @@ class _Editor extends ConsumerWidget {
                 onCommit: (m) => save(TasksCompanion(actualMinutes: Value(m))),
               ),
             ),
+            _FocusedTime(task: task),
             _Field(
               label: 'Project',
               child: _ProjectPicker(task: task, onSave: save),
@@ -453,6 +455,150 @@ class _FocusOnThisState extends ConsumerState<_FocusOnThisButton> {
   }
 }
 
+/// The time focused on the task beside its estimate: "1h 10m of 2h" over a
+/// slim meter, "30m over" in the warning text colour past the estimate, the
+/// figure alone without one. Finished sessions only, so it never ticks; an
+/// open session on the task adds "focusing now". Nothing at all until a
+/// minute has been focused, and nothing while loading. The typed Actual is
+/// never touched. Read by screen readers as one sentence.
+class _FocusedTime extends ConsumerWidget {
+  const _FocusedTime({required this.task});
+  final Task task;
+
+  static const _info =
+      'Added up from the finished focus sessions on this task, pauses left '
+      'out. Actual is yours to type: focus never changes it.';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final g = context.glass;
+    final focused = ref.watch(taskFocusProvider(task.id));
+    // A bool, so the open session's heartbeat doesn't rebuild the panel.
+    final focusingNow = ref.watch(
+      focusRunningProvider.select((a) => a.value?.session.taskId == task.id),
+    );
+    if (focused.hasError && !focused.hasValue) {
+      return _Field(
+        key: const Key('task-focused'),
+        label: 'Focused',
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                "Couldn't add up the focus time.",
+                style: context.text.bodyMedium?.copyWith(
+                  color: g.textSecondary,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const Key('task-focused-retry'),
+              onPressed: () => ref.invalidate(taskFocusProvider(task.id)),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
+    }
+    final total = focused.value;
+    final line = total == null
+        ? null
+        : taskFocusLine(
+            focused: total,
+            estimateMinutes: task.estimatedMinutes,
+            focusingNow: focusingNow,
+          );
+    if (line == null) return const SizedBox.shrink();
+    final value = context.text.bodyMedium;
+    final over = line.over != null;
+    // One node for the whole row (its label too): read as one sentence.
+    return Semantics(
+      key: const Key('task-focused'),
+      container: true,
+      label: line.sentence,
+      tooltip: _info,
+      excludeSemantics: true,
+      child: _Field(
+        label: 'Focused',
+        child: Tooltip(
+          message: _info,
+          excludeFromSemantics: true,
+          child: Padding(
+            // In line with the typed Estimate and Actual above it.
+            padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Wrap(
+                  spacing: Insets.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      line.figure,
+                      key: const Key('task-focused-figure'),
+                      style: value?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: g.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (over)
+                      Text(
+                        line.over!,
+                        key: const Key('task-focused-over'),
+                        style: value?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppPalette.warningText(isDark: g.isDark),
+                        ),
+                      ),
+                    if (line.focusingNow)
+                      Text(
+                        'focusing now',
+                        key: const Key('task-focused-now'),
+                        style: context.text.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: g.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+                if (line.fraction != null) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    key: const Key('task-focused-meter'),
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                    child: SizedBox(
+                      height: 6,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(
+                            color: g.textSecondary.withValues(alpha: 0.18),
+                          ),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: line.fraction,
+                            child: ColoredBox(
+                              color: over ? AppPalette.warning : g.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The app's theme from outside the panel's quiet override, for the dialogs
 /// and pickers opened from inside it (they'd otherwise inherit borderless
 /// fields and left-aligned buttons).
@@ -523,6 +669,7 @@ ThemeData _quietTheme(BuildContext context) {
 
 class _Field extends StatelessWidget {
   const _Field({
+    super.key,
     required this.label,
     required this.child,
     this.alignTop = false,
@@ -543,6 +690,7 @@ class _Field extends StatelessWidget {
     'Start',
     'Estimate',
     'Actual',
+    'Focused',
     'Project',
     'Category',
     'Tags',

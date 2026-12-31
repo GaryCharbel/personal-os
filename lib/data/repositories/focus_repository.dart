@@ -272,6 +272,29 @@ class FocusRepository {
     );
   }
 
+  /// The time focused on task [taskId] so far, live: its finished sessions
+  /// added up, pauses left out (read through idx_focus_task). A running
+  /// session, and one whose stop was undone while it is open again, does
+  /// not count until it stops; a discarded one is gone. Zero when there is
+  /// none. Emits again only when the total changes (not for a heartbeat).
+  Stream<Duration> watchTaskFocus(String taskId) {
+    final q = _db.selectOnly(_f)
+      ..addColumns([_f.startedAt, _f.endedAt, _f.pausedSeconds])
+      ..where(_f.taskId.equals(taskId) & _f.endedAt.isNotNull());
+    return q.watch().map((rows) {
+      var total = Duration.zero;
+      for (final r in rows) {
+        total += focusedTime(
+          startedAt: r.read(_f.startedAt)!,
+          endedAt: r.read(_f.endedAt),
+          pausedSeconds: r.read(_f.pausedSeconds)!,
+          now: r.read(_f.endedAt)!,
+        );
+      }
+      return total;
+    }).distinct();
+  }
+
   Future<FocusSession?> _openSession(String id) => (_db.select(
     _f,
   )..where((f) => f.id.equals(id) & f.endedAt.isNull())).getSingleOrNull();
