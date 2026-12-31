@@ -6,10 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/planning_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/tasks/application/task_list.dart';
 
 import '../helpers/app_harness.dart';
@@ -56,6 +59,16 @@ class _Day extends Notifier<DateTime> {
 }
 
 final _day = NotifierProvider<_Day, DateTime>(_Day.new);
+
+/// The test's "now" for the time blocks sheet (today follows it).
+class _Now extends Notifier<DateTime> {
+  @override
+  DateTime build() => DateTime(2026, 3, 31, 9);
+
+  void set(DateTime t) => state = t;
+}
+
+final _now = NotifierProvider<_Now, DateTime>(_Now.new);
 
 /// Watching the neglected tasks fails: that section's error state.
 class _BrokenNeglected extends TaskRepository {
@@ -972,5 +985,361 @@ void main() {
       expect(find.text('And 4 more not shown'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  });
+  group('time blocks', () {
+    late EventRepository events;
+    setUp(() => events = EventRepository(db, ActivityRepository(db)));
+
+    DateTime at(int h, [int m = 0]) => DateTime(2026, 3, 31, h, m);
+
+    /// The app on My Day at [now] (today follows it), never the real time.
+    Future<void> pumpAt(
+      WidgetTester tester, {
+      DateTime? now,
+      Size size = const Size(1440, 900),
+      AppSettings settings = const AppSettings(),
+    }) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: size,
+        settings: settings,
+        location: '/my-day',
+        overrides: [nowProvider.overrideWith((ref) => ref.watch(_now))],
+      );
+      if (now != null) {
+        ProviderScope.containerOf(
+          tester.element(find.byType(Scaffold).first),
+        ).read(_now.notifier).set(now);
+        await settleApp(tester);
+      }
+    }
+
+    Future<String> planned(
+      String title, {
+      int? estimate,
+      Priority priority = Priority.none,
+      LifeEnvironment environment = LifeEnvironment.work,
+    }) => tasks.create(
+      title: title,
+      environment: environment,
+      estimatedMinutes: estimate,
+      priority: priority,
+      myDayDate: todayKey,
+    );
+
+    Future<List<Event>> saved() => db.select(db.events).get();
+
+    Future<void> openFromBar(WidgetTester tester) =>
+        tapKey(tester, 'day-time-blocks');
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await settleApp(tester);
+    }
+
+    testWidgets('Plan today offers it: the sheet opens for today’s list', (
+      tester,
+    ) async {
+      final draft = await planned('Draft the timeline', estimate: 60);
+      await pumpAt(tester);
+      await tapKey(tester, 'day-plan-button');
+      await tapKey(tester, 'plan-time-blocks');
+      expect(find.byKey(const Key('blocks-sheet')), findsOneWidget);
+      expect(find.byKey(ValueKey('blocks-block-$draft')), findsOneWidget);
+      // Closing it goes back to the plan sheet.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(find.byKey(const Key('blocks-sheet')), findsNothing);
+      expect(find.byKey(const Key('plan-sheet')), findsOneWidget);
+    });
+
+    testWidgets('blocks in time order around an event; a task with no '
+        'estimate gets 30 minutes, marked', (tester) async {
+      final draft = await planned(
+        'Draft the timeline',
+        estimate: 90,
+        priority: Priority.high,
+      );
+      final plants = await planned('Water the plants');
+      await events.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        startAt: at(10, 30),
+        endAt: at(11),
+      );
+      await pumpAt(tester);
+      await openFromBar(tester);
+
+      final a = find.byKey(ValueKey('blocks-block-$draft'));
+      final b = find.byKey(ValueKey('blocks-block-$plants'));
+      final standup = find.descendant(
+        of: find.byKey(const Key('blocks-sheet')),
+        matching: find.text('Standup'),
+      );
+      expect(a, findsOneWidget);
+      expect(b, findsOneWidget);
+      expect(standup, findsOneWidget);
+      expect(tester.getTopLeft(a).dy, lessThan(tester.getTopLeft(standup).dy));
+      expect(tester.getTopLeft(standup).dy, lessThan(tester.getTopLeft(b).dy));
+      expect(find.text('9:00 AM – 10:30 AM'), findsOneWidget);
+      expect(find.text('11:00 AM – 11:30 AM'), findsOneWidget);
+      expect(find.byKey(ValueKey('blocks-default-$plants')), findsOneWidget);
+      expect(find.text('30 min by default'), findsOneWidget);
+      expect(find.byKey(ValueKey('blocks-default-$draft')), findsNothing);
+      // Read out as one sentence.
+      expect(
+        find.bySemanticsLabel(
+          RegExp(r'^9:00 AM to 10:30 AM, Draft the timeline'),
+        ),
+        findsOneWidget,
+      );
+      // Nothing is written until Add: only the event that was there.
+      expect((await saved()).map((e) => e.title), ['Standup']);
+    });
+
+    testWidgets('unticking a block leaves it out; Enter adds the rest, with '
+        'no reminder, and the keyboard goes back to the button', (
+      tester,
+    ) async {
+      final draft = await planned('Draft the timeline', estimate: 60);
+      final plants = await planned('Water the plants');
+      await pumpAt(tester);
+      // Opened from the keyboard.
+      final button = find.descendant(
+        of: find.byKey(const Key('day-time-blocks')),
+        matching: find.byType(Text),
+      );
+      Focus.of(tester.element(button)).requestFocus();
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(find.byKey(const Key('blocks-sheet')), findsOneWidget);
+      // The list has the keyboard first.
+      expect(
+        Focus.of(
+          tester.element(find.byKey(ValueKey('blocks-tick-$draft'))),
+        ).hasFocus,
+        isTrue,
+      );
+
+      await tester.tap(find.byKey(ValueKey('blocks-tick-$plants')));
+      await settleApp(tester);
+      expect(find.text('Add 1 to calendar'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.enter);
+
+      expect(find.byKey(const Key('blocks-sheet')), findsNothing);
+      final rows = await saved();
+      expect(rows, hasLength(1));
+      final e = rows.single;
+      expect(e.taskId, draft);
+      expect(e.title, 'Draft the timeline');
+      expect(e.startAt, at(9));
+      expect(e.endAt, at(10));
+      expect(e.reminderMinutesBefore, isNull);
+      expect(e.allDay, isFalse);
+      // On the calendar's own feed for the day.
+      final day = (await tester.runAsync(
+        () => events
+            .watchRange(DateTime(2026, 3, 31), DateTime(2026, 4, 1))
+            .first,
+      ))!;
+      expect(day.map((o) => o.event.id), [e.id]);
+      expect(find.text('Added 1 time block to the calendar.'), findsOneWidget);
+      expect(Focus.of(tester.element(button)).hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('Undo removes the added blocks for good: none is in the '
+        'Archive', (tester) async {
+      await planned('Draft the timeline', estimate: 60);
+      await planned('Water the plants');
+      await pumpAt(tester);
+      await openFromBar(tester);
+      await tapKey(tester, 'blocks-add');
+      expect(await saved(), hasLength(2));
+      expect(find.text('Added 2 time blocks to the calendar.'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await saved(), isEmpty);
+      expect(await tester.runAsync(() => events.watchDeleted().first), isEmpty);
+    });
+
+    testWidgets('a task already blocked is not suggested again, and adding '
+        'twice creates nothing more', (tester) async {
+      final draft = await planned('Draft the timeline', estimate: 60);
+      final plants = await planned('Water the plants');
+      await events.create(
+        title: 'Draft the timeline (by hand)',
+        environment: LifeEnvironment.work,
+        startAt: at(14),
+        endAt: at(15),
+        taskId: draft,
+      );
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(find.byKey(ValueKey('blocks-block-$draft')), findsNothing);
+      expect(find.byKey(ValueKey('blocks-block-$plants')), findsOneWidget);
+      expect(
+        tester.widget<Pill>(find.byKey(ValueKey('blocks-reason-$draft'))).label,
+        'Already on the calendar',
+      );
+      // Enter twice in a row: one block.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect((await saved()).where((e) => e.taskId == plants), hasLength(1));
+
+      // Open again: both are on the calendar; nothing to add.
+      await openFromBar(tester);
+      expect(find.byKey(const Key('blocks-none')), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('blocks-add')))
+            .onPressed,
+        isNull,
+      );
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(await saved(), hasLength(2));
+    });
+
+    testWidgets('what could not be placed says why', (tester) async {
+      final huge = await planned('Rewrite the whole site', estimate: 10 * 60);
+      final fill = await planned(
+        'Fill the day',
+        estimate: 8 * 60,
+        priority: Priority.low,
+      );
+      final extra = await planned(
+        'One more call',
+        estimate: 90,
+        priority: Priority.none,
+      );
+      await pumpAt(tester);
+      await openFromBar(tester);
+      String reason(String id) =>
+          tester.widget<Pill>(find.byKey(ValueKey('blocks-reason-$id'))).label;
+      expect(reason(huge), 'Longer than any free gap today');
+      expect(reason(extra), 'No room left today');
+      expect(find.byKey(ValueKey('blocks-block-$fill')), findsOneWidget);
+    });
+
+    testWidgets('after the working hours: your workday is over', (
+      tester,
+    ) async {
+      final idea = await planned('Late idea', estimate: 15);
+      await pumpAt(tester, now: at(18, 30));
+      await openFromBar(tester);
+      expect(
+        tester.widget<Pill>(find.byKey(ValueKey('blocks-reason-$idea'))).label,
+        'Your workday is over',
+      );
+      expect(find.byKey(const Key('blocks-none')), findsOneWidget);
+      // With nothing to add, Close has the keyboard.
+      expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('no planned tasks: pick today’s tasks first', (tester) async {
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(find.byKey(const Key('blocks-no-tasks')), findsOneWidget);
+      expect(find.text('Pick today’s tasks first'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.byKey(const Key('blocks-sheet')), findsNothing);
+    });
+
+    testWidgets('Escape closes at once; after a tick changed it asks first', (
+      tester,
+    ) async {
+      final draft = await planned('Draft the timeline', estimate: 60);
+      await pumpAt(tester);
+      await openFromBar(tester);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.byKey(const Key('blocks-sheet')), findsNothing);
+
+      await openFromBar(tester);
+      await tester.tap(find.byKey(ValueKey('blocks-tick-$draft')));
+      await settleApp(tester);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.byKey(const Key('blocks-discard')), findsOneWidget);
+      await tapKey(tester, 'blocks-keep');
+      expect(find.byKey(const Key('blocks-sheet')), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.escape);
+      await tapKey(tester, 'blocks-discard-confirm');
+      expect(find.byKey(const Key('blocks-sheet')), findsNothing);
+      expect(await saved(), isEmpty);
+    });
+
+    testWidgets('working hours invalid in storage: 09:00 to 18:00', (
+      tester,
+    ) async {
+      await planned('Draft the timeline', estimate: 30);
+      await pumpAt(
+        tester,
+        now: at(7),
+        settings: const AppSettings(
+          workdayStartMinutes: 2000,
+          workdayEndMinutes: 60,
+        ),
+      );
+      await openFromBar(tester);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('blocks-hours'))).data,
+        '9:00 AM – 6:00 PM',
+      );
+      expect(find.text('9:00 AM – 9:30 AM'), findsOneWidget);
+    });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('fits 1100x700 at ${scale}x text with long names, many '
+          'blocks, events and overlaps', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        for (var i = 0; i < 8; i++) {
+          await planned(
+            'Write up the website relaunch notes with Alex Doe and the '
+            'whole team, part ${i + 1} of the long series',
+            estimate: i.isEven ? 45 : null,
+          );
+        }
+        await planned('Rewrite everything', estimate: 12 * 60);
+        await events.create(
+          title:
+              'A very long planning meeting about the website relaunch '
+              'with everyone involved',
+          environment: LifeEnvironment.work,
+          startAt: at(11),
+          endAt: at(12),
+        );
+        await events.create(
+          title: 'Lunch with Alex Doe',
+          environment: LifeEnvironment.personal,
+          startAt: at(11, 30),
+          endAt: at(12, 30),
+        );
+        await events.create(
+          title: 'Public holiday somewhere',
+          environment: LifeEnvironment.personal,
+          startAt: DateTime(2026, 3, 31),
+          endAt: DateTime(2026, 4, 1),
+          allDay: true,
+        );
+        await pumpAt(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull);
+        await openFromBar(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('blocks-conflicts-title')), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('blocks-conflicts-title')),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('blocks-sheet')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

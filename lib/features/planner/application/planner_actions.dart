@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,11 +6,15 @@ import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/event_repository.dart';
 import '../../../data/repositories/planning_repository.dart';
 import '../../../data/repositories/task_repository.dart';
+import '../../../domain/services/day_arithmetic.dart';
+import '../../../domain/services/time_blocks.dart';
 import '../../../services/logger.dart';
 import '../../my_day/application/my_day.dart';
 import 'planner.dart';
+import 'time_block_plan.dart';
 
 /// The day's plan and review as they're saved: null while nothing is saved
 /// for today. Follows the clock: at midnight it becomes the new day's.
@@ -66,6 +71,50 @@ final plannerTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
   (ref, id) => ref.watch(taskRepositoryProvider).watchTask(id),
 );
 
+/// One day's calendar events (`yyyy-MM-dd`), Work and Personal together,
+/// repeating ones expanded: the time the time blocks go around. Keyed by
+/// the day, so a sheet left open past midnight keeps its own day.
+final dayEventsProvider = StreamProvider.autoDispose
+    .family<List<EventOccurrence>, String>((ref, day) {
+      final d = parseDayKey(day);
+      return ref
+          .watch(eventRepositoryProvider)
+          .watchRange(d, addCalendarDays(d, 1));
+    });
+
+/// The time blocks suggested for one day in one Work/Personal view: that
+/// view's planned tasks laid around the day's events (both sides) in the
+/// working hours from Settings, from the app clock's "now" on.
+final timeBlockPlanProvider = Provider.autoDispose
+    .family<AsyncValue<TimeBlockPlan>, MyDayKey>((ref, key) {
+      final list = ref.watch(myDayTasksForProvider(key));
+      final events = ref.watch(dayEventsProvider(key.day));
+      if (list case AsyncError(:final error, :final stackTrace)) {
+        return AsyncError(error, stackTrace);
+      }
+      if (events case AsyncError(:final error, :final stackTrace)) {
+        return AsyncError(error, stackTrace);
+      }
+      final l = list.value, e = events.value;
+      if (l == null || e == null) return const AsyncLoading();
+      final hours = ref.watch(
+        settingsProvider.select(
+          (s) => (start: s.workdayStartMinutes, end: s.workdayEndMinutes),
+        ),
+      );
+      return AsyncData(
+        planTimeBlocks(
+          planned: l,
+          events: e,
+          day: parseDayKey(key.day),
+          now: ref.watch(nowProvider),
+          // Read through workdayHours inside: stored values may be invalid.
+          workStart: hours.start,
+          workEnd: hours.end,
+        ),
+      );
+    });
+
 /// User-facing planning operations: each reports success (with Undo where
 /// tasks move) or an actionable error. Like TaskActions, they hold the
 /// app's container and messenger, so messages outlive the closed sheet.
@@ -82,6 +131,7 @@ class PlannerActions {
 
   PlanningRepository get _plans => _container.read(planningRepositoryProvider);
   TaskRepository get _tasks => _container.read(taskRepositoryProvider);
+  EventRepository get _events => _container.read(eventRepositoryProvider);
 
   /// Runs [op]; on failure logs it and shows what happened and what to do.
   /// Text that can't be saved says what to change instead.
@@ -208,5 +258,67 @@ class PlannerActions {
       );
     }
     return ok == true;
+  }
+
+  /// Adds the ticked [blocks] for [day] to the calendar, one event each,
+  /// linked to its task, with no reminder. A task that already has an
+  /// event that day gets no second one. Says how many were added, with
+  /// Undo. True when the sheet can close (also when nothing was new).
+  Future<bool> addTimeBlocks(List<SuggestedBlock> blocks, DateTime day) async {
+    final made = await _guard(
+      'add the time blocks to the calendar',
+      () => _events.createBlocks(
+        [
+          for (final b in blocks)
+            EventsCompanion(
+              title: Value(b.task.title),
+              taskId: Value(b.task.id),
+              startAt: Value(b.start),
+              endAt: Value(b.end),
+            ),
+        ],
+        skipLinkedIn: (from: day, to: addCalendarDays(day, 1)),
+      ),
+    );
+    if (made == null) return false;
+    if (made.isEmpty) {
+      Toast.successOn(
+        _messenger,
+        'Nothing added: those tasks are already on the calendar that day, '
+        'or were deleted meanwhile.',
+      );
+      return true;
+    }
+    final n = made.length;
+    Toast.successOn(
+      _messenger,
+      'Added $n time ${n == 1 ? 'block' : 'blocks'} to the calendar.',
+      undo: true,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _undoTimeBlocks(made),
+      ),
+    );
+    return true;
+  }
+
+  /// Undo for [addTimeBlocks]: removes for good the blocks not changed
+  /// since, and says so when some were kept.
+  Future<void> _undoTimeBlocks(List<Event> made) async {
+    final kept = await _guard(
+      'undo adding the time blocks',
+      () => _events.purgeBlocks(made),
+    );
+    if (kept == null || kept == 0 || !_messenger.mounted) return;
+    final removed = made.length - kept;
+    Toast.successOn(
+      _messenger,
+      kept == 1
+          ? 'Removed $removed of ${made.length} blocks. One was kept: it was changed after it '
+                'was added. Delete it on the calendar if you don’t need it.'
+          : 'Removed $removed of ${made.length} blocks. $kept were kept: they were changed '
+                'after they were added. Delete them on the calendar if you '
+                'don’t need them.',
+    );
   }
 }
