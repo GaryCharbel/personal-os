@@ -10,6 +10,7 @@ import '../core/utils/dates.dart';
 import '../data/backup/backup_service.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
+import '../data/repositories/ai_usage_repository.dart';
 import '../data/repositories/archive_purge_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
@@ -134,6 +135,11 @@ final focusRepositoryProvider = Provider(
     clock: ref.watch(focusClockProvider),
   ),
 );
+
+/// What AI requests have cost (Settings › AI and the spend guard).
+final aiUsageRepositoryProvider = Provider(
+  (ref) => AiUsageRepository(ref.watch(databaseProvider)),
+);
 final settingsRepositoryProvider = Provider(
   (ref) => SettingsRepository(ref.watch(databaseProvider)),
 );
@@ -176,13 +182,35 @@ class SettingsController extends Notifier<AppSettings> {
   /// write is reported by the returned future.
   Future<void> update(AppSettings Function(AppSettings s) change) async {
     state = change(state);
-    await ref.read(settingsRepositoryProvider).save(state);
+    final saving = state;
+    await ref.read(settingsRepositoryProvider).save(saving);
+    if (ref.mounted) ref.read(storedSettingsProvider.notifier)._wrote(saving);
   }
+
+  /// Puts [settings] in force without writing them: for a value kept after
+  /// its write failed. The next [update] that succeeds writes them along.
+  void setUnsaved(AppSettings settings) => state = settings;
 }
 
 final settingsProvider = NotifierProvider<SettingsController, AppSettings>(
   SettingsController.new,
 );
+
+/// The settings last known to be in the store: the ones loaded at startup,
+/// then whatever each successful [SettingsController.update] wrote. It
+/// differs from [settingsProvider] while a write is on its way, or when a
+/// value was kept after its write failed ([SettingsController.setUnsaved]).
+class StoredSettingsController extends Notifier<AppSettings> {
+  @override
+  AppSettings build() => ref.read(initialSettingsProvider);
+
+  void _wrote(AppSettings settings) => state = settings;
+}
+
+final storedSettingsProvider =
+    NotifierProvider<StoredSettingsController, AppSettings>(
+      StoredSettingsController.new,
+    );
 
 final dateFormatsProvider = Provider<DateFormats>((ref) {
   final s = ref.watch(settingsProvider);

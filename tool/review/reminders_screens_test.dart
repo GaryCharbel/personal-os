@@ -135,9 +135,12 @@ Future<void> main() async {
     Directory(outDir).createSync(recursive: true);
   });
 
-  for (final (name, size) in [
-    ('dark_1600', const Size(1600, 1000)),
-    ('dark_min_1100', const Size(1100, 700)),
+  for (final (name, size, theme) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    // The amber attention card's count on its tint.
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
   ]) {
     testWidgets('reminders $name', (tester) async {
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -162,7 +165,7 @@ Future<void> main() async {
             overrides: [
               databaseProvider.overrideWithValue(db),
               initialSettingsProvider.overrideWithValue(
-                const AppSettings(userName: 'Alex Doe'),
+                AppSettings(userName: 'Alex Doe', themeMode: theme),
               ),
               bootstrapConfigProvider.overrideWithValue(bootstrap!),
               appDataDirProvider.overrideWithValue(() async => tmp),

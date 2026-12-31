@@ -499,16 +499,20 @@ class _LiveClockState extends ConsumerState<_LiveClock> {
     if (old.entry.paused != widget.entry.paused) _sync();
   }
 
+  /// Ticks on each whole second of the app clock, so it turns over with the
+  /// top bar's chip rather than up to a second apart.
   void _sync() {
     _ticker?.cancel();
-    _ticker = widget.entry.paused
-        ? null
-        : Timer.periodic(const Duration(seconds: 1), (_) {
-            if (!mounted) return;
-            _noticeGap();
-            setState(() {});
-          });
+    _ticker = widget.entry.paused ? null : _nextTick();
   }
+
+  Timer _nextTick() =>
+      Timer(untilNextSecond(ref.read(focusClockProvider)()), () {
+        if (!mounted) return;
+        _noticeGap();
+        setState(() {});
+        _ticker = _nextTick();
+      });
 
   /// A tick long after the last sign of life (the PC slept, the clock
   /// jumped): ask, rather than count the gap. The check holds the session

@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/sidebar.dart';
 import 'package:personal_os/app/shell/top_bar.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -76,6 +78,45 @@ void main() {
       expect(saved!.themeMode, AppThemeMode.light);
     },
   );
+
+  test('a settings change applies at once and is written as before; the '
+      'stored copy follows only writes that succeed', () async {
+    final repo = _FailingSettingsRepository(db);
+    final c = ProviderContainer(
+      overrides: [
+        initialSettingsProvider.overrideWithValue(
+          const AppSettings(userName: 'Alex Doe'),
+        ),
+        settingsRepositoryProvider.overrideWithValue(repo),
+      ],
+    );
+    addTearDown(c.dispose);
+    final settings = c.read(settingsProvider.notifier);
+
+    await settings.update((s) => s.copyWith(use24h: true));
+    expect(c.read(settingsProvider).use24h, isTrue);
+    expect((await SettingsRepository(db).load()).use24h, isTrue);
+    expect(c.read(storedSettingsProvider).use24h, isTrue);
+
+    // A failed write still shows the change and reports the failure, as
+    // other settings screens expect; the stored copy stays.
+    repo.failing = true;
+    await expectLater(
+      settings.update((s) => s.copyWith(userName: 'Sam Roe')),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(c.read(settingsProvider).userName, 'Sam Roe');
+    expect(c.read(storedSettingsProvider).userName, 'Alex Doe');
+
+    // A value put in force without a write is written by the next update.
+    repo.failing = false;
+    settings.setUnsaved(c.read(settingsProvider).copyWith(dayFirst: false));
+    expect((await SettingsRepository(db).load()).dayFirst, isTrue);
+    await settings.update((s) => s.copyWith(use24h: false));
+    final loaded = await SettingsRepository(db).load();
+    expect((loaded.dayFirst, loaded.userName), (false, 'Sam Roe'));
+    expect(c.read(storedSettingsProvider), loaded);
+  });
 
   test('settings saved before there was a currency still load', () async {
     // As an older version stored them: no `currency` field.
@@ -517,4 +558,18 @@ void main() {
     );
     expect(find.text('General'), findsOneWidget);
   });
+}
+
+/// Writes settings, or fails each write while [failing], as a full disk
+/// would.
+class _FailingSettingsRepository extends SettingsRepository {
+  _FailingSettingsRepository(super.db);
+
+  bool failing = false;
+
+  @override
+  Future<void> save(AppSettings settings) async {
+    if (failing) throw const FileSystemException('disk full (made up)');
+    await super.save(settings);
+  }
 }

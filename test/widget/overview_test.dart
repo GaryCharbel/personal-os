@@ -25,6 +25,7 @@ import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -69,6 +70,25 @@ void main() {
     expect(find.byKey(const Key('overview-date')), findsOneWidget);
     expect(find.byKey(const Key('overview-capture')), findsOneWidget);
   });
+
+  for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+    testWidgets('the date in the page header reads straight on the light '
+        'page, with no card behind it (glass $glass)', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: AppSettings(
+          themeMode: AppThemeMode.light,
+          glassIntensity: glass,
+        ),
+      );
+      final pill = find.byKey(const Key('overview-date'));
+      expect(tester.widget<Pill>(pill).onCard, isFalse);
+      // Against the page and its tint under every glow at full strength.
+      expectReadablePill(tester, tester.widget<Pill>(pill).label, within: pill);
+    });
+  }
 
   testWidgets('the default name is left out of the greeting', (tester) async {
     await pumpPersonalOs(tester, db: db, dataDir: tmp);
@@ -354,6 +374,35 @@ void main() {
       expect(find.byType(TaskDetailPanel), findsOneWidget);
     });
   });
+
+  // The default glass and none at all (the palest card).
+  for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+    testWidgets('a missed reminder’s label reads in the light theme '
+        '(glass $glass)', (tester) async {
+      final now = DateTime(2026, 3, 10, 14);
+      await ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(2026, 3, 10, 9),
+      );
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: AppSettings(
+          themeMode: AppThemeMode.light,
+          glassIntensity: glass,
+        ),
+        overrides: [nowProvider.overrideWithValue(now)],
+      );
+      final missed = find.descendant(
+        of: find.byKey(const Key('today-schedule')),
+        matching: find.text('Missed'),
+      );
+      expect(missed, findsOneWidget);
+      expect(contrastBehind(tester, missed), greaterThanOrEqualTo(4.5));
+    });
+  }
 
   group('schedule (review regressions)', () {
     testWidgets('updates when a task changes after the page is open', (

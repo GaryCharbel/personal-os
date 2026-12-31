@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
@@ -172,6 +173,74 @@ void main() {
           contrastBehind(tester, find.byKey(const Key('focus-clock-caption'))),
           greaterThanOrEqualTo(4.5),
           reason: 'the paused caption on its card',
+        );
+      });
+    }
+  }
+
+  testWidgets('the clock turns over on the whole second of the app clock, '
+      'as the top bar chip does', (tester) async {
+    await open(tester);
+    await tap(tester, 'focus-start');
+    // The app clock moves to 0.4 s into a second; the next tick shows it.
+    final start = clock;
+    clock = start.add(const Duration(seconds: 5, milliseconds: 400));
+    for (var i = 0; i < 1100 && face(tester) != '24:54'; i++) {
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+    expect(face(tester), '24:54');
+    // The next whole second is 0.6 s away: the clock turns over then, not a
+    // second after its last tick.
+    clock = start.add(const Duration(seconds: 7));
+    await tester.pump(const Duration(milliseconds: 590));
+    expect(face(tester), '24:54');
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(face(tester), '24:53');
+  });
+
+  for (final env in [LifeEnvironment.work, LifeEnvironment.personal]) {
+    // The default glass and none at all (the palest card).
+    for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+      testWidgets('the running timer’s pills read on its ${env.label} tint '
+          '(light theme, glass $glass)', (tester) async {
+        final s = await focus.start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: env,
+        );
+        await focus.addInterruption(s);
+        await open(
+          tester,
+          settings: AppSettings(
+            themeMode: AppThemeMode.light,
+            glassIntensity: glass,
+          ),
+        );
+        final card = find.byKey(const Key('focus-timer'));
+        final pills = tester
+            .widgetList<Pill>(
+              find.descendant(of: card, matching: find.byType(Pill)),
+            )
+            .map((p) => p.label)
+            .toList();
+        // The mode, the side, when it started and the interruption.
+        expect(pills, hasLength(4));
+        expect(pills.first, 'Pomodoro 25m');
+        expect(pills, contains(env.label));
+        // Against the card's own tint (as painted where each pill sits),
+        // the card and the pill's tint under every page glow at once.
+        for (final label in pills.skip(1)) {
+          expectReadablePill(tester, label, within: card);
+        }
+        // The mode's label (its icon is the accent itself, never darkened:
+        // tracked separately).
+        expect(
+          contrastBehind(
+            tester,
+            find.descendant(of: card, matching: find.text(pills.first)),
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: '"${pills.first}" text',
         );
       });
     }

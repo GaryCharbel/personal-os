@@ -405,7 +405,12 @@ class _Notes extends StatelessWidget {
               ),
             ),
             const SizedBox(width: Insets.sm),
-            Pill(label: '$count'),
+            // A section title on the page itself, not on a card.
+            Pill(
+              key: ValueKey('notes-count-${text.toLowerCase()}'),
+              label: '$count',
+              onCard: false,
+            ),
           ],
         ),
       ),

@@ -139,3 +139,12 @@ String clockFace(Duration d) {
   String two(int n) => n.toString().padLeft(2, '0');
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
 }
+
+/// How long from [now] to the next whole second of the clock: when a ticking
+/// clock should next redraw, so every clock on screen turns over together.
+/// On a boundary itself, a whole second (the face already shows it). Read
+/// from the sub-second part only, which no time zone offset changes.
+Duration untilNextSecond(DateTime now) {
+  final into = now.millisecond * 1000 + now.microsecond;
+  return Duration(microseconds: into == 0 ? 1000000 : 1000000 - into);
+}
