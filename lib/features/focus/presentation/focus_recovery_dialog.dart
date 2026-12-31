@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,13 +33,51 @@ Future<void> showFocusRecovery(
   container.read(focusRecoveryProvider.notifier).resolved();
 }
 
-class FocusRecoveryDialog extends ConsumerWidget {
+class FocusRecoveryDialog extends ConsumerStatefulWidget {
   const FocusRecoveryDialog({super.key, required this.prompt});
 
   final FocusRecoveryPrompt prompt;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FocusRecoveryDialog> createState() =>
+      _FocusRecoveryDialogState();
+}
+
+class _FocusRecoveryDialogState extends ConsumerState<FocusRecoveryDialog> {
+  /// Set for the block's end while the question is open, so the sentence
+  /// saying it ended appears at that moment.
+  Timer? _blockEnd;
+
+  FocusRecoveryPrompt get prompt => widget.prompt;
+
+  @override
+  void initState() {
+    super.initState();
+    _armBlockEnd();
+  }
+
+  /// One timer for the block's end, from the app clock; set again when it
+  /// fires early (the clock was set back).
+  void _armBlockEnd() {
+    final end = prompt.blockEndInGap;
+    if (end == null) return;
+    final now = ref.read(focusClockProvider)();
+    if (!end.isAfter(now)) return;
+    _blockEnd = Timer(end.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      _armBlockEnd();
+    });
+  }
+
+  @override
+  void dispose() {
+    _blockEnd?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
     final now = ref.watch(focusClockProvider)();

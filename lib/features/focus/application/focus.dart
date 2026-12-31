@@ -176,7 +176,16 @@ class FocusRecoveryPrompt {
   /// a session that was running (held by the question); a stopwatch has no
   /// block, and one the user paused stood still.
   bool blockEndedBy(DateTime now) {
-    if (!held) return false;
+    final end = blockEndInGap;
+    return end != null && !end.isAfter(now);
+  }
+
+  /// When the block reaches (or reached) its length if the time asked about
+  /// counts, as "Keep running" would have it; null when that isn't after
+  /// its last sign of life (it ended before, and was announced then), for a
+  /// stopwatch, and for a session the user paused.
+  DateTime? get blockEndInGap {
+    if (!held) return null;
     final s = entry.session;
     final end = blockEndsAt(
       mode: s.mode,
@@ -185,7 +194,7 @@ class FocusRecoveryPrompt {
       pausedSeconds: s.pausedSeconds,
       endedAt: s.endedAt,
     );
-    return end != null && end.isAfter(entry.lastActive) && !end.isAfter(now);
+    return end != null && end.isAfter(entry.lastActive) ? end : null;
   }
 
   /// What "Keep running" adds at [now]; zero for a session the user paused.

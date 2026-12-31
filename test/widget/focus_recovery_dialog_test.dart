@@ -164,6 +164,7 @@ void main() {
     FocusMode mode = FocusMode.pomodoro,
     int? minutes = 25,
     String? title,
+    bool paused = false,
     required DateTime last,
     required DateTime now,
     Size size = const Size(1440, 900),
@@ -181,7 +182,7 @@ void main() {
       env: LifeEnvironment.work,
     );
     clock = last;
-    await focus.heartbeat(id);
+    paused ? await focus.pause(id) : await focus.heartbeat(id);
     clock = now;
     await pumpPersonalOs(
       tester,
@@ -219,7 +220,7 @@ void main() {
     );
   });
 
-  testWidgets('an hour or more is said in hours and minutes', (tester) async {
+  testWidgets('under 2 hours it is said in minutes', (tester) async {
     await leftOpen(
       tester,
       mode: FocusMode.custom,
@@ -227,10 +228,7 @@ void main() {
       last: DateTime(2026, 5, 4, 9, 10),
       now: DateTime(2026, 5, 4, 13),
     );
-    expect(
-      blockEnded(tester),
-      'The 1-hour 30-minute block ended during this time.',
-    );
+    expect(blockEnded(tester), 'The 90-minute block ended during this time.');
   });
 
   testWidgets('not said when the block has not ended yet', (tester) async {
@@ -242,6 +240,52 @@ void main() {
       now: DateTime(2026, 5, 4, 9, 30),
     );
     expect(blockEnded(tester), isNull);
+  });
+
+  testWidgets('not said for a session paused before the gap (it stood '
+      'still)', (tester) async {
+    await leftOpen(
+      tester,
+      paused: true,
+      last: DateTime(2026, 5, 4, 9, 10),
+      now: DateTime(2026, 5, 4, 11),
+    );
+    expect(find.text('Keep it paused'), findsOneWidget);
+    expect(blockEnded(tester), isNull);
+  });
+
+  testWidgets('a block that ends while the question is open: said at that '
+      'moment', (tester) async {
+    // Asleep from 9:10 to 9:20; the 25 minutes end at 9:25, asked about.
+    await leftOpen(
+      tester,
+      last: DateTime(2026, 5, 4, 9, 10),
+      now: DateTime(2026, 5, 4, 9, 20),
+    );
+    expect(blockEnded(tester), isNull);
+    clock = DateTime(2026, 5, 4, 9, 24, 59);
+    await tester.pump(const Duration(minutes: 4, seconds: 59));
+    expect(blockEnded(tester), isNull);
+    clock = DateTime(2026, 5, 4, 9, 25);
+    await tester.pump(const Duration(seconds: 1));
+    expect(blockEnded(tester), 'The 25-minute block ended during this time.');
+    await tester.tap(find.byKey(const Key('focus-recovery-end')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('focus-recovery')), findsNothing);
+  });
+
+  testWidgets('closed before the end: its timer goes with it', (tester) async {
+    await leftOpen(
+      tester,
+      last: DateTime(2026, 5, 4, 9, 10),
+      now: DateTime(2026, 5, 4, 9, 20),
+    );
+    await tester.tap(find.byKey(const Key('focus-recovery-end')));
+    await settleApp(tester);
+    expect(find.byKey(const Key('focus-recovery')), findsNothing);
+    clock = DateTime(2026, 5, 4, 9, 30);
+    await tester.pump(const Duration(minutes: 10));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('not said when it ended before the last sign of life (it was '
