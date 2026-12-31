@@ -136,7 +136,13 @@ class AppShell extends ConsumerWidget {
     ref.listen(focusBlockEndProvider, (_, _) {});
     ref.listen(focusBlockAnnouncementsProvider, (_, done) {
       if (done == null) return;
-      Toast.successOn(ScaffoldMessenger.of(context), done.message, long: true);
+      // Set off by a timer, not by the user: it never takes down a toast
+      // whose Undo is still in reach, it waits behind it.
+      Toast.successQueued(
+        ScaffoldMessenger.of(context),
+        done.message,
+        long: true,
+      );
     });
     // A click on that notification: the Focus page.
     ref.listen(focusOpenRequestsProvider, (_, _) {

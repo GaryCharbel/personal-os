@@ -1464,6 +1464,26 @@ abstract final class Toast {
     );
   }
 
+  /// A success message nobody asked for just now (set off by a timer):
+  /// shown like [successOn], except that a toast with an action (Undo)
+  /// is never taken down for it. Then it waits its turn, after that one.
+  static void successQueued(
+    ScaffoldMessengerState messenger,
+    String message, {
+    bool long = false,
+  }) {
+    if (!messenger.mounted) return;
+    _present(
+      messenger,
+      message,
+      Icons.check_circle_rounded,
+      AppPalette.success,
+      null,
+      Duration(seconds: long ? 6 : 3),
+      queue: _hasAction[messenger] == true,
+    );
+  }
+
   /// [action]: a way to deal with it (e.g. Open where the thing went).
   static void errorOn(
     ScaffoldMessengerState messenger,
@@ -1500,8 +1520,9 @@ abstract final class Toast {
     IconData icon,
     Color color,
     SnackBarAction? action,
-    Duration duration,
-  ) {
+    Duration duration, {
+    bool queue = false,
+  }) {
     // A toast with an action (Undo) stays long enough to reach the button.
     final shownFor = action != null && duration < _actionDuration
         ? _actionDuration
@@ -1509,26 +1530,27 @@ abstract final class Toast {
     // Flutter 3.50 keeps every SnackBar with an action up until it's
     // dismissed. Toasts leave after their duration, except for screen-reader
     // and switch users, who keep the action until they get to it.
-    _hasAction[messenger] = action != null;
+    // [queue]: the toast showing (with its action) stays and still counts
+    // as the one on screen; this one follows it.
+    if (!queue) _hasAction[messenger] = action != null;
     final persist =
         action != null &&
         (MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          duration: shownFor,
-          persist: persist,
-          action: action,
-          content: Row(
-            children: [
-              Icon(icon, color: color, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message)),
-            ],
-          ),
+    if (!queue) messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: shownFor,
+        persist: persist,
+        action: action,
+        content: Row(
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: Text(message)),
+          ],
         ),
-      );
+      ),
+    );
   }
 }
 
