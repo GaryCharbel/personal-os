@@ -22,6 +22,31 @@ typedef MoneyTotal = ({
   int totalMinor,
 });
 
+/// One category's total in a period: everything of one [direction] in one
+/// [currency] on one side ([environment]) written under [category],
+/// added up by SQLite, and how many entries ([count]) that is. [category]
+/// is null for entries with no category (empty, or only spaces): they
+/// form their own group rather than being left out.
+typedef CategoryTotal = ({
+  LifeEnvironment environment,
+  MoneyDirection direction,
+  String currency,
+  String? category,
+  int totalMinor,
+  int count,
+});
+
+/// One calendar month's total: everything of one [direction] in one
+/// [currency] on one side ([environment]) on the days of [month]
+/// (yyyy-MM), added up by SQLite.
+typedef MonthTotal = ({
+  LifeEnvironment environment,
+  MoneyDirection direction,
+  String currency,
+  String month,
+  int totalMinor,
+});
+
 /// A category as it has been written, and how many transactions use it.
 typedef CategoryUse = ({String category, int uses});
 
@@ -135,6 +160,110 @@ class FinanceRepository {
           ),
       ],
     );
+  }
+
+  /// The same period's totals per category ([watchTotals]'s lines split
+  /// by category), added up in SQL: never across currencies, directions
+  /// or sides. Spaces around a category are ignored; capitals are kept
+  /// (merging spellings is the caller's, in Dart). Ordered by side (Work
+  /// first), currency, direction, then category with "no category" first.
+  /// A group's total must stay below 2^63 minor units (about 9,000 entries
+  /// of the largest amount kept); past that SQLite reports an overflow.
+  Stream<List<CategoryTotal>> watchCategoryTotals(
+    String fromDay,
+    String toDayExclusive,
+    LifeEnvironment? env,
+  ) {
+    final category = _t.category.trim();
+    final total = _t.amountMinor.sum();
+    final count = _t.id.count();
+    final q = _period(fromDay, toDayExclusive, env)
+      ..addColumns([
+        _t.environment,
+        _t.direction,
+        _t.currency,
+        category,
+        total,
+        count,
+      ])
+      ..groupBy([_t.environment, _t.direction, _t.currency, category])
+      ..orderBy([
+        OrderingTerm.desc(_t.environment),
+        OrderingTerm.asc(_t.currency),
+        OrderingTerm.asc(_t.direction),
+        OrderingTerm.asc(category),
+      ]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          (
+            environment: r.readWithConverter(_t.environment)!,
+            direction: r.readWithConverter(_t.direction)!,
+            currency: r.read(_t.currency)!,
+            category: switch (r.read(category)) {
+              null || '' => null,
+              final String c => c,
+            },
+            totalMinor: r.read(total) ?? 0,
+            count: r.read(count) ?? 0,
+          ),
+      ],
+    );
+  }
+
+  /// The totals per calendar month of the days from [fromDay] up to (not
+  /// including) [toDayExclusive], one line per side, direction, currency
+  /// and month (the yyyy-MM part of the day key), added up in SQL: never
+  /// across currencies, directions or sides. Months with nothing have no
+  /// line (the caller fills them in). Ordered by side (Work first),
+  /// currency, direction, then month. The overflow limit is
+  /// [watchCategoryTotals]'s.
+  Stream<List<MonthTotal>> watchMonthlyTotals(
+    String fromDay,
+    String toDayExclusive,
+    LifeEnvironment? env,
+  ) {
+    final month = _t.day.substr(1, 7);
+    final total = _t.amountMinor.sum();
+    final q = _period(fromDay, toDayExclusive, env)
+      ..addColumns([_t.environment, _t.direction, _t.currency, month, total])
+      ..groupBy([_t.environment, _t.direction, _t.currency, month])
+      ..orderBy([
+        OrderingTerm.desc(_t.environment),
+        OrderingTerm.asc(_t.currency),
+        OrderingTerm.asc(_t.direction),
+        OrderingTerm.asc(month),
+      ]);
+    return q.watch().map(
+      (rows) => [
+        for (final r in rows)
+          (
+            environment: r.readWithConverter(_t.environment)!,
+            direction: r.readWithConverter(_t.direction)!,
+            currency: r.read(_t.currency)!,
+            month: r.read(month)!,
+            totalMinor: r.read(total) ?? 0,
+          ),
+      ],
+    );
+  }
+
+  /// The live entries from [fromDay] up to (not including)
+  /// [toDayExclusive] on [env]'s side (both when null), for a total; the
+  /// side and day filter is what idx_transactions_env_day serves.
+  JoinedSelectStatement<$MoneyTransactionsTable, MoneyTransaction> _period(
+    String fromDay,
+    String toDayExclusive,
+    LifeEnvironment? env,
+  ) {
+    final q = _db.selectOnly(_t)
+      ..where(
+        _t.deletedAt.isNull() &
+            _t.day.isBiggerOrEqualValue(fromDay) &
+            _t.day.isSmallerThanValue(toDayExclusive),
+      );
+    if (env != null) q.where(_t.environment.equalsValue(env));
+    return q;
   }
 
   /// The categories used on [env]'s side (both when null), as written,
