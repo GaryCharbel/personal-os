@@ -46,10 +46,10 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
       : pomodoroMinutesFromJson(json['pomodoroMinutes']),
   workdayStartMinutes: json['workdayStartMinutes'] == null
       ? defaultWorkdayStartMinutes
-      : workdayStartFromJson(json['workdayStartMinutes']),
+      : workdayMinuteFromJson(json['workdayStartMinutes']),
   workdayEndMinutes: json['workdayEndMinutes'] == null
       ? defaultWorkdayEndMinutes
-      : workdayEndFromJson(json['workdayEndMinutes']),
+      : workdayMinuteFromJson(json['workdayEndMinutes']),
   aiEnabled: json['aiEnabled'] as bool? ?? false,
   aiModelId: aiModelIdFromJson(json['aiModelId']),
   aiWarnAtCents: json['aiWarnAtCents'] == null

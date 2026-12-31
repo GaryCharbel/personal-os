@@ -17,10 +17,13 @@ const lastMinuteOfDay = 24 * 60 - 1;
 /// Whether [minutes] is a time of day (00:00 to 23:59).
 bool isMinuteOfDay(int minutes) => minutes >= 0 && minutes <= lastMinuteOfDay;
 
-/// The working hours to use for a stored [start] and [end]: themselves
-/// when both are times of day and the end is after the start, else the
-/// default 09:00 to 18:00 (a settings file edited by hand can hold
-/// anything, and half of a pair can't be trusted on its own).
+/// The working hours to use for a stored [start] and [end]: the pair as it
+/// is only when BOTH are times of day and the end is after the start;
+/// otherwise BOTH defaults, 09:00 to 18:00. A settings file edited by hand
+/// can hold anything, and half of a pair can't be trusted on its own, so
+/// one bad half never pairs with a default. The stored settings keep the
+/// values as read (see workdayMinuteFromJson), so every reader of the pair
+/// must go through this function.
 ({int start, int end}) workdayHours(int start, int end) =>
     isMinuteOfDay(start) && isMinuteOfDay(end) && end > start
     ? (start: start, end: end)
