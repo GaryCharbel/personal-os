@@ -1,9 +1,10 @@
-/// The one place the app names Claude models and their prices. Nothing
-/// else may hard-code a model id or a price (a test scans `lib/` for model
-/// ids in Anthropic's old and new forms, `ModelPrices` built from numbers,
-/// and lines about a price or "per million" that hold an amount): the
-/// rest of the app asks [AiModelDefaults], and Settings › AI lets the user
-/// pick a model and correct a price without an update.
+/// The one place the app names Claude models and their prices: the rest
+/// of the app asks [AiModelDefaults], and Settings › AI lets the user pick
+/// a model and correct a price without an update. A test scans every other
+/// file in `lib/` for a model id in Anthropic's old and new forms, a call
+/// of the `ModelPrices` constructor (on one line or several), and a line
+/// about a price or "per million" that holds an amount. It can't catch a
+/// price written any other way, so keep them here.
 library;
 
 /// What a model costs per million tokens, in micro-dollars (millionths of

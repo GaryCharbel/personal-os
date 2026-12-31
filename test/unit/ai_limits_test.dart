@@ -84,6 +84,23 @@ void main() {
       ]) {
         expect(_modelIdOrPrice(line), isFalse, reason: line);
       }
+      // A constructor call spread over several lines is still one.
+      for (final source in [
+        'const p = ModelPrices(input: 1, output: 1, cacheWrite: 1, '
+            'cacheRead: 1);',
+        'final p = ModelPrices(\n  input: 3000000,\n  output: 15000000,\n'
+            '  cacheWrite: 3750000,\n  cacheRead: 300000,\n);',
+        'return ModelPrices (\n  input: a,\n);',
+      ]) {
+        expect(_constructsPrices(source), isTrue, reason: source);
+      }
+      for (final source in [
+        'final p = list.copyWith(input: 2);',
+        'final p = ModelPrices.fromJson(json);',
+        'final ModelPrices p = effectivePrices(model);',
+      ]) {
+        expect(_constructsPrices(source), isFalse, reason: source);
+      }
     });
 
     test('no other file in lib/ names a model id or writes down a price', () {
@@ -92,9 +109,13 @@ void main() {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final path = f.path.replaceAll(r'\', '/');
         if (path.endsWith('domain/models/ai_model_defaults.dart')) continue;
-        final lines = f.readAsLinesSync();
-        for (final (i, line) in lines.indexed) {
+        final source = f.readAsStringSync();
+        for (final (i, line) in source.split('\n').indexed) {
           if (_modelIdOrPrice(line)) offenders.add('$path:${i + 1}: $line');
+        }
+        // The whole file, so a call spread over several lines is caught.
+        if (_constructsPrices(source)) {
+          offenders.add('$path: builds ModelPrices( itself');
         }
       }
       expect(offenders, isEmpty);
@@ -304,9 +325,9 @@ void main() {
 
 /// A model id in any of Anthropic's forms (claude-sonnet-5-6,
 /// claude-3-5-sonnet-20241022, claude-2.1, claude-instant-1.2), a
-/// ModelPrices built from literals, or a price written down: a line that
-/// talks about a price or "per million" and holds a dollar amount or a
-/// number of four digits or more.
+/// ModelPrices built from literals on one line, or a price written down: a
+/// line that talks about a price or "per million" and holds a dollar
+/// amount or a number of four digits or more.
 bool _modelIdOrPrice(String line) {
   final id = RegExp(
     r'claude-(?:(?:haiku|sonnet|opus|fable|mythos)-[0-9]|[0-9]+(?:[-.][0-9]+)*'
@@ -314,7 +335,7 @@ bool _modelIdOrPrice(String line) {
     caseSensitive: false,
   );
   final literalPrices = RegExp(r'ModelPrices\(\s*input:\s*[0-9]');
-  final aboutPrice = RegExp(r'price|per[ -_]?million', caseSensitive: false);
+  final aboutPrice = RegExp(r'price|per[ _-]?million', caseSensitive: false);
   final amount = RegExp(
     r'\$(?:[1-9][0-9,]*(?:\.[0-9]+)?|0\.[0-9]+)|\b[0-9][0-9_]{3,}\b',
   );
@@ -322,3 +343,9 @@ bool _modelIdOrPrice(String line) {
       literalPrices.hasMatch(line) ||
       (aboutPrice.hasMatch(line) && amount.hasMatch(line));
 }
+
+/// Whether [source] (a whole file) calls the `ModelPrices` constructor,
+/// on one line or spread over several. Outside the one place, prices are
+/// derived from the defaults with `copyWith`, never built anew.
+bool _constructsPrices(String source) =>
+    RegExp(r'\bModelPrices\s*\(').hasMatch(source);
