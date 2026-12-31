@@ -1,15 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/key_store_errors.dart';
+import 'package:personal_os/features/assistant/application/ai_settings.dart';
 import 'package:personal_os/features/settings/sections/ai_section.dart';
 import 'package:personal_os/services/ai/anthropic_client.dart';
 import 'package:personal_os/services/ai/secret_store.dart';
@@ -146,33 +150,262 @@ void main() {
     expect(store.writes, 0);
   });
 
-  testWidgets('Replace swaps the key; Cancel keeps the old one', (
+  testWidgets('a saved key is locked: no Replace, only Delete and the test', (
+    tester,
+  ) async {
+    store.value = sampleKey;
+    await open(tester, settings: const AppSettings(aiEnabled: true));
+    expect(byKey('ai-key-masked'), findsOneWidget);
+    expect(byKey('ai-key-replace'), findsNothing);
+    expect(find.text('Replace'), findsNothing);
+    expect(byKey('ai-key-field'), findsNothing);
+    expect(byKey('ai-key-delete'), findsOneWidget);
+    expect(testEnabled(tester), isTrue);
+    final tip = tester.widget<Tooltip>(
+      find.ancestor(of: byKey('ai-key-masked'), matching: find.byType(Tooltip)),
+    );
+    expect(tip.message, contains('Locked'));
+    expect(tip.message, contains('delete'));
+  });
+
+  testWidgets('saving over a saved key is refused and the key is kept', (
     tester,
   ) async {
     store.value = sampleKey;
     await open(tester);
-    expect(byKey('ai-key-masked'), findsOneWidget);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AiSection)),
+    );
+    final saved = await tester.runAsync(
+      () => container.read(savedKeyProvider.notifier).save(otherKey),
+    );
+    expect(saved, isFalse);
+    expect(store.value, sampleKey);
+    expect(store.writes, 0);
 
-    await tester.tap(byKey('ai-key-replace'));
+    // Through the user-facing action: refused with what to do.
+    final ok = await tester.runAsync(
+      () => AiSettingsActions.of(
+        tester.element(find.byType(AiSection)),
+      ).saveKey(otherKey),
+    );
+    await settleApp(tester);
+    expect(ok, isFalse);
+    expect(store.value, sampleKey);
+    expect(store.writes, 0);
+    expect(find.text(keyAlreadySavedMessage), findsOneWidget);
+    expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
+  });
+
+  testWidgets('a locked keyring while checking for a saved key: nothing is '
+      'written over it, and the error says what to do', (tester) async {
+    await open(tester);
+    expect(byKey('ai-key-field'), findsOneWidget);
+    // Saved elsewhere since the page loaded; now the keyring won't answer.
+    store
+      ..value = sampleKey
+      ..failingRead = const SecretStoreException(KeyStoreFailure.locked);
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.writes, 0);
+    expect(store.value, sampleKey);
+    expect(
+      find.text(
+        "The system keyring is locked or not running, so the app couldn't "
+        'check for a saved key and the new key was not saved. Unlock it, '
+        'then try again.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Windows cleared a key it could not decrypt while checking: '
+      'the new key is saved', (tester) async {
+    await open(tester, platform: KeyStorePlatform.windows);
+    expect(byKey('ai-key-field'), findsOneWidget);
+    store
+      ..value = sampleKey
+      ..failingRead = const SecretStoreException(KeyStoreFailure.undecryptable);
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.writes, 1);
+    expect(store.value, otherKey);
+    expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0002'));
+  });
+
+  testWidgets('a second save while one is still writing is refused, even '
+      'after Settings was closed and opened again', (tester) async {
+    await open(tester);
+    final gate = Completer<void>();
+    store.writeGate = gate;
+    await typeKey(tester, sampleKey);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    final router = GoRouter.of(tester.element(find.byType(AppShell)));
+    router.go('/tasks');
+    await settleApp(tester);
+    expect(find.byType(AiSection), findsNothing);
+    router.go('/settings?tab=ai');
     await settleApp(tester);
     expect(byKey('ai-key-field'), findsOneWidget);
-    await typeKey(tester, otherKey);
-    await tester.tap(byKey('ai-key-cancel'));
+    expect(store.writes, 0, reason: 'the first save is still writing');
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AiSection)),
+    );
+    final second = container.read(savedKeyProvider.notifier).save(otherKey);
+
+    gate.complete();
     await settleApp(tester);
+    expect(await tester.runAsync(() => second), isFalse);
+    expect(store.writes, 1);
     expect(store.value, sampleKey);
     expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
-    expect(
-      Focus.of(tester.element(find.text('Replace'))).hasPrimaryFocus,
-      isTrue,
-      reason: 'Cancel leaves focus on Replace',
-    );
+  });
 
-    await tester.tap(byKey('ai-key-replace'));
+  testWidgets('a save refused because a key was saved meanwhile: the typed '
+      'key is dropped and focus lands on Delete', (tester) async {
+    await open(tester);
+    // Saved elsewhere since the page loaded.
+    store.value = sampleKey;
+    await tester.tap(byKey('ai-key-field'));
+    await typeKey(tester, otherKey);
+    await submit(tester);
+    expect(store.writes, 0);
+    expect(find.text(keyAlreadySavedMessage), findsOneWidget);
+    expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0001'));
+    final delete = Focus.of(
+      tester.element(
+        find.descendant(
+          of: byKey('ai-key-delete'),
+          matching: find.text('Delete'),
+        ),
+      ),
+    );
+    expect(delete.hasPrimaryFocus, isTrue, reason: 'focus moves to Delete');
+
+    await tester.tap(byKey('ai-key-delete'));
     await settleApp(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Delete'),
+      ),
+    );
+    await settleApp(tester);
+    expect(store.value, isNull);
+    expect(
+      tester.widget<TextField>(byKey('ai-key-field')).controller!.text,
+      isEmpty,
+      reason: 'the refused key is not kept',
+    );
+  });
+
+  testWidgets('to change the key: delete it, then paste the new one', (
+    tester,
+  ) async {
+    store.value = sampleKey;
+    await open(tester);
+    await tester.tap(byKey('ai-key-delete'));
+    await settleApp(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Delete'),
+      ),
+    );
+    await settleApp(tester);
+    expect(store.value, isNull);
     await typeKey(tester, otherKey);
     await submit(tester);
     expect(store.value, otherKey);
     expect(tester.widget<Text>(byKey('ai-key-masked')).data, endsWith('0002'));
+    expect(byKey('ai-key-field'), findsNothing);
+  });
+
+  testWidgets('keyboard only: Delete is reached by Tab, its dialog opens on '
+      'Cancel, and focus lands on the key field afterwards', (tester) async {
+    store.value = sampleKey;
+    await open(tester, settings: const AppSettings(aiEnabled: true));
+    final delete = Focus.of(
+      tester.element(
+        find.descendant(
+          of: byKey('ai-key-delete'),
+          matching: find.text('Delete'),
+        ),
+      ),
+    );
+    final test = Focus.of(tester.element(find.text('Test connection')));
+    // Tab from the switch: Delete comes before the test, and nothing in the
+    // locked key area besides Delete takes focus (the masked key is text).
+    final sw = Focus.of(
+      tester.element(
+        find
+            .descendant(
+              of: find.descendant(
+                of: byKey('ai-enabled'),
+                matching: find.byType(Switch),
+              ),
+              matching: find.byType(CustomPaint),
+            )
+            .first,
+      ),
+    );
+    sw.requestFocus();
+    await tester.pump();
+    final order = <String>[];
+    for (var i = 0; i < 12 && !test.hasPrimaryFocus; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final now = FocusManager.instance.primaryFocus!;
+      order.add(
+        now == delete
+            ? 'delete'
+            : now == test
+            ? 'test'
+            : now.debugLabel ?? 'other',
+      );
+    }
+    expect(order, contains('delete'));
+    expect(order.last, 'test', reason: '$order');
+    expect(order.indexOf('delete'), lessThan(order.indexOf('test')));
+    expect(
+      order.where((o) => o.contains('key')),
+      isEmpty,
+      reason: 'no field or Replace in the locked area: $order',
+    );
+
+    delete.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    expect(find.text('Delete the API key?'), findsOneWidget);
+    final cancel = Focus.of(
+      tester.element(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      ),
+    );
+    expect(cancel.hasPrimaryFocus, isTrue, reason: 'Cancel is focused');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settleApp(tester);
+    expect(store.value, sampleKey);
+
+    delete.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    expect(store.value, isNull);
+    expect(find.textContaining('Undo'), findsNothing, reason: 'no Undo');
+    final field = tester.widget<TextField>(byKey('ai-key-field'));
+    expect(field.focusNode!.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('Delete asks first, then forgets the key', (tester) async {
@@ -334,7 +567,7 @@ void main() {
         find.textContaining('did not accept this API key'),
         findsOneWidget,
       );
-      expect(find.textContaining('replace it here'), findsOneWidget);
+      expect(find.textContaining('delete it here'), findsOneWidget);
     });
 
     testWidgets('offline: says it could not reach Anthropic', (tester) async {
@@ -366,27 +599,35 @@ void main() {
       expect(api.requests, hasLength(1));
     });
 
-    testWidgets('a result about a key that was replaced meanwhile is dropped', (
-      tester,
-    ) async {
-      store.value = sampleKey;
-      await open(tester, settings: on);
-      api.hang();
-      await tester.tap(byKey('ai-test'));
-      await tester.pump();
-      await tester.tap(byKey('ai-key-replace'));
-      await settleApp(tester);
-      await typeKey(tester, otherKey);
-      await submit(tester);
-      expect(status('Not tested'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 16));
-      await settleApp(tester);
-      expect(
-        status('Not tested'),
-        findsOneWidget,
-        reason: 'old result dropped',
-      );
-    });
+    testWidgets(
+      'a result about a key that was deleted and re-entered meanwhile is dropped',
+      (tester) async {
+        store.value = sampleKey;
+        await open(tester, settings: on);
+        api.hang();
+        await tester.tap(byKey('ai-test'));
+        await tester.pump();
+        await tester.tap(byKey('ai-key-delete'));
+        await settleApp(tester);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, 'Delete'),
+          ),
+        );
+        await settleApp(tester);
+        await typeKey(tester, otherKey);
+        await submit(tester);
+        expect(status('Not tested'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 16));
+        await settleApp(tester);
+        expect(
+          status('Not tested'),
+          findsOneWidget,
+          reason: 'old result dropped',
+        );
+      },
+    );
   });
 
   testWidgets('a locked keyring: an actionable error, and Try again', (
@@ -460,21 +701,25 @@ void main() {
     expect(byKey('ai-key-cleared'), findsNothing);
   });
 
-  testWidgets('a screen reader hears the end of the key, not the dots', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    store.value = sampleKey;
-    await open(tester);
-    expect(find.bySemanticsLabel('Saved key ending in 0001'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp('•')), findsNothing);
-    expect(
-      tester.widget<Text>(byKey('ai-key-masked')).data,
-      contains('••••'),
-      reason: 'the visible text keeps its dots',
-    );
-    semantics.dispose();
-  });
+  testWidgets(
+    'a screen reader hears the end of the key and that it is locked, not the dots',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      store.value = sampleKey;
+      await open(tester);
+      expect(
+        find.bySemanticsLabel('Saved key ending in 0001. $keyLockedHint'),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(RegExp('•')), findsNothing);
+      expect(
+        tester.widget<Text>(byKey('ai-key-masked')).data,
+        contains('••••'),
+        reason: 'the visible text keeps its dots',
+      );
+      semantics.dispose();
+    },
+  );
 
   testWidgets('keyboard only: paste, Enter saves and focuses the test, '
       'Enter tests', (tester) async {
@@ -519,10 +764,18 @@ void main() {
         expect(find.textContaining('because of billing'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // and the entry form, with its warning, when replacing
-        await tester.ensureVisible(byKey('ai-key-replace'));
-        await tester.tap(byKey('ai-key-replace'));
+        // and the entry form, with its warning, once the key is deleted
+        await tester.ensureVisible(byKey('ai-key-delete'));
+        await tester.tap(byKey('ai-key-delete'));
         await settleApp(tester);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, 'Delete'),
+          ),
+        );
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
         await typeKey(tester, otherKey);
         expect(tester.takeException(), isNull);
       });

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../calendar/presentation/event_editor.dart';
@@ -83,7 +84,7 @@ Future<bool> showOrganise(
   switch (kind) {
     case OrganiseKind.note:
       final actions = NoteActions.of(context);
-      await showDialog<void>(
+      await showAppDialog<void>(
         context: navigator.context,
         // A click outside doesn't throw away what was typed.
         barrierDismissible: false,
@@ -97,7 +98,7 @@ Future<bool> showOrganise(
       );
     case OrganiseKind.reminder:
       final actions = ReminderActions.of(context);
-      await showDialog<void>(
+      await showAppDialog<void>(
         context: navigator.context,
         // A click outside doesn't throw away what was changed (it asks).
         barrierDismissible: false,
@@ -111,7 +112,7 @@ Future<bool> showOrganise(
         ),
       );
     case OrganiseKind.event:
-      await showDialog<void>(
+      await showAppDialog<void>(
         context: navigator.context,
         barrierDismissible: false,
         builder: (_) => EventEditor(

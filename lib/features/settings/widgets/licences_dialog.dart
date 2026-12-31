@@ -6,14 +6,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../application/licences.dart';
 
 /// Opens the licences of the app and of everything it includes. For reading
 /// only: there is nothing to accept.
-Future<void> showLicences(BuildContext context) =>
-    showDialog<void>(context: context, builder: (_) => const LicencesDialog());
+Future<void> showLicences(BuildContext context) => showAppDialog<void>(
+  context: context,
+  builder: (_) => const LicencesDialog(),
+);
 
 /// Packages on the left, the chosen one's licences on the right. Type to
 /// find a package, Up and Down choose, Page Up and Page Down read, Esc
