@@ -26,6 +26,16 @@ class EventOccurrence {
   Duration get duration => end.difference(start);
 }
 
+/// Why [EventRepository.createBlocks] left a time block out.
+enum BlockSkip {
+  /// Its task is gone or deleted.
+  taskGone,
+
+  /// Its task already has an event in the window (an earlier block, or one
+  /// made by hand).
+  alreadyOnCalendar,
+}
+
 class EventRepository {
   EventRepository(this._db, this._activity, {ReminderRepository? reminders})
     : _reminders = reminders;
@@ -336,12 +346,16 @@ class EventRepository {
   /// one made by hand) is left out too, so approving twice adds nothing
   /// more. A title longer than [maxTitle] is cut to fit.
   ///
+  /// Each block left out is reported to [onSkipped] with its task's id and
+  /// why, so the caller can say so.
+  ///
   /// Throws [ArgumentError] (and saves nothing) when a block doesn't end
   /// after it starts or names no task. Returns the events as saved, for
   /// [purgeBlocks].
   Future<List<Event>> createBlocks(
     List<EventsCompanion> blocks, {
     ({DateTime from, DateTime to})? skipLinkedIn,
+    void Function(String taskId, BlockSkip why)? onSkipped,
   }) => _db.transaction(() async {
     final made = <Event>[];
     final linked = <String>{};
@@ -357,10 +371,14 @@ class EventRepository {
       final task = await (_db.select(
         _db.tasks,
       )..where((t) => t.id.equals(taskId))).getSingleOrNull();
-      if (task == null || task.deletedAt != null) continue;
+      if (task == null || task.deletedAt != null) {
+        onSkipped?.call(taskId, BlockSkip.taskGone);
+        continue;
+      }
       if (skipLinkedIn != null &&
           (linked.contains(taskId) ||
               await _hasEventIn(taskId, skipLinkedIn.from, skipLinkedIn.to))) {
+        onSkipped?.call(taskId, BlockSkip.alreadyOnCalendar);
         continue;
       }
       final title = _fitTitle(
@@ -397,7 +415,8 @@ class EventRepository {
   });
 
   /// Whether task [taskId] has an event (not deleted) with an occurrence
-  /// in [from, to) (local times).
+  /// overlapping [from, to) (local times). One on an earlier day doesn't
+  /// count: a task carried over from yesterday gets today's block.
   Future<bool> _hasEventIn(String taskId, DateTime from, DateTime to) async {
     final rows =
         await (_db.select(_e)..where(
@@ -407,7 +426,13 @@ class EventRepository {
                   e.startAt.isSmallerThanValue(to),
             ))
             .get();
-    return expand(rows, from, to).isNotEmpty;
+    // [expand] gives a one-off event as it is, wherever it falls: only an
+    // occurrence that overlaps the window counts (as in [watchRange]).
+    return expand(
+      rows,
+      from,
+      to,
+    ).any((o) => o.end.isAfter(from) && o.start.isBefore(to));
   }
 
   /// [title] trimmed and cut to [maxTitle] UTF-16 units, never through

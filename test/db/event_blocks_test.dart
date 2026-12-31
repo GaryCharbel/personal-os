@@ -7,6 +7,7 @@ import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_reminder_sync.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/test_db.dart';
 
@@ -130,12 +131,18 @@ void main() {
         environment: LifeEnvironment.work,
       );
       await tasks.softDelete([deleted]);
+      final skipped = <String, BlockSkip>{};
       final made = await events.createBlocks([
         block(kept, 'Kept', at(9), 30),
         block(deleted, 'Deleted', at(10), 30),
         block('no-such-task', 'Gone', at(11), 30),
-      ]);
+      ], onSkipped: (id, why) => skipped[id] = why);
       expect(made.map((e) => e.taskId), [kept]);
+      // Each block left out is reported, with why.
+      expect(skipped, {
+        deleted: BlockSkip.taskGone,
+        'no-such-task': BlockSkip.taskGone,
+      });
       expect(await all(), hasLength(1));
     });
 
@@ -198,6 +205,80 @@ void main() {
         block(deleted, 'Deleted one', at(11), 30),
       ], skipLinkedIn: window);
       expect(made.map((e) => e.taskId), unorderedEquals([other, deleted]));
+    });
+
+    group('an event on another day', () {
+      Future<String> task() => tasks.create(
+        title: 'Carried over',
+        environment: LifeEnvironment.work,
+      );
+
+      Future<List<Event>> approve(String t) => events.createBlocks([
+        block(t, 'Carried over', at(9), 60),
+      ], skipLinkedIn: window);
+
+      test(
+        'yesterday’s block for the same task does not stop today’s',
+        () async {
+          final t = await task();
+          await events.create(
+            title: 'Carried over',
+            environment: LifeEnvironment.work,
+            startAt: DateTime(2026, 3, 30, 9),
+            endAt: DateTime(2026, 3, 30, 10),
+            taskId: t,
+          );
+          expect(await approve(t), hasLength(1));
+        },
+      );
+
+      test('an event last month does not either', () async {
+        final t = await task();
+        await events.create(
+          title: 'Carried over',
+          environment: LifeEnvironment.work,
+          startAt: DateTime(2026, 2, 27, 14),
+          endAt: DateTime(2026, 2, 27, 15),
+          taskId: t,
+        );
+        expect(await approve(t), hasLength(1));
+      });
+
+      test('a repeating series with an occurrence today stops it', () async {
+        final t = await task();
+        final skipped = <String, BlockSkip>{};
+        await events.create(
+          title: 'Daily check-in',
+          environment: LifeEnvironment.work,
+          startAt: DateTime(2026, 3, 2, 16),
+          endAt: DateTime(2026, 3, 2, 16, 30),
+          recurrence: RecurrenceRule.daily,
+          taskId: t,
+        );
+        final made = await events.createBlocks(
+          [block(t, 'Carried over', at(9), 60)],
+          skipLinkedIn: window,
+          onSkipped: (id, why) => skipped[id] = why,
+        );
+        expect(made, isEmpty);
+        expect(skipped, {t: BlockSkip.alreadyOnCalendar});
+      });
+
+      test('a repeating series with no occurrence today does not', () async {
+        final t = await task();
+        await events.create(
+          title: 'Weekly on Mondays',
+          environment: LifeEnvironment.work,
+          // Monday 2 March: every Monday, and the 31st is a Tuesday.
+          startAt: DateTime(2026, 3, 2, 16),
+          endAt: DateTime(2026, 3, 2, 17),
+          recurrence: const RecurrenceRule(
+            frequency: RecurrenceFrequency.weekly,
+          ),
+          taskId: t,
+        );
+        expect(await approve(t), hasLength(1));
+      });
     });
 
     test('a title longer than an event allows is cut to fit', () async {
