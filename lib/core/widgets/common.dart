@@ -1145,19 +1145,71 @@ class Pill extends StatelessWidget {
     this.icon,
     this.onTap,
     this.semanticLabel,
+    this.onCard = true,
   });
   final String label;
   final Color? color;
 
-  /// The label's and icon's colour when [color] is too pale to read as
-  /// small text on its own tint (the warning amber in the light theme:
-  /// pass `AppPalette.warningText`). Defaults to [color].
+  /// Whether the pill sits on a card (the usual place) or straight on the
+  /// page, which the label's colour is worked out against (see
+  /// [labelColor]).
+  final bool onCard;
+
+  /// The label's and icon's colour instead of [color]: for an icon that
+  /// must read too (the label alone is darkened to read on its own, see
+  /// [labelColor]). Defaults to [color].
   final Color? textColor;
   final IconData? icon;
   final VoidCallback? onTap;
 
   /// For a pill with [onTap]: what a screen reader calls the button.
   final String? semanticLabel;
+
+  /// The label colour for [fg] on a pill tinted [tint]. Dark theme: [fg]
+  /// lightened toward white. Light theme: [fg] darkened within its own hue
+  /// and saturation (a red label stays a bold red, never a greyed brown;
+  /// a grey stays grey), only as far as it takes to read at 4.5:1 on the
+  /// tint over a card ([onCard], the default) or straight over the page
+  /// (`onCard: false`) at the current glass setting, under every page glow
+  /// at full strength (darker than anywhere it sits). A card tinted
+  /// [cardAccent] (see [GlassCard.accent]) counts that tint as strong as
+  /// the card paints it anywhere. Worked out once per colour, card tint and
+  /// setting, then remembered.
+  static Color labelColor(
+    Color fg, {
+    required Color tint,
+    required GlassTokens g,
+    bool onCard = true,
+    Color? cardAccent,
+  }) {
+    if (g.isDark) return Color.lerp(fg, Colors.white, 0.35)!;
+    var behind = g.background;
+    for (final glow in AmbientBackground.glows(g)) {
+      behind = Color.alphaBlend(glow.color, behind);
+    }
+    // (a card's tint only counts on a card)
+    final accent = onCard ? cardAccent : null;
+    if (onCard) behind = Color.alphaBlend(g.surface, behind);
+    if (accent != null) {
+      behind = Color.alphaBlend(
+        accent.withValues(alpha: GlassCard.accentStrength),
+        behind,
+      );
+    }
+    behind = Color.alphaBlend(tint.withValues(alpha: 0.14), behind);
+    // (a few dozen colours at most, but the glass slider makes a new card
+    // colour at every step while it is dragged)
+    if (_labels.length > 256) _labels.clear();
+    return _labels.putIfAbsent((
+      fg,
+      behind,
+      accent,
+    ), () => darkenedToRead(fg, behind));
+  }
+
+  /// Labels by colour, what is behind them and the card's tint (the tint is
+  /// already in what is behind; keyed on too so two tints never share).
+  static final _labels = <(Color, Color, Color?), Color>{};
 
   @override
   Widget build(BuildContext context) {
@@ -1185,7 +1237,13 @@ class Pill extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.text.labelSmall?.copyWith(
-                color: g.isDark ? Color.lerp(fg, Colors.white, 0.35) : fg,
+                color: labelColor(
+                  fg,
+                  tint: c,
+                  g: g,
+                  onCard: onCard,
+                  cardAccent: onCard ? GlassCard.accentOf(context) : null,
+                ),
                 letterSpacing: 0.2,
               ),
             ),

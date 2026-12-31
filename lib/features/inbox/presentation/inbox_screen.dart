@@ -172,6 +172,7 @@ class _InboxScreenState extends ConsumerState<InboxScreen> {
                       child: Pill(
                         key: const Key('inbox-count'),
                         label: '$count',
+                        onCard: false,
                       ),
                     ),
                   Tooltip(
