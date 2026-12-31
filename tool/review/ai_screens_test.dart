@@ -375,6 +375,36 @@ Future<void> main() async {
           await shot('14_near_limit_ai_off');
         },
       );
+      frames(
+        '${name}_after_today',
+        size,
+        mode,
+        key: sampleKey,
+        on: true,
+        usage: [
+          (DateTime(2027, 1, 6, 11), 3410000, AiUsageStatus.ok),
+          // Written while the PC clock said February.
+          (DateTime(2027, 2, 14, 9), 1260000, AiUsageStatus.ok),
+        ],
+        body: (t, shot) async {
+          await t.ensureVisible(find.byKey(const Key('ai-limit-group')));
+          await shot('15_recorded_after_today');
+          if (label == 'min_1100') {
+            t.platformDispatcher.textScaleFactorTestValue = 2;
+            await t.pump();
+            await t.ensureVisible(find.byKey(const Key('ai-future-move')));
+            await t.ensureVisible(find.byKey(const Key('ai-month-spend')));
+            await shot('16_large_text');
+            t.platformDispatcher.clearTextScaleFactorTestValue();
+            await t.pump();
+          }
+          await t.ensureVisible(find.byKey(const Key('ai-future-move')));
+          await t.tap(find.byKey(const Key('ai-future-move')));
+          await shot('17_move_to_today_confirm');
+          await t.tap(find.widgetWithText(FilledButton, 'Move to today'));
+          await shot('18_moved');
+        },
+      );
     }
   }
 }

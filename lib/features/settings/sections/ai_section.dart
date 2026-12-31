@@ -14,9 +14,8 @@ import 'ai_spend_groups.dart';
 /// Settings › AI: the switch that lets the app talk to Anthropic, the API
 /// key (kept in the system's key store, shown masked and locked until it's
 /// deleted), the connection test, then the model, spend limits and prices
-/// ([AiSpendGroups]). With AI off nothing is sent, so the test and the
-/// other controls wait for
-/// the switch.
+/// ([AiSpendGroups]). With AI off nothing is sent, so the test and the other
+/// controls wait for the switch.
 class AiSection extends ConsumerStatefulWidget {
   const AiSection({super.key});
 

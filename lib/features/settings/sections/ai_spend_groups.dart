@@ -29,12 +29,29 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
   /// Whether the Prices area is unfolded.
   bool _showPrices = false;
 
+  final _warnFocus = FocusNode(debugLabel: 'ai-warn-at');
+  final _pricesToggleFocus = FocusNode(debugLabel: 'ai-prices-toggle');
+
+  @override
+  void dispose() {
+    _warnFocus.dispose();
+    _pricesToggleFocus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(settingsProvider);
     final enabled = s.aiEnabled;
     final model = ref.watch(aiModelProvider);
     final limits = ref.watch(aiLimitsProvider);
+    // What the store holds, for the fields to say when the value in force
+    // (kept after a failed save) isn't saved yet.
+    final stored = ref.watch(storedSettingsProvider);
+    final storedLimits = AiLimits.of(
+      warnAtCents: stored.aiWarnAtCents,
+      stopAtCents: stored.aiStopAtCents,
+    );
     final actions = AiSettingsActions.of(context);
     final options = [
       for (final m in AiModelDefaults.models)
@@ -102,7 +119,13 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
           children: [
             SettingRow(
               label: 'This month so far',
-              control: _MonthSpendMeter(limits: limits),
+              control: _MonthSpendMeter(
+                limits: limits,
+                // The next control: Warn at, or (while AI is off and the
+                // fields wait) the Prices toggle.
+                onMoving: () =>
+                    (enabled ? _warnFocus : _pricesToggleFocus).requestFocus(),
+              ),
             ),
             SettingRow(
               label: 'Warn at',
@@ -111,9 +134,11 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                   'amount. It must be below Stop at.',
               control: _CommitField<int>(
                 fieldKey: const Key('ai-warn-at'),
+                focusNode: _warnFocus,
                 label: 'Warn at',
                 enabled: enabled,
                 current: limits.warnAtCents,
+                stored: storedLimits.warnAtCents,
                 format: _dollarsText,
                 parse: (t) =>
                     parseWarnAmount(t, stopCents: limits.stopAtCents).cents,
@@ -134,6 +159,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Stop at',
                 enabled: enabled,
                 current: limits.stopAtCents,
+                stored: storedLimits.stopAtCents,
                 format: _dollarsText,
                 parse: (t) => parseStopAmount(t).cents,
                 error: (t) => parseStopAmount(t).error,
@@ -158,6 +184,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Max reply length',
                 enabled: enabled,
                 current: s.aiMaxOutputTokens,
+                stored: stored.aiMaxOutputTokens,
                 format: (v) => '$v',
                 parse: parseMaxOutputTokens,
                 error: (t) => parseMaxOutputTokens(t) == null
@@ -179,6 +206,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Timeout',
                 enabled: enabled,
                 current: s.aiTimeoutSeconds,
+                stored: stored.aiTimeoutSeconds,
                 format: (v) => '$v',
                 parse: parseTimeoutSeconds,
                 error: (t) => parseTimeoutSeconds(t) == null
@@ -202,6 +230,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
               'price.',
           trailing: TextButton.icon(
             key: const Key('ai-prices-toggle'),
+            focusNode: _pricesToggleFocus,
             onPressed: () => setState(() => _showPrices = !_showPrices),
             icon: Icon(
               _showPrices
@@ -230,6 +259,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                   key: Key('ai-prices-${m.id}'),
                   model: m,
                   prices: effectivePrices(m, s.aiPriceOverrides),
+                  storedPrices: effectivePrices(m, stored.aiPriceOverrides),
                   longPrices: _longPrices(m, s.aiPriceOverrides),
                   corrected: s.aiPriceOverrides.containsKey(m.id),
                   enabled: enabled,
@@ -384,16 +414,26 @@ String _thousands(int n) {
 /// "$12.34 of $50.00" in bold over a meter that turns amber at the warn
 /// amount and red at the stop amount.
 class _MonthSpendMeter extends ConsumerWidget {
-  const _MonthSpendMeter({required this.limits});
+  const _MonthSpendMeter({required this.limits, required this.onMoving});
 
   final AiLimits limits;
+
+  /// See [_FutureSpendNote.onMoving].
+  final VoidCallback onMoving;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final spend = ref.watch(monthSpendProvider);
     return switch (spend) {
-      AsyncData(:final value) => _meter(context, value),
+      AsyncData(:final value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _meter(context, value),
+          _FutureSpendNote(onMoving: onMoving),
+        ],
+      ),
       AsyncError() => Row(
         key: const Key('ai-month-error'),
         mainAxisSize: MainAxisSize.min,
@@ -520,6 +560,105 @@ class _MonthSpendMeter extends ConsumerWidget {
   }
 }
 
+/// Under the meter, only when some of the spend is dated after today (the
+/// PC's clock was ahead): how much, and a button that dates it now after
+/// asking. While the amount loads or can't be read, nothing shows: the
+/// meter above already counts it either way.
+class _FutureSpendNote extends ConsumerStatefulWidget {
+  const _FutureSpendNote({required this.onMoving});
+
+  /// Gives the keyboard to the control after the button, which goes away
+  /// once the spend is moved.
+  final VoidCallback onMoving;
+
+  @override
+  ConsumerState<_FutureSpendNote> createState() => _FutureSpendNoteState();
+}
+
+class _FutureSpendNoteState extends ConsumerState<_FutureSpendNote> {
+  final _buttonFocus = FocusNode(debugLabel: 'ai-future-move');
+
+  @override
+  void dispose() {
+    _buttonFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _move(int micros) async {
+    final actions = AiSettingsActions.of(context);
+    final amount = formatUsd(centsUp(micros));
+    final ok = await confirmAction(
+      context,
+      title: 'Move this spend to today?',
+      message:
+          'The $amount recorded with a date after today gets today’s date. '
+          'It still counts this month and stops counting from next month.',
+      confirmLabel: 'Move to today',
+      destructive: false,
+    );
+    if (!ok || !mounted) return;
+    // The button goes once the dates change: the keyboard moves on to
+    // the next control in the group now, and comes back if the move fails.
+    widget.onMoving();
+    final moved = await actions.moveFutureSpendToToday(micros);
+    if (!moved && mounted) _buttonFocus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final micros = ref.watch(futureSpendProvider).value ?? 0;
+    if (micros <= 0) return const SizedBox.shrink();
+    final g = context.glass;
+    final warn = AppPalette.warningText(isDark: g.isDark);
+    return SizedBox(
+      width: MediaQuery.textScalerOf(context).scale(260),
+      child: Padding(
+        padding: const EdgeInsets.only(top: Insets.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(Icons.schedule_rounded, size: 16, color: warn),
+                ),
+                const SizedBox(width: Insets.xs),
+                Expanded(
+                  child: Text(
+                    'Includes ${formatUsd(centsUp(micros))} recorded with a '
+                    'date after today (the PC clock was ahead).',
+                    key: const Key('ai-future-spend'),
+                    style: context.text.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: g.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Tooltip(
+              message:
+                  'Gives that spend today’s date. It still counts this month '
+                  'and stops counting from next month, instead of counting '
+                  'in every month until the date it was recorded with.',
+              child: TextButton.icon(
+                key: const Key('ai-future-move'),
+                focusNode: _buttonFocus,
+                onPressed: () => _move(micros),
+                icon: const Icon(Icons.event_available_rounded, size: 18),
+                label: const Text('Move to today'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// One model's four prices, each saved on its own, with Reset once any is
 /// corrected.
 class _PriceEditor extends StatelessWidget {
@@ -527,6 +666,7 @@ class _PriceEditor extends StatelessWidget {
     super.key,
     required this.model,
     required this.prices,
+    required this.storedPrices,
     required this.longPrices,
     required this.corrected,
     required this.enabled,
@@ -536,6 +676,10 @@ class _PriceEditor extends StatelessWidget {
 
   final AiModel model;
   final ModelPrices prices;
+
+  /// The prices the store holds, which differ from [prices] while a raise
+  /// whose save failed is kept in force.
+  final ModelPrices storedPrices;
 
   /// The long-prompt prices in force, for the models that have them.
   final ModelPrices? longPrices;
@@ -553,6 +697,7 @@ class _PriceEditor extends StatelessWidget {
       String label,
       String part,
       int value,
+      int stored,
       int list,
       ModelPrices Function(int v) change,
     ) => Column(
@@ -572,6 +717,7 @@ class _PriceEditor extends StatelessWidget {
           label: '${model.name} $label price per million tokens',
           enabled: enabled,
           current: value,
+          stored: stored,
           format: (v) => formatPerMillion(v).substring(1).replaceAll(',', ''),
           parse: (t) => parsePriceCorrection(t, listMicros: list).micros,
           error: (t) => parsePriceCorrection(t, listMicros: list).error,
@@ -637,6 +783,7 @@ class _PriceEditor extends StatelessWidget {
                 'Input',
                 'input',
                 prices.input,
+                storedPrices.input,
                 model.prices.input,
                 (v) => prices.copyWith(input: v),
               ),
@@ -644,6 +791,7 @@ class _PriceEditor extends StatelessWidget {
                 'Output',
                 'output',
                 prices.output,
+                storedPrices.output,
                 model.prices.output,
                 (v) => prices.copyWith(output: v),
               ),
@@ -651,6 +799,7 @@ class _PriceEditor extends StatelessWidget {
                 'Cache write',
                 'cache-write',
                 prices.cacheWrite,
+                storedPrices.cacheWrite,
                 model.prices.cacheWrite,
                 (v) => prices.copyWith(cacheWrite: v),
               ),
@@ -658,6 +807,7 @@ class _PriceEditor extends StatelessWidget {
                 'Cache read',
                 'cache-read',
                 prices.cacheRead,
+                storedPrices.cacheRead,
                 model.prices.cacheRead,
                 (v) => prices.copyWith(cacheRead: v),
               ),
@@ -679,10 +829,12 @@ class _CommitField<T> extends StatefulWidget {
     required this.label,
     required this.enabled,
     required this.current,
+    required this.stored,
     required this.format,
     required this.parse,
     required this.error,
     required this.onCommit,
+    this.focusNode,
     this.prefix,
     this.suffix,
     this.width = 170,
@@ -690,10 +842,19 @@ class _CommitField<T> extends StatefulWidget {
 
   final Key fieldKey;
 
+  /// The field's focus node, when the screen moves the keyboard to it;
+  /// otherwise the field has its own.
+  final FocusNode? focusNode;
+
   /// What a screen reader calls the field.
   final String label;
   final bool enabled;
   final T current;
+
+  /// The value the store holds: when [current] is a value kept after its
+  /// save failed (a tightening), the field says it isn't saved yet until
+  /// this catches up.
+  final T stored;
   final String Function(T value) format;
   final T? Function(String text) parse;
   final String? Function(String text) error;
@@ -712,7 +873,7 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   late final _controller = TextEditingController(
     text: widget.format(widget.current),
   );
-  final _focus = FocusNode();
+  late final FocusNode _focus = widget.focusNode ?? FocusNode();
   String? _error;
 
   /// The value last handed to onCommit, until [current] catches up: a
@@ -733,6 +894,17 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   bool _saving = false;
 
   static const _notSaved = 'Not saved. Press Enter to try again.';
+  static const _inForceNotSaved =
+      'In force now, not saved yet. Press Enter to save.';
+
+  /// What the field says about [_unsaved]: in force but not saved (the
+  /// stricter value was kept), or not saved and not in force.
+  String? get _unsavedMark {
+    final unsaved = _unsaved;
+    if (unsaved == null) return null;
+    if (unsaved != widget.current) return _notSaved;
+    return unsaved == widget.stored ? null : _inForceNotSaved;
+  }
 
   @override
   void initState() {
@@ -743,6 +915,14 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   @override
   void didUpdateWidget(_CommitField<T> old) {
     super.didUpdateWidget(old);
+    // Another save wrote the value kept in force: nothing left to save.
+    if (!_saving &&
+        _unsaved != null &&
+        widget.current == _unsaved &&
+        widget.stored == _unsaved) {
+      _unsaved = null;
+      _unsavedOver = null;
+    }
     if (old.current == widget.current || _saving) return;
     // The setting went back to the stored value after the failed save:
     // the field keeps the unsaved value and its mark.
@@ -751,7 +931,6 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
     if (widget.current != _unsaved) {
       _unsaved = null;
       _unsavedOver = null;
-      if (_error == _notSaved) _error = null;
     }
     // Shows the new value unless the field holds an edit of its own (text
     // that isn't the value it showed before).
@@ -763,9 +942,8 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
 
   @override
   void dispose() {
-    _focus
-      ..removeListener(_focusChanged)
-      ..dispose();
+    _focus.removeListener(_focusChanged);
+    if (widget.focusNode == null) _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -798,14 +976,13 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
       _unsavedOver = null;
       return;
     }
-    // The action has shown why and put the stored value back in force;
-    // the field keeps the unsaved value, says so, and lets the next Enter
-    // try again.
+    // The action has shown why and left the stricter of the stored and
+    // the typed value in force; the field keeps the typed value, says
+    // which, and lets the next Enter try again.
     setState(() {
       _sent = null;
       _unsaved = value;
       _unsavedOver = over;
-      _error = _notSaved;
     });
   }
 
@@ -839,7 +1016,7 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
           isDense: true,
           prefixText: widget.prefix,
           suffixText: widget.suffix,
-          errorText: _error,
+          errorText: _error ?? _unsavedMark,
           // Room for the longest message (a refused price correction) in
           // the narrow price fields, never cut short.
           errorMaxLines: 6,

@@ -186,13 +186,35 @@ class SettingsController extends Notifier<AppSettings> {
   /// write is reported by the returned future.
   Future<void> update(AppSettings Function(AppSettings s) change) async {
     state = change(state);
-    await ref.read(settingsRepositoryProvider).save(state);
+    final saving = state;
+    await ref.read(settingsRepositoryProvider).save(saving);
+    if (ref.mounted) ref.read(storedSettingsProvider.notifier)._wrote(saving);
   }
+
+  /// Puts [settings] in force without writing them: for a value kept after
+  /// its write failed. The next [update] that succeeds writes them along.
+  void setUnsaved(AppSettings settings) => state = settings;
 }
 
 final settingsProvider = NotifierProvider<SettingsController, AppSettings>(
   SettingsController.new,
 );
+
+/// The settings last known to be in the store: the ones loaded at startup,
+/// then whatever each successful [SettingsController.update] wrote. It
+/// differs from [settingsProvider] while a write is on its way, or when a
+/// value was kept after its write failed ([SettingsController.setUnsaved]).
+class StoredSettingsController extends Notifier<AppSettings> {
+  @override
+  AppSettings build() => ref.read(initialSettingsProvider);
+
+  void _wrote(AppSettings settings) => state = settings;
+}
+
+final storedSettingsProvider =
+    NotifierProvider<StoredSettingsController, AppSettings>(
+      StoredSettingsController.new,
+    );
 
 final dateFormatsProvider = Provider<DateFormats>((ref) {
   final s = ref.watch(settingsProvider);
