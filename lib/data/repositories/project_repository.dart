@@ -241,8 +241,9 @@ class ProjectRepository {
   /// Each project a note or event leaves says so in its history.
   /// Blocked-by links between its tasks and tasks that stay on the old side
   /// are dropped, as when a task moves on its own.
-  /// Returns the events and notes that came along, for the message (one
-  /// that stays with its task isn't among them).
+  /// Returns the events and notes that came along (one that stays with its
+  /// task isn't among them) and the blocked-by links removed, for the
+  /// message.
   Future<MovedAlong> moveToEnvironment(
     String id,
     LifeEnvironment env,
@@ -265,14 +266,15 @@ class ProjectRepository {
     final otherSide = _db.selectOnly(_db.tasks)
       ..addColumns([_db.tasks.id])
       ..where(_db.tasks.environment.equalsValue(env).not());
-    await (_db.delete(_db.taskDependencies)..where(
-          (d) =>
-              (d.taskId.isInQuery(tasksOfProject) &
-                  d.dependsOnId.isInQuery(otherSide)) |
-              (d.dependsOnId.isInQuery(tasksOfProject) &
-                  d.taskId.isInQuery(otherSide)),
-        ))
-        .go();
+    final links =
+        await (_db.delete(_db.taskDependencies)..where(
+              (d) =>
+                  (d.taskId.isInQuery(tasksOfProject) &
+                      d.dependsOnId.isInQuery(otherSide)) |
+                  (d.dependsOnId.isInQuery(tasksOfProject) &
+                      d.taskId.isInQuery(otherSide)),
+            ))
+            .go();
     // Its tasks' reminders go with them, dismissed and archived ones too
     // (a reminder is on its task's side; the queue depends only on times).
     await (_db.update(_db.reminders)
@@ -371,6 +373,7 @@ class ProjectRepository {
       leftProject:
           events.leftProject +
           leavingOther.where((n) => n.deletedAt == null).length,
+      links: links,
     );
   });
 

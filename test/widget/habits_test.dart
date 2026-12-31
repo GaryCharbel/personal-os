@@ -9,6 +9,7 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/habits/application/habits.dart';
 import 'package:personal_os/features/habits/presentation/habits_screen.dart';
 
@@ -35,12 +36,17 @@ void main() {
   final today = DateTime(2026, 3, 11);
   String key(int marchDay) => '2026-03-${marchDay.toString().padLeft(2, '0')}';
 
-  Future<void> open(WidgetTester tester, {Size? size}) => pumpPersonalOs(
+  Future<void> open(
+    WidgetTester tester, {
+    Size? size,
+    EnvironmentFilter view = EnvironmentFilter.all,
+  }) => pumpPersonalOs(
     tester,
     db: db,
     dataDir: tmp,
     location: '/habits',
     size: size ?? const Size(1440, 900),
+    settings: AppSettings(defaultEnvironment: view),
     overrides: [todayProvider.overrideWithValue(today)],
   );
 
@@ -188,6 +194,71 @@ void main() {
     expect(h.timesPerWeek, 4);
     expect(h.environment, LifeEnvironment.personal);
     expect(find.textContaining('4×/week'), findsOneWidget);
+  });
+
+  // Adds a habit called [name] from the editor (N), on [side].
+  Future<void> addFromEditor(
+    WidgetTester tester,
+    String name,
+    LifeEnvironment side,
+  ) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await settleApp(tester);
+    await tester.enterText(find.byKey(const Key('habit-name')), name);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('habit-editor')),
+        matching: find.text(side.label.toUpperCase()),
+      ),
+    );
+    await settleApp(tester);
+    await tester.tap(find.byKey(const Key('habit-save')));
+    await settleApp(tester);
+  }
+
+  testWidgets('added on the side the view hides: it says where it went, and '
+      'Open switches to it', (tester) async {
+    await open(tester, view: EnvironmentFilter.personal);
+    await addFromEditor(tester, 'Standup', LifeEnvironment.work);
+    expect(find.byKey(const Key('habit-editor')), findsNothing);
+    expect(
+      find.text(
+        'Habit added to Work: “Standup”. You’re viewing Personal; Open '
+        'switches to it.',
+      ),
+      findsOneWidget,
+    );
+    final h = (await tester.runAsync(() => habits.watchAll().first))!.single;
+    expect(h.environment, LifeEnvironment.work);
+    expect(find.text('Standup'), findsNothing);
+    await tester.tap(find.text('Open'));
+    await settleApp(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(HabitsScreen)),
+    );
+    expect(container.read(environmentFilterProvider), EnvironmentFilter.work);
+    expect(find.byKey(ValueKey('habit-details-${h.id}')), findsOneWidget);
+    expect(find.text('Standup'), findsOneWidget);
+  });
+
+  testWidgets('added on the side in view: the plain message, no Open', (
+    tester,
+  ) async {
+    await open(tester, view: EnvironmentFilter.work);
+    await addFromEditor(tester, 'Standup', LifeEnvironment.work);
+    expect(find.text('Habit added: “Standup”.'), findsOneWidget);
+    expect(find.text('Open'), findsNothing);
+    expect(find.text('Standup'), findsOneWidget);
+  });
+
+  testWidgets('added in the All view: the plain message, whichever side', (
+    tester,
+  ) async {
+    await open(tester);
+    await addFromEditor(tester, 'Standup', LifeEnvironment.work);
+    expect(find.text('Habit added: “Standup”.'), findsOneWidget);
+    expect(find.text('Open'), findsNothing);
+    expect(find.text('Standup'), findsOneWidget);
   });
 
   testWidgets('chosen days: none picked says so; picking fixes it', (
