@@ -23,7 +23,10 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
+import 'package:personal_os/data/repositories/recurring_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/finance/application/bills.dart';
 import 'package:personal_os/features/finance/application/finance.dart';
 import 'package:personal_os/features/finance/application/finance_summary.dart';
 import 'package:personal_os/features/finance/application/finance_summary_providers.dart';
@@ -146,6 +149,80 @@ Future<void> _seed(AppDatabase db) async {
   );
 }
 
+/// Bills on both sides in two currencies: one overdue, one several
+/// payments behind, one due today, a weekly one, a subscription, income
+/// expected, one later and one paused (generic names, round amounts).
+Future<void> _seedBills(AppDatabase db) async {
+  final bills = RecurringRepository(db);
+  const monthly = RecurrenceRule(frequency: RecurrenceFrequency.monthly);
+  Future<String> add(
+    String name,
+    DateTime due,
+    int amountMinor, {
+    String category = 'Bills',
+    LifeEnvironment env = LifeEnvironment.personal,
+    MoneyDirection direction = MoneyDirection.expense,
+    String currency = 'USD',
+    RecurrenceRule rule = monthly,
+    bool subscription = false,
+  }) => bills.create(
+    environment: env,
+    direction: direction,
+    name: name,
+    amountMinor: amountMinor,
+    currency: currency,
+    category: category,
+    rule: rule,
+    firstDue: due,
+    isSubscription: subscription,
+  );
+
+  await add('Rent', DateTime(2026, 3, 1), 120000, category: 'Housing');
+  await add('Phone', DateTime(2026, 1, 10), 3000, category: 'Utilities');
+  await add('Internet', DateTime(2026, 3, 15), 6000, category: 'Utilities');
+  await add(
+    'Cleaner',
+    DateTime(2026, 3, 18),
+    4000,
+    category: 'Home',
+    rule: const RecurrenceRule(frequency: RecurrenceFrequency.weekly),
+  );
+  await add(
+    'Design tool',
+    DateTime(2026, 3, 20),
+    2500,
+    category: 'Software',
+    env: LifeEnvironment.work,
+    currency: 'EUR',
+    subscription: true,
+  );
+  await add(
+    'Video streaming',
+    DateTime(2026, 3, 27),
+    1299,
+    category: 'Entertainment',
+    currency: 'EUR',
+    subscription: true,
+  );
+  await add(
+    'Monthly retainer',
+    DateTime(2026, 4, 1),
+    150000,
+    category: 'Consulting',
+    env: LifeEnvironment.work,
+    direction: MoneyDirection.income,
+  );
+  await add(
+    'Home insurance',
+    DateTime(2026, 6, 1),
+    48000,
+    category: 'Insurance',
+    rule: const RecurrenceRule(frequency: RecurrenceFrequency.yearly),
+  );
+  final gym = await add('Gym', DateTime(2026, 3, 5), 3500, category: 'Health');
+  await bills.setActive(gym, false, today: DateTime(2026, 3, 15));
+}
+
 Future<void> main() async {
   var root = Directory(p.dirname(p.dirname(Platform.resolvedExecutable)));
   while (!Directory(
@@ -200,7 +277,10 @@ Future<void> main() async {
       await db.close();
       tmp.deleteSync(recursive: true);
     });
-    await tester.runAsync(() => _seed(db));
+    await tester.runAsync(() async {
+      await _seed(db);
+      await _seedBills(db);
+    });
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -501,6 +581,106 @@ Future<void> main() async {
         await tester.tap(find.text('SUMMARY'));
         await s.shot('summary_large_text');
       });
+    });
+
+    testWidgets('finance $name bills', (tester) async {
+      await run(tester, name, size, theme, (s) async {
+        await tester.tap(find.text('BILLS'));
+        // Both sides, two currencies: totals per side and currency, the
+        // overdue ones first.
+        await s.shot('bills_all');
+        await tester.drag(
+          find.byKey(const Key('bills-list')),
+          const Offset(0, -2000),
+        );
+        await s.shot('bills_all_end');
+        await tester.drag(
+          find.byKey(const Key('bills-list')),
+          const Offset(0, 3000),
+        );
+        await s.settle();
+        await tester.tap(find.text('WORK').first);
+        await s.shot('bills_work');
+        await tester.tap(find.text('ALL').first);
+        await s.settle();
+        // Rent paid: recorded on its due day, with Undo.
+        await tester.tap(find.text('Mark paid').first);
+        await s.shot('bills_paid_undo');
+        await s.clearToasts();
+        // A new one.
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await s.settle();
+        await tester.enterText(
+          find.byKey(const Key('bill-name')),
+          'Cloud storage',
+        );
+        await tester.enterText(find.byKey(const Key('bill-amount')), '9.99');
+        await s.shot('bills_editor_new');
+        // Saving without a side: the choice is outlined.
+        await tester.tap(find.byKey(const Key('bill-save')));
+        await s.shot('bills_editor_side_missing');
+        await tester.tap(find.byKey(const Key('bill-cancel')));
+        await s.settle();
+        await tester.tap(find.byKey(const Key('discard-confirm')));
+        await s.settle();
+        // Changing one (the list back at its top).
+        await tester.drag(
+          find.byKey(const Key('bills-list')),
+          const Offset(0, 3000),
+        );
+        await s.settle();
+        await tester.tap(find.text('Phone'));
+        await s.shot('bills_editor_edit');
+        await tester.tap(find.byKey(const Key('bill-cancel')));
+        await s.settle();
+      });
+    });
+
+    testWidgets('finance $name bills large text', (tester) async {
+      await run(tester, name, size, theme, textScale: 2, (s) async {
+        await tester.tap(find.text('BILLS'));
+        await s.shot('bills_large_text');
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await s.shot('bills_large_text_editor');
+      });
+    });
+
+    testWidgets('finance $name bills empty', (tester) async {
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) async {
+          await tester.tap(find.text('BILLS'));
+          await s.shot('bills_empty');
+        },
+        overrides: [
+          billsOverviewProvider.overrideWith(
+            (ref) => Stream.value(upcomingBills(const [], now)),
+          ),
+        ],
+      );
+    });
+
+    testWidgets('finance $name bills error', (tester) async {
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) async {
+          await tester.tap(find.text('BILLS'));
+          await s.shot('bills_error');
+        },
+        overrides: [
+          billsOverviewProvider.overrideWith(
+            (ref) => Stream<BillsOverview>.error(
+              StateError('the database file is locked by another program'),
+            ),
+          ),
+        ],
+      );
     });
 
     testWidgets('finance $name loading', (tester) async {
