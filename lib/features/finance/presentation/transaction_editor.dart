@@ -360,7 +360,7 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
                     focusNode: _categoryFocus,
                     optionsBuilder: (v) => categorySuggestions(used, v.text),
                     optionsViewBuilder: (context, onSelected, options) =>
-                        _CategoryOptions(
+                        CategoryOptions(
                           options: options.toList(),
                           onSelected: onSelected,
                         ),
@@ -452,9 +452,14 @@ class _TransactionEditorState extends ConsumerState<TransactionEditor> {
 }
 
 /// The category suggestions under the field, styled like the app's menus.
-/// The one the arrow keys are on is filled in; Enter picks it.
-class _CategoryOptions extends StatelessWidget {
-  const _CategoryOptions({required this.options, required this.onSelected});
+/// The one the arrow keys are on is filled in; Enter picks it. Shared by
+/// the transaction and bill editors.
+class CategoryOptions extends StatelessWidget {
+  const CategoryOptions({
+    super.key,
+    required this.options,
+    required this.onSelected,
+  });
 
   final List<String> options;
   final ValueChanged<String> onSelected;

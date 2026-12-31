@@ -197,6 +197,18 @@ void main() {
     expect(await db.select(db.focusSessions).get(), hasLength(1));
   });
 
+  test(
+    'discard leaves a session that has already ended (saved) alone',
+    () async {
+      final id = await startPomodoro();
+      wait(const Duration(minutes: 12));
+      await focus.stop(id);
+      final saved = await db.select(db.focusSessions).getSingle();
+      expect(await focus.discard(id), isNull);
+      expect(await db.select(db.focusSessions).getSingle(), saved);
+    },
+  );
+
   test('restore refuses an open session when another has started', () async {
     final id = await startPomodoro();
     final gone = (await focus.discard(id))!;
@@ -524,7 +536,9 @@ void main() {
 
     test('a discarded session does not count', () async {
       await session(task, const Duration(minutes: 10));
-      final gone = await session(task, const Duration(minutes: 30));
+      // Discard is for a session still open: one that has ended is kept.
+      final gone = await startPomodoro(taskId: task);
+      wait(const Duration(minutes: 30));
       await focus.discard(gone);
       expect(
         await focus.watchTaskFocus(task).first,

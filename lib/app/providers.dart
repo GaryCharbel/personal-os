@@ -23,6 +23,7 @@ import '../data/repositories/inbox_results.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/planning_repository.dart';
 import '../data/repositories/project_repository.dart';
+import '../data/repositories/recurring_repository.dart';
 import '../data/repositories/reminder_repository.dart';
 import '../data/repositories/search_repository.dart';
 import '../data/repositories/settings_repository.dart';
@@ -31,6 +32,7 @@ import '../data/repositories/task_reminder_sync.dart';
 import '../data/repositories/task_repository.dart';
 import '../domain/models/app_settings.dart';
 import '../features/tasks/presentation/widgets/day_tasks_card.dart';
+import '../services/ai/spend_ledger.dart';
 import '../services/bootstrap_config.dart';
 import '../services/desktop/autostart_service.dart';
 import '../services/desktop/hotkey_service.dart';
@@ -96,6 +98,9 @@ final noteRepositoryProvider = Provider(
 final financeRepositoryProvider = Provider(
   (ref) => FinanceRepository(ref.watch(databaseProvider)),
 );
+final recurringRepositoryProvider = Provider(
+  (ref) => RecurringRepository(ref.watch(databaseProvider)),
+);
 final inboxRepositoryProvider = Provider(
   (ref) => InboxRepository(ref.watch(databaseProvider)),
 );
@@ -140,9 +145,21 @@ final assistantRepositoryProvider = Provider(
   (ref) => AssistantRepository(ref.watch(databaseProvider)),
 );
 
-/// What AI requests have cost (Settings › AI and the spend guard).
+/// This month's AI spend kept outside the database (`ai_spend.json`
+/// beside `bootstrap.json`), so restoring a backup never lowers it.
+/// Overridden in main() with the one loaded from disk; tests get one that
+/// keeps it in memory.
+final spendLedgerProvider = Provider<SpendLedger>(
+  (ref) => SpendLedger.memory(),
+);
+
+/// What AI requests have cost (Settings › AI and the spend guard). Its
+/// month figure is the higher of the database and [spendLedgerProvider].
 final aiUsageRepositoryProvider = Provider(
-  (ref) => AiUsageRepository(ref.watch(databaseProvider)),
+  (ref) => AiUsageRepository(
+    ref.watch(databaseProvider),
+    highWater: ref.watch(spendLedgerProvider),
+  ),
 );
 final settingsRepositoryProvider = Provider(
   (ref) => SettingsRepository(ref.watch(databaseProvider)),
@@ -165,9 +182,39 @@ final archivePurgeRepositoryProvider = Provider(
 );
 final backupServiceProvider = Provider((ref) {
   final root = ref.watch(appDataDirProvider);
+  // The month's AI spend figure noted just before a restore, and the
+  // moment it was noted: right after the restore the figure is set back to
+  // it, so the restore neither lowers it nor counts returning rows twice.
+  // If noting or setting fails the restore still goes ahead: the figure
+  // never goes down within a month either way.
+  ({DateTime at, int micros})? figureBefore;
   return BackupService(
     ref.watch(databaseProvider),
     backupDir: () async => Directory(p.join((await root()).path, 'backups')),
+    beforeReplace: () async {
+      figureBefore = null;
+      try {
+        final now = ref.read(nowProvider);
+        final micros = await ref
+            .read(aiUsageRepositoryProvider)
+            .figureBeforeRestore(now);
+        figureBefore = (at: now, micros: micros);
+      } on Object catch (e, st) {
+        log.error('ai spend not noted before a restore', e, st);
+      }
+    },
+    afterReplace: () async {
+      final before = figureBefore;
+      figureBefore = null;
+      if (before == null) return;
+      try {
+        await ref
+            .read(aiUsageRepositoryProvider)
+            .keepFigureAfterRestore(before.at, before.micros);
+      } on Object catch (e, st) {
+        log.error('ai spend not kept after a restore', e, st);
+      }
+    },
   );
 });
 

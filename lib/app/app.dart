@@ -13,6 +13,10 @@ final routerProvider = Provider<GoRouter>((ref) {
   return router;
 });
 
+/// The app-wide messenger, for messages from outside any page (the tray
+/// menu): they show on whatever page is open.
+final appMessengerKey = GlobalKey<ScaffoldMessengerState>();
+
 class PersonalOsApp extends ConsumerWidget {
   const PersonalOsApp({super.key});
 
@@ -33,6 +37,7 @@ class PersonalOsApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'Personal OS',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: appMessengerKey,
       theme: theme(false),
       darkTheme: theme(true),
       themeMode: switch (s.themeMode) {

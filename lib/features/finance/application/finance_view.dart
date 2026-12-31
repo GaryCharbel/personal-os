@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// switch (the compiler points at the one place that picks its widget).
 enum FinanceView {
   month('Month', 'One month by day: add, change and remove entries'),
+  bills('Bills', 'Bills that repeat: what is due and Mark paid'),
   summary('Summary', 'The last months: trend and top spending categories');
 
   const FinanceView(this.label, this.tooltip);

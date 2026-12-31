@@ -1526,6 +1526,21 @@ abstract final class Toast {
     );
   }
 
+  /// [info] for code that outlives the widget that started it (see
+  /// [successOn]). The messenger sits above the app's theme, so the colour
+  /// is the palette's blue, not the theme accent.
+  static void infoOn(ScaffoldMessengerState messenger, String message) {
+    if (!messenger.mounted) return;
+    _present(
+      messenger,
+      message,
+      Icons.info_rounded,
+      AppPalette.blue,
+      null,
+      const Duration(seconds: 4),
+    );
+  }
+
   /// [action]: a way to deal with it (e.g. Open where the thing went).
   static void errorOn(
     ScaffoldMessengerState messenger,
