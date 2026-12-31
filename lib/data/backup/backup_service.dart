@@ -32,13 +32,16 @@ class BackupService {
   /// Runs once a backup has passed its checks, just before it replaces the
   /// data, while the current rows are still there (the app records this
   /// month's AI spend outside the database, so the restore can't lower it).
+  /// It runs inside the restore's transaction, with [afterReplace], so no
+  /// other write (an AI request settling) can land between the two. If it
+  /// throws, nothing is restored.
   final Future<void> Function()? beforeReplace;
 
-  /// Runs once a backup has replaced the data, before open lists and views
-  /// re-read it (the app sets this month's AI spend back to the figure from
-  /// just before the restore). Never for a refused or failed import. If it
-  /// throws, the restore still counts as done: the data is already
-  /// replaced, so the error is the hook's to report.
+  /// Runs once a backup has replaced the data, inside the restore's
+  /// transaction and before open lists and views re-read it (the app sets
+  /// this month's AI spend back to the figure from just before the
+  /// restore). Never for a refused import. If it throws, the restore still
+  /// goes ahead: the error is the hook's to report.
   final Future<void> Function()? afterReplace;
 
   static const format = 'personal-os-backup';
@@ -98,11 +101,11 @@ class BackupService {
     }
     final known = {for (final t in _db.allTables) t.actualTableName: t};
     var count = 0;
-    await beforeReplace?.call();
 
     await _db.customStatement('PRAGMA foreign_keys = OFF');
     try {
       await _db.transaction(() async {
+        await beforeReplace?.call();
         for (final t in _db.allTables) {
           await _db.customStatement('DELETE FROM "${t.actualTableName}"');
         }
@@ -143,14 +146,14 @@ class BackupService {
         if (version < 3) {
           await _db.customStatement(AppDatabase.backfillArchivedFromSql);
         }
+        try {
+          await afterReplace?.call();
+        } on Object {
+          // The data is replaced either way; see [afterReplace].
+        }
       });
     } finally {
       await _db.customStatement('PRAGMA foreign_keys = ON');
-    }
-    try {
-      await afterReplace?.call();
-    } on Object {
-      // The data is already replaced; see [afterReplace].
     }
     // The raw statements above don't tell drift what changed: tell every
     // open list and view to re-read, so nothing keeps showing old rows.

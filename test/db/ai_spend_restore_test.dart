@@ -150,6 +150,44 @@ void main() {
     expect((await usage.monthSpend(from)).settledMicros, 46 * usd);
   });
 
+  // A request running while a backup is restored: it may finish before,
+  // during or after the restore. Each case lets the restore run a different
+  // number of turns before the request finishes. Its cost is counted every
+  // time, whether its row survived or vanished.
+  for (final turns in [0, 1, 2, 3, 4, 6, 8, 12, 20, 40]) {
+    test('a request finishing during or just after a restore is counted '
+        '(after $turns turns)', () async {
+      await spend(db, DateTime(2027, 1, 3), 10 * usd);
+      final older = await backup.exportData();
+      await spend(db, DateTime(2027, 1, 12), 35 * usd);
+      final id = await usage.recordPending(
+        model: 'sample-model',
+        feature: 'chat',
+        reservedMicros: 5 * usd,
+        at: now,
+      );
+      expect((await usage.noteMonthSpend(now)).totalMicros, 50 * usd);
+
+      final restoring = backup.importData(older);
+      for (var i = 0; i < turns; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      await usage.finish(
+        id,
+        status: AiUsageStatus.ok,
+        costMicros: 3 * usd,
+        latencyMs: 900,
+      );
+      // As the chat does after settling.
+      await usage.noteMonthSpend(now);
+      await restoring;
+
+      final s = await usage.monthSpend(from);
+      expect(s.settledMicros, 48 * usd);
+      expect(s.pendingMicros, 0);
+    });
+  }
+
   test('a restore whose after-hook fails still restores, and the figure is '
       'at least what it was before', () async {
     await spend(db, DateTime(2027, 1, 3), 10 * usd);
