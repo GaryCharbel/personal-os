@@ -20,16 +20,19 @@ import 'package:path/path.dart' as p;
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/app/shell/right_panel.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/tasks/application/task_list.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -541,6 +544,185 @@ Future<void> main() async {
       await settle();
       await tester.pump(const Duration(milliseconds: 500));
       await shot('already_running');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Focused time beside the estimate in the details: under the estimate
+  // (with the typed Actual beside it), and over it with a session open on
+  // the task and the tooltip showing.
+  for (final (name, size, theme, scale) in [
+    ('focused_dark_1600', const Size(1600, 1000), AppThemeMode.dark, 1.0),
+    ('focused_light_1600', const Size(1600, 1000), AppThemeMode.light, 1.0),
+    ('focused_dark_min_1100', const Size(1100, 700), AppThemeMode.dark, 1.0),
+    ('focused_light_min_1100', const Size(1100, 700), AppThemeMode.light, 1.0),
+    (
+      'focused_dark_min_1100_text2x',
+      const Size(1100, 700),
+      AppThemeMode.dark,
+      2.0,
+    ),
+  ]) {
+    testWidgets('tasks $name', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      late String over;
+      await tester.runAsync(() async {
+        final activity = ActivityRepository(db);
+        final tasks = TaskRepository(db, activity);
+        final project = await ProjectRepository(
+          db,
+          activity,
+        ).create(name: 'Website relaunch', environment: LifeEnvironment.work);
+        final under = await tasks.create(
+          title: 'Draft the launch plan and the press note for Alex Doe',
+          environment: LifeEnvironment.work,
+          projectId: project,
+          priority: Priority.high,
+          estimatedMinutes: 120,
+        );
+        await tasks.update(
+          under,
+          const TasksCompanion(actualMinutes: Value(45)),
+        );
+        over = await tasks.create(
+          title: 'Rewrite the pricing page copy',
+          environment: LifeEnvironment.work,
+          projectId: project,
+          estimatedMinutes: 120,
+        );
+        // Finished sessions, the day before (made-up times).
+        final end = DateTime.now().subtract(const Duration(days: 1));
+        Future<void> session(String task, int minutes, {int paused = 0}) => db
+            .into(db.focusSessions)
+            .insert(
+              FocusSessionsCompanion.insert(
+                environment: LifeEnvironment.work,
+                taskId: Value(task),
+                projectId: Value(project),
+                startedAt: end.subtract(Duration(minutes: minutes + paused)),
+                endedAt: Value(end),
+                pausedSeconds: Value(paused * 60),
+              ),
+            );
+        await session(under, 25);
+        await session(under, 45, paused: 10);
+        await session(over, 50);
+        await session(over, 50);
+        await session(over, 50);
+      });
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                AppSettings(themeMode: theme),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'tasks_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      /// Scrolls the details panel to the row.
+      Future<void> showRow() async {
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('task-focused')),
+          150,
+          scrollable: find
+              .descendant(
+                of: find.byType(RightPanel),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        // With the estimate and Actual above it in view.
+        await tester.runAsync(
+          () => Scrollable.ensureVisible(
+            tester.element(find.byKey(const Key('task-focused'))),
+            alignment: 0.4,
+          ),
+        );
+        await settle();
+      }
+
+      final router = GoRouter.of(tester.element(find.byType(AppShell)));
+      await settle();
+      router.go('/tasks');
+      await settle();
+      await tester.tap(find.textContaining('Draft the launch plan').first);
+      await settle();
+      await showRow();
+      await shot('under');
+
+      // The other task's details, then a session started on it (the row
+      // updates in place), with the tooltip showing. (Picked as a click
+      // on its row picks it: on a narrow window the floating details
+      // cover the list.)
+      ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+      ).read(selectedTaskProvider.notifier).select(over);
+      await settle();
+      await tester.runAsync(
+        () => FocusRepository(db).start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          taskId: over,
+          env: LifeEnvironment.work,
+        ),
+      );
+      await settle();
+      await showRow();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const Key('task-focused-figure'))),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await shot('over');
       expect(tester.takeException(), isNull);
     });
   }
