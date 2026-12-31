@@ -411,17 +411,30 @@ class _Editor extends ConsumerWidget {
   }
 }
 
-/// The app's theme from outside the panel's quiet override, for the dialogs
-/// and pickers opened from inside it (they'd otherwise inherit borderless
-/// fields and left-aligned buttons).
 /// "Focus on this": starts a Pomodoro on the task now and opens Focus.
 /// Off for a completed or archived task, with the reason in its tooltip.
-class _FocusOnThisButton extends ConsumerWidget {
+/// A second press while the first is still starting does nothing.
+class _FocusOnThisButton extends ConsumerStatefulWidget {
   const _FocusOnThisButton({required this.task});
   final Task task;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FocusOnThisButton> createState() => _FocusOnThisState();
+}
+
+class _FocusOnThisState extends ConsumerState<_FocusOnThisButton> {
+  bool _starting = false;
+
+  Future<void> _start() async {
+    if (_starting) return;
+    setState(() => _starting = true);
+    await TaskActions.of(context).focusOn(context, widget.task);
+    if (mounted) setState(() => _starting = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
     final minutes = ref.watch(
       focusSetupProvider.select((s) => s.pomodoroMinutes),
     );
@@ -435,13 +448,14 @@ class _FocusOnThisButton extends ConsumerWidget {
       icon: Icons.center_focus_strong_rounded,
       tooltip: tooltip,
       size: 32,
-      onPressed: task.status.isOpen
-          ? () => TaskActions.of(context).focusOn(context, task)
-          : null,
+      onPressed: task.status.isOpen ? _start : null,
     );
   }
 }
 
+/// The app's theme from outside the panel's quiet override, for the dialogs
+/// and pickers opened from inside it (they'd otherwise inherit borderless
+/// fields and left-aligned buttons).
 class _AppTheme extends InheritedWidget {
   const _AppTheme({required this.data, required super.child});
   final ThemeData data;

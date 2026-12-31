@@ -23,6 +23,7 @@ import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/focus/application/focus.dart';
+import 'package:personal_os/features/focus/application/focus_actions.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/task_calendar.dart';
 
 import '../helpers/app_harness.dart';
@@ -1781,7 +1782,11 @@ void main() {
           beforeStart: () async => throw StateError('the database is locked'),
         ),
       );
-      final before = container(tester).read(focusSetupProvider);
+      // A mode other than the Pomodoro the button picks, so the check
+      // below can fail.
+      container(tester)
+          .read(focusSetupProvider.notifier)
+          .set((s) => s.copyWith(mode: FocusMode.stopwatch));
       await openDetails(tester, 'Draft the launch plan');
       await tester.tap(find.byKey(button));
       await settle(tester);
@@ -1796,7 +1801,98 @@ void main() {
       expect(find.byKey(const Key('focus-page')), findsNothing);
       final after = container(tester).read(focusSetupProvider);
       expect(after.task, isNull);
-      expect(after.mode, before.mode);
+      expect(after.mode, FocusMode.stopwatch);
+    });
+
+    testWidgets('a start that fails for another reason keeps the task the '
+        'Focus set-up already had', (tester) async {
+      final id = await seed(tester, 'Draft the launch plan');
+      final task = (await tester.runAsync(() => repo.getTask(id)))!;
+      await pumpFocus(
+        tester,
+        focusRepo: (db) => _FocusRepoWithHook(
+          db,
+          clock: () => clock,
+          beforeStart: () async => throw StateError('the database is locked'),
+        ),
+      );
+      container(tester)
+          .read(focusSetupProvider.notifier)
+          .set((s) => s.copyWith(mode: FocusMode.stopwatch, task: () => task));
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      expect(await sessions(tester), isEmpty);
+      final after = container(tester).read(focusSetupProvider);
+      expect(after.task?.id, id, reason: 'the task still exists');
+      expect(after.mode, FocusMode.stopwatch);
+    });
+
+    testWidgets('a task deleted just before the press does not come back '
+        'into the Focus set-up that had it', (tester) async {
+      final id = await seed(tester, 'Draft the launch plan');
+      final task = (await tester.runAsync(() => repo.getTask(id)))!;
+      await pumpFocus(
+        tester,
+        focusRepo: (db) => _FocusRepoWithHook(
+          db,
+          clock: () => clock,
+          beforeStart: () => repo.softDelete([id]),
+        ),
+      );
+      container(tester)
+          .read(focusSetupProvider.notifier)
+          .set((s) => s.copyWith(mode: FocusMode.stopwatch, task: () => task));
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      expect(await sessions(tester), isEmpty);
+      final after = container(tester).read(focusSetupProvider);
+      expect(after.task, isNull);
+      expect(after.mode, FocusMode.stopwatch);
+    });
+
+    testWidgets('two presses in the same frame start one session, say so '
+        'once, and keep the task in the Focus set-up', (tester) async {
+      final id = await seed(tester, 'Draft the launch plan');
+      await pumpFocus(tester, settings: const AppSettings(pomodoroMinutes: 25));
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.tap(find.byKey(button));
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      final all = await sessions(tester);
+      expect(all, hasLength(1));
+      expect(all.single.taskId, id);
+      expect(
+        find.text('Focus started: Pomodoro, 25m on “Draft the launch plan”.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('already running'), findsNothing);
+      expect(container(tester).read(focusSetupProvider).task?.id, id);
+    });
+
+    testWidgets('a second start while the first is still on its way is '
+        'ignored (the menu goes the same way)', (tester) async {
+      final id = await seed(tester, 'Draft the launch plan');
+      final task = (await tester.runAsync(() => repo.getTask(id)))!;
+      await pumpFocus(tester);
+      final context = tester.element(find.byType(AppShell));
+      var opened = 0;
+      final first = FocusActions.of(
+        context,
+      ).startOn(task, openFocus: () => opened++);
+      final second = FocusActions.of(
+        context,
+      ).startOn(task, openFocus: () => opened++);
+      await settle(tester);
+      expect(await tester.runAsync(() => Future.wait([first, second])), [
+        isTrue,
+        isFalse,
+      ]);
+      expect(opened, 1);
+      expect(await sessions(tester), hasLength(1));
+      expect(find.textContaining('already running'), findsNothing);
+      expect(container(tester).read(focusSetupProvider).task?.id, id);
     });
 
     testWidgets('the right-click menu offers it on an open task, not on a '
