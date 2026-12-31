@@ -91,8 +91,12 @@ void main() {
     await tasks.addDependency(design, brief); // brief stays: dropped
     await tasks.addDependency(launch, build); // launch stays: dropped
 
-    await projects.moveToEnvironment(project, LifeEnvironment.personal);
+    final along = await projects.moveToEnvironment(
+      project,
+      LifeEnvironment.personal,
+    );
 
+    expect(along.links, 2, reason: 'the two to tasks that stay');
     expect((await tasks.watchDependencies(build).first).map((t) => t.id), [
       design,
     ]);
