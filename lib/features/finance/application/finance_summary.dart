@@ -10,7 +10,10 @@
 /// shares are worked out with [BigInt] so they never overflow.
 library;
 
+import 'package:intl/intl.dart';
+
 import '../../../core/utils/dates.dart';
+import '../../../core/utils/money.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/finance_repository.dart';
 import 'finance.dart';
@@ -259,3 +262,265 @@ int Function(String, String) _firstThenCode(String first) => (a, b) {
   if (b == first) return 1;
   return a.compareTo(b);
 };
+
+// ============================================================ the summary
+
+/// How far back a Finance summary looks: the last 3, 6 or 12 calendar
+/// months, ending with this month.
+enum SummaryPeriod {
+  three(3),
+  six(6),
+  twelve(12);
+
+  const SummaryPeriod(this.months);
+
+  /// How many calendar months, this one included.
+  final int months;
+
+  /// As the period switch shows it ("6 months").
+  String get label => '$months months';
+}
+
+/// The months a summary covers: [months] calendar months from [fromMonth]
+/// (its first day), and their days as keys ([range]).
+typedef SummaryWindow = ({DateTime fromMonth, int months, DayRange range});
+
+/// The [period]'s months ending with [today]'s month (today being the
+/// app's day, never the clock read here). Runs across year ends. Pure.
+SummaryWindow summaryWindow(DateTime today, SummaryPeriod period) {
+  final from = lastMonths(today, period.months);
+  return (
+    fromMonth: from,
+    months: period.months,
+    range: monthsRange(from, period.months),
+  );
+}
+
+/// A total too large to keep: two figures added up past what an `int`
+/// holds (2^63 minor units). Said so it can be acted on.
+class TotalTooLarge implements Exception {
+  const TotalTooLarge();
+
+  @override
+  String toString() =>
+      'A total is too large to add up (integer overflow): it passes the '
+      'largest figure a total can hold.';
+}
+
+/// [totals] with spellings of a category that differ only in capitals
+/// ("Food", "food") made one row on each side, in each currency and
+/// direction: their totals and entry counts added up. The row is named
+/// after the spelling with the most entries; on a tie, the spelling that
+/// sorts first by character code (so capitals before small letters:
+/// "Food" before "food"), whatever order [totals] come in. "No category"
+/// (null) stays its own row. Rows keep the order of each group's first
+/// spelling. Matched here, not in SQL, because SQLite folds only ASCII
+/// capitals ("É" and "é" are merged here too). Throws [TotalTooLarge] when
+/// spellings add up past the largest `int`. Pure.
+List<CategoryTotal> mergeCategorySpellings(List<CategoryTotal> totals) {
+  final groups =
+      <
+        (LifeEnvironment, MoneyDirection, String, String?),
+        ({String? name, int nameCount, int total, int count})
+      >{};
+  for (final t in totals) {
+    final key = (
+      t.environment,
+      t.direction,
+      t.currency,
+      t.category?.toLowerCase(),
+    );
+    final was = groups[key];
+    if (was == null) {
+      groups[key] = (
+        name: t.category,
+        nameCount: t.count,
+        total: t.totalMinor,
+        count: t.count,
+      );
+      continue;
+    }
+    final better =
+        t.count > was.nameCount ||
+        (t.count == was.nameCount &&
+            t.category != null &&
+            t.category!.compareTo(was.name!) < 0);
+    groups[key] = (
+      name: better ? t.category : was.name,
+      nameCount: better ? t.count : was.nameCount,
+      total: _add(was.total, t.totalMinor),
+      count: was.count + t.count,
+    );
+  }
+  return [
+    for (final MapEntry(key: k, value: v) in groups.entries)
+      (
+        environment: k.$1,
+        direction: k.$2,
+        currency: k.$3,
+        category: v.name,
+        totalMinor: v.total,
+        count: v.count,
+      ),
+  ];
+}
+
+/// [a] + [b], or [TotalTooLarge] when the sum doesn't fit in an `int`.
+int _add(int a, int b) {
+  final sum = a + b;
+  if ((a > 0 && b > 0 && sum < 0) || (a < 0 && b < 0 && sum >= 0)) {
+    throw const TotalTooLarge();
+  }
+  return sum;
+}
+
+/// One currency on one side over the period: its [figures] (income,
+/// expenses, net), every month of the period ([months], empty ones as
+/// zeros), and where the money went ([categories]; null when nothing was
+/// spent).
+typedef CurrencyBlock = ({
+  CurrencySummary figures,
+  List<MonthFigures> months,
+  CategoryBreakdown? categories,
+});
+
+/// One side's part of a summary: a block per currency it has, default
+/// currency first. [hasEntries] is false when the side has nothing in the
+/// period; it then has one block of zeros in the default currency.
+typedef SideBlock = ({
+  LifeEnvironment environment,
+  bool hasEntries,
+  List<CurrencyBlock> currencies,
+});
+
+/// The summary of [window] put together from what SQLite added up: the
+/// period's [totals], the same per month ([monthTotals]) and per category
+/// ([categoryTotals], spellings merged ignoring capitals before the
+/// largest are picked). One [SideBlock] per side in [sides] (Work before
+/// Personal), never Work and Personal added together; within a side one
+/// block per currency, [first] leading, never converted. At most [limit]
+/// category rows per block. Pure.
+List<SideBlock> periodSummary({
+  required List<MoneyTotal> totals,
+  required List<MonthTotal> monthTotals,
+  required List<CategoryTotal> categoryTotals,
+  required SummaryWindow window,
+  required String first,
+  required List<LifeEnvironment> sides,
+  int limit = 5,
+}) {
+  final figures = summarize(totals, first: first, sides: sides);
+  final trends = monthlyTrend(
+    monthTotals,
+    fromMonth: window.fromMonth,
+    months: window.months,
+    first: first,
+    sides: sides,
+  );
+  final breakdowns = topCategories(
+    mergeCategorySpellings(categoryTotals),
+    first: first,
+    sides: sides,
+    limit: limit,
+  );
+  final zeros = List<MonthFigures>.unmodifiable([
+    for (var i = 0; i < window.months; i++)
+      (month: addMonths(window.fromMonth, i), income: 0, expenses: 0, net: 0),
+  ]);
+  return [
+    for (final side in sides)
+      (
+        environment: side,
+        hasEntries: totals.any((t) => t.environment == side),
+        currencies: List.unmodifiable([
+          for (final f in figures)
+            if (f.environment == side)
+              (
+                figures: f,
+                months:
+                    trends
+                        .where((t) => t.environment == side)
+                        .where((t) => t.currency == f.currency)
+                        .map((t) => t.months)
+                        .firstOrNull ??
+                    zeros,
+                categories: breakdowns
+                    .where((b) => b.environment == side)
+                    .where((b) => b.currency == f.currency)
+                    .firstOrNull,
+              ),
+        ]),
+      ),
+  ];
+}
+
+/// A share in basis points as an exact percentage: 4250 is "42.5%", 3333
+/// is "33.33%", 10000 is "100%". Exact, so a breakdown's shares still add
+/// up to 100% as shown. Pure.
+String shareText(int basisPoints) {
+  final whole = basisPoints ~/ 100;
+  final hundredths = basisPoints % 100;
+  if (hundredths == 0) return '$whole%';
+  if (hundredths % 10 == 0) return '$whole.${hundredths ~/ 10}%';
+  return '$whole.${hundredths.toString().padLeft(2, '0')}%';
+}
+
+/// [minor] of [currency] as a short axis figure in whole units: "950",
+/// "1.5k", "20k", "1.2M", "15B" (cut to one decimal, never rounded up
+/// past the figure). For a chart's scale only; amounts are written out in
+/// full everywhere else. Pure.
+String compactAmount(int minor, String currency) {
+  if (minor < 0) return '-${compactAmount(-minor, currency)}';
+  var unit = 1;
+  for (var i = 0; i < currencyDecimals(currency); i++) {
+    unit *= 10;
+  }
+  final whole = minor ~/ unit;
+  for (final (size, suffix) in const [
+    (1000000000000, 'T'),
+    (1000000000, 'B'),
+    (1000000, 'M'),
+    (1000, 'k'),
+  ]) {
+    if (whole < size) continue;
+    final tenths = whole * 10 ~/ size;
+    final rest = tenths % 10;
+    return rest == 0
+        ? '${tenths ~/ 10}$suffix'
+        : '${tenths ~/ 10}.$rest$suffix';
+  }
+  return '$whole';
+}
+
+/// A currency's months as a screen reader says them, every month and
+/// figure written out: "Personal, USD, month by month: December 2026:
+/// income 1,500.00 USD, expenses 200.00 USD, net 1,300.00 USD. ...". The
+/// chart's text alternative. Pure.
+String trendDescription(
+  LifeEnvironment environment,
+  String currency,
+  List<MonthFigures> months,
+) {
+  final parts = [
+    for (final f in months)
+      '${DateFormat('MMMM yyyy').format(f.month)}: '
+          'income ${formatAmount(f.income, currency)}, '
+          'expenses ${formatAmount(f.expenses, currency)}, '
+          'net ${formatAmount(f.net, currency)}.',
+  ];
+  return '${environment.label}, $currency, month by month: '
+      '${parts.join(' ')}';
+}
+
+/// What went wrong loading a summary, said so it can be acted on: a sum
+/// too large to add up (SQLite's integer overflow or [TotalTooLarge])
+/// says to look at a shorter period or a mistyped amount; anything else
+/// is passed on as it is. Pure.
+String summaryErrorText(Object error) {
+  if (error is TotalTooLarge || '$error'.toLowerCase().contains('overflow')) {
+    return 'The totals for this period are too large to add up. Pick a '
+        'shorter period (1 or 2), and look for an amount typed with too '
+        'many digits: change it on the Month view.';
+  }
+  return '$error';
+}

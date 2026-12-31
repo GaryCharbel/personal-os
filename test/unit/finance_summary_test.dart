@@ -30,13 +30,14 @@ CategoryTotal c(
   MoneyDirection direction = expense,
   String currency = 'USD',
   LifeEnvironment env = personal,
+  int count = 1,
 }) => (
   environment: env,
   direction: direction,
   currency: currency,
   category: category,
   totalMinor: totalMinor,
-  count: 1,
+  count: count,
 );
 
 void main() {
@@ -357,6 +358,287 @@ void main() {
       ).single;
       expect(top.totalMinor, 3 * maxMinor);
       expect([for (final i in top.items) i.basisPoints], [6667, 3333]);
+    });
+  });
+
+  group('summaryWindow', () {
+    test('six months by default end with the month of the day given', () {
+      expect(SummaryPeriod.values.map((p) => p.months), [3, 6, 12]);
+      final w = summaryWindow(DateTime(2026, 3, 15), SummaryPeriod.six);
+      expect(w.fromMonth, DateTime(2025, 10));
+      expect(w.months, 6);
+      expect(w.range, (from: '2025-10-01', to: '2026-04-01'));
+    });
+
+    test('across a year end, on the last and the first day of a month', () {
+      expect(summaryWindow(DateTime(2026, 12, 31), SummaryPeriod.three).range, (
+        from: '2026-10-01',
+        to: '2027-01-01',
+      ));
+      expect(summaryWindow(DateTime(2027, 1, 1), SummaryPeriod.three).range, (
+        from: '2026-11-01',
+        to: '2027-02-01',
+      ));
+      final year = summaryWindow(DateTime(2027, 1, 31), SummaryPeriod.twelve);
+      expect(year.fromMonth, DateTime(2026, 2));
+      expect(year.range, (from: '2026-02-01', to: '2027-02-01'));
+    });
+
+    test('a time of day on the day given changes nothing', () {
+      expect(
+        summaryWindow(DateTime(2026, 3, 31, 23, 59), SummaryPeriod.six).range,
+        summaryWindow(DateTime(2026, 3, 1), SummaryPeriod.six).range,
+      );
+    });
+  });
+
+  group('mergeCategorySpellings', () {
+    test('spellings that differ only in capitals become one, added up', () {
+      final merged = mergeCategorySpellings([
+        c('Food', 3000, count: 3),
+        c('food', 500, count: 1),
+        c('FOOD', 200, count: 1),
+        c('Rent', 9000),
+      ]);
+      expect(merged, [
+        (
+          environment: personal,
+          direction: expense,
+          currency: 'USD',
+          category: 'Food',
+          totalMinor: 3700,
+          count: 5,
+        ),
+        c('Rent', 9000),
+      ]);
+    });
+
+    test('the spelling used most names it, whatever comes first', () {
+      final merged = mergeCategorySpellings([
+        c('Food', 3000, count: 1),
+        c('food', 500, count: 4),
+      ]);
+      expect(merged.single.category, 'food');
+      expect(merged.single.totalMinor, 3500);
+    });
+
+    test(
+      'on a tie in uses, the spelling that sorts first (capitals first)',
+      () {
+        for (final order in [
+          [c('food', 100, count: 2), c('Food', 100, count: 2)],
+          [c('Food', 100, count: 2), c('food', 100, count: 2)],
+        ]) {
+          expect(mergeCategorySpellings(order).single.category, 'Food');
+        }
+      },
+    );
+
+    test('accented capitals merge too (matched in Dart, not SQL)', () {
+      final merged = mergeCategorySpellings([
+        c('Épicerie', 100, count: 2),
+        c('épicerie', 50),
+      ]);
+      expect(merged.single.category, 'Épicerie');
+      expect(merged.single.totalMinor, 150);
+    });
+
+    test('never across sides, currencies or directions; no category stays '
+        'its own', () {
+      final merged = mergeCategorySpellings([
+        c('Food', 100),
+        c('food', 100, env: work),
+        c('FOOD', 100, currency: 'EUR'),
+        c('food', 100, direction: income),
+        c(null, 40),
+        c(null, 60, env: work),
+      ]);
+      expect(merged.length, 6);
+      expect(merged.map((t) => t.totalMinor), [100, 100, 100, 100, 40, 60]);
+    });
+
+    test('two spellings past the largest total: an error, not a wrong '
+        'figure', () {
+      const big = (1 << 62) + 1;
+      expect(
+        () => mergeCategorySpellings([c('Food', big), c('food', big)]),
+        throwsA(isA<TotalTooLarge>()),
+      );
+    });
+  });
+
+  group('periodSummary', () {
+    final window = summaryWindow(DateTime(2026, 3, 15), SummaryPeriod.three);
+
+    MoneyTotal t(
+      int totalMinor, {
+      MoneyDirection direction = expense,
+      String currency = 'USD',
+      LifeEnvironment env = personal,
+    }) => (
+      environment: env,
+      direction: direction,
+      currency: currency,
+      totalMinor: totalMinor,
+    );
+
+    test('per side and currency, never added together; default currency '
+        'first', () {
+      final sides = periodSummary(
+        totals: [
+          t(500000, direction: income, env: work),
+          t(20000, env: work),
+          t(9000, currency: 'EUR', env: work),
+          t(300000, direction: income),
+          t(120000),
+        ],
+        monthTotals: [
+          m('2026-01', 500000, direction: income, env: work),
+          m('2026-03', 20000, env: work),
+          m('2026-02', 9000, currency: 'EUR', env: work),
+          m('2026-03', 300000, direction: income),
+          m('2026-03', 120000),
+        ],
+        categoryTotals: [
+          c('Software', 20000, env: work),
+          c('Travel', 9000, currency: 'EUR', env: work),
+          c('Food', 100000, count: 3),
+          c('food', 20000, count: 1),
+        ],
+        window: window,
+        first: 'USD',
+        sides: both,
+      );
+      expect(sides.map((s) => s.environment), [work, personal]);
+      expect(sides.every((s) => s.hasEntries), isTrue);
+      final w = sides.first.currencies;
+      expect(w.map((b) => b.figures.currency), ['USD', 'EUR']);
+      expect(w.first.figures.income, 500000);
+      expect(w.first.figures.expenses, 20000);
+      expect(w.first.figures.net, 480000);
+      expect(w.first.months.map((f) => f.month), [
+        DateTime(2026, 1),
+        DateTime(2026, 2),
+        DateTime(2026, 3),
+      ]);
+      expect(w.first.months.map((f) => f.income), [500000, 0, 0]);
+      expect(w[1].figures.expenses, 9000);
+      expect(w[1].months.map((f) => f.expenses), [0, 9000, 0]);
+      expect(w[1].categories!.items.single.category, 'Travel');
+      final p = sides.last.currencies.single;
+      expect(p.figures.net, 180000);
+      // "Food" and "food" are one category, under the spelling used most.
+      expect(p.categories!.items.single.category, 'Food');
+      expect(p.categories!.items.single.totalMinor, 120000);
+      expect(p.categories!.items.single.basisPoints, 10000);
+    });
+
+    test('a side with nothing in the period says so, with zeros in the '
+        'default currency and no categories', () {
+      final sides = periodSummary(
+        totals: [t(1000, env: work)],
+        monthTotals: [m('2026-02', 1000, env: work)],
+        categoryTotals: [c('Software', 1000, env: work)],
+        window: window,
+        first: 'EUR',
+        sides: both,
+      );
+      expect(sides.first.hasEntries, isTrue);
+      expect(sides.last.hasEntries, isFalse);
+      final empty = sides.last.currencies.single;
+      expect(empty.figures.currency, 'EUR');
+      expect(empty.figures.net, 0);
+      expect(empty.months.length, 3);
+      expect(empty.categories, isNull);
+    });
+
+    test('only the side viewed', () {
+      final sides = periodSummary(
+        totals: [
+          t(1000, env: work),
+          t(2000),
+        ],
+        monthTotals: [
+          m('2026-02', 1000, env: work),
+          m('2026-02', 2000),
+        ],
+        categoryTotals: [
+          c('A', 1000, env: work),
+          c('B', 2000),
+        ],
+        window: window,
+        first: 'USD',
+        sides: const [work],
+      );
+      expect(sides.single.environment, work);
+      expect(sides.single.currencies.single.figures.expenses, 1000);
+    });
+
+    test('income only: no categories (nothing was spent)', () {
+      final sides = periodSummary(
+        totals: [t(1000, direction: income)],
+        monthTotals: [m('2026-03', 1000, direction: income)],
+        categoryTotals: [c('Salary', 1000, direction: income)],
+        window: window,
+        first: 'USD',
+        sides: const [personal],
+      );
+      expect(sides.single.currencies.single.categories, isNull);
+    });
+  });
+
+  group('words and figures', () {
+    test('shares as exact percentages', () {
+      expect(shareText(10000), '100%');
+      expect(shareText(4250), '42.5%');
+      expect(shareText(3333), '33.33%');
+      expect(shareText(5), '0.05%');
+      expect(shareText(0), '0%');
+    });
+
+    test('compact axis figures in whole units of the currency', () {
+      expect(compactAmount(0, 'USD'), '0');
+      expect(compactAmount(95000, 'USD'), '950');
+      expect(compactAmount(150000, 'USD'), '1.5k');
+      expect(compactAmount(1200000, 'JPY'), '1.2M');
+      expect(compactAmount(2000000, 'USD'), '20k');
+      expect(compactAmount(1500000000000, 'USD'), '15B');
+      expect(compactAmount(1000000, 'KWD'), '1k');
+      expect(compactAmount(-150000, 'USD'), '-1.5k');
+    });
+
+    test('the trend as a screen reader hears it: every month and figure', () {
+      final text = trendDescription(personal, 'USD', [
+        (
+          month: DateTime(2026, 12),
+          income: 150000,
+          expenses: 20000,
+          net: 130000,
+        ),
+        (month: DateTime(2027, 1), income: 0, expenses: 5050, net: -5050),
+      ]);
+      expect(
+        text,
+        'Personal, USD, month by month: '
+        'December 2026: income 1,500.00 USD, expenses 200.00 USD, '
+        'net 1,300.00 USD. '
+        'January 2027: income 0.00 USD, expenses 50.50 USD, net -50.50 USD.',
+      );
+    });
+
+    test('a sum too large to add up says what to do', () {
+      for (final e in [
+        const TotalTooLarge(),
+        Exception('SqliteException(1): integer overflow'),
+      ]) {
+        final text = summaryErrorText(e);
+        expect(text, contains('too large'));
+        expect(text, contains('shorter period'));
+      }
+      expect(
+        summaryErrorText(StateError('the database file is locked')),
+        contains('locked'),
+      );
     });
   });
 }
