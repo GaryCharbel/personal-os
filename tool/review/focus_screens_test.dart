@@ -543,9 +543,15 @@ Future<void> main() async {
               await w.focus.addInterruption(id);
             }
           });
-          for (var i = 0; i < 20; i++) {
+          for (var i = 0; i < 13; i++) {
             await advance(const Duration(minutes: 2));
           }
+          // 26 minutes in: the block is done, said once in a toast.
+          await shot('block_done_toast');
+          for (var i = 0; i < 7; i++) {
+            await advance(const Duration(minutes: 2));
+          }
+          await dismissToast();
           await shot('block_done_long_title');
           await tester.drag(
             find.byKey(const Key('focus-page')),

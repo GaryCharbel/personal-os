@@ -64,7 +64,7 @@ FocusChipText focusChipText(FocusEntry entry, DateTime now) {
       phase: FocusChipPhase.paused,
       time: clockFace(focused),
       task: task,
-      spoken: 'Focus session paused, ${_spokenSpan(focused)} focused$on',
+      spoken: 'Focus session paused, ${spokenSpan(focused)} focused$on',
     );
   }
   if (left == null) {
@@ -72,7 +72,7 @@ FocusChipText focusChipText(FocusEntry entry, DateTime now) {
       phase: FocusChipPhase.stopwatch,
       time: clockFace(focused),
       task: task,
-      spoken: 'Focus session, ${_spokenSpan(focused)} focused$on',
+      spoken: 'Focus session, ${spokenSpan(focused)} focused$on',
     );
   }
   if (left == Duration.zero) {
@@ -81,20 +81,29 @@ FocusChipText focusChipText(FocusEntry entry, DateTime now) {
       phase: FocusChipPhase.overtime,
       time: '+${clockFace(over)}',
       task: task,
-      spoken: 'Focus block done, ${_spokenSpan(over)} over$on',
+      spoken: 'Focus block done, ${spokenSpan(over)} over$on',
     );
   }
   return FocusChipText(
     phase: FocusChipPhase.countdown,
     time: clockFace(left),
     task: task,
-    spoken: 'Focus session, ${_spokenSpan(left)} left$on',
+    spoken: 'Focus session, ${spokenSpan(left)} left$on',
   );
+}
+
+/// A block's length as a word before a noun: minutes under 2 hours
+/// ("25-minute", "90-minute"), then hours ("2-hour", "2-hour 30-minute").
+String blockLengthWords(int minutes) {
+  if (minutes < 120) return '$minutes-minute';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  return m == 0 ? '$h-hour' : '$h-hour $m-minute';
 }
 
 /// [d] in whole minutes as said aloud: "under a minute", "1 minute",
 /// "12 minutes", "1 hour", "2 hours 5 minutes".
-String _spokenSpan(Duration d) {
+String spokenSpan(Duration d) {
   final minutes = d.inMinutes;
   if (minutes < 1) return 'under a minute';
   String unit(int n, String one) => n == 1 ? '1 $one' : '$n ${one}s';

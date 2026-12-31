@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +10,7 @@ import '../../../core/widgets/app_dialog.dart';
 import '../../../domain/services/focus_clock.dart';
 import '../application/focus.dart';
 import '../application/focus_actions.dart';
+import '../application/focus_chip.dart';
 
 /// Asks what to do with [prompt]'s session (found open at launch, or gone
 /// quiet while the PC slept), and does it. Never stops it on its own: the
@@ -30,13 +33,51 @@ Future<void> showFocusRecovery(
   container.read(focusRecoveryProvider.notifier).resolved();
 }
 
-class FocusRecoveryDialog extends ConsumerWidget {
+class FocusRecoveryDialog extends ConsumerStatefulWidget {
   const FocusRecoveryDialog({super.key, required this.prompt});
 
   final FocusRecoveryPrompt prompt;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FocusRecoveryDialog> createState() =>
+      _FocusRecoveryDialogState();
+}
+
+class _FocusRecoveryDialogState extends ConsumerState<FocusRecoveryDialog> {
+  /// Set for the block's end while the question is open, so the sentence
+  /// saying it ended appears at that moment.
+  Timer? _blockEnd;
+
+  FocusRecoveryPrompt get prompt => widget.prompt;
+
+  @override
+  void initState() {
+    super.initState();
+    _armBlockEnd();
+  }
+
+  /// One timer for the block's end, from the app clock; set again when it
+  /// fires early (the clock was set back).
+  void _armBlockEnd() {
+    final end = prompt.blockEndInGap;
+    if (end == null) return;
+    final now = ref.read(focusClockProvider)();
+    if (!end.isAfter(now)) return;
+    _blockEnd = Timer(end.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      _armBlockEnd();
+    });
+  }
+
+  @override
+  void dispose() {
+    _blockEnd?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final g = context.glass;
     final formats = ref.watch(dateFormatsProvider);
     final now = ref.watch(focusClockProvider)();
@@ -60,6 +101,11 @@ class FocusRecoveryDialog extends ConsumerWidget {
               'counts the $gap since.'
         : 'Ending at ${formats.time(last)} saves $saves. Keeping it leaves '
               'it paused.';
+    // The question is the block's announcement: no notification follows.
+    final blockEnded = prompt.blockEndedBy(now)
+        ? 'The ${blockLengthWords(s.plannedMinutes!)} block ended during '
+              'this time.'
+        : null;
 
     Widget fact(IconData icon, String label, String value, {Key? key}) =>
         Padding(
@@ -145,6 +191,17 @@ class FocusRecoveryDialog extends ConsumerWidget {
                     color: g.textPrimary,
                   ),
                 ),
+                if (blockEnded != null) ...[
+                  const SizedBox(height: Insets.sm),
+                  Text(
+                    blockEnded,
+                    key: const Key('focus-recovery-block-ended'),
+                    style: context.text.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: g.textPrimary,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: Insets.md),
                 fact(Icons.task_alt_rounded, 'Task', task),
                 fact(

@@ -172,4 +172,14 @@ void main() {
       const Duration(seconds: 1),
     );
   });
+
+  test('a block length before a noun: minutes under 2 hours, then hours', () {
+    expect(blockLengthWords(1), '1-minute');
+    expect(blockLengthWords(25), '25-minute');
+    expect(blockLengthWords(90), '90-minute');
+    expect(blockLengthWords(119), '119-minute');
+    expect(blockLengthWords(120), '2-hour');
+    expect(blockLengthWords(150), '2-hour 30-minute');
+    expect(blockLengthWords(600), '10-hour');
+  });
 }
