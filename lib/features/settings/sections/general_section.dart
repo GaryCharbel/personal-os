@@ -2,9 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/widgets/form_row.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/services/focus_clock.dart';
+import '../../../domain/services/working_hours.dart';
 import '../settings_screen.dart';
 import '../widgets/setting_row.dart';
 
@@ -34,6 +37,16 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
   /// is).
   bool _badPomodoro = false;
 
+  /// The working hours as last picked. Saved when the end is after the
+  /// start; otherwise held here, with [_workdayError] saying what to
+  /// change, until they are.
+  late var _workday = () {
+    final s = ref.read(settingsProvider);
+    return workdayHours(s.workdayStartMinutes, s.workdayEndMinutes);
+  }();
+
+  String? _workdayError;
+
   @override
   void dispose() {
     _name.dispose();
@@ -42,10 +55,62 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
     super.dispose();
   }
 
+  /// Opens the time picker on the workday's [start] (or its end) and saves
+  /// the pair when the end is still after the start.
+  Future<void> _pickWorkday({required bool start}) async {
+    final current = start ? _workday.start : _workday.end;
+    final use24h = ref.read(settingsProvider).use24h;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+      helpText: start ? 'Workday starts' : 'Workday ends',
+      // The dial and the typed time follow the app's 12/24-hour setting.
+      // The stock picker's typing mode runs out of height in the smallest
+      // window at double text size, so its text grows to 1.5x at most.
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.5,
+        child: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(alwaysUse24HourFormat: use24h),
+            child: child!,
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final minutes = picked.hour * 60 + picked.minute;
+    final next = start
+        ? (start: minutes, end: _workday.end)
+        : (start: _workday.start, end: minutes);
+    final error = workdayError(next.start, next.end);
+    setState(() {
+      _workday = next;
+      _workdayError = error;
+    });
+    if (error == null) {
+      await ref
+          .read(settingsProvider.notifier)
+          .update(
+            (x) => x.copyWith(
+              workdayStartMinutes: next.start,
+              workdayEndMinutes: next.end,
+            ),
+          );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(settingsProvider);
     final ctrl = ref.read(settingsProvider.notifier);
+    final formats = ref.watch(dateFormatsProvider);
+    String time(int minutes) =>
+        formats.time(DateTime(2000, 1, 1, minutes ~/ 60, minutes % 60));
+    const workdayHelp =
+        'Suggested time blocks for today are placed between the start and '
+        'the end of your workday, around your events.';
     return Column(
       children: [
         SettingsGroup(
@@ -173,6 +238,47 @@ class _GeneralSectionState extends ConsumerState<GeneralSection> {
                 ),
               ),
             ),
+          ],
+        ),
+        SettingsGroup(
+          title: 'Planner',
+          info: workdayHelp,
+          children: [
+            SettingRow(
+              label: 'Workday starts',
+              control: ValueButton(
+                key: const Key('settings-workday-start'),
+                tooltip: 'Pick when your workday starts',
+                label: time(_workday.start),
+                onPressed: () => _pickWorkday(start: true),
+              ),
+            ),
+            SettingRow(
+              label: 'Workday ends',
+              control: ValueButton(
+                key: const Key('settings-workday-end'),
+                tooltip: 'Pick when your workday ends',
+                label: time(_workday.end),
+                onPressed: () => _pickWorkday(start: false),
+              ),
+            ),
+            if (_workdayError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Insets.sm),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _workdayError!,
+                    key: const Key('settings-workday-error'),
+                    style: context.text.bodySmall?.copyWith(
+                      color: AppPalette.dangerText(
+                        isDark: context.glass.isDark,
+                      ),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
         SettingsGroup(
