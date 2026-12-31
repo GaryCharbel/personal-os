@@ -468,6 +468,29 @@ Future<void> main() async {
             // The paused caption is warning-coloured text too.
             await tapKey('focus-pause');
             await shot('paused');
+            // The same on the Personal side's tint.
+            await tapKey('focus-stop');
+            await dismissToast();
+            if (find
+                .byKey(const Key('focus-task-clear'))
+                .evaluate()
+                .isNotEmpty) {
+              await tapKey('focus-task-clear');
+            }
+            await tester.tap(
+              find.descendant(
+                of: find.byKey(const Key('focus-side')),
+                matching: find.textContaining(
+                  RegExp('personal', caseSensitive: false),
+                ),
+              ),
+            );
+            await settle();
+            await tapKey('focus-start');
+            await advance(const Duration(minutes: 7, seconds: 12));
+            await tapKey('focus-interruption');
+            await dismissToast();
+            await shot('running_personal');
             return;
           }
           await tester.tap(find.text('CUSTOM'));

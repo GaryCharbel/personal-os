@@ -465,16 +465,61 @@ void main() {
             matching: find.byType(Pill),
           );
           expect(tester.widget<Pill>(pill).color, AppPalette.warning);
-          // It sits on the page itself, in the header: measured against the
-          // page's glows as painted there.
-          expectReadablePill(
-            tester,
-            status,
-            within: find.byType(PageHeader),
-            glows: Glows.asPainted,
-          );
+          expect(tester.widget<Pill>(pill).onCard, isFalse);
+          // It sits on the page itself, in the header, with no card behind
+          // it: measured against the page and its tint under every glow at
+          // full strength.
+          expectReadablePill(tester, status, within: find.byType(PageHeader));
         });
       }
+    }
+
+    // The default glass and none at all.
+    for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+      testWidgets('a late project’s dates and overdue task read in the light '
+          'theme (glass $glass)', (tester) async {
+        final now = DateTime(2026, 3, 10, 14);
+        final id = await projects.create(
+          name: 'Website relaunch',
+          environment: LifeEnvironment.work,
+          deadline: DateTime(2026, 3, 8),
+        );
+        await tasks.create(
+          title: 'Write the copy',
+          environment: LifeEnvironment.work,
+          projectId: id,
+          dueAt: DateTime(2026, 3, 9),
+        );
+        await pumpPersonalOs(
+          tester,
+          db: db,
+          dataDir: tmp,
+          location: '/projects',
+          settings: AppSettings(
+            themeMode: AppThemeMode.light,
+            glassIntensity: glass,
+          ),
+          overrides: [nowProvider.overrideWithValue(now)],
+        );
+        await tester.tap(find.byKey(ValueKey('project-open-$id')));
+        await settleApp(tester);
+        final dates = find.byKey(const Key('project-dates'));
+        expect(tester.widget<Text>(dates).data, startsWith('Work · Was due '));
+        // It sits on the page, in the header: measured against the glows
+        // as painted there.
+        expect(
+          contrastBehind(tester, dates, glows: Glows.asPainted),
+          greaterThanOrEqualTo(4.5),
+          reason: 'the dates line',
+        );
+        final overdue = find.textContaining('Overdue · ');
+        expect(overdue, findsOneWidget);
+        expect(
+          contrastBehind(tester, overdue),
+          greaterThanOrEqualTo(4.5),
+          reason: 'the overdue task on its card',
+        );
+      });
     }
 
     testWidgets('fits the smallest window', (tester) async {

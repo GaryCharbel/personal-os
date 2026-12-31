@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
@@ -172,6 +173,54 @@ void main() {
           contrastBehind(tester, find.byKey(const Key('focus-clock-caption'))),
           greaterThanOrEqualTo(4.5),
           reason: 'the paused caption on its card',
+        );
+      });
+    }
+  }
+
+  for (final env in [LifeEnvironment.work, LifeEnvironment.personal]) {
+    // The default glass and none at all (the palest card).
+    for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+      testWidgets('the running timer’s pills read on its ${env.label} tint '
+          '(light theme, glass $glass)', (tester) async {
+        final s = await focus.start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: env,
+        );
+        await focus.addInterruption(s);
+        await open(
+          tester,
+          settings: AppSettings(
+            themeMode: AppThemeMode.light,
+            glassIntensity: glass,
+          ),
+        );
+        final card = find.byKey(const Key('focus-timer'));
+        final pills = tester
+            .widgetList<Pill>(
+              find.descendant(of: card, matching: find.byType(Pill)),
+            )
+            .map((p) => p.label)
+            .toList();
+        // The mode, the side, when it started and the interruption.
+        expect(pills, hasLength(4));
+        expect(pills.first, 'Pomodoro 25m');
+        expect(pills, contains(env.label));
+        // Against the card's own tint (as painted where each pill sits),
+        // the card and the pill's tint under every page glow at once.
+        for (final label in pills.skip(1)) {
+          expectReadablePill(tester, label, within: card);
+        }
+        // The mode's label (its icon is the accent itself, never darkened:
+        // tracked separately).
+        expect(
+          contrastBehind(
+            tester,
+            find.descendant(of: card, matching: find.text(pills.first)),
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: '"${pills.first}" text',
         );
       });
     }

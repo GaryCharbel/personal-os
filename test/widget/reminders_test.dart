@@ -7,18 +7,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/core/widgets/common.dart';
+import 'package:personal_os/core/widgets/glass.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 import 'package:personal_os/features/reminders/presentation/reminders_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
 import 'package:personal_os/services/notification_service.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -41,12 +46,17 @@ void main() {
 
   final today = DateTime.now().startOfDay;
 
-  Future<void> open(WidgetTester tester, {Size? size}) => pumpPersonalOs(
+  Future<void> open(
+    WidgetTester tester, {
+    Size? size,
+    AppSettings settings = const AppSettings(),
+  }) => pumpPersonalOs(
     tester,
     db: db,
     dataDir: tmp,
     location: '/reminders',
     size: size ?? const Size(1440, 900),
+    settings: settings,
   );
 
   Future<Reminder> get(WidgetTester tester, String id) async =>
@@ -86,6 +96,34 @@ void main() {
       findsOneWidget,
     );
   });
+
+  // The default glass and none at all (the palest card).
+  for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+    testWidgets('the count on the amber attention card reads on its tint '
+        '(light theme, glass $glass)', (tester) async {
+      await reminders.create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime.now().subtract(const Duration(hours: 1)),
+      );
+      await open(
+        tester,
+        settings: AppSettings(
+          themeMode: AppThemeMode.light,
+          glassIntensity: glass,
+        ),
+      );
+      final card = find.byKey(const ValueKey('reminders-group-attention'));
+      expect(tester.widget<GlassCard>(card).accent, AppPalette.warning);
+      // Against the card's amber tint as painted there, the card and the
+      // pill's own tint under every page glow at once.
+      expectReadablePill(
+        tester,
+        '1',
+        within: find.descendant(of: card, matching: find.byType(Pill)),
+      );
+    });
+  }
 
   testWidgets('done, with Undo; snooze; dismiss; delete with Undo', (
     tester,

@@ -198,7 +198,9 @@ class _GroupCard extends StatelessWidget {
                 group.label,
                 style: context.text.titleMedium?.copyWith(
                   fontWeight: FontWeight.w800,
-                  color: attention ? AppPalette.warning : g.textPrimary,
+                  color: attention
+                      ? AppPalette.warningText(isDark: g.isDark)
+                      : g.textPrimary,
                 ),
               ),
               const SizedBox(width: Insets.sm),
@@ -345,7 +347,7 @@ class _ReminderRow extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         style: context.text.labelMedium?.copyWith(
                           color: group == ReminderGroup.attention
-                              ? AppPalette.warning
+                              ? AppPalette.warningText(isDark: g.isDark)
                               : g.textSecondary,
                           fontWeight: FontWeight.w600,
                         ),
