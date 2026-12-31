@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -15,6 +17,40 @@ import '../application/bills.dart';
 import 'bill_editor.dart';
 
 const _tabular = [FontFeature.tabularFigures()];
+
+/// One payment per press, across the whole list: while a Mark paid is
+/// being recorded, and for a moment after one was (a double click, or a
+/// row that moved up under the pointer), further presses on any bill are
+/// ignored. Each recorded payment keeps its own toast and Undo this way.
+class _PayGate {
+  _PayGate(this._onPaid);
+
+  /// Longer than a double click (Windows' default is 500 ms), with a
+  /// margin.
+  static const quiet = Duration(milliseconds: 700);
+
+  final void Function(String id) _onPaid;
+  bool _busy = false;
+  Timer? _quiet;
+
+  /// Whether a press may record a payment now; if so, the gate is held
+  /// until [end].
+  bool begin() {
+    if (_busy || _quiet != null) return false;
+    _busy = true;
+    return true;
+  }
+
+  /// The press for bill [id] is done; [paid] when it recorded a payment.
+  void end(String id, {required bool paid}) {
+    _busy = false;
+    if (!paid) return;
+    _quiet = Timer(quiet, () => _quiet = null);
+    _onPaid(id);
+  }
+
+  void dispose() => _quiet?.cancel();
+}
 
 /// The Finance page's Bills view: bills and income that repeat, what is
 /// due in the next 30 days per side and currency (never converted or
@@ -47,12 +83,15 @@ class _FinanceBillsViewState extends ConsumerState<FinanceBillsView> {
   /// where the bill moved.
   String? _refocus;
 
+  late final _gate = _PayGate(_paid);
+
   FocusNode _payNode(String id) =>
       _payFocus[id] ??= FocusNode(debugLabel: 'bill-pay-$id');
 
   @override
   void dispose() {
     _pageFocus.dispose();
+    _gate.dispose();
     for (final n in _payFocus.values) {
       n.dispose();
     }
@@ -148,7 +187,7 @@ class _FinanceBillsViewState extends ConsumerState<FinanceBillsView> {
             Expanded(
               child: _Body(
                 payNode: _payNode,
-                onPaid: _paid,
+                gate: _gate,
                 onLeft: _pageFocus.requestFocus,
               ),
             ),
@@ -162,12 +201,12 @@ class _FinanceBillsViewState extends ConsumerState<FinanceBillsView> {
 class _Body extends ConsumerWidget {
   const _Body({
     required this.payNode,
-    required this.onPaid,
+    required this.gate,
     required this.onLeft,
   });
 
   final FocusNode Function(String id) payNode;
-  final void Function(String id) onPaid;
+  final _PayGate gate;
 
   /// A row the keyboard was on went away (deleted, paused, resumed).
   final VoidCallback onLeft;
@@ -233,7 +272,7 @@ class _Body extends ConsumerWidget {
                     bill: d.bill,
                     due: d,
                     payNode: payNode(d.bill.id),
-                    onPaid: onPaid,
+                    gate: gate,
                     onLeft: onLeft,
                   ),
               ],
@@ -279,9 +318,9 @@ class _Body extends ConsumerWidget {
               key: const ValueKey('bills-group-paused'),
               title: 'Paused · ${o.paused.length}',
               info:
-                  'Paused bills aren’t due and aren’t counted. Resuming one '
-                  'whose date passed moves it to its next date from today: '
-                  'what fell due while it was paused isn’t owed.',
+                  'Paused bills aren’t due and aren’t counted. Resuming '
+                  'moves it to its next date from today; anything due before '
+                  'that is not counted.',
               padding: const EdgeInsets.fromLTRB(
                 Insets.lg,
                 Insets.md,
@@ -296,7 +335,7 @@ class _Body extends ConsumerWidget {
                       bill: b,
                       due: null,
                       payNode: null,
-                      onPaid: onPaid,
+                      gate: gate,
                       onLeft: onLeft,
                     ),
                 ],
@@ -402,7 +441,7 @@ class _BillRow extends ConsumerStatefulWidget {
     required this.bill,
     required this.due,
     required this.payNode,
-    required this.onPaid,
+    required this.gate,
     required this.onLeft,
   });
 
@@ -413,7 +452,7 @@ class _BillRow extends ConsumerStatefulWidget {
 
   /// Its Mark paid button's focus (null when paused: it has none).
   final FocusNode? payNode;
-  final void Function(String id) onPaid;
+  final _PayGate gate;
   final VoidCallback onLeft;
 
   @override
@@ -428,24 +467,67 @@ class _BillRowState extends ConsumerState<_BillRow> {
 
   void _edit() => showBillEditor(context, bill: widget.bill);
 
-  void _delete() {
+  /// Asks first, then deletes (with Undo). Asked only until the Archive
+  /// lists deleted bills (slice A1): then a deleted bill can be restored
+  /// later and this confirmation goes away.
+  Future<void> _delete() async {
     final actions = BillActions.of(context);
-    widget.onLeft();
-    actions.delete(widget.bill);
+    final onLeft = widget.onLeft;
+    final b = widget.bill;
+    final sure = await showAppDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('bill-delete-dialog'),
+        title: Text('Delete ${b.name}?'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Text(
+            '${b.name} and its schedule are removed. Payments already '
+            'recorded stay in the Month view. You can undo right after, '
+            'but once that message is gone the bill can’t be restored.',
+          ),
+        ),
+        actions: [
+          // The safe choice has the keyboard: Enter keeps the bill.
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppPalette.dangerFill,
+              foregroundColor: AppPalette.onDanger,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    onLeft();
+    await actions.delete(b);
   }
 
   Future<void> _pay() async {
-    if (_paying) return;
+    final gate = widget.gate;
+    if (_paying || !gate.begin()) return;
     final actions = BillActions.of(context);
-    final onPaid = widget.onPaid;
     final id = widget.bill.id;
     setState(() => _paying = true);
+    var paid = false;
     try {
-      if (await actions.markPaid(widget.bill)) onPaid(id);
+      paid = await actions.markPaid(widget.bill);
     } finally {
+      gate.end(id, paid: paid);
       if (mounted) setState(() => _paying = false);
     }
   }
+
+  /// A held Enter or Space repeats: only the first press counts.
+  static KeyEventResult _noRepeats(FocusNode _, KeyEvent e) =>
+      e is KeyRepeatEvent ? KeyEventResult.handled : KeyEventResult.ignored;
 
   void _menu(_Menu m) {
     final actions = BillActions.of(context);
@@ -665,24 +747,29 @@ class _BillRowState extends ConsumerState<_BillRow> {
               ),
               const SizedBox(width: Insets.sm),
               if (due != null)
-                compact
-                    ? IconButton(
-                        key: ValueKey('bill-pay-${b.id}'),
-                        focusNode: widget.payNode,
-                        tooltip: 'Mark paid: $payTip',
-                        icon: const Icon(Icons.task_alt_rounded, size: 20),
-                        onPressed: _paying ? null : _pay,
-                      )
-                    : Tooltip(
-                        message: payTip,
-                        child: OutlinedButton.icon(
+                Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onKeyEvent: _noRepeats,
+                  child: compact
+                      ? IconButton(
                           key: ValueKey('bill-pay-${b.id}'),
                           focusNode: widget.payNode,
+                          tooltip: 'Mark paid: $payTip',
+                          icon: const Icon(Icons.task_alt_rounded, size: 20),
                           onPressed: _paying ? null : _pay,
-                          icon: const Icon(Icons.task_alt_rounded, size: 18),
-                          label: Text(income ? 'Mark received' : 'Mark paid'),
+                        )
+                      : Tooltip(
+                          message: payTip,
+                          child: OutlinedButton.icon(
+                            key: ValueKey('bill-pay-${b.id}'),
+                            focusNode: widget.payNode,
+                            onPressed: _paying ? null : _pay,
+                            icon: const Icon(Icons.task_alt_rounded, size: 18),
+                            label: Text(income ? 'Mark received' : 'Mark paid'),
+                          ),
                         ),
-                      ),
+                ),
               PopupMenuButton<_Menu>(
                 key: ValueKey('bill-menu-${b.id}'),
                 tooltip: 'More for ${b.name}: edit, pause, delete',

@@ -636,6 +636,21 @@ Future<void> main() async {
       });
     });
 
+    if (size.width == 1100) {
+      testWidgets('finance $name bills delete', (tester) async {
+        await run(tester, name, size, theme, (s) async {
+          await tester.tap(find.text('BILLS'));
+          await s.settle();
+          await tester.tap(
+            find.byTooltip('More for Rent: edit, pause, delete'),
+          );
+          await s.settle();
+          await tester.tap(find.byKey(const Key('bill-menu-delete')));
+          await s.shot('bills_delete_confirm');
+        });
+      });
+    }
+
     testWidgets('finance $name bills large text', (tester) async {
       await run(tester, name, size, theme, textScale: 2, (s) async {
         await tester.tap(find.text('BILLS'));

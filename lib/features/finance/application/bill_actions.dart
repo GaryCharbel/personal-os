@@ -205,7 +205,9 @@ class BillActions {
     _say(
       now == null
           ? 'Resumed ${bill.name}.'
-          : 'Resumed ${bill.name}: next due ${billDate(now.nextDue, _today)}.',
+          : 'Resumed ${bill.name}: next due ${billDate(now.nextDue, _today)}. '
+                'Resuming moves it to its next date from today; anything due '
+                'before that is not counted.',
     );
   }
 

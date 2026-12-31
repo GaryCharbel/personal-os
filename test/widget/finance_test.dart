@@ -1384,6 +1384,16 @@ void main() {
       await tester.pump();
     }
 
+    Finder deleteDialog() => find.byKey(const Key('bill-delete-dialog'));
+
+    Future<void> confirmDelete(WidgetTester tester) async {
+      expect(deleteDialog(), findsOneWidget);
+      await tester.tap(
+        find.descendant(of: deleteDialog(), matching: find.text('Delete')),
+      );
+      await settleApp(tester);
+    }
+
     Finder inGroup(String group, String id) => find.descendant(
       of: find.byKey(ValueKey('bills-group-$group')),
       matching: find.byKey(ValueKey('bill-$id')),
@@ -1510,7 +1520,9 @@ void main() {
       expect(await live(tester), isEmpty);
       expect(dueText(tester, rent), 'overdue by 3 days · Thu 12 Mar');
 
-      // Paid again, it is an entry of March like any other.
+      // Paid again (after the pause that stops a double click), it is an
+      // entry of March like any other.
+      await tester.pump(const Duration(seconds: 1));
       await tester.tap(find.byKey(ValueKey('bill-pay-$rent')));
       await settleApp(tester);
       await tester.tap(find.text('MONTH'));
@@ -1562,6 +1574,67 @@ void main() {
       expect(find.textContaining('Still overdue'), findsOneWidget);
       expect(dueText(tester, phone), 'overdue by 33 days · Tue 10 Feb');
       expect(find.text('2 payments missed'), findsOneWidget);
+    });
+
+    testWidgets('a double click records one payment; a press after the '
+        'pause records the next', (tester) async {
+      final phone = await addBill('Phone', DateTime(2026, 1, 10), amount: 3000);
+      final rent = await addBill('Rent', DateTime(2026, 3, 12));
+      await open(tester);
+      await showBills(tester);
+      final pay = find.byKey(ValueKey('bill-pay-$phone'));
+      await tester.tap(pay);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(pay);
+      // The first payment is written (real time for the database, the
+      // test's clock barely moving).
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump();
+      }
+      expect(await live(tester), hasLength(1));
+      // Still behind, still under the pointer: a click right after is
+      // ignored, and so is one on another bill.
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(pay);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(ValueKey('bill-pay-$rent')));
+      await settleApp(tester);
+      expect((await live(tester)).map((t) => t.day), ['2026-01-10']);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(pay);
+      await settleApp(tester);
+      expect((await live(tester)).map((t) => t.day).toList()..sort(), [
+        '2026-01-10',
+        '2026-02-10',
+      ]);
+    });
+
+    testWidgets('a held Enter on Mark paid records one payment', (
+      tester,
+    ) async {
+      final phone = await addBill('Phone', DateTime(2026, 1, 10), amount: 3000);
+      await open(tester);
+      await showBills(tester);
+      final button = find.byKey(ValueKey('bill-pay-$phone'));
+      Focus.of(
+        tester.element(
+          find.descendant(of: button, matching: find.byType(Text)).first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(seconds: 1));
+        await settleApp(tester);
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect((await live(tester)).single.day, '2026-01-10');
     });
 
     testWidgets('Mark paid from the keyboard: the keyboard stays on that '
@@ -1682,6 +1755,7 @@ void main() {
       await focusBill(tester, rent);
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await settleApp(tester);
+      await confirmDelete(tester);
       expect(find.byKey(ValueKey('bill-$rent')), findsNothing);
       expect(find.textContaining('Deleted Rent'), findsOneWidget);
       await tester.tap(find.text('Undo'));
@@ -1708,10 +1782,78 @@ void main() {
       await focusBill(tester, gym);
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await settleApp(tester);
+      await confirmDelete(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
       await settleApp(tester);
       expect(find.byKey(const Key('bill-editor')), findsOneWidget);
     });
+
+    testWidgets('deleting asks first: Cancel and Escape delete nothing; '
+        'confirming deletes and Undo brings it back', (tester) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 20));
+      await open(tester);
+      await showBills(tester);
+      await tester.tap(find.byKey(ValueKey('bill-menu-$rent')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('bill-menu-delete')));
+      await settleApp(tester);
+      expect(
+        find.descendant(
+          of: deleteDialog(),
+          matching: find.text('Delete Rent?'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('stay in the Month view'), findsOneWidget);
+      expect(find.textContaining('can’t be restored'), findsOneWidget);
+      // The safe choice has the keyboard: Enter cancels.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(deleteDialog(), findsNothing);
+      expect(find.byKey(ValueKey('bill-$rent')), findsOneWidget);
+
+      await focusBill(tester, rent);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(deleteDialog(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      await tester.tap(
+        find.descendant(of: deleteDialog(), matching: find.text('Cancel')),
+      );
+      await settleApp(tester);
+      expect((await bill(tester, rent)).deletedAt, isNull);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      await confirmDelete(tester);
+      expect((await bill(tester, rent)).deletedAt, isNotNull);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await bill(tester, rent)).deletedAt, isNull);
+      expect(find.byKey(ValueKey('bill-$rent')), findsOneWidget);
+    });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('the delete question fits the smallest window at ${scale}x '
+          'text', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final id = await addBill(
+          'A very long bill name that goes on and on for testing the dialog',
+          DateTime(2026, 3, 20),
+        );
+        await open(tester, size: const Size(1100, 700));
+        await showBills(tester);
+        await focusBill(tester, id);
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await settleApp(tester);
+        expect(deleteDialog(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('loading state', (tester) async {
       await open(

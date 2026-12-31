@@ -321,7 +321,9 @@ class _BillEditorState extends ConsumerState<BillEditor> {
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                           decoration: InputDecoration(
-                            labelText: 'Amount each time',
+                            // Short, so it stays whole with large text;
+                            // the preview below says how often.
+                            labelText: 'Amount',
                             hintText: decimals == 0
                                 ? '0'
                                 : '0.${'0' * decimals}',
