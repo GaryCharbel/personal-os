@@ -455,6 +455,83 @@ void main() {
       expect(await tasks.watchBlockedIds().first, isEmpty);
     });
 
+    group('moving several tasks at once (regression: #280)', () {
+      const work = LifeEnvironment.work;
+      const personal = LifeEnvironment.personal;
+      Future<String> task(String title) =>
+          tasks.create(title: title, environment: work);
+      Future<List<String>> waitsFor(String id) async => [
+        for (final t in await tasks.watchDependencies(id).first) t.id,
+      ];
+
+      test('keeps the blocked-by link between two tasks that move '
+          'together', () async {
+        final design = await task('Design the home page');
+        final build = await task('Build the home page');
+        await tasks.addDependency(build, design); // build waits for design
+        await tasks.moveToEnvironment([design, build], personal);
+        expect(await waitsFor(build), [design]);
+        expect(await tasks.watchBlockedIds().first, {build});
+        // The same in the other order: which one moves first doesn't matter.
+        await tasks.moveToEnvironment([build, design], work);
+        expect(await waitsFor(build), [design]);
+      });
+
+      test('drops a link to a task that stays, in both directions', () async {
+        final design = await task('Design the home page');
+        final build = await task('Build the home page');
+        final brief = await task('Write the brief');
+        final launch = await task('Announce the launch');
+        await tasks.addDependency(build, design); // both move: kept
+        await tasks.addDependency(design, brief); // brief stays: dropped
+        await tasks.addDependency(launch, build); // launch stays: dropped
+        await tasks.moveToEnvironment([build, design], personal);
+        expect(await waitsFor(build), [design]);
+        expect(await waitsFor(design), isEmpty);
+        expect(await waitsFor(launch), isEmpty);
+        expect(await tasks.watchBlockedIds().first, {build});
+      });
+
+      test('a chain of three where two move keeps only their link', () async {
+        final brief = await task('Write the brief');
+        final design = await task('Design the home page');
+        final build = await task('Build the home page');
+        await tasks.addDependency(design, brief); // brief stays: dropped
+        await tasks.addDependency(build, design); // both move: kept
+        await tasks.moveToEnvironment([design, build], personal);
+        expect(await waitsFor(design), isEmpty);
+        expect(await waitsFor(build), [design]);
+        expect((await tasks.getTask(brief))!.environment, work);
+      });
+
+      test('a failure part-way leaves every task, link and tag as it '
+          'was', () async {
+        final design = await task('Design the home page');
+        final build = await task('Build the home page');
+        final brief = await task('Write the brief');
+        await tasks.addDependency(build, design);
+        await tasks.addDependency(design, brief);
+        final tag = await tags.getOrCreate('client', work);
+        await tasks.setTags(design, [tag.id]);
+        // Removing a blocked-by link (the last step, after every task has
+        // switched side) fails.
+        await db.customStatement(
+          'CREATE TRIGGER no_unlink BEFORE DELETE ON task_dependencies '
+          "BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        );
+        await expectLater(
+          tasks.moveToEnvironment([design, build], personal),
+          throwsA(anything),
+        );
+        for (final id in [design, build, brief]) {
+          expect((await tasks.getTask(id))!.environment, work);
+        }
+        expect(await waitsFor(build), [design]);
+        expect(await waitsFor(design), [brief]);
+        expect(await tasks.watchTaskTags(design).first, hasLength(1));
+      });
+    });
+
     test('bulk completion reports the recurring copies it made', () async {
       final once = await tasks.create(
         title: 'Once',

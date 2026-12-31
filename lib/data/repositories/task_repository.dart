@@ -1088,13 +1088,15 @@ class TaskRepository {
   /// notes and calendar events (and those events' reminders) linked to
   /// them.
   /// Project links and tags that belong to the old environment are dropped
-  /// (environments never share them). Returns what came along, for the
-  /// message.
+  /// (environments never share them), and so are blocked-by links to tasks
+  /// that stay on the old side; links between two of the moved tasks stay.
+  /// Returns what came along, for the message.
   Future<MovedAlong> moveToEnvironment(
     Iterable<String> ids,
     LifeEnvironment env,
   ) => _db.transaction(() async {
     var events = 0, notes = 0, leftProject = 0;
+    final moved = <String>[];
     for (final id in ids) {
       final task = await getTask(id);
       if (task == null || task.environment == env) continue;
@@ -1116,17 +1118,7 @@ class TaskRepository {
                 ),
           ))
           .go();
-      // Blocked-by links only ever join tasks of one environment: drop
-      // links (either way) to tasks that stay on the other side.
-      final otherSide = _db.selectOnly(_t)
-        ..addColumns([_t.id])
-        ..where(_t.environment.equalsValue(env).not());
-      await (_db.delete(_db.taskDependencies)..where(
-            (d) =>
-                (d.taskId.equals(id) & d.dependsOnId.isInQuery(otherSide)) |
-                (d.dependsOnId.equals(id) & d.taskId.isInQuery(otherSide)),
-          ))
-          .go();
+      moved.add(id);
       // Its reminders go with it, dismissed and archived ones too (a
       // reminder is on its task's side). Not an edit of the reminder, and
       // its delivery depends only on its time, so the queue stays as is.
@@ -1213,6 +1205,20 @@ class TaskRepository {
       leftProject +=
           eventsLeaving.where((e) => e.deletedAt == null).length +
           leaving.where((n) => n.deletedAt == null).length;
+    }
+    // Blocked-by links only ever join tasks of one environment: drop links
+    // (either way) to tasks that stay on the other side. Only now that all
+    // of them have moved, so a link between two moved tasks stays (#280).
+    if (moved.isNotEmpty) {
+      final otherSide = _db.selectOnly(_t)
+        ..addColumns([_t.id])
+        ..where(_t.environment.equalsValue(env).not());
+      await (_db.delete(_db.taskDependencies)..where(
+            (d) =>
+                (d.taskId.isIn(moved) & d.dependsOnId.isInQuery(otherSide)) |
+                (d.dependsOnId.isIn(moved) & d.taskId.isInQuery(otherSide)),
+          ))
+          .go();
     }
     return (events: events, notes: notes, leftProject: leftProject);
   });
