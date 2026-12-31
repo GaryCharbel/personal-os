@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
 import '../../../data/repositories/focus_repository.dart';
 import '../../../domain/services/focus_clock.dart';
 import '../../../services/logger.dart';
@@ -108,6 +109,52 @@ class FocusActions {
     );
     if (id == null) return false;
     _sayStarted(setup);
+    return true;
+  }
+
+  /// "Focus on this": starts a Pomodoro now on [task] (at the length from
+  /// Settings, on the task's side and project) and then calls [openFocus]
+  /// to show it. A session already open (running or paused) is never
+  /// replaced: the message says which task it's on and offers [openFocus].
+  /// When the start fails, the Focus set-up is put back as it was. True
+  /// when it started.
+  Future<bool> startOn(Task task, {required VoidCallback openFocus}) async {
+    if (!task.status.isOpen) {
+      Toast.errorOn(
+        _messenger,
+        '“${task.title}” is ${task.status.label.toLowerCase()}. Reopen it '
+        'to focus on it.',
+      );
+      return false;
+    }
+    final open = await _guard('start the session', () async {
+      return (await _repo.running(),);
+    });
+    if (open == null) return false;
+    if (open.$1 case final e?) {
+      final state = e.paused ? 'paused' : 'running';
+      final on = e.taskTitle == null ? ' without a task' : _what(e);
+      Toast.errorOn(
+        _messenger,
+        'Focus is already $state$on. Stop it on the Focus page first.',
+        action: SnackBarAction(label: 'Open Focus', onPressed: openFocus),
+      );
+      return false;
+    }
+    final setup = _container.read(focusSetupProvider.notifier);
+    final before = _container.read(focusSetupProvider);
+    setup.set((s) => s.copyWith(mode: FocusMode.pomodoro, task: () => task));
+    if (!await start()) {
+      // Nothing started: the Focus page keeps what it had set up (without
+      // this task, if it's the one that was deleted).
+      setup.set(
+        (_) => before.task?.id == task.id
+            ? before.copyWith(task: () => null)
+            : before,
+      );
+      return false;
+    }
+    openFocus();
     return true;
   }
 

@@ -1,21 +1,28 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/rendering.dart' show RenderEditable, RenderParagraph;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/providers.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/app/shell/right_panel.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/event_repository.dart';
+import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/tag_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/focus/application/focus.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/task_calendar.dart';
 
 import '../helpers/app_harness.dart';
@@ -1550,4 +1557,325 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Focus on this', () {
+    // A fixed day and clock: real time never matters.
+    final day = DateTime(2026, 5, 4);
+    final clock = DateTime(2026, 5, 4, 9);
+    const button = Key('focus-on-task');
+
+    Future<void> pumpFocus(
+      WidgetTester tester, {
+      Size size = const Size(1440, 900),
+      AppSettings settings = const AppSettings(),
+      FocusRepository Function(AppDatabase db)? focusRepo,
+    }) => pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      settings: settings,
+      size: size,
+      location: '/tasks',
+      overrides: [
+        focusClockProvider.overrideWithValue(() => clock),
+        todayProvider.overrideWithValue(day),
+        if (focusRepo != null)
+          focusRepositoryProvider.overrideWithValue(focusRepo(db)),
+      ],
+    );
+
+    FocusRepository focus() => FocusRepository(db, clock: () => clock);
+
+    Future<FocusEntry?> running(WidgetTester tester) =>
+        tester.runAsync<FocusEntry?>(() => focus().running());
+
+    Future<List<FocusSession>> sessions(WidgetTester tester) async =>
+        (await tester.runAsync(() => db.select(db.focusSessions).get()))!;
+
+    Future<void> openDetails(WidgetTester tester, String title) async {
+      await tester.tap(find.text(title).first);
+      await settle(tester);
+    }
+
+    ProviderContainer container(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+    testWidgets('starts a Pomodoro of the set length on the task, with its '
+        'side and project, and opens Focus on it', (tester) async {
+      final projectId = await tester.runAsync(
+        () => ProjectRepository(db, ActivityRepository(db)).create(
+          name: 'Website relaunch',
+          environment: LifeEnvironment.personal,
+        ),
+      );
+      final id = (await tester.runAsync(
+        () => repo.create(
+          title: 'Draft the launch plan',
+          environment: LifeEnvironment.personal,
+          projectId: projectId,
+        ),
+      ))!;
+      await pumpFocus(tester, settings: const AppSettings(pomodoroMinutes: 40));
+      await openDetails(tester, 'Draft the launch plan');
+      expect(
+        tester.widget<GlassIconButton>(find.byKey(button)).tooltip,
+        'Focus on this: start a 40m Pomodoro',
+      );
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+
+      final r = (await running(tester))!;
+      expect(r.session.taskId, id);
+      expect(r.session.projectId, projectId);
+      expect(r.session.environment, LifeEnvironment.personal);
+      expect(r.session.mode, FocusMode.pomodoro);
+      expect(r.session.plannedMinutes, 40);
+      expect(r.session.startedAt, clock);
+      // On the Focus page, the session on that task; the details stay
+      // with the Tasks page.
+      expect(find.byKey(const Key('focus-page')), findsOneWidget);
+      expect(find.byKey(const Key('detail-title')), findsNothing);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('focus-running-task'))).data,
+        'Draft the launch plan',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('focus-clock'))).data,
+        '40:00',
+      );
+      expect(
+        find.text('Focus started: Pomodoro, 40m on “Draft the launch plan”.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('on a narrow window the floating details close, so they '
+        'do not cover the timer', (tester) async {
+      await seed(tester, 'Draft the launch plan');
+      await pumpFocus(tester, size: const Size(1100, 700));
+      await openDetails(tester, 'Draft the launch plan');
+      expect(container(tester).read(panelOverlayProvider), isTrue);
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      expect(find.byKey(const Key('focus-page')), findsOneWidget);
+      expect(container(tester).read(panelOverlayProvider), isFalse);
+      expect(find.byKey(const Key('detail-title')), findsNothing);
+    });
+
+    testWidgets('the keyboard reaches it: Enter starts', (tester) async {
+      await seed(tester, 'Draft the launch plan');
+      await pumpFocus(tester);
+      await openDetails(tester, 'Draft the launch plan');
+      // The button's own focus (the InkWell's) takes Enter.
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byKey(button),
+            matching: find.byType(FocusRing),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      expect(await running(tester), isNotNull);
+      expect(find.byKey(const Key('focus-page')), findsOneWidget);
+    });
+
+    testWidgets('with a session already open (paused), none is started: it '
+        'says which task it is on and offers to open Focus', (tester) async {
+      final other = await seed(tester, 'Weekly review');
+      await seed(tester, 'Draft the launch plan');
+      // Started once the app is up (one open at launch is asked about).
+      await pumpFocus(tester);
+      final open = (await tester.runAsync(
+        () => focus().start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          taskId: other,
+          env: LifeEnvironment.work,
+        ),
+      ))!;
+      await tester.runAsync(() => focus().pause(open));
+      await settle(tester);
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+
+      final all = await sessions(tester);
+      expect(all, hasLength(1));
+      expect(all.single.id, open);
+      expect(
+        find.text(
+          'Focus is already paused on “Weekly review”. Stop it on the Focus '
+          'page first.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('focus-page')), findsNothing);
+      await tester.tap(find.text('Open Focus'));
+      await settle(tester);
+      expect(find.byKey(const Key('focus-page')), findsOneWidget);
+    });
+
+    testWidgets('a completed or archived task: the button is off and says '
+        'why', (tester) async {
+      final id = await seed(tester, 'Draft the launch plan');
+      await pumpFocus(tester);
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.runAsync(() => repo.setStatus(id, TaskStatus.completed));
+      await settle(tester);
+      var b = tester.widget<GlassIconButton>(find.byKey(button));
+      expect(b.onPressed, isNull);
+      expect(b.tooltip, 'Completed: reopen it to focus on it');
+      await tester.tap(find.byKey(button), warnIfMissed: false);
+      await settle(tester);
+      expect(await sessions(tester), isEmpty);
+
+      await tester.runAsync(() => repo.setStatus(id, TaskStatus.archived));
+      await settle(tester);
+      b = tester.widget<GlassIconButton>(find.byKey(button));
+      expect(b.onPressed, isNull);
+      expect(b.tooltip, 'Archived: unarchive it to focus on it');
+    });
+
+    testWidgets('a task deleted just before the press: says so and stays', (
+      tester,
+    ) async {
+      final id = await seed(tester, 'Draft the launch plan');
+      await pumpFocus(
+        tester,
+        focusRepo: (db) => _FocusRepoWithHook(
+          db,
+          clock: () => clock,
+          beforeStart: () => repo.softDelete([id]),
+        ),
+      );
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      expect(await sessions(tester), isEmpty);
+      expect(
+        find.text(
+          'That task was deleted. Pick another or focus without a task.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('focus-page')), findsNothing);
+    });
+
+    testWidgets('a start that fails shows the error, stays, and leaves the '
+        'Focus set-up as it was', (tester) async {
+      await seed(tester, 'Draft the launch plan');
+      await pumpFocus(
+        tester,
+        focusRepo: (db) => _FocusRepoWithHook(
+          db,
+          clock: () => clock,
+          beforeStart: () async => throw StateError('the database is locked'),
+        ),
+      );
+      final before = container(tester).read(focusSetupProvider);
+      await openDetails(tester, 'Draft the launch plan');
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      expect(await sessions(tester), isEmpty);
+      expect(
+        find.textContaining(
+          "Couldn't start the session: Bad state: the "
+          'database is locked.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('focus-page')), findsNothing);
+      final after = container(tester).read(focusSetupProvider);
+      expect(after.task, isNull);
+      expect(after.mode, before.mode);
+    });
+
+    testWidgets('the right-click menu offers it on an open task, not on a '
+        'completed one', (tester) async {
+      final done = await seed(tester, 'Old report');
+      await tester.runAsync(() => repo.setStatus(done, TaskStatus.completed));
+      await seed(tester, 'Draft the launch plan');
+      await pumpFocus(tester, settings: const AppSettings(pomodoroMinutes: 30));
+      // A completed task: not offered.
+      await tester.tap(find.byKey(const Key('show-completed')));
+      await settle(tester);
+      await tester.tap(
+        find.text('Old report').first,
+        buttons: kSecondaryMouseButton,
+      );
+      await settle(tester);
+      expect(find.text('Focus on this'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+
+      await tester.tap(
+        find.text('Draft the launch plan').first,
+        buttons: kSecondaryMouseButton,
+      );
+      await settle(tester);
+      await tester.tap(find.text('Focus on this'));
+      await settle(tester);
+      expect((await running(tester))!.session.plannedMinutes, 30);
+      expect(find.byKey(const Key('focus-page')), findsOneWidget);
+    });
+
+    testWidgets('the panel and the "already open" message fit the smallest '
+        'window at double text size', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const long =
+          'Prepare the quarterly planning workshop materials for the whole '
+          'regional team, with the budget appendix and the speaker notes';
+      final other = await seed(tester, long, env: LifeEnvironment.personal);
+      await seed(
+        tester,
+        'Draft the launch plan',
+        env: LifeEnvironment.personal,
+      );
+      await pumpFocus(tester, size: const Size(1100, 700));
+      await tester.runAsync(
+        () => focus().start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          taskId: other,
+          env: LifeEnvironment.personal,
+        ),
+      );
+      await settle(tester);
+      await openDetails(tester, 'Draft the launch plan');
+      expect(find.byKey(button), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'the panel');
+      await tester.tap(find.byKey(button));
+      await settle(tester);
+      expect(find.text('Open Focus'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'the message');
+    });
+  });
+}
+
+/// A focus repository that runs [beforeStart] first: a task deleted, or the
+/// database failing, at the moment a session starts.
+class _FocusRepoWithHook extends FocusRepository {
+  _FocusRepoWithHook(super.db, {super.clock, required this.beforeStart});
+
+  final Future<void> Function() beforeStart;
+
+  @override
+  Future<String> start({
+    required FocusMode mode,
+    int? plannedMinutes,
+    String? taskId,
+    required LifeEnvironment env,
+  }) async {
+    await beforeStart();
+    return super.start(
+      mode: mode,
+      plannedMinutes: plannedMinutes,
+      taskId: taskId,
+      env: env,
+    );
+  }
 }
