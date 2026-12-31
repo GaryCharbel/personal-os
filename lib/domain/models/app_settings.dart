@@ -1,5 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../services/working_hours.dart';
 import 'ai_limits.dart';
 import 'ai_model_defaults.dart';
 import 'enums.dart';
@@ -66,6 +67,22 @@ abstract class AppSettings with _$AppSettings {
     @JsonKey(fromJson: pomodoroMinutesFromJson)
     @Default(25)
     int pomodoroMinutes,
+
+    // Planner
+    /// When the workday starts, in minutes from midnight (540 is 09:00).
+    /// Suggested time blocks are laid between this and
+    /// [workdayEndMinutes]. Stored as read, so it may be anything a hand
+    /// edit left; always read the pair through workdayHours, which uses
+    /// both only when both are valid and the end is after the start.
+    @JsonKey(fromJson: workdayMinuteFromJson)
+    @Default(defaultWorkdayStartMinutes)
+    int workdayStartMinutes,
+
+    /// When the workday ends, in minutes from midnight (1080 is 18:00).
+    /// Read it with the start through workdayHours.
+    @JsonKey(fromJson: workdayMinuteFromJson)
+    @Default(defaultWorkdayEndMinutes)
+    int workdayEndMinutes,
 
     // AI
     /// Whether the app may send anything to Anthropic. Off until turned on
@@ -143,4 +160,19 @@ int pomodoroMinutesFromJson(Object? value) => switch (value) {
     t.trim(),
   ),
   _ => 25,
+};
+
+/// A stored workday edge (start or end) read tolerantly: a whole number,
+/// or digits stored as text ("600"), is kept as it is, even outside the
+/// day; anything else (fractional, words) reads as -1, which is not a time
+/// of day. Nothing is replaced with a default here: one bad half must
+/// throw out the whole pair, and only [workdayHours] sees both halves.
+/// One odd value never costs the user every other setting.
+int workdayMinuteFromJson(Object? value) => switch (value) {
+  final int n => n,
+  final double d when d == d.truncateToDouble() && d.isFinite => d.toInt(),
+  final String t when RegExp(r'^[0-9]{1,6}$').hasMatch(t.trim()) => int.parse(
+    t.trim(),
+  ),
+  _ => -1,
 };

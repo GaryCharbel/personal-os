@@ -149,6 +149,193 @@ void main() {
     expect(saved!.currency, 'EUR');
   });
 
+  group('working hours', () {
+    final start = find.byKey(const Key('settings-workday-start'));
+    final end = find.byKey(const Key('settings-workday-end'));
+    final error = find.byKey(const Key('settings-workday-error'));
+    const message = 'Not saved: the workday must end after it starts.';
+
+    Finder label(Finder button, String text) =>
+        find.descendant(of: button, matching: find.text(text));
+
+    /// Picks [hour]:[minute] with [button]'s time picker, typing the time
+    /// (24-hour clock).
+    Future<void> pick(
+      WidgetTester tester,
+      Finder button,
+      int hour,
+      int minute,
+    ) async {
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch to text input mode'));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.at(0), '$hour');
+      await tester.enterText(fields.at(1), '$minute'.padLeft(2, '0'));
+      await tester.tap(find.text('OK'));
+      await settleApp(tester);
+    }
+
+    testWidgets('start at 09:00 and end at 18:00 until changed', (
+      tester,
+    ) async {
+      await pumpApp(tester, settings: const AppSettings(use24h: true));
+      expect(label(start, '09:00'), findsOneWidget);
+      expect(label(end, '18:00'), findsOneWidget);
+    });
+
+    testWidgets('follow the 12-hour clock when it is chosen', (tester) async {
+      await pumpApp(tester);
+      expect(label(start, '9:00 AM'), findsOneWidget);
+      expect(label(end, '6:00 PM'), findsOneWidget);
+    });
+
+    testWidgets('a picked time is shown and saved', (tester) async {
+      await pumpApp(tester, settings: const AppSettings(use24h: true));
+      await pick(tester, start, 8, 30);
+      expect(label(start, '08:30'), findsOneWidget);
+      await pick(tester, end, 17, 15);
+      expect(label(end, '17:15'), findsOneWidget);
+      expect(error, findsNothing);
+      final saved = await tester.runAsync(() => SettingsRepository(db).load());
+      expect(saved!.workdayStartMinutes, 510);
+      expect(saved.workdayEndMinutes, 1035);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an end not after the start is refused, saying what to do', (
+      tester,
+    ) async {
+      await pumpApp(tester, settings: const AppSettings(use24h: true));
+      await pick(tester, end, 7, 0);
+      expect(find.text(message), findsOneWidget);
+      expect(label(end, '07:00'), findsOneWidget);
+      var saved = await tester.runAsync(() => SettingsRepository(db).load());
+      expect(saved!.workdayEndMinutes, 1080, reason: 'nothing saved');
+
+      // Moving the start before the end makes the pair good, and saves it.
+      await pick(tester, start, 6, 0);
+      expect(error, findsNothing);
+      saved = await tester.runAsync(() => SettingsRepository(db).load());
+      expect(saved!.workdayStartMinutes, 360);
+      expect(saved.workdayEndMinutes, 420);
+
+      // An end equal to the start is refused too.
+      await pick(tester, end, 6, 0);
+      expect(find.text(message), findsOneWidget);
+      saved = await tester.runAsync(() => SettingsRepository(db).load());
+      expect(saved!.workdayEndMinutes, 420);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('saved hours are shown when Settings opens again', (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        settings: const AppSettings(
+          use24h: true,
+          workdayStartMinutes: 450,
+          workdayEndMinutes: 990,
+        ),
+      );
+      expect(label(start, '07:30'), findsOneWidget);
+      expect(label(end, '16:30'), findsOneWidget);
+    });
+
+    testWidgets('a stored end before the start shows the default hours', (
+      tester,
+    ) async {
+      await pumpApp(
+        tester,
+        settings: const AppSettings(
+          use24h: true,
+          workdayStartMinutes: 1000,
+          workdayEndMinutes: 500,
+        ),
+      );
+      expect(label(start, '09:00'), findsOneWidget);
+      expect(label(end, '18:00'), findsOneWidget);
+    });
+
+    testWidgets('the picker opens from the keyboard and gives focus back', (
+      tester,
+    ) async {
+      await pumpApp(tester, settings: const AppSettings(use24h: true));
+      await tester.ensureVisible(start);
+      await tester.pumpAndSettle();
+      final node = Focus.of(tester.element(label(start, '09:00')));
+      node.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(node.hasFocus, isTrue, reason: 'focus is back on the button');
+      expect(label(start, '09:00'), findsOneWidget, reason: 'nothing changed');
+    });
+
+    for (final theme in [AppThemeMode.dark, AppThemeMode.light]) {
+      testWidgets('at double text size in 1100x700 (${theme.name}) the rows '
+          'and the error are whole', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpApp(
+          tester,
+          size: const Size(1100, 700),
+          settings: AppSettings(themeMode: theme),
+        );
+        expect(tester.takeException(), isNull);
+        // The 12-hour picker: type 7:00 AM as the end (before 9:00 AM).
+        await tester.ensureVisible(end);
+        await tester.pumpAndSettle();
+        await tester.tap(end);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'the picker');
+        await tester.tap(find.byTooltip('Switch to text input mode'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'typing mode');
+        final fields = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(fields.at(0), '7');
+        await tester.enterText(fields.at(1), '00');
+        await tester.tap(find.text('AM'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OK'));
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text(message), findsOneWidget);
+        await tester.ensureVisible(error);
+        await tester.pumpAndSettle();
+        final p = tester.renderObject<RenderParagraph>(error);
+        expect(p.didExceedMaxLines, isFalse);
+        expect(
+          (Offset.zero & const Size(1100, 700)).contains(
+            tester.getRect(error).bottomRight - const Offset(1, 1),
+          ),
+          isTrue,
+          reason: 'the error is inside the window',
+        );
+        for (final b in [start, end]) {
+          final text = find.descendant(of: b, matching: find.byType(Text));
+          final t = tester.renderObject<RenderParagraph>(text);
+          expect(t.didExceedMaxLines, isFalse, reason: 'the time is whole');
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
   testWidgets('Ctrl+B collapses the sidebar', (tester) async {
     await pumpApp(tester);
     expect(find.text('All systems local'), findsOneWidget);
