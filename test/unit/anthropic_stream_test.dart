@@ -140,6 +140,24 @@ void main() {
     expect(failed.usage, isNull);
   });
 
+  test('a 402 whose body cannot be read is still a billing stop', () async {
+    for (final hangs in [false, true]) {
+      api.brokenBody(402, hangs: hangs);
+      final c = Collected(
+        client.streamMessage(
+          sampleKey,
+          request,
+          timeout: const Duration(milliseconds: 20),
+        ),
+      );
+      await c.done;
+      final failed = c.last as StreamFailed;
+      expect(failed.failure.kind, AiFailureKind.billing, reason: '$hangs');
+      expect(failed.failure.stopsSpending, isTrue);
+      expect(failed.reach, RequestReach.refused);
+    }
+  });
+
   test('429 with the spend-limit code is a billing stop too', () async {
     api.error(429, 'rate_limit_error', code: spendLimitErrorCode);
     final c = Collected(client.streamMessage(sampleKey, request));

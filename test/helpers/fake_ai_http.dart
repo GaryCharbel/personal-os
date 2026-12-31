@@ -16,12 +16,16 @@ class _Answer {
     this.error,
     this.hang = false,
     this.sse,
+    this.brokenBody,
   });
   final int status;
   final String body;
   final Object? error;
   final bool hang;
   final FakeSse? sse;
+
+  /// How the body fails: 'drops' (the connection resets) or 'hangs'.
+  final String? brokenBody;
 }
 
 /// A streamed answer the test writes event by event, the way Anthropic
@@ -188,6 +192,12 @@ class FakeAiHttp {
     }),
   );
 
+  /// The next request gets [status], but its body can't be read: the
+  /// connection drops while it's read, or, when [hangs], it never comes.
+  void brokenBody(int status, {bool hangs = false}) => _answers.add(
+    _Answer(status: status, brokenBody: hangs ? 'hangs' : 'drops'),
+  );
+
   /// The next request fails before any answer: the host can't be found
   /// (no network), so it never left the computer.
   void offline() => _answers.add(
@@ -250,6 +260,18 @@ class FakeAiHttp {
         sse._bytes.stream,
         200,
         headers: {'content-type': 'text/event-stream; charset=utf-8'},
+      );
+    }
+    if (a.brokenBody case final broken?) {
+      final bytes = StreamController<List<int>>();
+      if (broken == 'drops') {
+        bytes.addError(http.ClientException('Connection reset (sample)'));
+        unawaited(bytes.close());
+      }
+      return http.StreamedResponse(
+        bytes.stream,
+        a.status,
+        headers: {'content-type': 'application/json'},
       );
     }
     return http.StreamedResponse(

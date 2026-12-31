@@ -65,7 +65,8 @@ const spendLimitErrorCode = 'enforced_spend_limit_reached';
 /// [errorCode] and [limitReached] (see [parseAiErrorBody]), whether a 200
 /// came without the body Anthropic sends ([unexpectedBody]), whether the
 /// app gave up waiting ([timedOut]), never reached the server ([offline])
-/// or lost a streamed answer part way ([cutOff]), as a failure.
+/// or lost a streamed answer part way ([cutOff]), as a failure. A 402 is a
+/// billing stop whatever its body says.
 AiFailure classifyAiFailure({
   int? status,
   String? errorType,
@@ -84,7 +85,7 @@ AiFailure classifyAiFailure({
       ? AiFailureKind.timeout
       : unexpectedBody
       ? AiFailureKind.intercepted
-      : errorCode == spendLimitErrorCode || limitReached
+      : status == 402 || errorCode == spendLimitErrorCode || limitReached
       ? AiFailureKind.billing
       : _byType(errorType) ?? _byStatus(status);
   return AiFailure(kind, _message(kind, status), status: status);

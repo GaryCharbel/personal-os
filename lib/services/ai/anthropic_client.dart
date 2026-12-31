@@ -190,7 +190,22 @@ class AnthropicClient {
         if (done) return;
         status = response.statusCode;
         if (response.statusCode != 200) {
-          final body = await response.stream.bytesToString().timeout(wait);
+          final String body;
+          try {
+            body = await response.stream.bytesToString().timeout(wait);
+          } on Object {
+            // A 402 is a billing refusal whatever its body would have said,
+            // so a body that can't be read must not hide it.
+            if (response.statusCode != 402) rethrow;
+            if (done) return;
+            finish(
+              StreamFailed(
+                classifyAiFailure(status: 402),
+                reach: RequestReach.refused,
+              ),
+            );
+            return;
+          }
           final error = parseAiErrorBody(body);
           finish(
             StreamFailed(

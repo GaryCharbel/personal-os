@@ -68,6 +68,17 @@ void main() {
       expect(kind(status: 400, type: 'billing_error'), AiFailureKind.billing);
     });
 
+    test('a 402 is a billing stop whatever its body says', () {
+      for (final type in [
+        'invalid_request_error',
+        'rate_limit_error',
+        'api_error',
+        'authentication_error',
+      ]) {
+        expect(kind(status: 402, type: type), AiFailureKind.billing);
+      }
+    });
+
     test('529 or overloaded_error: overloaded', () {
       expect(kind(status: 529), AiFailureKind.overloaded);
       expect(
