@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/purge_impact.dart';
 import '../application/archive.dart';
@@ -14,7 +15,7 @@ Future<bool> confirmPurge(
   ArchiveEntry e,
   PurgeImpact impact,
 ) async {
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (context) => PurgeDialog(entry: e, impact: impact),
   );
@@ -129,7 +130,7 @@ Future<bool> confirmEmpty(
   EmptyImpact impact,
   LifeEnvironment? env,
 ) async {
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (context) => EmptyArchiveDialog(impact: impact, env: env),
   );

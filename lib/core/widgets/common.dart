@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/enums.dart';
 import '../theme/app_theme.dart';
+import 'app_dialog.dart';
 import 'focus_ring.dart';
 import 'glass.dart';
 
@@ -1467,7 +1468,7 @@ Future<bool> confirmDiscard(
   String title = 'Discard what you typed?',
   String message = 'It hasn’t been saved.',
 }) async {
-  final discard = await showDialog<bool>(
+  final discard = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       key: const Key('discard-prompt'),
@@ -1499,7 +1500,7 @@ Future<bool> confirmAction(
   String confirmLabel = 'Delete',
   bool destructive = true,
 }) async {
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),

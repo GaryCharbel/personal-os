@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/planning_repository.dart';
@@ -20,7 +21,7 @@ Future<void> showReviewDaySheet(BuildContext context) {
   // A plain toast behind the sheet has said its piece; one with Undo
   // stays, so it can still be used once the sheet closes.
   Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     // A click outside doesn't throw away what was typed.
     barrierDismissible: false,
