@@ -251,6 +251,28 @@ void main() {
     }
   });
 
+  test('an input count of zero is no count: the usage is not final', () {
+    final out = decode([
+      start(usage: {'input_tokens': 0, 'output_tokens': 1}),
+      text('Hi'),
+      messageDelta('end_turn', {'output_tokens': 15}),
+      stop,
+    ]);
+    final done = out.last as StreamDone;
+    expect(done.usageFinal, isFalse);
+    expect(done.usage, isNull);
+  });
+
+  test('a final output count of zero is no count', () {
+    final out = decode([
+      start(usage: {'input_tokens': 30, 'output_tokens': 1}),
+      text('Hi'),
+      messageDelta('end_turn', {'output_tokens': 0}),
+      stop,
+    ]);
+    expect((out.last as StreamDone).usageFinal, isFalse);
+  });
+
   test('an input count in message_delta makes the usage final', () {
     final out = decode([
       start(usage: {'output_tokens': 1}),

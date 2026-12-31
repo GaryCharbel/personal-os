@@ -232,7 +232,7 @@ class MessageStreamDecoder {
           _merge(usage);
           // The output count here is the real one (message_start's is a
           // placeholder of about one).
-          if (usage['output_tokens'] case final int n when n >= 0) {
+          if (usage['output_tokens'] case final int n when n > 0) {
             _outputFinal = true;
           }
         }
@@ -273,7 +273,9 @@ class MessageStreamDecoder {
   /// Puts the counts [usage] holds in place, noting an input count.
   void _merge(Map<Object?, Object?> usage) {
     _usage = (_usage ?? const StreamUsage()).merge(usage);
-    if (usage['input_tokens'] case final int n when n >= 0) _inputSeen = true;
+    // A real reply always has some input (the system prompt at least): a
+    // count of zero is no count, so the cost falls back to the worst case.
+    if (usage['input_tokens'] case final int n when n > 0) _inputSeen = true;
   }
 
   StreamFailed _fail(AiFailure failure) {
