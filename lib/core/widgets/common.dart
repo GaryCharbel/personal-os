@@ -596,12 +596,17 @@ class StatTile extends StatelessWidget {
     this.footnote,
     this.onTap,
     this.shrinkFigure = false,
+    this.valueColor,
   });
 
   final String label;
   final String value;
   final IconData icon;
   final Color? color;
+
+  /// The figure's colour (a readable danger text colour for a figure
+  /// below zero, say); the primary text colour when null.
+  final Color? valueColor;
   final String? footnote;
   final VoidCallback? onTap;
 
@@ -640,7 +645,7 @@ class StatTile extends StatelessWidget {
     final c = color ?? g.accent;
     final figureStyle = context.text.headlineSmall?.copyWith(
       fontWeight: FontWeight.w800,
-      color: g.textPrimary,
+      color: valueColor ?? g.textPrimary,
       // Figures of one width: a narrow "1" otherwise closes up on the word
       // after it ("1of 6").
       fontFeatures: const [FontFeature.tabularFigures()],
