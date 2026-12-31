@@ -291,8 +291,8 @@ void main() {
     // (nothing linked to it: the message says nothing about events)
     expect(
       find.text(
-        'Moved to Personal. Its project, category, work tags and '
-        'blocked-by links were removed.',
+        'Moved to Personal. Its project, category and work tags were '
+        'removed.',
       ),
       findsOneWidget,
     );
@@ -352,8 +352,8 @@ void main() {
     }
 
     const removed =
-        'Moved to Personal. Its project, category, work tags and '
-        'blocked-by links were removed.';
+        'Moved to Personal. Its project, category and work tags were '
+        'removed.';
 
     testWidgets('one event', (tester) async {
       final id = await seed(tester, 'Book dentist');
@@ -361,6 +361,18 @@ void main() {
       await pumpApp(tester);
       await moveFromDetails(tester, 'Book dentist');
       expect(find.text('$removed 1 linked event came along.'), findsOneWidget);
+    });
+
+    testWidgets('a blocked-by link to a task that stays', (tester) async {
+      final id = await seed(tester, 'Book dentist');
+      final brief = await seed(tester, 'Write the brief');
+      await tester.runAsync(() => repo.addDependency(id, brief));
+      await pumpApp(tester);
+      await moveFromDetails(tester, 'Book dentist');
+      expect(
+        find.text('$removed 1 blocked-by link to the other side was removed.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('several events, one of them leaving its project', (
@@ -398,9 +410,9 @@ void main() {
       await moveFromBulkBar(tester, ['One', 'Two']);
       expect(
         find.text(
-          'Moved 2 tasks to Personal. Their projects, categories, tags and '
-          'blocked-by links from the other side were removed. 1 linked '
-          'event came along and left its project.',
+          'Moved 2 tasks to Personal. Their projects, categories and tags '
+          'from the other side were removed. 1 linked event came along and '
+          'left its project.',
         ),
         findsOneWidget,
       );
@@ -418,8 +430,17 @@ void main() {
       );
       // (from the bulk bar: its message is the longer one)
       final id = await seed(tester, 'Book dentist');
-      await seed(tester, 'Call Alex Doe');
+      final call = await seed(tester, 'Call Alex Doe');
+      final brief = await seed(tester, 'Write the brief');
       await linkEvents(tester, id, 3, projectId: project, inProject: 2);
+      // Both waited for the brief, which stays: both links go. (It's done,
+      // so it is out of the list and neither row is "Blocked": a third row
+      // and the chips would push the two off this small list.)
+      await tester.runAsync(() async {
+        await repo.addDependency(id, brief);
+        await repo.addDependency(call, brief);
+        await repo.setStatus(brief, TaskStatus.completed);
+      });
       await tester.runAsync(
         () => db
             .into(db.notes)
@@ -435,9 +456,10 @@ void main() {
       await moveFromBulkBar(tester, ['Book dentist', 'Call Alex Doe']);
       expect(
         find.text(
-          'Moved 2 tasks to Personal. Their projects, categories, tags and '
-          'blocked-by links from the other side were removed. 3 linked '
-          'events and 1 note came along; 2 left their projects.',
+          'Moved 2 tasks to Personal. Their projects, categories and tags '
+          'from the other side were removed. 3 linked events and 1 note '
+          'came along; 2 left their projects. 2 blocked-by links to the '
+          'other side were removed.',
         ),
         findsOneWidget,
       );

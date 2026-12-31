@@ -292,7 +292,8 @@ Future<void> main() async {
   }
 
   // Moving tasks to the other side: the message says which linked events
-  // and notes came along and which left their project.
+  // and notes came along, which left their project, and how many
+  // blocked-by links to the other side were removed.
   for (final (name, size, scale) in [
     ('move_1600', const Size(1600, 1000), 1.0),
     ('move_min_1100', const Size(1100, 700), 1.0),
@@ -323,10 +324,18 @@ Future<void> main() async {
           environment: LifeEnvironment.work,
           projectId: project,
         );
-        await tasks.create(
+        final room = await tasks.create(
           title: 'Book the meeting room',
           environment: LifeEnvironment.work,
         );
+        // Both waited for a finished task that stays on Work.
+        final draft = await tasks.create(
+          title: 'Draft the agenda',
+          environment: LifeEnvironment.work,
+        );
+        await tasks.addDependency(brief, draft);
+        await tasks.addDependency(room, draft);
+        await tasks.setStatus(draft, TaskStatus.completed);
         final start = DateTime(2027, 3, 10, 15);
         for (final (i, title) in ['Kickoff', 'Design review', 'Demo'].indexed) {
           await events.create(
