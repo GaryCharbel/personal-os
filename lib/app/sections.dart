@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/analytics/presentation/analytics_screen.dart';
 import '../features/archive/presentation/archive_screen.dart';
+import '../features/assistant/presentation/jarvis_screen.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/finance/presentation/finance_screen.dart';
 import '../features/focus/presentation/focus_screen.dart';
@@ -35,7 +37,9 @@ class AppSection {
     this.routes = const [],
     this.badge,
     this.keywords = const [],
-  });
+    this.shortcut,
+    this.shortcutLabel,
+  }) : assert((shortcut == null) == (shortcutLabel == null));
 
   final String id;
   final String label;
@@ -55,6 +59,12 @@ class AppSection {
 
   /// Other words that find this page in the command palette (Ctrl+K).
   final List<String> keywords;
+
+  /// A key of its own that opens it from anywhere, for a page outside
+  /// Ctrl+1 to Ctrl+9, with [shortcutLabel] as the sidebar, the palette
+  /// and Settings › Shortcuts write it ('Ctrl + J').
+  final ShortcutActivator? shortcut;
+  final String? shortcutLabel;
 }
 
 enum SectionGroup { main, spaces, system }
@@ -179,6 +189,16 @@ final List<AppSection> appSections = [
     keywords: ['timer', 'pomodoro', 'session', 'concentrate'],
     usesEnvironment: true,
     builder: (context, state) => const FocusScreen(),
+  ),
+  AppSection(
+    id: 'jarvis',
+    label: 'JARVIS',
+    icon: Icons.auto_awesome_rounded,
+    path: '/jarvis',
+    keywords: ['assistant', 'ai', 'chat', 'claude', 'ask'],
+    shortcut: const SingleActivator(LogicalKeyboardKey.keyJ, control: true),
+    shortcutLabel: 'Ctrl + J',
+    builder: (context, state) => const JarvisScreen(),
   ),
   AppSection(
     id: 'archive',

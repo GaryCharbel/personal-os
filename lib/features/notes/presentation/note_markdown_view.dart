@@ -18,7 +18,8 @@ class NoteMarkdown extends StatefulWidget {
   final String body;
   final ValueChanged<int>? onToggleTask;
 
-  /// Opens a link's address. Null: links read as text.
+  /// Opens a link's address. Null: links read as plain text, with the
+  /// address after them.
   final ValueChanged<String>? onOpenLink;
 
   @override
@@ -319,15 +320,26 @@ class _Renderer {
               ]
             : kids;
         final open = onOpenLink;
+        if (open == null || href.isEmpty) {
+          // Not something to click: plain text, with the address after
+          // the words (unless they are the address) so it can be read and
+          // copied.
+          final label = words.map((w) => w.textContent).join();
+          final showHref = href.isNotEmpty && label.trim() != href;
+          return TextSpan(
+            style: style,
+            children: [
+              ..._spans(words, style),
+              if (showHref) TextSpan(text: ' ($href)'),
+            ],
+          );
+        }
         final s = style.copyWith(
           color: g.accent,
           fontWeight: FontWeight.w700,
           decoration: TextDecoration.underline,
           decorationColor: g.accent,
         );
-        if (open == null || href.isEmpty) {
-          return TextSpan(style: s, children: _spans(words, s));
-        }
         // A widget, so the link is a tab stop with a tooltip of where it
         // goes.
         return WidgetSpan(

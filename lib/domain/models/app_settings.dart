@@ -106,6 +106,16 @@ abstract class AppSettings with _$AppSettings {
     @Default(<String, ModelPrices>{})
     Map<String, ModelPrices> aiPriceOverrides,
 
+    /// When the person accepted, on the JARVIS page, that messages they
+    /// send go to Anthropic with their own key; null until then, and
+    /// nothing is sent from that page before it's set.
+    DateTime? aiConsentAt,
+
+    /// When Anthropic refused a request over billing (402, or its spend
+    /// cap): AI was turned off then, and stays locked until it's turned
+    /// back on in Settings › AI, which clears this. Null otherwise.
+    DateTime? aiBillingStoppedAt,
+
     // Startup & system
     @Default(false) bool launchAtStartup,
     @Default(false) bool startMinimized,
