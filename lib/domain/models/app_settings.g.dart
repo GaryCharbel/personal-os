@@ -67,6 +67,12 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
   aiPriceOverrides: json['aiPriceOverrides'] == null
       ? const <String, ModelPrices>{}
       : aiPriceOverridesFromJson(json['aiPriceOverrides']),
+  aiConsentAt: json['aiConsentAt'] == null
+      ? null
+      : DateTime.parse(json['aiConsentAt'] as String),
+  aiBillingStoppedAt: json['aiBillingStoppedAt'] == null
+      ? null
+      : DateTime.parse(json['aiBillingStoppedAt'] as String),
   launchAtStartup: json['launchAtStartup'] as bool? ?? false,
   startMinimized: json['startMinimized'] as bool? ?? false,
   minimizeToTray: json['minimizeToTray'] as bool? ?? true,
@@ -111,6 +117,8 @@ Map<String, dynamic> _$AppSettingsToJson(_AppSettings instance) =>
       'aiMaxOutputTokens': instance.aiMaxOutputTokens,
       'aiTimeoutSeconds': instance.aiTimeoutSeconds,
       'aiPriceOverrides': aiPriceOverridesToJson(instance.aiPriceOverrides),
+      'aiConsentAt': instance.aiConsentAt?.toIso8601String(),
+      'aiBillingStoppedAt': instance.aiBillingStoppedAt?.toIso8601String(),
       'launchAtStartup': instance.launchAtStartup,
       'startMinimized': instance.startMinimized,
       'minimizeToTray': instance.minimizeToTray,

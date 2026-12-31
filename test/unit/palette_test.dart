@@ -397,6 +397,12 @@ void main() {
         items.firstWhere((i) => i.id == 'section:settings').shortcut,
         'Ctrl + ,',
       );
+      // A page past the ninth has its own key, or none.
+      expect(
+        items.firstWhere((i) => i.id == 'section:jarvis').shortcut,
+        'Ctrl + J',
+      );
+      expect(items.firstWhere((i) => i.id == 'section:archive').shortcut, null);
       expect(items.every((i) => i.kind == PaletteKind.section), isTrue);
     });
 

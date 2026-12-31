@@ -465,6 +465,23 @@ void main() {
     expect(api.requests, hasLength(1));
   });
 
+  testWidgets('turning AI back on lifts a billing stop', (tester) async {
+    store.value = sampleKey;
+    await open(
+      tester,
+      settings: AppSettings(aiBillingStoppedAt: DateTime(2027, 1, 9)),
+    );
+    await tester.tap(
+      find.descendant(of: byKey('ai-enabled'), matching: find.byType(Switch)),
+    );
+    await settleApp(tester);
+    expect(settingsOf(tester).aiEnabled, isTrue);
+    expect(settingsOf(tester).aiBillingStoppedAt, isNull);
+    final row = await tester.runAsync(() => SettingsRepository(db).load());
+    expect(row!.aiBillingStoppedAt, isNull);
+    expect(api.requests, isEmpty);
+  });
+
   testWidgets('with AI on but no key, the test waits for a key', (
     tester,
   ) async {

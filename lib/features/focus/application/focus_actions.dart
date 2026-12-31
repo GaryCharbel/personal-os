@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/db/app_database.dart';
 import '../../../data/repositories/focus_repository.dart';
 import '../../../domain/services/focus_clock.dart';
 import '../../../services/logger.dart';
@@ -94,20 +95,93 @@ class FocusActions {
 
   /// Starts a session as [focusSetupProvider] has it set up. True when it
   /// started.
-  Future<bool> start() async {
+  Future<bool> start() async => await _start() == _StartOutcome.started;
+
+  /// [start], telling a task found gone apart from other failures.
+  Future<_StartOutcome> _start() async {
     final setup = _container.read(focusSetupProvider);
     final env = _container.read(focusEnvironmentProvider);
-    final id = await _guard(
-      'start the session',
-      () => _repo.start(
-        mode: setup.mode,
-        plannedMinutes: setup.plannedMinutes,
-        taskId: setup.task?.id,
-        env: env,
-      ),
-    );
-    if (id == null) return false;
+    var gone = false;
+    final id = await _guard('start the session', () async {
+      try {
+        return await _repo.start(
+          mode: setup.mode,
+          plannedMinutes: setup.plannedMinutes,
+          taskId: setup.task?.id,
+          env: env,
+        );
+      } on FocusTaskGone {
+        gone = true;
+        rethrow;
+      }
+    });
+    if (id == null) {
+      return gone ? _StartOutcome.taskGone : _StartOutcome.failed;
+    }
     _sayStarted(setup);
+    return _StartOutcome.started;
+  }
+
+  /// The containers with a "Focus on this" start on its way. The actions
+  /// are made afresh for each press, so the mark lives with the container.
+  static final _startingOn = Expando<bool>('focus start on its way');
+
+  /// "Focus on this": starts a Pomodoro now on [task] (at the length from
+  /// Settings, on the task's side and project) and then calls [openFocus]
+  /// to show it. A session already open (running or paused) is never
+  /// replaced: the message says which task it's on and offers [openFocus].
+  /// When the start fails, the Focus set-up is put back as it was. A
+  /// second call while one is still on its way (a double press) is
+  /// ignored. True when it started.
+  Future<bool> startOn(Task task, {required VoidCallback openFocus}) async {
+    if (!task.status.isOpen) {
+      Toast.errorOn(
+        _messenger,
+        '“${task.title}” is ${task.status.label.toLowerCase()}. Reopen it '
+        'to focus on it.',
+      );
+      return false;
+    }
+    if (_startingOn[_container] == true) return false;
+    _startingOn[_container] = true;
+    try {
+      return await _startOn(task, openFocus: openFocus);
+    } finally {
+      _startingOn[_container] = null;
+    }
+  }
+
+  Future<bool> _startOn(Task task, {required VoidCallback openFocus}) async {
+    final open = await _guard('start the session', () async {
+      return (await _repo.running(),);
+    });
+    if (open == null) return false;
+    if (open.$1 case final e?) {
+      final state = e.paused ? 'paused' : 'running';
+      final on = e.taskTitle == null ? ' without a task' : _what(e);
+      Toast.errorOn(
+        _messenger,
+        'Focus is already $state$on. Stop it on the Focus page first.',
+        action: SnackBarAction(label: 'Open Focus', onPressed: openFocus),
+      );
+      return false;
+    }
+    final setup = _container.read(focusSetupProvider.notifier);
+    final before = _container.read(focusSetupProvider);
+    setup.set((s) => s.copyWith(mode: FocusMode.pomodoro, task: () => task));
+    final outcome = await _start();
+    if (outcome != _StartOutcome.started) {
+      // Nothing started: the Focus page gets back exactly what it had set
+      // up. A task found gone was already cleared by _guard; if the set-up
+      // had that same task before, it stays out.
+      setup.set(
+        (_) => outcome == _StartOutcome.taskGone && before.task?.id == task.id
+            ? before.copyWith(task: () => null)
+            : before,
+      );
+      return false;
+    }
+    openFocus();
     return true;
   }
 
@@ -235,3 +309,7 @@ class FocusActions {
     }
   }
 }
+
+/// How a start ended: started, refused because its task is gone, or
+/// failed for another reason (already reported).
+enum _StartOutcome { started, taskGone, failed }

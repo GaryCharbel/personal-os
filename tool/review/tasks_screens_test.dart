@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -414,6 +415,132 @@ Future<void> main() async {
         ).writeAsBytesSync(png!.buffer.asUint8List());
         image.dispose();
       });
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // "Focus on this" in the details: the button (and its tooltip), the
+  // Focus page it opens, and the message when a session is already open.
+  for (final (name, size, theme, scale) in [
+    ('focus_dark_1600', const Size(1600, 1000), AppThemeMode.dark, 1.0),
+    ('focus_light_1600', const Size(1600, 1000), AppThemeMode.light, 1.0),
+    ('focus_dark_min_1100', const Size(1100, 700), AppThemeMode.dark, 1.0),
+    (
+      'focus_light_min_1100_text2x',
+      const Size(1100, 700),
+      AppThemeMode.light,
+      2.0,
+    ),
+  ]) {
+    testWidgets('tasks $name', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final db = AppDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('pos_review');
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(Duration.zero);
+        await db.close();
+        tmp.deleteSync(recursive: true);
+      });
+      await tester.runAsync(() async {
+        final activity = ActivityRepository(db);
+        final tasks = TaskRepository(db, activity);
+        final project = await ProjectRepository(db, activity).create(
+          name: 'Website relaunch',
+          environment: LifeEnvironment.personal,
+        );
+        await tasks.create(
+          title: 'Draft the launch plan and the press note for Alex Doe',
+          environment: LifeEnvironment.personal,
+          projectId: project,
+          priority: Priority.high,
+          estimatedMinutes: 90,
+        );
+        await tasks.create(
+          title: 'Weekly review',
+          environment: LifeEnvironment.personal,
+        );
+      });
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final bootstrap = await tester.runAsync(() => BootstrapConfig.load(tmp));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              initialSettingsProvider.overrideWithValue(
+                AppSettings(themeMode: theme),
+              ),
+              bootstrapConfigProvider.overrideWithValue(bootstrap!),
+              appDataDirProvider.overrideWithValue(() async => tmp),
+            ],
+            child: const PersonalOsApp(),
+          ),
+        ),
+      );
+
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> shot(String suffix) async {
+        await settle();
+        await tester.runAsync(() async {
+          final ro =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await ro.toImage(pixelRatio: 1);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            p.join(outDir, 'tasks_${name}_$suffix.png'),
+          ).writeAsBytesSync(png!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+
+      final router = GoRouter.of(tester.element(find.byType(AppShell)));
+      await settle();
+      router.go('/tasks');
+      await settle();
+      await tester.tap(find.textContaining('Draft the launch plan').first);
+      await settle();
+      const button = Key('focus-on-task');
+      // Hovered: the tooltip says what it starts.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.byKey(button)));
+      await tester.pump(const Duration(seconds: 2));
+      await shot('details');
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(seconds: 1));
+      // Pressed: a Pomodoro on the task, on the Focus page.
+      await tester.tap(find.byKey(button));
+      // The page fade, and the details leaving with the Tasks page.
+      await settle();
+      await tester.pump(const Duration(seconds: 1));
+      await shot('started');
+      // Another task while that one runs: nothing starts; it says so.
+      router.go('/tasks');
+      await settle();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Weekly review').first);
+      await settle();
+      await tester.tap(find.byKey(button));
+      await settle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await shot('already_running');
       expect(tester.takeException(), isNull);
     });
   }

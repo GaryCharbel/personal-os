@@ -2,6 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/domain/services/ai_errors.dart';
 
 void main() {
+  test('the billing stop in chat says how to turn AI back on', () {
+    expect(billingLockedMessage, contains('Claude Console'));
+    expect(billingLockedMessage, contains('turn AI back on in Settings › AI'));
+  });
   group('classifyAiFailure', () {
     AiFailureKind kind({
       int? status,
@@ -62,6 +66,17 @@ void main() {
     test('402 or billing_error: a billing stop', () {
       expect(kind(status: 402), AiFailureKind.billing);
       expect(kind(status: 400, type: 'billing_error'), AiFailureKind.billing);
+    });
+
+    test('a 402 is a billing stop whatever its body says', () {
+      for (final type in [
+        'invalid_request_error',
+        'rate_limit_error',
+        'api_error',
+        'authentication_error',
+      ]) {
+        expect(kind(status: 402, type: type), AiFailureKind.billing);
+      }
     });
 
     test('529 or overloaded_error: overloaded', () {
@@ -149,6 +164,7 @@ void main() {
           status: _statusFor(k),
           offline: k == AiFailureKind.offline,
           timedOut: k == AiFailureKind.timeout,
+          cutOff: k == AiFailureKind.cutOff,
         );
         expect(f.kind, k, reason: '$k');
         expect(f.stopsSpending, k == AiFailureKind.billing, reason: '$k');
@@ -161,6 +177,7 @@ void main() {
           status: _statusFor(k),
           offline: k == AiFailureKind.offline,
           timedOut: k == AiFailureKind.timeout,
+          cutOff: k == AiFailureKind.cutOff,
         ).message;
         expect(m.split('. ').length, greaterThanOrEqualTo(2), reason: m);
         expect(m.toLowerCase(), isNot(contains('something went wrong')));
@@ -238,5 +255,6 @@ int? _statusFor(AiFailureKind k) => switch (k) {
   AiFailureKind.intercepted => 302,
   AiFailureKind.timeout => null,
   AiFailureKind.offline => null,
+  AiFailureKind.cutOff => null,
   AiFailureKind.unknown => 418,
 };

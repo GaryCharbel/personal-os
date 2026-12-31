@@ -32,6 +32,12 @@ class GoToSectionIntent extends Intent {
   final int index;
 }
 
+/// A page's own key (Ctrl+J for JARVIS): go to [path].
+class GoToPathIntent extends Intent {
+  const GoToPathIntent(this.path);
+  final String path;
+}
+
 class OpenSettingsIntent extends Intent {
   const OpenSettingsIntent();
 }
@@ -90,6 +96,7 @@ class AppShell extends ConsumerWidget {
       includeRepeats: false,
     ): const StartOrStopFocusIntent(),
     paletteActivator(platform): const OpenPaletteIntent(),
+    for (final s in appSections) ?s.shortcut: GoToPathIntent(s.path),
     for (var i = 0; i < 9; i++)
       SingleActivator(
         LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -167,6 +174,9 @@ class AppShell extends ConsumerWidget {
           ),
           OpenPaletteIntent: CallbackAction<OpenPaletteIntent>(
             onInvoke: (_) => showCommandPalette(context),
+          ),
+          GoToPathIntent: CallbackAction<GoToPathIntent>(
+            onInvoke: (i) => context.go(i.path),
           ),
           GoToSectionIntent: CallbackAction<GoToSectionIntent>(
             onInvoke: (i) {

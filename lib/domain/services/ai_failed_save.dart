@@ -14,9 +14,10 @@ import '../models/app_settings.dart';
 /// [attempted] with each AI setting replaced by the stricter of it and
 /// [stored]'s: AI off wins; the lower stop and warn amounts win (the warning
 /// stays below the stop amount); the shorter max reply wins; the timeout
-/// and the model stay as stored (neither changes what may be spent); and
-/// for each price the higher of the two corrections wins. The other
-/// settings are [attempted]'s.
+/// and the model stay as stored (neither changes what may be spent); for
+/// each price the higher of the two corrections wins; a billing stop that
+/// either has stays (the stored stamp first); and consent counts only when
+/// both have it (the stored stamp). The other settings are [attempted]'s.
 AppSettings stricterAiSettings({
   required AppSettings stored,
   required AppSettings attempted,
@@ -47,6 +48,11 @@ AppSettings stricterAiSettings({
       stored.aiPriceOverrides,
       attempted.aiPriceOverrides,
     ),
+    aiBillingStoppedAt:
+        stored.aiBillingStoppedAt ?? attempted.aiBillingStoppedAt,
+    aiConsentAt: stored.aiConsentAt != null && attempted.aiConsentAt != null
+        ? stored.aiConsentAt
+        : null,
   );
 }
 
@@ -100,6 +106,8 @@ AppSettings settingsAfterFailedAiSave({
     aiTimeoutSeconds: pick((s) => s.aiTimeoutSeconds),
     aiModelId: pick((s) => s.aiModelId),
     aiPriceOverrides: prices,
+    aiBillingStoppedAt: pick((s) => s.aiBillingStoppedAt),
+    aiConsentAt: pick((s) => s.aiConsentAt),
   );
 }
 
