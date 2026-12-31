@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
+import 'package:personal_os/domain/services/focus_clock.dart';
 import 'package:personal_os/features/focus/application/focus_chip.dart';
 
 void main() {
@@ -71,7 +72,7 @@ void main() {
     expect(over.time, '+03:10');
     expect(
       over.spoken,
-      'Focus session, block done, 3 minutes over, on Website relaunch',
+      'Focus block done, 3 minutes over, on Website relaunch',
     );
   });
 
@@ -123,7 +124,7 @@ void main() {
     expect(focusChipText(entry(planned: 25), after(145)).time, '+2:00:00');
     expect(
       focusChipText(entry(planned: 25), after(145)).spoken,
-      startsWith('Focus session, block done, 2 hours over'),
+      startsWith('Focus block done, 2 hours over'),
     );
     expect(
       focusChipText(entry(mode: FocusMode.stopwatch), after(60)).spoken,
@@ -154,5 +155,21 @@ void main() {
     final t = focusChipText(entry(), start.subtract(const Duration(hours: 1)));
     expect(t.phase, FocusChipPhase.countdown);
     expect(t.time, '25:00');
+  });
+
+  test('the next tick is due at the next whole second of the clock', () {
+    expect(
+      untilNextSecond(DateTime(2026, 5, 4, 9, 0, 0, 400)),
+      const Duration(milliseconds: 600),
+    );
+    expect(
+      untilNextSecond(DateTime(2026, 5, 4, 9, 0, 0, 999, 500)),
+      const Duration(microseconds: 500),
+    );
+    // On the boundary itself: a whole second on, not at once.
+    expect(
+      untilNextSecond(DateTime(2026, 5, 4, 9)),
+      const Duration(seconds: 1),
+    );
   });
 }

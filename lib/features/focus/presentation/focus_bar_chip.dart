@@ -8,6 +8,7 @@ import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/focus_ring.dart';
 import '../../../data/repositories/focus_repository.dart';
+import '../../../domain/services/focus_clock.dart';
 import '../application/focus.dart';
 import '../application/focus_chip.dart';
 import 'focus_timer_card.dart' show focusModeIcon;
@@ -61,16 +62,20 @@ class _ChipState extends ConsumerState<_Chip> {
     if (old.entry.paused != widget.entry.paused) _sync();
   }
 
-  /// Ticks once a second while the session runs; paused, the time stands
-  /// still, so nothing needs to tick.
+  /// Ticks on each whole second of the app clock while the session runs,
+  /// so it turns over with the Focus page's clock, not up to a second
+  /// apart; paused, the time stands still, so nothing needs to tick.
   void _sync() {
     _ticker?.cancel();
-    _ticker = widget.entry.paused
-        ? null
-        : Timer.periodic(const Duration(seconds: 1), (_) {
-            if (mounted) setState(() {});
-          });
+    _ticker = widget.entry.paused ? null : _nextTick();
   }
+
+  Timer _nextTick() =>
+      Timer(untilNextSecond(ref.read(focusClockProvider)()), () {
+        if (!mounted) return;
+        setState(() {});
+        _ticker = _nextTick();
+      });
 
   @override
   void dispose() {
@@ -85,12 +90,28 @@ class _ChipState extends ConsumerState<_Chip> {
     final g = context.glass;
     final e = widget.entry;
     final t = focusChipText(e, ref.watch(focusClockProvider)());
-    final warn =
-        t.phase == FocusChipPhase.paused || t.phase == FocusChipPhase.overtime;
-    final tone = warn ? AppPalette.warning : g.accent;
-    final ink = warn ? AppPalette.warningText(isDark: g.isDark) : g.accent;
-    final figure = warn ? ink : g.textPrimary;
     final paused = t.phase == FocusChipPhase.paused;
+    final done = t.phase == FocusChipPhase.overtime;
+    // Amber means paused, and only that. Past the end of a block it is done,
+    // in green as on the Focus page, with a check so it isn't colour alone.
+    final tone = paused
+        ? AppPalette.warning
+        : done
+        ? AppPalette.success
+        : g.accent;
+    final ink = paused
+        ? AppPalette.warningText(isDark: g.isDark)
+        : done
+        ? AppPalette.success
+        : g.accent;
+    // The green reads as text on the dark theme only; on the light one the
+    // figure is in the secondary text colour (the green stays on the icon
+    // and the tint).
+    final figure = paused
+        ? ink
+        : done
+        ? (g.isDark ? AppPalette.success : g.textSecondary)
+        : g.textPrimary;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Radii.md),
     );
@@ -100,7 +121,8 @@ class _ChipState extends ConsumerState<_Chip> {
       FocusChipPhase.paused =>
         'Focus session paused$about: open Focus to resume or stop it',
       FocusChipPhase.overtime =>
-        'Focus block done$about, still counting: open Focus to stop it',
+        'Focus block done$about, counting past the end: open Focus to stop '
+            'it',
       _ => 'Focus session$about: open Focus to pause or stop it',
     };
 
@@ -114,7 +136,11 @@ class _ChipState extends ConsumerState<_Chip> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            paused ? Icons.pause_rounded : focusModeIcon(e.session.mode),
+            paused
+                ? Icons.pause_rounded
+                : done
+                ? Icons.check_circle_rounded
+                : focusModeIcon(e.session.mode),
             size: 18,
             color: ink,
           ),
@@ -174,21 +200,23 @@ class _ChipState extends ConsumerState<_Chip> {
             constraints: BoxConstraints(
               maxWidth: constraints.maxWidth.clamp(0, _maxWidth),
             ),
-            child: Semantics(
-              container: true,
-              button: true,
-              label: t.spoken,
-              onTap: _open,
-              // One clear label (in whole minutes), not the digits every
-              // second; not a live region, so nothing is announced as it
-              // ticks.
-              excludeSemantics: true,
-              child: Tooltip(
-                message: tooltip,
+            child: Tooltip(
+              message: tooltip,
+              // (The label says it already.)
+              excludeFromSemantics: true,
+              // One node: a button with one clear label (in whole minutes),
+              // not the digits every second. The InkWell below adds its tap
+              // and whether Tab has reached it; only the face is left out.
+              // Not a live region, so nothing is announced as it ticks.
+              // (Inside the tooltip: its overlay starts a node of its own.)
+              child: Semantics(
+                container: true,
+                button: true,
+                label: t.spoken,
                 child: Material(
                   key: const Key('focus-bar-chip'),
-                  // The change to the warning colour (paused, past the end)
-                  // fades in, unless motion is reduced; nothing pulses.
+                  // A change of colour (paused, done) fades in, unless
+                  // motion is reduced; nothing pulses.
                   animationDuration: context.motion(Motion.medium),
                   color: Color.alphaBlend(
                     tone.withValues(alpha: g.isDark ? 0.16 : 0.12),
@@ -212,7 +240,11 @@ class _ChipState extends ConsumerState<_Chip> {
                             horizontal: Insets.md,
                             vertical: Insets.xs,
                           ),
-                          child: Center(widthFactor: 1, child: content),
+                          // The face is said by the label above.
+                          child: Center(
+                            widthFactor: 1,
+                            child: ExcludeSemantics(child: content),
+                          ),
                         ),
                       ),
                     ),

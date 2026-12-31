@@ -10,7 +10,8 @@ enum FocusChipPhase {
   /// A Pomodoro or custom block with time left: it counts down.
   countdown,
 
-  /// A block that has run its length: it keeps counting, past the end.
+  /// A block that has run its length: done, and it keeps counting past the
+  /// end.
   overtime,
 
   /// A stopwatch: it counts up.
@@ -80,7 +81,7 @@ FocusChipText focusChipText(FocusEntry entry, DateTime now) {
       phase: FocusChipPhase.overtime,
       time: '+${clockFace(over)}',
       task: task,
-      spoken: 'Focus session, block done, ${_spokenSpan(over)} over$on',
+      spoken: 'Focus block done, ${_spokenSpan(over)} over$on',
     );
   }
   return FocusChipText(

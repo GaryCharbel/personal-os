@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +19,7 @@ import 'package:personal_os/features/focus/application/focus.dart';
 import 'package:personal_os/features/focus/presentation/focus_bar_chip.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -113,6 +116,22 @@ void main() {
 
   bool isDark(WidgetTester tester) =>
       tester.element(find.byKey(chip)).glass.isDark;
+
+  /// The lowest contrast of [target]'s colour ([colour]) against the chip's
+  /// tint over what is painted behind the chip (the page at its darkest or
+  /// lightest, every glow at full strength), at its corners and centre.
+  double onChip(WidgetTester tester, Finder target, Color colour) {
+    final tint = tester.widget<Material>(find.byKey(chip)).color!;
+    final r = tester.getRect(target);
+    return [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight, r.center]
+        .map(
+          (p) => contrastRatio(
+            colour,
+            Color.alphaBlend(tint, paintedAt(tester, target, p, Glows.peak)),
+          ),
+        )
+        .reduce(math.min);
+  }
 
   testWidgets('hidden with no session, shown when one starts, and the time '
       'follows the clock', (tester) async {
@@ -230,19 +249,39 @@ void main() {
     expect(shown(tester), '07:12');
   });
 
-  testWidgets('past the end of a block it keeps counting, with a plus, in '
-      'the warning colour', (tester) async {
-    await open(
-      tester,
-      settings: const AppSettings(themeMode: AppThemeMode.light),
-    );
-    await start(tester);
-    await wait(tester, const Duration(minutes: 28, seconds: 10));
-    expect(shown(tester), '+03:10');
-    expect(timeColour(tester), AppPalette.warningText(isDark: false));
-    await wait(tester, const Duration(seconds: 1));
-    expect(shown(tester), '+03:11');
-  });
+  for (final mode in [AppThemeMode.light, AppThemeMode.dark]) {
+    testWidgets('past the end of a block (${mode.name}): it keeps counting '
+        'with a plus, done as on the Focus page (green and a check, not '
+        'amber), and reads', (tester) async {
+      await open(tester, settings: AppSettings(themeMode: mode));
+      await start(tester);
+      await wait(tester, const Duration(minutes: 28, seconds: 10));
+      expect(shown(tester), '+03:10');
+      final dark = isDark(tester);
+      final g = tester.element(find.byKey(chip)).glass;
+      // The success green where it reads as text (dark); on the light
+      // theme the green is too pale for text, so the figure is in the
+      // secondary text colour and the green stays on the icon and tint.
+      expect(timeColour(tester), dark ? AppPalette.success : g.textSecondary);
+      expect(timeColour(tester), isNot(AppPalette.warningText(isDark: dark)));
+      final check = find.descendant(
+        of: find.byKey(chip),
+        matching: find.byIcon(Icons.check_circle_rounded),
+      );
+      expect(check, findsOneWidget, reason: 'not by colour alone');
+      expect(tester.widget<Icon>(check).color, AppPalette.success);
+      final ratio = onChip(tester, find.byKey(time), timeColour(tester)!);
+      // (Measured: 5.2:1 on light, 5.4:1 on dark.)
+      expect(ratio, greaterThanOrEqualTo(4.5), reason: 'the figure reads');
+
+      final tip = tester.widget<Tooltip>(
+        find.ancestor(of: find.byKey(chip), matching: find.byType(Tooltip)),
+      );
+      expect(tip.message, startsWith('Focus block done on Website relaunch'));
+      await wait(tester, const Duration(seconds: 1));
+      expect(shown(tester), '+03:11');
+    });
+  }
 
   testWidgets('a stopwatch counts up', (tester) async {
     await open(tester);
@@ -404,6 +443,8 @@ void main() {
     expect(node.label, isNot(contains(':')));
     expect(node.flagsCollection.isButton, isTrue);
     expect(node.flagsCollection.isLiveRegion, isFalse);
+    // A Tab stop: it says it can take the keyboard, and (below) that it has.
+    expect(node.flagsCollection.isFocused, Tristate.isFalse);
     // A few seconds on, the same words (nothing new to announce).
     await wait(tester, const Duration(seconds: 1));
     await wait(tester, const Duration(seconds: 1));
@@ -413,6 +454,94 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // Tab to it from the Work/Personal toggle just before it: the same one
+    // node, now focused, with the same one label.
+    final all = find.descendant(
+      of: find.byType(TopBar),
+      matching: find.text('ALL'),
+    );
+    Focus.of(tester.element(all)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    final focused = tester.getSemantics(find.byKey(chip));
+    expect(focused.id, node.id);
+    expect(focused.flagsCollection.isFocused, Tristate.isTrue);
+    expect(
+      focused.label,
+      'Focus session, 12 minutes left, on Website relaunch',
+    );
+    expect(focused.tooltip, isEmpty, reason: 'one label, not two');
+    expect(focused.flagsCollection.isLiveRegion, isFalse);
     semantics.dispose();
+  });
+
+  testWidgets('past the end a screen reader hears that the block is done', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    await start(tester);
+    await wait(tester, const Duration(minutes: 28, seconds: 10));
+    expect(
+      tester.getSemantics(find.byKey(chip)).label,
+      'Focus block done, 3 minutes over, on Website relaunch',
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('it turns over on the whole second of the app clock, not a '
+      'second after it appeared', (tester) async {
+    final start = DateTime.utc(2026, 5, 4, 9);
+    // It appears 0.4 s into a second.
+    var now = start.add(const Duration(milliseconds: 400));
+    final entry = FocusEntry(
+      session: FocusSession(
+        id: 's1',
+        createdAt: start,
+        updatedAt: start,
+        environment: LifeEnvironment.work,
+        mode: FocusMode.pomodoro,
+        plannedMinutes: 25,
+        startedAt: start,
+        pausedSeconds: 0,
+        interruptions: 0,
+        notes: '',
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          focusRunningProvider.overrideWith((ref) => Stream.value(entry)),
+          focusClockProvider.overrideWithValue(() => now),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.build(
+            dark: true,
+            accent: AppPalette.blue,
+            glassIntensity: 1,
+            blurIntensity: 1,
+          ),
+          home: const Scaffold(body: Center(child: FocusBarChip())),
+        ),
+      ),
+    );
+    await tester.pump();
+    // (24:59.6 left, shown in whole seconds.)
+    expect(shown(tester), '24:59');
+    // The clock reaches the next whole second 0.6 s later: so does the chip.
+    now = start.add(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 590));
+    expect(shown(tester), '24:59');
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(shown(tester), '24:58');
+    // Then every whole second.
+    now = start.add(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 990));
+    expect(shown(tester), '24:58');
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(shown(tester), '24:57');
+    await tester.pumpWidget(const SizedBox());
   });
 }
