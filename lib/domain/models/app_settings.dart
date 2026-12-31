@@ -1,5 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../services/working_hours.dart';
 import 'enums.dart';
 
 part 'app_settings.freezed.dart';
@@ -65,6 +66,20 @@ abstract class AppSettings with _$AppSettings {
     @Default(25)
     int pomodoroMinutes,
 
+    // Planner
+    /// When the workday starts, in minutes from midnight (540 is 09:00).
+    /// Suggested time blocks are laid between this and
+    /// [workdayEndMinutes]; read the pair through workdayHours, which keeps
+    /// the end after the start.
+    @JsonKey(fromJson: workdayStartFromJson)
+    @Default(defaultWorkdayStartMinutes)
+    int workdayStartMinutes,
+
+    /// When the workday ends, in minutes from midnight (1080 is 18:00).
+    @JsonKey(fromJson: workdayEndFromJson)
+    @Default(defaultWorkdayEndMinutes)
+    int workdayEndMinutes,
+
     // AI
     /// Whether the app may send anything to Anthropic. Off until turned on
     /// in Settings › AI; the API key itself is never kept here (it lives in
@@ -99,3 +114,29 @@ int pomodoroMinutesFromJson(Object? value) => switch (value) {
   ),
   _ => 25,
 };
+
+/// A stored workday start read tolerantly (see [minuteOfDayFromJson]):
+/// anything that isn't a time of day is 09:00.
+int workdayStartFromJson(Object? value) =>
+    minuteOfDayFromJson(value, defaultWorkdayStartMinutes);
+
+/// A stored workday end read tolerantly (see [minuteOfDayFromJson]):
+/// anything that isn't a time of day is 18:00.
+int workdayEndFromJson(Object? value) =>
+    minuteOfDayFromJson(value, defaultWorkdayEndMinutes);
+
+/// A stored time of day in minutes from midnight: a whole number from 0 to
+/// 1439, or such digits stored as text ("600"); anything else (missing,
+/// fractional, out of the day, words) is [fallback], so one odd value
+/// never costs the user every other setting.
+int minuteOfDayFromJson(Object? value, int fallback) {
+  final minutes = switch (value) {
+    final int n => n,
+    final double d when d == d.truncateToDouble() && d.isFinite => d.toInt(),
+    final String t when RegExp(r'^[0-9]{1,6}$').hasMatch(t.trim()) => int.parse(
+      t.trim(),
+    ),
+    _ => null,
+  };
+  return minutes != null && isMinuteOfDay(minutes) ? minutes : fallback;
+}
