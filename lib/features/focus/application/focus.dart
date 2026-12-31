@@ -171,6 +171,23 @@ class FocusRecoveryPrompt {
   /// Found by the gap check while running (not at launch).
   final bool afterGap;
 
+  /// Whether the session's Pomodoro or custom block reached its length in
+  /// the time asked about: after its last sign of life, by [now]. Only for
+  /// a session that was running (held by the question); a stopwatch has no
+  /// block, and one the user paused stood still.
+  bool blockEndedBy(DateTime now) {
+    if (!held) return false;
+    final s = entry.session;
+    final end = blockEndsAt(
+      mode: s.mode,
+      plannedMinutes: s.plannedMinutes,
+      startedAt: s.startedAt,
+      pausedSeconds: s.pausedSeconds,
+      endedAt: s.endedAt,
+    );
+    return end != null && end.isAfter(entry.lastActive) && !end.isAfter(now);
+  }
+
   /// What "Keep running" adds at [now]; zero for a session the user paused.
   Duration gapAt(DateTime now) {
     final since = entry.pausedAt;

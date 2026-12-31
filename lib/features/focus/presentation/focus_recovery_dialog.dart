@@ -8,6 +8,7 @@ import '../../../core/widgets/app_dialog.dart';
 import '../../../domain/services/focus_clock.dart';
 import '../application/focus.dart';
 import '../application/focus_actions.dart';
+import '../application/focus_chip.dart';
 
 /// Asks what to do with [prompt]'s session (found open at launch, or gone
 /// quiet while the PC slept), and does it. Never stops it on its own: the
@@ -60,6 +61,11 @@ class FocusRecoveryDialog extends ConsumerWidget {
               'counts the $gap since.'
         : 'Ending at ${formats.time(last)} saves $saves. Keeping it leaves '
               'it paused.';
+    // The question is the block's announcement: no notification follows.
+    final blockEnded = prompt.blockEndedBy(now)
+        ? 'The ${blockLengthWords(s.plannedMinutes!)} block ended during '
+              'this time.'
+        : null;
 
     Widget fact(IconData icon, String label, String value, {Key? key}) =>
         Padding(
@@ -145,6 +151,17 @@ class FocusRecoveryDialog extends ConsumerWidget {
                     color: g.textPrimary,
                   ),
                 ),
+                if (blockEnded != null) ...[
+                  const SizedBox(height: Insets.sm),
+                  Text(
+                    blockEnded,
+                    key: const Key('focus-recovery-block-ended'),
+                    style: context.text.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: g.textPrimary,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: Insets.md),
                 fact(Icons.task_alt_rounded, 'Task', task),
                 fact(

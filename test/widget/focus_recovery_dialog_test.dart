@@ -71,6 +71,11 @@ void main() {
         );
         expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
         expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('focus-recovery-block-ended')),
+          findsNothing,
+          reason: 'a stopwatch has no block to end',
+        );
 
         // The last fact and every choice are inside the window, or can be
         // scrolled there.
@@ -151,4 +156,137 @@ void main() {
     );
     expect(saved!.endedAt, lastAlive);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  /// A [mode] session of [minutes] started at 9:00, last seen at [last],
+  /// the app opened at [now].
+  Future<void> leftOpen(
+    WidgetTester tester, {
+    FocusMode mode = FocusMode.pomodoro,
+    int? minutes = 25,
+    String? title,
+    required DateTime last,
+    required DateTime now,
+    Size size = const Size(1440, 900),
+  }) async {
+    final t = title == null
+        ? null
+        : await TaskRepository(
+            db,
+            ActivityRepository(db),
+          ).create(title: title, environment: LifeEnvironment.work);
+    final id = await focus.start(
+      mode: mode,
+      plannedMinutes: minutes,
+      taskId: t,
+      env: LifeEnvironment.work,
+    );
+    clock = last;
+    await focus.heartbeat(id);
+    clock = now;
+    await pumpPersonalOs(
+      tester,
+      db: db,
+      dataDir: tmp,
+      size: size,
+      location: '/overview',
+      overrides: [
+        focusClockProvider.overrideWithValue(() => clock),
+        todayProvider.overrideWithValue(DateTime(now.year, now.month, now.day)),
+      ],
+    );
+    expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
+  }
+
+  String? blockEnded(WidgetTester tester) {
+    final f = find.byKey(const Key('focus-recovery-block-ended'));
+    return f.evaluate().isEmpty ? null : tester.widget<Text>(f).data;
+  }
+
+  testWidgets('a block that ended in the time asked about: the question '
+      'says so, with its real length', (tester) async {
+    await leftOpen(
+      tester,
+      last: DateTime(2026, 5, 4, 9, 10),
+      now: DateTime(2026, 5, 4, 11),
+    );
+    expect(blockEnded(tester), 'The 25-minute block ended during this time.');
+    // Read with the rest of the dialog.
+    expect(
+      find.bySemanticsLabel(
+        RegExp('The 25-minute block ended during this time'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('an hour or more is said in hours and minutes', (tester) async {
+    await leftOpen(
+      tester,
+      mode: FocusMode.custom,
+      minutes: 90,
+      last: DateTime(2026, 5, 4, 9, 10),
+      now: DateTime(2026, 5, 4, 13),
+    );
+    expect(
+      blockEnded(tester),
+      'The 1-hour 30-minute block ended during this time.',
+    );
+  });
+
+  testWidgets('not said when the block has not ended yet', (tester) async {
+    await leftOpen(
+      tester,
+      mode: FocusMode.custom,
+      minutes: 90,
+      last: DateTime(2026, 5, 4, 9, 10),
+      now: DateTime(2026, 5, 4, 9, 30),
+    );
+    expect(blockEnded(tester), isNull);
+  });
+
+  testWidgets('not said when it ended before the last sign of life (it was '
+      'announced then)', (tester) async {
+    await leftOpen(
+      tester,
+      last: DateTime(2026, 5, 4, 9, 40),
+      now: DateTime(2026, 5, 4, 11),
+    );
+    expect(blockEnded(tester), isNull);
+  });
+
+  for (final MapEntry(key: length, value: title) in titles.entries) {
+    testWidgets('2x text at 1100x700, a block ended meanwhile, a $length '
+        'title: the sentence fits and can be reached', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await leftOpen(
+        tester,
+        title: title,
+        mode: FocusMode.custom,
+        minutes: 150,
+        last: DateTime(2026, 5, 4, 9, 40),
+        now: DateTime(2026, 5, 5, 11, 30),
+        size: const Size(1100, 700),
+      );
+      expect(tester.takeException(), isNull);
+      const window = Rect.fromLTWH(0, 0, 1100, 700);
+      for (final key in [
+        'focus-recovery-block-ended',
+        'focus-recovery-last',
+        'focus-recovery-end',
+      ]) {
+        final it = find.byKey(Key(key), skipOffstage: false);
+        await tester.ensureVisible(it);
+        await tester.pump();
+        final r = tester.getRect(it);
+        expect(window.contains(r.topLeft), isTrue, reason: '$key $r');
+        expect(window.contains(r.bottomRight), isTrue, reason: '$key $r');
+      }
+      expect(
+        blockEnded(tester),
+        'The 2-hour 30-minute block ended during this time.',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

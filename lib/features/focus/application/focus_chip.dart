@@ -92,6 +92,15 @@ FocusChipText focusChipText(FocusEntry entry, DateTime now) {
   );
 }
 
+/// A block's length as a word before a noun: "25-minute", "1-hour",
+/// "1-hour 30-minute" (the same hours and minutes as [spokenSpan]).
+String blockLengthWords(int minutes) {
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m-minute';
+  return m == 0 ? '$h-hour' : '$h-hour $m-minute';
+}
+
 /// [d] in whole minutes as said aloud: "under a minute", "1 minute",
 /// "12 minutes", "1 hour", "2 hours 5 minutes".
 String spokenSpan(Duration d) {
