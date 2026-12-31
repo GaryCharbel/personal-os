@@ -145,8 +145,17 @@ Future<void> _seedNeglected(AppDatabase db, {bool many = false}) async {
     'Renew the gym membership',
     40,
     environment: LifeEnvironment.personal,
+  );
+  // Not due for weeks: not neglected, so never listed.
+  await untouched(
+    'Book the summer trip (due later, never listed)',
+    40,
+    environment: LifeEnvironment.personal,
     dueAt: today.add(const Duration(days: 20)),
   );
+  // Exactly two weeks: listed. Thirteen days: not yet.
+  await untouched('Sort the shared drive folders', 14);
+  await untouched('Tidy the desk (13 days, never listed)', 13);
   await untouched(
     'Check the warranty on the old laptop',
     21,
@@ -383,6 +392,9 @@ Future<void> main() async {
       await _toNeglected(tester);
       await shot('n1_neglected');
       expect(tester.takeException(), isNull);
+      // Not due yet, or touched only 13 days ago: not neglected.
+      expect(find.textContaining('Book the summer trip'), findsNothing);
+      expect(find.textContaining('Tidy the desk'), findsNothing);
     });
   }
 

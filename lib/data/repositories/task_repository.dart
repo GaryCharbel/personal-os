@@ -31,8 +31,8 @@ typedef CompletedTask = ({
 
 /// The open tasks nobody has changed for a while (see
 /// [TaskRepository.watchNeglected]): the oldest [tasks], at most the
-/// limit, and how many there are in all ([total]).
-typedef NeglectedTasks = ({List<Task> tasks, int total});
+/// limit, and the [ids] of all of them, listed or not.
+typedef NeglectedTasks = ({List<Task> tasks, List<String> ids});
 
 /// What a move to the other side took along (see
 /// [TaskRepository.moveToEnvironment]): the linked calendar [events] and
@@ -761,12 +761,17 @@ class TaskRepository {
   static const neglectedLimit = 20;
 
   /// Open tasks (Inbox, To do, In progress or Waiting; not deleted) last
-  /// changed before [before], oldest change first, in one Work/Personal
-  /// view ([environment]; null: both). Lists at most [limit] of them and
-  /// counts them all. Every change to a task moves its `updatedAt`, so a
-  /// task leaves the list as soon as it is touched.
+  /// changed before [before] that are already due, oldest change first, in
+  /// one Work/Personal view ([environment]; null: both). A task that starts
+  /// or is due at [tomorrow] (the start of the day after today) or later is
+  /// not due yet and is left out; a due date without a time is stored at
+  /// the start of its day, so it compares the same way. Lists at most
+  /// [limit] of them and returns the ids of them all. Every change to a
+  /// task moves its `updatedAt`, so a task leaves the list as soon as it
+  /// is touched.
   Stream<NeglectedTasks> watchNeglected(
     DateTime before, {
+    required DateTime tomorrow,
     LifeEnvironment? environment,
     int limit = neglectedLimit,
   }) {
@@ -779,15 +784,16 @@ class TaskRepository {
             TaskStatus.inProgress,
             TaskStatus.waiting,
           ]) &
-          t.updatedAt.isSmallerThanValue(before);
+          t.updatedAt.isSmallerThanValue(before) &
+          (t.startDate.isNull() | t.startDate.isSmallerThanValue(tomorrow)) &
+          (t.dueAt.isNull() | t.dueAt.isSmallerThanValue(tomorrow));
       return environment == null
           ? open
           : open & t.environment.equalsValue(environment);
     }
 
-    final count = countAll();
-    final total = _db.selectOnly(_t)
-      ..addColumns([count])
+    final all = _db.selectOnly(_t)
+      ..addColumns([_t.id])
       ..where(neglected(_t));
     final list = _db.select(_t)
       ..where(neglected)
@@ -797,11 +803,13 @@ class TaskRepository {
         (t) => OrderingTerm.asc(t.id),
       ])
       ..limit(limit);
-    // Both read the tasks table only: the count is taken whenever the list
+    // Both read the tasks table only: the ids are read whenever the list
     // changes, so the two always agree.
     return list.watch().asyncMap(
-      (tasks) async =>
-          (tasks: tasks, total: (await total.getSingle()).read(count)!),
+      (tasks) async => (
+        tasks: tasks,
+        ids: [for (final r in await all.get()) r.read(_t.id)!],
+      ),
     );
   }
 

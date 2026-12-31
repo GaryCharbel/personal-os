@@ -509,8 +509,8 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
     );
   }
 
-  /// "Not touched in two weeks": open tasks nobody has changed in
-  /// [neglectedDays] days, each with when it was last changed, Open and
+  /// "Not touched in two weeks": open tasks already due (or with no dates)
+  /// nobody has changed in [neglectedDays] days or more, each with when it was last changed, Open and
   /// Add to today (the same pick as a suggestion). Has its own loading and
   /// error states, so the rest of the sheet works either way.
   List<Widget> _neglected(
@@ -537,8 +537,10 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
         icon: Icons.history_rounded,
         count: offer == null || offer.count == 0 ? null : offer.count,
         info:
-            'Open tasks nobody has changed for $neglectedDays days or more, '
-            'oldest first, that aren’t on the list or suggested already. '
+            'Open tasks nobody has changed for $neglectedDays days or more: '
+            'ones with no dates and ones already due or started. A task '
+            'due or starting later isn’t listed until then. Oldest first, '
+            'leaving out what is on the list or suggested already. '
             'Nothing is changed until you add one.',
       ),
       const SizedBox(height: Insets.sm),

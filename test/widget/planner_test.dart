@@ -64,6 +64,7 @@ class _BrokenNeglected extends TaskRepository {
   @override
   Stream<NeglectedTasks> watchNeglected(
     DateTime before, {
+    required DateTime tomorrow,
     LifeEnvironment? environment,
     int limit = TaskRepository.neglectedLimit,
   }) => Stream.error(StateError('disk unavailable'));
@@ -872,6 +873,20 @@ void main() {
       expect(find.byKey(const Key('plan-neglected-empty')), findsOneWidget);
     });
 
+    testWidgets('a task due or starting later is not neglected yet', (
+      tester,
+    ) async {
+      final later = await untouched(
+        'Book the dentist',
+        DateTime(2026, 1, 5),
+        dueAt: DateTime(2026, 4, 7),
+      );
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+      expect(find.byKey(ValueKey('plan-neglected-$later')), findsNothing);
+      expect(find.byKey(const Key('plan-neglected-empty')), findsOneWidget);
+    });
+
     testWidgets('nothing neglected: a short empty state', (tester) async {
       await pump(tester);
       await tapKey(tester, 'day-plan-button');
@@ -929,7 +944,6 @@ void main() {
           'Neglected task number $i with a long title that keeps on going '
           'well past the edge of the row',
           DateTime(2025, 10, 1 + i),
-          dueAt: i.isEven ? DateTime(2026, 6, 1 + i) : null,
         );
       }
       await pump(tester, size: const Size(1100, 700));

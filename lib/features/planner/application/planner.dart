@@ -46,16 +46,23 @@ PlanOffer planOffer({
 const neglectedDays = 14;
 
 /// The instant before which a task's last change makes it neglected on
-/// [today] (any time in it): the start of the day [neglectedDays] calendar
-/// days earlier. A task changed on that day or later is not neglected; one
-/// last changed the day before is. Takes [today], never the clock; [local]
-/// builds local times (tests pass a fake time zone). Pure.
+/// [today] (any time in it): the start of the day [neglectedDays] - 1
+/// calendar days earlier, so a task last changed [neglectedDays] days ago
+/// or longer is neglected (on the 31st, one changed on the 17th is; one
+/// changed on the 18th is not yet). Takes [today], never the clock;
+/// [local] builds local times (tests pass a fake time zone). Pure.
 DateTime neglectedCutoff(DateTime today, {WallClock local = DateTime.new}) =>
     addCalendarDays(
       local(today.year, today.month, today.day),
-      -neglectedDays,
+      -(neglectedDays - 1),
       local: local,
     );
+
+/// The start of the day after [today]: a task that starts or is due then
+/// or later is not due yet, so it is not neglected however long it sits.
+/// Takes [today], never the clock; [local] builds local times. Pure.
+DateTime notYetDueFrom(DateTime today, {WallClock local = DateTime.new}) =>
+    addCalendarDays(local(today.year, today.month, today.day), 1, local: local);
 
 /// What the plan sheet's "Not touched in two weeks" section lists: the
 /// neglected [tasks] not already on the list or suggested, how many there
@@ -74,7 +81,9 @@ NeglectedOffer neglectedOffer(NeglectedTasks neglected, PlanOffer offer) {
     for (final t in neglected.tasks)
       if (!shown.contains(t.id)) t,
   ];
-  final count = neglected.total - (neglected.tasks.length - tasks.length);
+  // Counted over every neglected id, not only the listed ones: a task
+  // picked or suggested past the cap must not count as "more".
+  final count = neglected.ids.where((id) => !shown.contains(id)).length;
   return (tasks: tasks, count: count, more: count - tasks.length);
 }
 
