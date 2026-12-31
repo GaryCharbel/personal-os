@@ -16,7 +16,10 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
+import 'package:personal_os/data/repositories/recurring_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/finance/application/bills.dart';
 import 'package:personal_os/features/finance/application/finance_summary.dart';
 import 'package:personal_os/features/finance/application/finance_summary_providers.dart';
 
@@ -771,8 +774,8 @@ void main() {
     Finder inside(String key, Finder f) =>
         find.descendant(of: find.byKey(Key(key)), matching: f);
 
-    testWidgets('the switch offers Month and Summary and works from the '
-        'keyboard; the choice is kept for the session', (tester) async {
+    testWidgets('the switch offers Month, Bills and Summary and works from '
+        'the keyboard; the choice is kept for the session', (tester) async {
       await open(tester);
       final segments = find.descendant(
         of: find.byKey(const Key('finance-view')),
@@ -780,22 +783,27 @@ void main() {
       );
       expect(tester.widgetList<Text>(segments).map((t) => t.data), [
         'MONTH',
+        'BILLS',
         'SUMMARY',
       ]);
       // Month as it was.
       expect(find.byKey(const Key('finance-month')), findsOneWidget);
       expect(find.byKey(const Key('finance-new')), findsOneWidget);
 
-      // The keyboard on the switch: Right picks Summary and stays on the
-      // switch, so Left comes back.
+      // The keyboard on the switch: Right picks Bills, then Summary, and
+      // stays on the switch, so Left comes back.
       Focus.of(
         tester.element(inside('finance-view', find.text('MONTH'))),
       ).requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await settleApp(tester);
-      expect(find.byKey(const Key('finance-summary-view')), findsOneWidget);
+      expect(find.byKey(const Key('finance-bills-view')), findsOneWidget);
       expect(find.byKey(const Key('finance-month')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-summary-view')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await settleApp(tester);
       expect(find.byKey(const Key('finance-month')), findsOneWidget);
@@ -1322,6 +1330,475 @@ void main() {
           find.byKey(const Key('finance-summary')),
           const Offset(0, -3000),
         );
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  group('bills', () {
+    late RecurringRepository bills;
+    setUp(() => bills = RecurringRepository(db));
+
+    const monthly = RecurrenceRule(frequency: RecurrenceFrequency.monthly);
+
+    Future<String> addBill(
+      String name,
+      DateTime due, {
+      int amount = 120000,
+      String currency = 'USD',
+      String category = 'Housing',
+      LifeEnvironment env = LifeEnvironment.personal,
+      MoneyDirection direction = MoneyDirection.expense,
+      RecurrenceRule rule = monthly,
+      bool subscription = false,
+    }) => bills.create(
+      environment: env,
+      direction: direction,
+      name: name,
+      amountMinor: amount,
+      currency: currency,
+      category: category,
+      rule: rule,
+      firstDue: due,
+      isSubscription: subscription,
+    );
+
+    Future<void> showBills(WidgetTester tester) async {
+      await tester.tap(find.text('BILLS'));
+      await settleApp(tester);
+    }
+
+    Future<RecurringItem> bill(WidgetTester tester, String id) async =>
+        (await tester.runAsync(() => bills.getBill(id)))!;
+
+    String dueText(WidgetTester tester, String id) =>
+        tester.widget<Text>(find.byKey(ValueKey('bill-due-$id'))).data!;
+
+    Future<void> focusBill(WidgetTester tester, String id) async {
+      final inside = find.descendant(
+        of: find.byKey(ValueKey('bill-edit-$id')),
+        matching: find.byType(Container),
+      );
+      Focus.of(tester.element(inside.first)).requestFocus();
+      await tester.pump();
+    }
+
+    Finder inGroup(String group, String id) => find.descendant(
+      of: find.byKey(ValueKey('bills-group-$group')),
+      matching: find.byKey(ValueKey('bill-$id')),
+    );
+
+    testWidgets('nothing yet: says what to do; N opens the editor', (
+      tester,
+    ) async {
+      await open(tester);
+      await showBills(tester);
+      expect(find.byKey(const Key('bills-empty')), findsOneWidget);
+      expect(find.textContaining('New bill'), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await settleApp(tester);
+      expect(find.byKey(const Key('bill-editor')), findsOneWidget);
+      expect(find.text('New bill'), findsWidgets);
+    });
+
+    testWidgets('the list: overdue first, due in words, the side when both '
+        'are shown; totals per side and currency, never added', (tester) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 12));
+      final net = await addBill(
+        'Internet',
+        today,
+        amount: 6000,
+        category: 'Utilities',
+      );
+      final tool = await addBill(
+        'Design tool',
+        DateTime(2026, 3, 20),
+        amount: 2500,
+        currency: 'EUR',
+        category: 'Software',
+        env: LifeEnvironment.work,
+        subscription: true,
+      );
+      final later = await addBill(
+        'Insurance',
+        DateTime(2026, 6, 1),
+        amount: 40000,
+        rule: const RecurrenceRule(frequency: RecurrenceFrequency.yearly),
+      );
+      final gym = await addBill('Gym', DateTime(2026, 3, 1), amount: 3000);
+      await bills.setActive(gym, false, today: today);
+      await open(tester, size: const Size(1440, 1400));
+      await showBills(tester);
+
+      expect(inGroup('overdue', rent), findsOneWidget);
+      expect(inGroup('today', net), findsOneWidget);
+      expect(inGroup('upcoming', tool), findsOneWidget);
+      expect(inGroup('later', later), findsOneWidget);
+      expect(inGroup('paused', gym), findsOneWidget);
+      expect(dueText(tester, rent), 'overdue by 3 days · Thu 12 Mar');
+      expect(dueText(tester, net), 'due today · Sun 15 Mar');
+      expect(dueText(tester, tool), 'in 5 days · Fri 20 Mar');
+      expect(dueText(tester, gym), 'paused');
+      expect(find.text('1,200.00 USD'), findsOneWidget);
+      expect(find.text('25.00 EUR'), findsWidgets);
+      expect(
+        find.textContaining('Software · Every month · subscription'),
+        findsOneWidget,
+      );
+      // Viewing both sides, each row says its side.
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('bill-$tool')),
+          matching: find.text('Work'),
+        ),
+        findsOneWidget,
+      );
+      // Rent twice (12 Mar missed, 12 Apr), Internet once (15 Apr is past
+      // the window): never with the euros or the other side.
+      expect(
+        tileText(tester, 'bills-total-personal-USD-expense'),
+        allOf(contains('2,460.00 USD'), contains('3 payments')),
+      );
+      expect(
+        tileText(tester, 'bills-total-work-EUR-expense'),
+        allOf(contains('25.00 EUR'), contains('To pay · Work · EUR')),
+      );
+      expect(
+        find.byKey(const Key('bills-total-personal-EUR-expense')),
+        findsNothing,
+      );
+
+      // One side: only its bills and figures, no side on the rows.
+      await tester.tap(find.text('WORK').first);
+      await settleApp(tester);
+      expect(find.byKey(ValueKey('bill-$rent')), findsNothing);
+      expect(find.byKey(ValueKey('bill-$tool')), findsOneWidget);
+      expect(
+        find.byKey(const Key('bills-total-personal-USD-expense')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('bill-$tool')),
+          matching: find.text('Work'),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('Mark paid records on the due day, not today; Undo takes it '
+        'back; the payment shows in the Month view', (tester) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 12));
+      await open(tester);
+      await showBills(tester);
+      await tester.tap(find.byKey(ValueKey('bill-pay-$rent')));
+      await settleApp(tester);
+      final t = (await live(tester)).single;
+      expect(t.day, '2026-03-12');
+      expect(t.amountMinor, 120000);
+      expect(t.recurringId, rent);
+      expect(
+        find.textContaining('Recorded Rent: 1,200.00 USD on Thu 12 Mar.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Next due Sun 12 Apr'), findsOneWidget);
+      expect(dueText(tester, rent), 'in 28 days · Sun 12 Apr');
+
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await live(tester), isEmpty);
+      expect(dueText(tester, rent), 'overdue by 3 days · Thu 12 Mar');
+
+      // Paid again, it is an entry of March like any other.
+      await tester.tap(find.byKey(ValueKey('bill-pay-$rent')));
+      await settleApp(tester);
+      await tester.tap(find.text('MONTH'));
+      await settleApp(tester);
+      final paid = (await live(tester)).single;
+      expect(find.byKey(ValueKey('finance-tx-${paid.id}')), findsOneWidget);
+      expect(
+        tileText(tester, 'finance-expenses-personal-USD'),
+        contains('1,200.00 USD'),
+      );
+    });
+
+    testWidgets('Undo after the payment was deleted in the Month view says '
+        'why and leaves the bill', (tester) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 12));
+      await open(tester);
+      await showBills(tester);
+      await tester.tap(find.byKey(ValueKey('bill-pay-$rent')));
+      await settleApp(tester);
+      final paid = (await live(tester)).single;
+      await tester.runAsync(() => finance.softDelete(paid.id));
+      await settleApp(tester);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(find.textContaining('changed since'), findsOneWidget);
+      expect((await bill(tester, rent)).nextDue, DateTime(2026, 4, 12));
+    });
+
+    testWidgets('several payments behind: says how many, and one Mark paid '
+        'records the oldest', (tester) async {
+      final phone = await addBill('Phone', DateTime(2026, 1, 10), amount: 3000);
+      await open(tester);
+      await showBills(tester);
+      expect(dueText(tester, phone), 'overdue by 64 days · Sat 10 Jan');
+      expect(find.byKey(ValueKey('bill-missed-$phone')), findsOneWidget);
+      expect(find.text('3 payments missed'), findsOneWidget);
+      final pay = tester.widget<Tooltip>(
+        find
+            .ancestor(
+              of: find.byKey(ValueKey('bill-pay-$phone')),
+              matching: find.byType(Tooltip),
+            )
+            .first,
+      );
+      expect(pay.message, contains('Mark paid again for each'));
+      await tester.tap(find.byKey(ValueKey('bill-pay-$phone')));
+      await settleApp(tester);
+      expect((await live(tester)).single.day, '2026-01-10');
+      expect(find.textContaining('Still overdue'), findsOneWidget);
+      expect(dueText(tester, phone), 'overdue by 33 days · Tue 10 Feb');
+      expect(find.text('2 payments missed'), findsOneWidget);
+    });
+
+    testWidgets('Mark paid from the keyboard: the keyboard stays on that '
+        "bill's button after it moves", (tester) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 12));
+      await addBill('Internet', DateTime(2026, 3, 20), amount: 6000);
+      await open(tester);
+      await showBills(tester);
+      final button = find.byKey(ValueKey('bill-pay-$rent'));
+      Focus.of(
+        tester.element(
+          find.descendant(of: button, matching: find.byType(Text)).first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(inGroup('upcoming', rent), findsOneWidget);
+      final focused = FocusManager.instance.primaryFocus!;
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('bill-pay-$rent')),
+          matching: find.byWidgetPredicate(
+            (w) => w is Focus && w.focusNode == focused,
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the editor says what to fix; Enter saves a new bill', (
+      tester,
+    ) async {
+      await open(tester);
+      await showBills(tester);
+      await tester.tap(find.byKey(const Key('bills-new')));
+      await settleApp(tester);
+      // Enter with nothing typed: the name first.
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(find.byKey(const Key('bill-problem')), findsOneWidget);
+      expect(find.textContaining('Give the bill a name'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('bill-name')), 'Internet');
+      await tester.enterText(find.byKey(const Key('bill-amount')), '60.5');
+      await settleApp(tester);
+      expect(find.text('Saves as 60.50 USD, every month'), findsOneWidget);
+      // Viewing both sides: it asks which.
+      await tester.tap(find.byKey(const Key('bill-save')));
+      await settleApp(tester);
+      expect(find.byKey(const Key('bill-environment-missing')), findsOneWidget);
+      await tester.tap(find.text('Personal').last);
+      await settleApp(tester);
+      await tester.enterText(find.byKey(const Key('bill-every')), '0');
+      await tester.tap(find.byKey(const Key('bill-save')));
+      await settleApp(tester);
+      expect(find.textContaining('1 to 99'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('bill-every')), '3');
+      await tester.tap(find.byKey(const Key('bill-subscription')));
+      await tester.enterText(find.byKey(const Key('bill-amount')), '60.5');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await settleApp(tester);
+      expect(find.byKey(const Key('bill-editor')), findsNothing);
+      final b = (await tester.runAsync(
+        () => bills.watchActive(null).first,
+      ))!.single;
+      expect(b.name, 'Internet');
+      expect(b.amountMinor, 6050);
+      expect(b.nextDue, today);
+      expect(b.isSubscription, isTrue);
+      expect(
+        RecurrenceRule.decode(b.recurrence),
+        const RecurrenceRule(
+          frequency: RecurrenceFrequency.monthly,
+          interval: 3,
+        ),
+      );
+      expect(
+        find.textContaining('Added Internet: 60.50 USD, every 3 months'),
+        findsOneWidget,
+      );
+      expect(find.byKey(ValueKey('bill-${b.id}')), findsOneWidget);
+    });
+
+    testWidgets('Enter on a row edits it; Escape asks before discarding', (
+      tester,
+    ) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 20));
+      await open(tester);
+      await showBills(tester);
+      await focusBill(tester, rent);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(find.text('Edit bill'), findsOneWidget);
+      expect(find.text('1200.00'), findsOneWidget);
+      expect(find.text('Next due'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('bill-name')), 'Flat rent');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settleApp(tester);
+      expect(find.byKey(const Key('discard-prompt')), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await settleApp(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settleApp(tester);
+      expect(find.byKey(const Key('bill-editor')), findsNothing);
+      expect((await bill(tester, rent)).name, 'Flat rent');
+      expect(find.text('Flat rent'), findsOneWidget);
+    });
+
+    testWidgets('Delete removes a bill with Undo; pause and resume', (
+      tester,
+    ) async {
+      final rent = await addBill('Rent', DateTime(2026, 3, 20));
+      final gym = await addBill('Gym', DateTime(2026, 3, 1), amount: 3000);
+      await open(tester);
+      await showBills(tester);
+      await focusBill(tester, rent);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(find.byKey(ValueKey('bill-$rent')), findsNothing);
+      expect(find.textContaining('Deleted Rent'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(find.byKey(ValueKey('bill-$rent')), findsOneWidget);
+
+      await tester.tap(find.byKey(ValueKey('bill-menu-$gym')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('bill-menu-pause')));
+      await settleApp(tester);
+      expect(inGroup('paused', gym), findsOneWidget);
+      expect(find.byKey(ValueKey('bill-pay-$gym')), findsNothing);
+      await tester.tap(find.byKey(ValueKey('bill-menu-$gym')));
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('bill-menu-resume')));
+      await settleApp(tester);
+      // Its date passed while paused: the next one from today.
+      expect(inGroup('upcoming', gym), findsOneWidget);
+      expect(
+        find.textContaining('Resumed Gym: next due Wed 1 Apr'),
+        findsOneWidget,
+      );
+      // After a keyboard delete, N still adds.
+      await focusBill(tester, gym);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await settleApp(tester);
+      expect(find.byKey(const Key('bill-editor')), findsOneWidget);
+    });
+
+    testWidgets('loading state', (tester) async {
+      await open(
+        tester,
+        overrides: [
+          billsOverviewProvider.overrideWith(
+            (ref) => StreamController<BillsOverview>().stream,
+          ),
+        ],
+      );
+      await tester.tap(find.text('BILLS'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('finance-bills-view')),
+          matching: find.byType(LoadingState),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an error says what happened and Try again recovers', (
+      tester,
+    ) async {
+      var calls = 0;
+      await open(
+        tester,
+        overrides: [
+          billsOverviewProvider.overrideWith((ref) {
+            calls++;
+            if (calls == 1) {
+              return Stream<BillsOverview>.error(
+                StateError('the database file is locked'),
+              );
+            }
+            return Stream.value(upcomingBills(const [], today));
+          }),
+        ],
+      );
+      await showBills(tester);
+      expect(find.byKey(const Key('bills-error')), findsOneWidget);
+      expect(find.textContaining('Couldn’t load your bills'), findsOneWidget);
+      expect(find.textContaining('database file is locked'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await settleApp(tester);
+      expect(find.byKey(const Key('bills-empty')), findsOneWidget);
+    });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('the smallest window at ${scale}x text: long names, many '
+          'bills, two currencies, the editor, no overflow', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        for (var i = 0; i < 12; i++) {
+          await addBill(
+            'A very long bill name that goes on and on for testing $i',
+            DateTime(2026, 2 + i % 3, 1 + i * 2),
+            amount: 999999999999 + i,
+            currency: i % 4 == 0 ? 'EUR' : 'USD',
+            category: 'A long category name for testing the row $i',
+            env: i.isEven ? LifeEnvironment.work : LifeEnvironment.personal,
+            direction: i % 5 == 0
+                ? MoneyDirection.income
+                : MoneyDirection.expense,
+            subscription: i % 3 == 0,
+          );
+        }
+        final paused = await addBill('Paused one', DateTime(2026, 3, 2));
+        await bills.setActive(paused, false, today: today);
+        await open(tester, size: const Size(1100, 700));
+        await showBills(tester);
+        expect(tester.takeException(), isNull);
+        await tester.drag(
+          find.byKey(const Key('bills-list')),
+          const Offset(0, -4000),
+        );
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await settleApp(tester);
+        await tester.enterText(
+          find.byKey(const Key('bill-name')),
+          'A very long bill name that goes on and on',
+        );
+        await tester.tap(find.byKey(const Key('bill-save')));
         await settleApp(tester);
         expect(tester.takeException(), isNull);
       });

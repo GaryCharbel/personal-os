@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/widgets/common.dart';
 import '../application/finance_view.dart';
+import 'finance_bills_view.dart';
 import 'finance_month_view.dart';
 import 'finance_summary_view.dart';
 
@@ -42,6 +43,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           );
     return switch (view) {
       FinanceView.month => FinanceMonthView(viewSwitch: viewSwitch),
+      FinanceView.bills => FinanceBillsView(viewSwitch: viewSwitch),
       FinanceView.summary => FinanceSummaryView(viewSwitch: viewSwitch),
     };
   }
