@@ -305,10 +305,10 @@ class FocusActions {
         if (found == null) return; // Failed: reported.
         final gone = found.$1;
         if (gone == null) {
-          Toast.errorOn(
+          Toast.infoOn(
             _messenger,
-            'That focus session had already been stopped and saved, so it '
-            'was kept and nothing was discarded.',
+            'That focus session had already ended elsewhere, so nothing was '
+            'discarded.',
           );
           return;
         }
