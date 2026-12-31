@@ -105,22 +105,34 @@ void main() {
       );
     });
 
-    test('an override replaces the model\'s prices', () {
+    test('a correction can only raise a price: each of the four is the '
+        'higher of the correction and the list price', () {
+      // Input raised to $4, output typed far too low ($1 instead of $15),
+      // cache write raised, cache read lowered.
       const overrides = {
         'sample-model': ModelPrices(
-          input: 1000000,
+          input: 4000000,
           output: 1000000,
-          cacheWrite: 1000000,
-          cacheRead: 1000000,
+          cacheWrite: 5000000,
+          cacheRead: 100000,
         ),
       };
+      expect(
+        effectivePrices(_model, overrides),
+        const ModelPrices(
+          input: 4000000,
+          output: 15000000,
+          cacheWrite: 5000000,
+          cacheRead: 300000,
+        ),
+      );
       expect(
         responseCostMicros(
           const AiTokenUsage(input: 1000000, output: 1000000),
           _model,
           overrides: overrides,
         ),
-        2000000,
+        4000000 + 15000000,
       );
       // Another model's override changes nothing here.
       expect(
@@ -130,6 +142,32 @@ void main() {
           overrides: {'another': overrides.values.first},
         ),
         3000000,
+      );
+    });
+
+    test('a correction above the long-prompt rate raises it too; one below '
+        'leaves it', () {
+      const overrides = {
+        'sample-tiered': ModelPrices(
+          input: 1000000,
+          output: 20000000, // above the long card's $10
+          cacheWrite: 1250000,
+          cacheRead: 100000,
+        ),
+      };
+      // 1,001 prompt tokens: the long card, its output raised to $20.
+      expect(
+        responseCostMicros(
+          const AiTokenUsage(input: 1001, output: 1000),
+          _tiered,
+          overrides: overrides,
+        ),
+        // 1,001 x $5 / 1M = 5005 -> 5005; 1,000 x $20 / 1M = 20000.
+        5005 + 20000,
+      );
+      expect(
+        pricesForPrompt(_tiered, 1001, overrides),
+        _tiered.longPrompt!.prices.copyWith(output: 20000000),
       );
     });
 
@@ -188,6 +226,114 @@ void main() {
           _model,
         );
         expect(worst, greaterThanOrEqualTo(actual), reason: '$input/$output');
+      }
+    });
+
+    test('stays at or above the actual cost however the prompt splits into '
+        'input, cache writes and cache reads', () {
+      for (final (input, write, read) in [
+        (1000, 0, 0),
+        (0, 1000, 0),
+        (0, 0, 1000),
+        (300, 300, 400),
+        (1, 999, 1),
+      ]) {
+        final worst = worstCaseCostMicros(
+          inputTokens: input + write + read,
+          maxOutputTokens: 500,
+          model: _model,
+        );
+        final actual = responseCostMicros(
+          AiTokenUsage(
+            input: input,
+            cacheWrite: write,
+            cacheRead: read,
+            output: 500,
+          ),
+          _model,
+        );
+        expect(
+          worst,
+          greaterThanOrEqualTo(actual),
+          reason: '$input/$write/$read',
+        );
+      }
+    });
+
+    test('stays an upper bound when a correction makes cache reads the '
+        'dearest input price', () {
+      const overrides = {
+        'sample-model': ModelPrices(
+          input: 3000000,
+          output: 15000000,
+          cacheWrite: 3750000,
+          cacheRead: 9000000, // above input and cache write
+        ),
+      };
+      final worst = worstCaseCostMicros(
+        inputTokens: 1000,
+        maxOutputTokens: 0,
+        model: _model,
+        overrides: overrides,
+      );
+      final actual = responseCostMicros(
+        const AiTokenUsage(cacheRead: 1000),
+        _model,
+        overrides: overrides,
+      );
+      expect(actual, 9000);
+      expect(worst, greaterThanOrEqualTo(actual));
+    });
+
+    test('a correction below the list price never lowers the worst case', () {
+      const low = {
+        'sample-model': ModelPrices(
+          input: 300000,
+          output: 1500000, // a tenth of the list price
+          cacheWrite: 375000,
+          cacheRead: 30000,
+        ),
+      };
+      expect(
+        worstCaseCostMicros(
+          inputTokens: 1000000,
+          maxOutputTokens: 1000,
+          model: _model,
+          overrides: low,
+        ),
+        3750000 + 15000,
+      );
+    });
+
+    test('stays an upper bound when the economy model crosses 100,000 '
+        'prompt tokens', () {
+      final haiku = AiModelDefaults.models.first;
+      expect(haiku.longPrompt?.aboveTokens, 100000);
+      for (final (input, write, read) in [
+        (100001, 0, 0),
+        (1, 0, 100000),
+        (50000, 50001, 0),
+        (100000, 0, 0),
+      ]) {
+        final worst = worstCaseCostMicros(
+          inputTokens: input + write + read,
+          maxOutputTokens: 8192,
+          model: haiku,
+        );
+        final actual = responseCostMicros(
+          AiTokenUsage(
+            input: input,
+            cacheWrite: write,
+            cacheRead: read,
+            output: 8192,
+          ),
+          haiku,
+        );
+        expect(
+          worst,
+          greaterThanOrEqualTo(actual),
+          reason: '$input/$write/$read',
+        );
       }
     });
   });
