@@ -466,8 +466,8 @@ class AiSettingsActions {
         prices.cacheRead < list.cacheRead) {
       Toast.errorOn(
         _messenger,
-        'A correction can’t be lower than Anthropic’s list price. Type the '
-        'list price or higher, or press Reset to go back to it.',
+        'A correction can’t be lower than the built-in price. Type the '
+        'built-in price or higher, or press Reset to go back to it.',
       );
       return Future.value(false);
     }
