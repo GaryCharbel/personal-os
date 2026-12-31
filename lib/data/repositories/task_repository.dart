@@ -1464,34 +1464,68 @@ class TaskRepository {
     await _touch(taskId);
   }
 
-  Future<void> toggleSubtask(String subtaskId, bool done) async {
-    await (_db.update(
-      _db.subtasks,
-    )..where((s) => s.id.equals(subtaskId))).write(
-      SubtasksCompanion(isDone: Value(done), updatedAt: Value(DateTime.now())),
-    );
-  }
+  /// The checklist item's task, or null when the item is gone.
+  Future<String?> _subtaskOwner(String subtaskId) async => (await (_db.select(
+    _db.subtasks,
+  )..where((s) => s.id.equals(subtaskId))).getSingleOrNull())?.taskId;
 
-  Future<void> renameSubtask(String subtaskId, String title) =>
-      (_db.update(_db.subtasks)..where((s) => s.id.equals(subtaskId))).write(
-        SubtasksCompanion(
-          title: Value(title.trim()),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
-
-  Future<void> deleteSubtask(String subtaskId) =>
-      (_db.delete(_db.subtasks)..where((s) => s.id.equals(subtaskId))).go();
-
-  Future<void> reorderSubtasks(List<String> orderedIds) => _db.batch((b) {
-    for (var i = 0; i < orderedIds.length; i++) {
-      b.update(
-        _db.subtasks,
-        SubtasksCompanion(sortOrder: Value(i)),
-        where: ($SubtasksTable s) => s.id.equals(orderedIds[i]),
-      );
-    }
+  /// Runs [change] on a checklist item and marks its task as changed, in
+  /// one transaction: a change to the checklist is a change to the task
+  /// (it is no longer "not touched"). An item that is gone changes nothing.
+  Future<void> _changeSubtask(
+    String subtaskId,
+    Future<void> Function() change,
+  ) => _db.transaction(() async {
+    final taskId = await _subtaskOwner(subtaskId);
+    if (taskId == null) return;
+    await change();
+    await _touch(taskId);
   });
+
+  Future<void> toggleSubtask(String subtaskId, bool done) => _changeSubtask(
+    subtaskId,
+    () =>
+        (_db.update(_db.subtasks)..where((s) => s.id.equals(subtaskId))).write(
+          SubtasksCompanion(
+            isDone: Value(done),
+            updatedAt: Value(DateTime.now()),
+          ),
+        ),
+  );
+
+  Future<void> renameSubtask(String subtaskId, String title) => _changeSubtask(
+    subtaskId,
+    () =>
+        (_db.update(_db.subtasks)..where((s) => s.id.equals(subtaskId))).write(
+          SubtasksCompanion(
+            title: Value(title.trim()),
+            updatedAt: Value(DateTime.now()),
+          ),
+        ),
+  );
+
+  Future<void> deleteSubtask(String subtaskId) => _changeSubtask(
+    subtaskId,
+    () => (_db.delete(_db.subtasks)..where((s) => s.id.equals(subtaskId))).go(),
+  );
+
+  /// Puts a task's checklist in [orderedIds]' order and marks the task as
+  /// changed, in one transaction.
+  Future<void> reorderSubtasks(List<String> orderedIds) =>
+      _db.transaction(() async {
+        final owners = <String>{};
+        for (var i = 0; i < orderedIds.length; i++) {
+          final taskId = await _subtaskOwner(orderedIds[i]);
+          if (taskId == null) continue;
+          owners.add(taskId);
+          await (_db.update(_db.subtasks)
+                ..where((s) => s.id.equals(orderedIds[i])))
+              .write(SubtasksCompanion(sortOrder: Value(i)));
+        }
+        for (final id in owners) {
+          await _touch(id);
+        }
+      });
 
   // ---------------------------------------------------------- dependencies
 

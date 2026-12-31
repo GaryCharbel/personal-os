@@ -111,4 +111,55 @@ void main() {
     expect(await titles(), isEmpty);
     expect((await tasks.watchNeglected(cutoff).first).total, 0);
   });
+
+  group('a checklist change counts as touching the task', () {
+    Future<(String, String)> withItem() async {
+      final id = await tasks.create(
+        title: 'With a checklist',
+        environment: LifeEnvironment.work,
+      );
+      await tasks.addSubtask(id, 'First step');
+      final item = (await tasks.watchSubtasks(id).first).single.id;
+      await (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+        TasksCompanion(updatedAt: Value(DateTime(2026, 1, 5))),
+      );
+      expect(await titles(), ['With a checklist']);
+      return (id, item);
+    }
+
+    test('ticking an item', () async {
+      final (_, item) = await withItem();
+      await tasks.toggleSubtask(item, true);
+      expect(await titles(), isEmpty);
+    });
+
+    test('renaming an item', () async {
+      final (_, item) = await withItem();
+      await tasks.renameSubtask(item, 'Better first step');
+      expect(await titles(), isEmpty);
+    });
+
+    test('removing an item', () async {
+      final (_, item) = await withItem();
+      await tasks.deleteSubtask(item);
+      expect(await titles(), isEmpty);
+    });
+
+    test('reordering the items', () async {
+      final (id, _) = await withItem();
+      await tasks.addSubtask(id, 'Second step');
+      await (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+        TasksCompanion(updatedAt: Value(DateTime(2026, 1, 5))),
+      );
+      final ids = (await tasks.watchSubtasks(id).first).map((s) => s.id);
+      await tasks.reorderSubtasks(ids.toList().reversed.toList());
+      expect(await titles(), isEmpty);
+    });
+
+    test('an item that is gone changes nothing', () async {
+      await withItem();
+      await tasks.toggleSubtask('no-such-item', true);
+      expect(await titles(), ['With a checklist']);
+    });
+  });
 }
