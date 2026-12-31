@@ -4,13 +4,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../../features/focus/presentation/focus_bar_chip.dart';
 import '../../features/palette/application/palette.dart';
 import '../../features/palette/presentation/command_palette.dart';
 import '../providers.dart';
 import '../sections.dart';
 
 /// Contextual bar above the workspace: sidebar toggle (when collapsed), the
-/// environment toggle for sections that use it, and panel toggles.
+/// environment toggle for sections that use it, the focus timer while a
+/// session is open, and panel toggles.
 class TopBar extends ConsumerWidget {
   const TopBar({super.key, required this.section});
   final AppSection? section;
@@ -65,7 +67,15 @@ class TopBar extends ConsumerWidget {
                 ),
               ),
             ),
-          const Spacer(),
+          // The focus timer, while a session is open, at the right end of
+          // the room left over (empty, this is just a gap): nothing else in
+          // the bar moves when it comes or goes.
+          const Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: FocusBarChip(),
+            ),
+          ),
           const _PaletteButton(),
           const SizedBox(width: Insets.sm),
           Builder(
