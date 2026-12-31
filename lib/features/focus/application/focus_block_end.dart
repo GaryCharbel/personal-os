@@ -33,8 +33,10 @@ class FocusBlockDone {
   /// "25 minutes focused. The timer keeps counting until you stop it."
   final String body;
 
-  /// Title and body as one line, for the toast.
-  String get message => '$title. $body';
+  /// Title and body as one line, for the toast. A title already ending
+  /// in a full stop (a task named "Send the report.") gets no second one.
+  String get message =>
+      RegExp(r'[.!?]$').hasMatch(title) ? '$title $body' : '$title. $body';
 }
 
 /// The words for [entry]'s block having run its length. Pure.

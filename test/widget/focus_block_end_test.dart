@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
@@ -23,6 +24,9 @@ import '../helpers/test_db.dart';
 class _FakeNotifications extends NullNotificationService {
   final infos = <({int osId, String title, String? body, String? payload})>[];
 
+  /// Every notification fails (the system refused it).
+  bool fail = false;
+
   @override
   Future<void> showInfo({
     required int osId,
@@ -30,6 +34,7 @@ class _FakeNotifications extends NullNotificationService {
     String? body,
     String? payload,
   }) async {
+    if (fail) throw StateError('toast failed');
     infos.add((osId: osId, title: title, body: body, payload: payload));
   }
 }
@@ -159,6 +164,16 @@ void main() {
       done.message,
       'Focus block done: Website relaunch. 25 minutes focused. The timer '
       'keeps counting until you stop it.',
+    );
+    expect(
+      focusBlockDone(entry(task: 'Send the Q3 report.')).message,
+      'Focus block done: Send the Q3 report. 25 minutes focused. The timer '
+      'keeps counting until you stop it.',
+      reason: 'a title ending in a full stop is not given a second one',
+    );
+    expect(
+      focusBlockDone(entry(task: 'Ship it?')).message,
+      startsWith('Focus block done: Ship it? 25 minutes'),
     );
     expect(focusBlockDone(entry(task: null)).title, 'Focus block done');
     expect(
@@ -449,19 +464,37 @@ void main() {
     );
 
     /// A one-minute block on [title], started now.
-    Future<void> startBlock(WidgetTester tester, String title) async {
+    Future<void> startBlock(
+      WidgetTester tester,
+      String title, {
+      int minutes = 1,
+    }) async {
       final t = (await tester.runAsync(
         () => tasks.create(title: title, environment: LifeEnvironment.work),
       ))!;
       await tester.runAsync(
         () => focus.start(
           mode: FocusMode.custom,
-          plannedMinutes: 1,
+          plannedMinutes: minutes,
           taskId: t,
           env: LifeEnvironment.work,
         ),
       );
       await settleApp(tester);
+    }
+
+    /// [d] goes by in steps of under a minute, the heartbeat keeping up.
+    Future<void> runFor(WidgetTester tester, Duration d) async {
+      var left = d;
+      while (left > Duration.zero) {
+        final step = left > const Duration(seconds: 50)
+            ? const Duration(seconds: 50)
+            : left;
+        clock = clock.add(step);
+        await tester.pump(step);
+        await settleApp(tester);
+        left -= step;
+      }
     }
 
     /// The block's minute goes by (the heartbeat beats too).
@@ -520,6 +553,166 @@ void main() {
       expect(notifications.infos, isEmpty);
       expect(location(tester), '/tasks');
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an Undo toast showing when the block ends keeps its Undo; '
+        'the block-done toast comes after it', (tester) async {
+      await open(tester, location: '/tasks');
+      await startBlock(tester, 'Website relaunch');
+      clock = clock.add(const Duration(seconds: 59));
+      await tester.pump(const Duration(seconds: 59));
+      await settleApp(tester);
+      var undone = 0;
+      Toast.successOn(
+        ScaffoldMessenger.of(tester.element(find.byType(AppShell))),
+        'Task deleted.',
+        undo: true,
+        action: SnackBarAction(label: 'Undo', onPressed: () => undone++),
+      );
+      await settleApp(tester);
+      expect(find.text('Undo'), findsOneWidget);
+
+      clock = clock.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await settleApp(tester);
+      expect(notifications.infos, hasLength(1), reason: 'the block ended');
+      expect(find.text('Undo'), findsOneWidget, reason: 'not taken down');
+      expect(find.textContaining('Focus block done'), findsNothing);
+      // Still there a few seconds on, and it works.
+      await tester.pump(const Duration(seconds: 2));
+      await settleApp(tester);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(undone, 1);
+      expect(find.textContaining('Focus block done: Website'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a block-done toast with nothing to protect still replaces a '
+        'plain one', (tester) async {
+      await open(tester, location: '/tasks');
+      await startBlock(tester, 'Website relaunch');
+      clock = clock.add(const Duration(seconds: 59));
+      await tester.pump(const Duration(seconds: 59));
+      await settleApp(tester);
+      Toast.successOn(
+        ScaffoldMessenger.of(tester.element(find.byType(AppShell))),
+        'Saved.',
+      );
+      await settleApp(tester);
+      clock = clock.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await settleApp(tester);
+      expect(find.textContaining('Focus block done: Website'), findsOneWidget);
+      expect(find.text('Saved.'), findsNothing);
+    });
+
+    testWidgets('the notification failing is logged; the toast still shows', (
+      tester,
+    ) async {
+      notifications.fail = true;
+      final printed = <String>[];
+      final before = debugPrint;
+      debugPrint = (m, {wrapWidth}) => printed.add(m ?? '');
+      addTearDown(() => debugPrint = before);
+      await open(tester, location: '/focus');
+      await startBlock(tester, 'Website relaunch');
+      await blockEnds(tester);
+      expect(find.textContaining('Focus block done: Website'), findsOneWidget);
+      expect(
+        printed.where((l) => l.contains('focus block notification failed')),
+        hasLength(1),
+      );
+    });
+
+    testWidgets('launch: a block that ended while the app was closed is told '
+        'in the question; kept running, nothing more is announced', (
+      tester,
+    ) async {
+      // Started 9:00, last seen 9:10, 25 minutes; opened at 11:00.
+      final id = (await tester.runAsync(
+        () => focus.start(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          env: LifeEnvironment.work,
+        ),
+      ))!;
+      clock = DateTime(2026, 5, 4, 9, 10);
+      await tester.runAsync(() => focus.heartbeat(id));
+      clock = DateTime(2026, 5, 4, 11);
+      await open(tester, location: '/focus');
+      expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
+      expect(
+        find.text('The 25-minute block ended during this time.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('focus-recovery-keep')));
+      await settleApp(tester);
+      expect((await tester.runAsync(focus.running))!.paused, isFalse);
+      await runFor(tester, const Duration(minutes: 3));
+      expect(notifications.infos, isEmpty);
+      expect(find.textContaining('Focus block done'), findsNothing);
+    });
+
+    testWidgets('launch: a block not ended yet, kept running, is announced at '
+        'its end', (tester) async {
+      // A 15-minute block from 9:00, last seen 9:05, opened at 9:08.
+      final id = (await tester.runAsync(
+        () => focus.start(
+          mode: FocusMode.custom,
+          plannedMinutes: 15,
+          env: LifeEnvironment.work,
+        ),
+      ))!;
+      clock = DateTime(2026, 5, 4, 9, 5);
+      await tester.runAsync(() => focus.heartbeat(id));
+      clock = DateTime(2026, 5, 4, 9, 8);
+      await open(tester, location: '/focus');
+      expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
+      expect(find.textContaining('block ended during'), findsNothing);
+      await tester.tap(find.byKey(const Key('focus-recovery-keep')));
+      await settleApp(tester);
+      await runFor(tester, const Duration(minutes: 6, seconds: 50));
+      expect(notifications.infos, isEmpty);
+      await runFor(tester, const Duration(seconds: 20)); // past 9:15
+      expect(notifications.infos.single.title, 'Focus block done');
+      await runFor(tester, const Duration(minutes: 2));
+      expect(notifications.infos, hasLength(1));
+    });
+
+    testWidgets('Undo of a stop after the end: not announced again', (
+      tester,
+    ) async {
+      await open(tester, location: '/focus');
+      await startBlock(tester, 'Website relaunch');
+      await blockEnds(tester);
+      expect(notifications.infos, hasLength(1));
+      await tester.tap(find.byKey(const Key('focus-stop')));
+      await settleApp(tester);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await tester.runAsync(focus.running), isNotNull);
+      await runFor(tester, const Duration(minutes: 2));
+      expect(notifications.infos, hasLength(1));
+    });
+
+    testWidgets('Undo of a stop before the end: announced at its time', (
+      tester,
+    ) async {
+      await open(tester, location: '/focus');
+      await startBlock(tester, 'Website relaunch', minutes: 3);
+      await runFor(tester, const Duration(minutes: 1, seconds: 10));
+      await tester.tap(find.byKey(const Key('focus-stop')));
+      await settleApp(tester);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect(await tester.runAsync(focus.running), isNotNull);
+      // The time between the stop and the Undo counted: the end stays 3
+      // minutes after the start.
+      await runFor(tester, const Duration(minutes: 1, seconds: 40));
+      expect(notifications.infos, isEmpty);
+      await runFor(tester, const Duration(seconds: 20));
+      expect(notifications.infos, hasLength(1));
     });
 
     testWidgets('a click on the notification opens the Focus page', (
