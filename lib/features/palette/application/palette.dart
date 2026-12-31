@@ -292,7 +292,7 @@ List<PaletteItem> sectionItems(List<AppSection> sections) {
         keywords: s.keywords,
         shortcut: s.group == SectionGroup.system
             ? (s.path == '/settings' ? 'Ctrl + ,' : null)
-            : (++mainIndex <= 9 ? 'Ctrl + $mainIndex' : null),
+            : (++mainIndex <= 9 ? 'Ctrl + $mainIndex' : s.shortcutLabel),
         run: (ctx) => ctx.router.go(s.path),
       ),
   ];
