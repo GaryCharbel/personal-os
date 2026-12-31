@@ -5,12 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -38,6 +41,26 @@ void main() {
     expect(find.byKey(const Key('my-day-empty')), findsOneWidget);
     expect(find.byKey(const Key('my-day-date')), findsOneWidget);
   });
+
+  for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+    testWidgets('the date in the page header reads straight on the light '
+        'page, with no card behind it (glass $glass)', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        location: '/my-day',
+        settings: AppSettings(
+          themeMode: AppThemeMode.light,
+          glassIntensity: glass,
+        ),
+      );
+      final pill = find.byKey(const Key('my-day-date'));
+      expect(tester.widget<Pill>(pill).onCard, isFalse);
+      // Against the page and its tint under every glow at full strength.
+      expectReadablePill(tester, tester.widget<Pill>(pill).label, within: pill);
+    });
+  }
 
   testWidgets('a task added here goes on today’s list', (tester) async {
     await pumpPersonalOs(tester, db: db, dataDir: tmp, location: '/my-day');

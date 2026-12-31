@@ -20,6 +20,7 @@ import 'package:personal_os/features/capture/application/capture.dart';
 import 'package:personal_os/services/desktop/hotkey_service.dart';
 
 import '../helpers/app_harness.dart';
+import '../helpers/contrast.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -436,6 +437,34 @@ void main() {
       expect((await tasks()).single.title, 'Buy milk');
       expect(await db.select(db.reminders).get(), isEmpty);
     });
+
+    // The default glass and none at all.
+    for (final glass in [const AppSettings().glassIntensity, 0.0]) {
+      testWidgets('its warning reads in the light theme (glass $glass)', (
+        tester,
+      ) async {
+        await pumpPersonalOs(
+          tester,
+          db: db,
+          dataDir: tmp,
+          location: '/tasks',
+          settings: AppSettings(
+            themeMode: AppThemeMode.light,
+            glassIntensity: glass,
+          ),
+        );
+        await openWithShortcut(tester);
+        await tester.enterText(
+          find.byKey(const Key('capture-field')),
+          'remind me to buy milk',
+        );
+        await settleApp(tester);
+        final problem = find.byKey(const Key('capture-reminder-problem'));
+        expect(problem, findsOneWidget);
+        // On the dialog's solid panel and the preview's fill.
+        expect(contrastOnPanel(tester, problem), greaterThanOrEqualTo(4.5));
+      });
+    }
   });
 
   group('keeping it in the Inbox', () {
