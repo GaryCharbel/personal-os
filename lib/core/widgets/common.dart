@@ -596,12 +596,17 @@ class StatTile extends StatelessWidget {
     this.footnote,
     this.onTap,
     this.shrinkFigure = false,
+    this.valueColor,
   });
 
   final String label;
   final String value;
   final IconData icon;
   final Color? color;
+
+  /// The figure's colour (a readable danger text colour for a figure
+  /// below zero, say); the primary text colour when null.
+  final Color? valueColor;
   final String? footnote;
   final VoidCallback? onTap;
 
@@ -640,7 +645,7 @@ class StatTile extends StatelessWidget {
     final c = color ?? g.accent;
     final figureStyle = context.text.headlineSmall?.copyWith(
       fontWeight: FontWeight.w800,
-      color: g.textPrimary,
+      color: valueColor ?? g.textPrimary,
       // Figures of one width: a narrow "1" otherwise closes up on the word
       // after it ("1of 6").
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -1027,20 +1032,28 @@ class ErrorState extends StatelessWidget {
     required this.error,
     this.onRetry,
     this.what = 'Something went wrong loading this view.',
+    this.backupAdvice = true,
   });
 
   final Object error;
   final VoidCallback? onRetry;
   final String what;
 
+  /// Whether to add that the data is safe and to restore the latest backup
+  /// if it keeps failing. False when [error] already says what can be done
+  /// and a backup would not help.
+  final bool backupAdvice;
+
   @override
   Widget build(BuildContext context) {
     return EmptyState(
       icon: Icons.error_outline_rounded,
       title: what,
-      message:
-          '$error\n\nYour data is stored locally and is safe. Try again; if it '
-          'keeps failing, restore the latest backup from Settings → Data.',
+      message: !backupAdvice
+          ? '$error'
+          : '$error\n\nYour data is stored locally and is safe. Try again; '
+                'if it keeps failing, restore the latest backup from '
+                'Settings → Data.',
       action: onRetry == null
           ? null
           : OutlinedButton.icon(

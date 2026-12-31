@@ -25,6 +25,8 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/finance/application/finance.dart';
+import 'package:personal_os/features/finance/application/finance_summary.dart';
+import 'package:personal_os/features/finance/application/finance_summary_providers.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
 const outDir = 'build/review_frames';
@@ -54,13 +56,14 @@ Future<void> _seed(AppDatabase db) async {
     String currency = 'USD',
     String note = '',
     int month = 3,
+    int year = 2026,
   }) => finance.create(
     environment: env,
     direction: direction,
     amountMinor: amountMinor,
     currency: currency,
     day:
-        '2026-${month.toString().padLeft(2, '0')}-'
+        '$year-${month.toString().padLeft(2, '0')}-'
         '${day.toString().padLeft(2, '0')}',
     category: category,
     note: note,
@@ -94,6 +97,43 @@ Future<void> _seed(AppDatabase db) async {
     note: 'Paid in one go for the whole year, covering every visit and part',
   );
   await add(20, 9000, 'Groceries', month: 2);
+  // The last months of last year, for the summary's trend: a salary and
+  // rent each month, the groceries spelt two ways (merged in the summary),
+  // a lean December that ends below zero, and steady work on the other
+  // side.
+  for (final m in [10, 11, 12]) {
+    await add(
+      1,
+      m == 12 ? 150000 : 400000,
+      'Salary',
+      direction: MoneyDirection.income,
+      month: m,
+      year: 2025,
+    );
+    await add(1, 120000, 'Rent', month: m, year: 2025);
+    await add(8, 15000 + m * 500, 'Groceries', month: m, year: 2025);
+    await add(18, 6000, 'groceries', month: m, year: 2025);
+    await add(
+      5,
+      90000 + m * 4000,
+      'Consulting',
+      direction: MoneyDirection.income,
+      env: LifeEnvironment.work,
+      month: m,
+      year: 2025,
+    );
+    await add(
+      12,
+      8000,
+      'Software',
+      env: LifeEnvironment.work,
+      month: m,
+      year: 2025,
+    );
+  }
+  await add(20, 64000, 'Holiday gifts', month: 12, year: 2025);
+  await add(22, 31000, 'Travel', currency: 'EUR', month: 12, year: 2025);
+  await add(14, 4200, 'Dinner out', currency: 'EUR', month: 11, year: 2025);
   // January: currencies with no decimals and with three.
   await add(8, 450000, 'Hotel', currency: 'JPY', month: 1);
   await add(
@@ -295,6 +335,171 @@ Future<void> main() async {
         await s.settle();
         await tester.ensureVisible(find.byKey(const Key('settings-currency')));
         await s.shot('settings_currency');
+      });
+    });
+
+    testWidgets('finance $name summary', (tester) async {
+      await run(tester, name, size, theme, (s) async {
+        await tester.tap(find.text('SUMMARY'));
+        // Both sides, several currencies: a block for each, never added.
+        await s.shot('summary_all');
+        // The keyboard on the first chart, one month back.
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await s.settle();
+        final chart = find.byKey(const Key('summary-trend-work-USD'));
+        Focus.of(
+          tester.element(
+            find.descendant(of: chart, matching: find.byType(Column)).first,
+          ),
+        ).requestFocus();
+        await s.settle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await s.shot('summary_chart_keyboard');
+        await tester.tap(find.text('WORK').first);
+        await s.shot('summary_work');
+        await tester.tap(find.text('PERSONAL').first);
+        await s.settle();
+        await tester.tap(find.text('12 MONTHS'));
+        await s.shot('summary_personal_12');
+        await tester.tap(find.text('ALL').first);
+        await s.settle();
+      });
+    });
+
+    testWidgets('finance $name summary empty', (tester) async {
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) async {
+          await tester.tap(find.text('SUMMARY'));
+          await s.shot('summary_empty');
+        },
+        overrides: [
+          financePeriodSummaryProvider.overrideWith(
+            (ref) => Stream.value(const <SideBlock>[
+              (
+                environment: LifeEnvironment.work,
+                hasEntries: false,
+                currencies: [],
+              ),
+              (
+                environment: LifeEnvironment.personal,
+                hasEntries: false,
+                currencies: [],
+              ),
+            ]),
+          ),
+        ],
+      );
+    });
+
+    testWidgets('finance $name summary error', (tester) async {
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) async {
+          await tester.tap(find.text('SUMMARY'));
+          await s.shot('summary_error');
+        },
+        overrides: [
+          financePeriodSummaryProvider.overrideWith(
+            (ref) => Stream<List<SideBlock>>.error(const TotalTooLarge()),
+          ),
+        ],
+      );
+    });
+
+    testWidgets('finance $name summary small amounts', (tester) async {
+      // Coffee money: the scale's figures keep their cents (and a dinar's
+      // fils), and a net below zero has its own guide.
+      MonthTotal m(
+        String month,
+        int minor, {
+        String currency = 'USD',
+        MoneyDirection direction = MoneyDirection.expense,
+      }) => (
+        environment: LifeEnvironment.personal,
+        direction: direction,
+        currency: currency,
+        month: month,
+        totalMinor: minor,
+      );
+      final months = [
+        m('2026-01', 80),
+        m('2026-02', 120),
+        m('2026-03', 200, direction: MoneyDirection.income),
+        m('2026-03', 45),
+        m('2026-02', 750, currency: 'KWD'),
+        m('2026-03', 1250, currency: 'KWD'),
+      ];
+      final totals = <MoneyTotal>[
+        (
+          environment: LifeEnvironment.personal,
+          direction: MoneyDirection.expense,
+          currency: 'USD',
+          totalMinor: 245,
+        ),
+        (
+          environment: LifeEnvironment.personal,
+          direction: MoneyDirection.income,
+          currency: 'USD',
+          totalMinor: 200,
+        ),
+        (
+          environment: LifeEnvironment.personal,
+          direction: MoneyDirection.expense,
+          currency: 'KWD',
+          totalMinor: 2000,
+        ),
+      ];
+      CategoryTotal c(String name, int minor, String currency) => (
+        environment: LifeEnvironment.personal,
+        direction: MoneyDirection.expense,
+        currency: currency,
+        category: name,
+        totalMinor: minor,
+        count: 1,
+      );
+      await run(
+        tester,
+        name,
+        size,
+        theme,
+        (s) async {
+          await tester.tap(find.text('PERSONAL').first);
+          await s.settle();
+          await tester.tap(find.text('SUMMARY'));
+          await s.shot('summary_small_amounts');
+        },
+        overrides: [
+          financePeriodSummaryProvider.overrideWith(
+            (ref) => Stream.value(
+              periodSummary(
+                totals: totals,
+                monthTotals: months,
+                categoryTotals: [
+                  c('Coffee', 200, 'USD'),
+                  c('Snacks', 45, 'USD'),
+                  c('Tea', 2000, 'KWD'),
+                ],
+                window: summaryWindow(now, SummaryPeriod.six),
+                first: 'USD',
+                sides: const [LifeEnvironment.personal],
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+
+    testWidgets('finance $name summary large text', (tester) async {
+      await run(tester, name, size, theme, textScale: 2, (s) async {
+        await tester.tap(find.text('SUMMARY'));
+        await s.shot('summary_large_text');
       });
     });
 
