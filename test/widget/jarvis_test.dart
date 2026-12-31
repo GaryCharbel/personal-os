@@ -386,8 +386,25 @@ void main() {
     expect(settingsOf(tester).aiEnabled, isFalse, reason: 'paused for now');
     expect(byKey('jarvis-empty-billing'), findsOneWidget);
     expect(find.text(billingPauseNotSavedMessage), findsOneWidget);
-    expect(billingPauseNotSavedMessage, contains('Settings › AI'));
-    expect(billingPauseNotSavedMessage, contains('restarts'));
+    // It says what is true (AI already shows off) and what to do; it no
+    // longer asks to turn AI off, which it already is.
+    expect(billingPauseNotSavedMessage, isNot(contains('Turn AI off')));
+    expect(
+      billingPauseNotSavedMessage,
+      contains('saved with the next setting you change'),
+    );
+    expect(billingPauseNotSavedMessage, contains('restarting the app'));
+    // The pause holds in memory and the next successful save writes it.
+    settingsRepo.failing = false;
+    await read(
+      tester,
+      () => container(
+        tester,
+      ).read(settingsProvider.notifier).update((s) => s.copyWith(use24h: true)),
+    );
+    final stored = await read(tester, () => SettingsRepository(db).load());
+    expect(stored.aiEnabled, isFalse);
+    expect(stored.aiBillingStoppedAt, now);
     final u = (await usage(tester)).single;
     expect(u.status, AiUsageStatus.error, reason: 'still settled');
     expect(api.requests, hasLength(1));

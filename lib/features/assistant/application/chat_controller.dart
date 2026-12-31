@@ -163,11 +163,12 @@ AiTokenUsage _tokensOf(StreamUsage u) => AiTokenUsage(
 );
 
 /// What the page says when AI was paused over billing but the pause could
-/// not be saved.
+/// not be saved. The pause is in force anyway (AI shows off in Settings ›
+/// AI) and the next setting saved writes it along.
 const billingPauseNotSavedMessage =
-    'Anthropic refused a request over billing. AI is paused for now, but '
-    'the pause could not be saved and will be lifted when the app '
-    'restarts. Turn AI off in Settings › AI.';
+    'Anthropic refused a request over billing, so AI is paused. The pause '
+    'could not be saved yet: it is saved with the next setting you change, '
+    'and restarting the app before that would lift it.';
 
 // ================================================================= state
 
