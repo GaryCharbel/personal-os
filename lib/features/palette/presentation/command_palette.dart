@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../application/palette.dart';
@@ -24,11 +25,11 @@ final _openIn = Expando<bool>('command palette open');
 Future<void> showCommandPalette(BuildContext context) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   if (_openIn[navigator] == true) return;
-  if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+  if (!isTopRoute(context)) return;
   _openIn[navigator] = true;
   PaletteItem? picked;
   try {
-    picked = await showDialog<PaletteItem>(
+    picked = await showAppDialog<PaletteItem>(
       context: context,
       // A strong scrim: the page behind stays visible but not readable
       // enough to distract.

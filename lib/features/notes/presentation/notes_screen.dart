@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -99,8 +100,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
       actions.linkGone();
       return;
     }
-    // Something else is open on top: don't put the note over it.
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    // Something else is open on top (a dialog included): don't put the
+    // note over it.
+    if (!isTopRoute(context)) return;
     await showNoteEditor(context, note: note);
   }
 

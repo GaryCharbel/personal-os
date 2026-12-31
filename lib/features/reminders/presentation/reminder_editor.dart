@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../data/db/app_database.dart';
@@ -26,7 +27,7 @@ Future<void> showReminderEditor(BuildContext context, {Reminder? reminder}) {
   // The page's actions report through the app's messenger, which outlives
   // the dialog.
   final actions = ReminderActions.of(context);
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (_) =>
         ReminderEditor(initial: draft, reminder: reminder, actions: actions),
@@ -267,7 +268,7 @@ class _ReminderEditorState extends ConsumerState<ReminderEditor> {
                           tooltip: 'How often it repeats, and until when',
                           label: d.recurrence?.describe() ?? "Doesn't repeat",
                           onPressed: () async {
-                            final r = await showDialog<RepeatResult>(
+                            final r = await showAppDialog<RepeatResult>(
                               context: context,
                               builder: (_) => RepeatDialog(
                                 initial: d.recurrence,

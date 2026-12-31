@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../data/db/app_database.dart';
@@ -61,7 +62,7 @@ Future<void> showEventEditor(
   final initial = forTask == null
       ? withReminder
       : withReminder.copyWith(taskId: () => forTask.id);
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (_) {
       final editor = EventEditor(
@@ -82,7 +83,7 @@ enum OccurrenceScope { one, all }
 Future<OccurrenceScope?> askOccurrenceScope(
   BuildContext context, {
   required String verb,
-}) => showDialog<OccurrenceScope>(
+}) => showAppDialog<OccurrenceScope>(
   context: context,
   builder: (context) => AlertDialog(
     key: const Key('occurrence-scope'),
@@ -492,7 +493,7 @@ class _EventEditorState extends ConsumerState<EventEditor> {
                           tooltip: 'How often it repeats, and until when',
                           label: d.recurrence?.describe() ?? "Doesn't repeat",
                           onPressed: () async {
-                            final r = await showDialog<RepeatResult>(
+                            final r = await showAppDialog<RepeatResult>(
                               context: context,
                               builder: (_) => RepeatDialog(
                                 initial: d.recurrence,
@@ -953,7 +954,7 @@ class _TaskChoice extends ConsumerWidget {
             child: TextButton(
               key: const Key('event-task'),
               onPressed: () async {
-                final picked = await showDialog<Task>(
+                final picked = await showAppDialog<Task>(
                   context: context,
                   builder: (_) => TaskPickerDialog(
                     environment: draft.environment,

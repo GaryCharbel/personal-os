@@ -32,17 +32,25 @@ final secretStoreProvider = Provider<SecretStore>(
 );
 
 /// [error] from the key store while doing [action] on [platform], as an
-/// actionable message. Errors that aren't a [SecretStoreException] count
-/// as unknown.
+/// actionable message: for the step that failed when the error names one
+/// (a save that failed while checking for a saved key). Errors that aren't
+/// a [SecretStoreException] count as unknown.
 String keyStoreErrorMessage(
   Object error, {
   required KeyStorePlatform platform,
   required KeyStoreAction action,
-}) => keyStoreMessage(
-  error is SecretStoreException ? error.failure : KeyStoreFailure.unknown,
-  platform: platform,
-  action: action,
-);
+}) => switch (error) {
+  SecretStoreException(:final failure, action: final step) => keyStoreMessage(
+    failure,
+    platform: platform,
+    action: step ?? action,
+  ),
+  _ => keyStoreMessage(
+    KeyStoreFailure.unknown,
+    platform: platform,
+    action: action,
+  ),
+};
 
 /// The HTTP client every request to Anthropic goes through. Tests override
 /// it with a fake that fails on any request they didn't expect.
@@ -57,6 +65,15 @@ final aiClientProvider = Provider<AnthropicClient>(
 );
 
 // ==================================================================== state
+
+/// Why a key can't be saved over the one already saved: a saved key is
+/// locked until it's deleted.
+const keyAlreadySavedMessage =
+    'A key is already saved. Delete it first to use another one.';
+
+/// What the locked, saved key says on hover and to a screen reader.
+const keyLockedHint =
+    'Locked. To use another key, delete this one, then paste the new key.';
 
 /// Whether the key store cleared a saved key it couldn't read (Windows
 /// deletes a file it can't decrypt), so Settings says so above the empty
@@ -110,11 +127,36 @@ class SavedKeyController extends AsyncNotifier<String?> {
     state = const AsyncData(null);
   }
 
-  /// Saves [key] (already checked with [keyProblem]) in the store.
-  Future<void> save(String key) async {
-    await ref.read(secretStoreProvider).write(key);
+  /// Saves [key] (already checked with [keyProblem]) in the store, unless
+  /// a key is already saved there ([SecretStore.saveIfAbsent]): a saved key
+  /// is locked until it's deleted, so nothing overwrites it. False when
+  /// refused (nothing is written, and the saved key shows again), or when
+  /// another save hasn't finished yet: two saves never interleave, even if
+  /// Settings was closed and opened again in between.
+  Future<bool> save(String key) async {
+    if (_saving != null) return false;
+    final saving = _save(key);
+    _saving = saving;
+    try {
+      return await saving;
+    } finally {
+      _saving = null;
+    }
+  }
+
+  /// The save still writing, if any.
+  Future<bool>? _saving;
+
+  Future<bool> _save(String key) async {
+    final existing = await ref.read(secretStoreProvider).saveIfAbsent(key);
+    if (!ref.mounted) return existing == null;
+    if (existing != null) {
+      state = AsyncData(maskKey(existing));
+      return false;
+    }
     ref.read(keyClearedProvider.notifier).set(false);
     state = AsyncData(maskKey(key));
+    return true;
   }
 
   Future<void> delete() async {
@@ -144,7 +186,7 @@ class ConnectionTest {
 }
 
 /// Runs the connection test. A result that arrives after the key was
-/// replaced or deleted, or AI was turned off, is dropped: it's about a
+/// deleted (and perhaps another saved), or AI was turned off, is dropped: it's about a
 /// key or a choice that no longer stands.
 class ConnectionTestController extends Notifier<ConnectionTest> {
   @override
@@ -271,7 +313,8 @@ class AiSettingsActions {
     }
   }
 
-  /// Saves [typed] as the key, or reports why it can't. True when saved.
+  /// Saves [typed] as the key, or reports why it can't (a problem with it,
+  /// a key already saved, or the key store). True when saved.
   Future<bool> saveKey(String typed) async {
     final problem = keyProblem(typed);
     if (problem != null) {
@@ -279,9 +322,13 @@ class AiSettingsActions {
       return false;
     }
     try {
-      await _container
+      final saved = await _container
           .read(savedKeyProvider.notifier)
           .save(normalizeKey(typed));
+      if (!saved) {
+        Toast.errorOn(_messenger, keyAlreadySavedMessage);
+        return false;
+      }
       _container.read(connectionTestProvider.notifier).reset();
       Toast.successOn(_messenger, 'API key saved on this computer.');
       return true;

@@ -248,23 +248,35 @@ class FakeAiHttp {
 }
 
 /// An in-memory [SecretStore]. [failing] makes every call throw, as a
-/// locked keyring does.
-class FakeSecretStore implements SecretStore {
+/// locked keyring does; [failingRead] makes only reads throw (and, for a
+/// failure that clears the entry, forgets the key first, as Windows does
+/// with a file it can't decrypt). A write waits for [writeGate] when one
+/// is set.
+class FakeSecretStore extends SecretStore {
   FakeSecretStore([this.value]);
 
   String? value;
   Object? failing;
+  Object? failingRead;
+  Completer<void>? writeGate;
   int writes = 0;
 
   @override
   Future<String?> read() async {
     if (failing != null) throw failing!;
+    if (failingRead case final error?) {
+      if (error is SecretStoreException && error.failure.clearsEntry) {
+        value = null;
+      }
+      throw error;
+    }
     return value;
   }
 
   @override
-  Future<void> write(String key) async {
+  Future<void> writeEntry(String key) async {
     if (failing != null) throw failing!;
+    await writeGate?.future;
     writes++;
     value = key;
   }

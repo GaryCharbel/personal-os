@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../data/db/app_database.dart';
@@ -22,7 +23,7 @@ Future<void> showHabitEditor(BuildContext context, {Habit? habit}) {
   // The actions report through the app's messenger, which outlives the
   // dialog.
   final actions = HabitActions.of(context);
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (_) => HabitEditor(initial: draft, habit: habit, actions: actions),
   );
