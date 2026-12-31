@@ -147,6 +147,10 @@ class FakeAiHttp {
   /// Requests that arrived with no answer queued.
   final unexpected = <String>[];
 
+  /// Runs as each request arrives, before it's answered: a test looks at
+  /// what the app had done by then.
+  Future<void> Function(http.Request request)? onRequest;
+
   /// The next request gets [status] with [body].
   void answer(int status, [String body = '']) =>
       _answers.add(_Answer(status: status, body: body));
@@ -208,6 +212,7 @@ class FakeAiHttp {
       ..headers.addAll(base.headers)
       ..bodyBytes = body;
     requests.add(request);
+    await onRequest?.call(request);
     if (_answers.isEmpty) {
       unexpected.add('${request.method} ${request.url}');
       fail('Unexpected request to the fake Anthropic API: ${request.url}');
