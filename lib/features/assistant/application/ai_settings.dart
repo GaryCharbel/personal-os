@@ -417,6 +417,8 @@ class AiSettingsActions {
   }
 
   /// Uses [prices] for the model with [modelId] instead of its list prices.
+  /// A correction can only raise a price: one below the list price is
+  /// refused.
   Future<bool> setPrices(String modelId, ModelPrices prices) {
     final model = AiModelDefaults.byId(modelId);
     final valid = [
@@ -430,6 +432,18 @@ class AiSettingsActions {
         _messenger,
         'Prices must be above \$0 and at most '
         '${formatPerMillion(ModelPrices.maxPerMillion)} per million tokens.',
+      );
+      return Future.value(false);
+    }
+    final list = model.prices;
+    if (prices.input < list.input ||
+        prices.output < list.output ||
+        prices.cacheWrite < list.cacheWrite ||
+        prices.cacheRead < list.cacheRead) {
+      Toast.errorOn(
+        _messenger,
+        'A correction can’t be lower than Anthropic’s list price. Type the '
+        'list price or higher, or press Reset to go back to it.',
       );
       return Future.value(false);
     }

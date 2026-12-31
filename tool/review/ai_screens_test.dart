@@ -325,6 +325,15 @@ Future<void> main() async {
             find.byKey(Key('ai-prices-${AiModelDefaults.models.first.id}')),
           );
           await shot('10_prices');
+          // A slip: $1 typed for Sonnet's $10 output price.
+          final output = find.byKey(
+            Key('ai-price-${AiModelDefaults.defaultModel.id}-output'),
+          );
+          await t.ensureVisible(output);
+          await t.tap(output);
+          await t.enterText(output, '1');
+          await shot('10b_price_refused');
+          await t.testTextInput.receiveAction(TextInputAction.done);
           await t.ensureVisible(find.byKey(const Key('ai-limit-group')));
           await t.tap(find.byKey(const Key('ai-stop-at')));
           await t.enterText(find.byKey(const Key('ai-stop-at')), '75');

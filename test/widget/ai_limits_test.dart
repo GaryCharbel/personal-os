@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/ai_usage_repository.dart';
+import 'package:personal_os/data/repositories/settings_repository.dart';
 import 'package:personal_os/domain/models/ai_model_defaults.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/features/settings/sections/ai_section.dart';
@@ -16,10 +17,30 @@ import '../helpers/app_harness.dart';
 import '../helpers/fake_ai_http.dart';
 import '../helpers/test_db.dart';
 
+/// Counts the settings it saves, and fails the next [failures] saves the
+/// way a full or locked disk would.
+class _CountingSettingsRepository extends SettingsRepository {
+  _CountingSettingsRepository(super.db);
+
+  final saved = <AppSettings>[];
+  int failures = 0;
+
+  @override
+  Future<void> save(AppSettings settings) async {
+    if (failures > 0) {
+      failures--;
+      throw const FileSystemException('disk full (made up)');
+    }
+    saved.add(settings);
+    await super.save(settings);
+  }
+}
+
 void main() {
   late AppDatabase db;
   late Directory tmp;
   late FakeAiHttp api;
+  late _CountingSettingsRepository repo;
   // A fixed day, so the month never depends on when the tests run.
   final today = DateTime(2027, 1, 20);
   final economy = AiModelDefaults.models.first;
@@ -29,6 +50,7 @@ void main() {
     db = newTestDatabase();
     tmp = await Directory.systemTemp.createTemp('pos_ai_limits_test');
     api = FakeAiHttp();
+    repo = _CountingSettingsRepository(db);
   });
   tearDown(() async {
     await db.close();
@@ -47,7 +69,10 @@ void main() {
     size: size,
     location: '/settings?tab=ai',
     aiHttp: api.client,
-    overrides: [todayProvider.overrideWithValue(today)],
+    overrides: [
+      todayProvider.overrideWithValue(today),
+      settingsRepositoryProvider.overrideWithValue(repo),
+    ],
   );
 
   Finder byKey(String k) => find.byKey(Key(k));
@@ -249,6 +274,106 @@ void main() {
     await settleApp(tester);
     expect(settingsOf(tester).aiPriceOverrides, isEmpty);
     expect(field(tester, input).controller!.text, '2.00');
+  });
+
+  testWidgets('leaving a field saves it', (tester) async {
+    await open(tester);
+    await type(tester, 'ai-timeout', '90');
+    expect(repo.saved, isEmpty);
+    // Moving on to another field is leaving this one.
+    await tester.tap(byKey('ai-max-output'));
+    await settleApp(tester);
+    expect(settingsOf(tester).aiTimeoutSeconds, 90);
+    expect(repo.saved.single.aiTimeoutSeconds, 90);
+  });
+
+  testWidgets('Enter and then leaving the field saves once', (tester) async {
+    await open(tester);
+    await type(tester, 'ai-max-output', '2000');
+    await submit(tester);
+    await tester.tap(byKey('ai-timeout'));
+    await settleApp(tester);
+    expect(repo.saved, hasLength(1));
+    expect(repo.saved.single.aiMaxOutputTokens, 2000);
+  });
+
+  testWidgets('a failed save says so on the field and can be retried', (
+    tester,
+  ) async {
+    await open(tester);
+    repo.failures = 1;
+    await type(tester, 'ai-stop-at', '30');
+    await submit(tester);
+    expect(repo.saved, isEmpty);
+    expect(find.textContaining("Couldn't save that change"), findsOneWidget);
+    expect(find.text('Not saved. Press Enter to try again.'), findsOneWidget);
+
+    // Enter again tries again, and this time it's saved.
+    await submit(tester);
+    expect(repo.saved, hasLength(1));
+    expect(repo.saved.single.aiStopAtCents, 3000);
+    expect(find.text('Not saved. Press Enter to try again.'), findsNothing);
+    final stored = await tester.runAsync(() => SettingsRepository(db).load());
+    expect(stored!.aiStopAtCents, 3000);
+  });
+
+  testWidgets('a price correction below the list price is refused on the '
+      'field', (tester) async {
+    await open(tester);
+    await tester.ensureVisible(byKey('ai-prices-toggle'));
+    await tester.tap(byKey('ai-prices-toggle'));
+    await settleApp(tester);
+    final output = 'ai-price-${balanced.id}-output';
+    expect(field(tester, output).controller!.text, '10.00');
+
+    // A slip: $1 typed for $10.
+    await type(tester, output, '1');
+    const refusal =
+        r"Can't be lower than the built-in price ($10.00). Corrections can "
+        'only raise a price.';
+    expect(find.text(refusal), findsOneWidget);
+    await submit(tester);
+    expect(settingsOf(tester).aiPriceOverrides, isEmpty);
+    expect(repo.saved, isEmpty);
+    expect(find.text('List price'), findsWidgets);
+
+    await type(tester, output, '12');
+    await submit(tester);
+    expect(settingsOf(tester).aiPriceOverrides[balanced.id]!.output, 12000000);
+  });
+
+  group('the month meter says when a limit is reached', () {
+    for (final (micros, words) in [
+      (41000000, 'Warning reached'),
+      (50000000, 'Limit reached'),
+    ]) {
+      testWidgets(words, (tester) async {
+        await tester.runAsync(() => spend(DateTime(2027, 1, 10), micros));
+        await open(tester);
+        expect(byKey('ai-month-status'), findsOneWidget);
+        expect(find.text(words), findsOneWidget);
+        expect(
+          tester.getSemantics(byKey('ai-month-meter-semantics')).label,
+          contains(words),
+        );
+      });
+    }
+
+    testWidgets('below the warning, no words', (tester) async {
+      await tester.runAsync(() => spend(DateTime(2027, 1, 10), 1000000));
+      await open(tester);
+      expect(byKey('ai-month-status'), findsNothing);
+    });
+  });
+
+  testWidgets('the advanced model can be picked', (tester) async {
+    await open(tester);
+    final opus = AiModelDefaults.byId('claude-opus-5-6')!;
+    await tester.ensureVisible(byKey('ai-model-${opus.id}'));
+    await tester.tap(byKey('ai-model-${opus.id}'));
+    await settleApp(tester);
+    expect(settingsOf(tester).aiModelId, opus.id);
+    expect(find.text('Advanced'), findsOneWidget);
   });
 
   group('fits', () {

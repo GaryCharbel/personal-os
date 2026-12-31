@@ -42,6 +42,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
           key: Key('ai-model-${m.id}'),
           model: m,
           prices: effectivePrices(m, s.aiPriceOverrides),
+          longPrices: _longPrices(m, s.aiPriceOverrides),
           selected: m.id == model.id,
           onTap: enabled ? () => actions.setModel(m.id) : null,
         ),
@@ -52,30 +53,38 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
           key: const Key('ai-model-group'),
           title: 'Model',
           info:
-              'The Claude model JARVIS sends every request to. Economy is '
-              'the cheapest, Best the strongest; Balanced is the default. '
-              'Hover a model for its prices per million tokens.',
+              'The Claude model JARVIS sends every request to, from the '
+              'cheapest (Economy) to the strongest (Best); Balanced is the '
+              'default. Hover a model for its prices per million tokens.',
           children: [
-            // Side by side when they fit; one under another otherwise.
+            // All side by side when they fit, else two to a row, else one
+            // under another: never a row with a lone model at its end.
             LayoutBuilder(
               builder: (context, box) {
                 final each = MediaQuery.textScalerOf(context).scale(190);
-                if (box.maxWidth >= each * options.length) {
-                  return Row(
-                    children: [
-                      for (final (i, o) in options.indexed) ...[
-                        if (i > 0) const SizedBox(width: Insets.sm),
-                        Expanded(child: o),
-                      ],
-                    ],
-                  );
-                }
+                final perRow = [
+                  options.length,
+                  2,
+                  1,
+                ].firstWhere((n) => n == 1 || box.maxWidth >= each * n);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (i, o) in options.indexed) ...[
-                      if (i > 0) const SizedBox(height: Insets.sm),
-                      o,
+                    for (var r = 0; r < options.length; r += perRow) ...[
+                      if (r > 0) const SizedBox(height: Insets.sm),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var i = r; i < r + perRow; i++) ...[
+                            if (i > r) const SizedBox(width: Insets.sm),
+                            Expanded(
+                              child: i < options.length
+                                  ? options[i]
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
                   ],
                 );
@@ -186,9 +195,11 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
           title: 'Prices',
           info:
               'Anthropic’s list prices per million tokens, checked on '
-              '${AiModelDefaults.checkedOn}. If Anthropic changes a price, '
+              '${AiModelDefaults.checkedOn}. If Anthropic raises a price, '
               'correct it here and this month’s figures use it from then '
-              'on; Reset goes back to the list price.',
+              'on. A correction can only raise a price, so a typing slip '
+              'never lets spend look lower; Reset goes back to the list '
+              'price.',
           trailing: TextButton.icon(
             key: const Key('ai-prices-toggle'),
             onPressed: () => setState(() => _showPrices = !_showPrices),
@@ -219,6 +230,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                   key: Key('ai-prices-${m.id}'),
                   model: m,
                   prices: effectivePrices(m, s.aiPriceOverrides),
+                  longPrices: _longPrices(m, s.aiPriceOverrides),
                   corrected: s.aiPriceOverrides.containsKey(m.id),
                   enabled: enabled,
                   onSave: (p) => actions.setPrices(m.id, p),
@@ -231,6 +243,15 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
   }
 }
 
+/// [model]'s long-prompt prices with [overrides] applied, or null when it
+/// has no long-prompt card.
+ModelPrices? _longPrices(AiModel model, Map<String, ModelPrices> overrides) {
+  final long = model.longPrompt;
+  return long == null
+      ? null
+      : pricesForPrompt(model, long.aboveTokens + 1, overrides);
+}
+
 /// [cents] as typed into an amount field: "50.00".
 String _dollarsText(int cents) =>
     '${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
@@ -241,12 +262,16 @@ class _ModelOption extends StatelessWidget {
     super.key,
     required this.model,
     required this.prices,
+    required this.longPrices,
     required this.selected,
     required this.onTap,
   });
 
   final AiModel model;
   final ModelPrices prices;
+
+  /// The long-prompt prices in force, for the models that have them.
+  final ModelPrices? longPrices;
   final bool selected;
 
   /// Null while AI is off.
@@ -264,17 +289,18 @@ class _ModelOption extends StatelessWidget {
       ),
     );
     final long = model.longPrompt;
+    final longP = longPrices;
     final tip = StringBuffer(
       '${model.tier.label}: ${formatPerMillion(prices.input)} per million '
       'tokens in, ${formatPerMillion(prices.output)} out. Cache writes '
       '${formatPerMillion(prices.cacheWrite)}, cache reads '
       '${formatPerMillion(prices.cacheRead)}.',
     );
-    if (long != null) {
+    if (long != null && longP != null) {
       tip.write(
         ' Prompts over ${_thousands(long.aboveTokens)} tokens: '
-        '${formatPerMillion(long.prices.input)} in, '
-        '${formatPerMillion(long.prices.output)} out.',
+        '${formatPerMillion(longP.input)} in, '
+        '${formatPerMillion(longP.output)} out.',
       );
     }
     if (!on) tip.write(' Turn on Use AI to change the model.');
@@ -404,14 +430,23 @@ class _MonthSpendMeter extends ConsumerWidget {
     final micros = spend.totalMicros;
     final used = centsUp(micros);
     final ratio = (micros / limits.stopMicros).clamp(0.0, 1.0);
-    final color = micros >= limits.stopMicros
+    final stopped = micros >= limits.stopMicros;
+    final warned = micros >= limits.warnMicros;
+    final color = stopped
         ? AppPalette.dangerText(isDark: g.isDark)
-        : micros >= limits.warnMicros
+        : warned
         ? AppPalette.warningText(isDark: g.isDark)
         : g.accent;
+    // Words as well as colour, so the state never rests on colour alone.
+    final status = stopped
+        ? 'Limit reached'
+        : warned
+        ? 'Warning reached'
+        : null;
     final label = '${formatUsd(used)} of ${formatUsd(limits.stopAtCents)}';
     return Semantics(
-      label: 'This month so far: $label',
+      key: const Key('ai-month-meter-semantics'),
+      label: 'This month so far: $label${status == null ? '' : '. $status'}',
       excludeSemantics: true,
       child: SizedBox(
         width: MediaQuery.textScalerOf(context).scale(260),
@@ -419,26 +454,53 @@ class _MonthSpendMeter extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text.rich(
-              key: const Key('ai-month-spend'),
-              TextSpan(
-                children: [
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: Insets.sm,
+              runSpacing: Insets.xs,
+              children: [
+                Text.rich(
+                  key: const Key('ai-month-spend'),
                   TextSpan(
-                    text: formatUsd(used),
-                    style: context.text.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: g.textPrimary,
-                    ),
+                    children: [
+                      TextSpan(
+                        text: formatUsd(used),
+                        style: context.text.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: g.textPrimary,
+                        ),
+                      ),
+                      TextSpan(
+                        text: ' of ${formatUsd(limits.stopAtCents)}',
+                        style: context.text.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: g.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
-                  TextSpan(
-                    text: ' of ${formatUsd(limits.stopAtCents)}',
-                    style: context.text.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: g.textSecondary,
-                    ),
+                ),
+                if (status != null)
+                  Row(
+                    key: const Key('ai-month-status'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        stopped ? Icons.block_rounded : Icons.warning_rounded,
+                        size: 16,
+                        color: color,
+                      ),
+                      const SizedBox(width: Insets.xs),
+                      Text(
+                        status,
+                        style: context.text.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: color,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+              ],
             ),
             const SizedBox(height: Insets.xs),
             ClipRRect(
@@ -465,6 +527,7 @@ class _PriceEditor extends StatelessWidget {
     super.key,
     required this.model,
     required this.prices,
+    required this.longPrices,
     required this.corrected,
     required this.enabled,
     required this.onSave,
@@ -473,6 +536,9 @@ class _PriceEditor extends StatelessWidget {
 
   final AiModel model;
   final ModelPrices prices;
+
+  /// The long-prompt prices in force, for the models that have them.
+  final ModelPrices? longPrices;
   final bool corrected;
   final bool enabled;
   final Future<bool> Function(ModelPrices prices) onSave;
@@ -482,10 +548,12 @@ class _PriceEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.glass;
     final long = model.longPrompt;
+    final longP = longPrices;
     Widget field(
       String label,
       String part,
       int value,
+      int list,
       ModelPrices Function(int v) change,
     ) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -505,10 +573,8 @@ class _PriceEditor extends StatelessWidget {
           enabled: enabled,
           current: value,
           format: (v) => formatPerMillion(v).substring(1).replaceAll(',', ''),
-          parse: parsePricePerMillion,
-          error: (t) => parsePricePerMillion(t) == null
-              ? 'Above \$0, at most \$1,000, up to 6 decimals'
-              : null,
+          parse: (t) => parsePriceCorrection(t, listMicros: list).micros,
+          error: (t) => parsePriceCorrection(t, listMicros: list).error,
           onCommit: (v) => onSave(change(v)),
           prefix: r'$',
           suffix: '/ 1M',
@@ -533,14 +599,14 @@ class _PriceEditor extends StatelessWidget {
                   color: g.textPrimary,
                 ),
               ),
-              if (long != null)
+              if (long != null && longP != null)
                 Tooltip(
                   message:
                       'Prompts over ${_thousands(long.aboveTokens)} tokens '
-                      'pay Anthropic’s long-prompt prices '
-                      '(${formatPerMillion(long.prices.input)} in, '
-                      '${formatPerMillion(long.prices.output)} out); a '
-                      'correction here doesn’t change those.',
+                      'pay the long-prompt prices '
+                      '(${formatPerMillion(longP.input)} in, '
+                      '${formatPerMillion(longP.output)} out). A correction '
+                      'above one of those raises it too.',
                   child: Icon(
                     Icons.info_outline_rounded,
                     size: 15,
@@ -571,24 +637,28 @@ class _PriceEditor extends StatelessWidget {
                 'Input',
                 'input',
                 prices.input,
+                model.prices.input,
                 (v) => prices.copyWith(input: v),
               ),
               field(
                 'Output',
                 'output',
                 prices.output,
+                model.prices.output,
                 (v) => prices.copyWith(output: v),
               ),
               field(
                 'Cache write',
                 'cache-write',
                 prices.cacheWrite,
+                model.prices.cacheWrite,
                 (v) => prices.copyWith(cacheWrite: v),
               ),
               field(
                 'Cache read',
                 'cache-read',
                 prices.cacheRead,
+                model.prices.cacheRead,
                 (v) => prices.copyWith(cacheRead: v),
               ),
             ],
@@ -649,6 +719,12 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   /// second commit of it (Enter, then leaving the field) isn't sent again.
   T? _sent;
 
+  /// The value whose save just failed. The app may already show it, but
+  /// Enter (or leaving the field) sends it again until a save succeeds.
+  T? _unsaved;
+
+  static const _notSaved = 'Not saved. Press Enter to try again.';
+
   @override
   void initState() {
     super.initState();
@@ -660,6 +736,7 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
     super.didUpdateWidget(old);
     if (old.current == widget.current) return;
     _sent = null;
+    if (widget.current != _unsaved) _unsaved = null;
     // Shows the new value unless the field holds an edit of its own (text
     // that isn't the value it showed before).
     if (!_focus.hasFocus || widget.parse(_controller.text) == old.current) {
@@ -681,16 +758,29 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
     if (!_focus.hasFocus) _commit();
   }
 
-  void _commit() {
+  Future<void> _commit() async {
     if (!widget.enabled || !mounted) return;
     final text = _controller.text;
     final error = widget.error(text);
     setState(() => _error = error);
     if (error != null) return;
     final value = widget.parse(text);
-    if (value == null || value == widget.current || value == _sent) return;
+    if (value == null || value == _sent) return;
+    if (value == widget.current && value != _unsaved) return;
     _sent = value;
-    widget.onCommit(value);
+    final saved = await widget.onCommit(value);
+    if (!mounted) return;
+    if (saved) {
+      _unsaved = null;
+      return;
+    }
+    // The action has shown why; the field says it holds an unsaved value
+    // and lets the next Enter try again.
+    setState(() {
+      _sent = null;
+      _unsaved = value;
+      _error = _notSaved;
+    });
   }
 
   @override
@@ -724,7 +814,9 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
           prefixText: widget.prefix,
           suffixText: widget.suffix,
           errorText: _error,
-          errorMaxLines: 3,
+          // Room for the longest message (a refused price correction) in
+          // the narrow price fields, never cut short.
+          errorMaxLines: 6,
         ),
       ),
     ),
