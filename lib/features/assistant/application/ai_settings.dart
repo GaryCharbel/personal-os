@@ -269,6 +269,42 @@ final connectionTestProvider =
       ConnectionTestController.new,
     );
 
+/// Applies [change] to the settings in [container] and stores them. When
+/// the write fails, the stricter of the stored and the attempted value stays
+/// in force for each AI setting the change made ([settingsAfterFailedAiSave]),
+/// nothing is written, and an [AiSettingNotSaved] is thrown. The budget
+/// guard, the chat and the screen read that value: a change that tightens
+/// spending holds (and is written with the next save that succeeds), one
+/// that loosens it (AI on, consent given) doesn't, and anything changed
+/// elsewhere meanwhile is kept.
+Future<void> applyAiSetting(
+  ProviderContainer container,
+  AppSettings Function(AppSettings s) change,
+) async {
+  final controller = container.read(settingsProvider.notifier);
+  final before = container.read(settingsProvider);
+  final after = change(before);
+  try {
+    await controller.update((_) => after);
+  } on Object catch (e) {
+    // What the store holds now, not [before]: that may be an unsaved value
+    // from an earlier save still on its way, or one that failed.
+    final stored = container.read(storedSettingsProvider);
+    controller.setUnsaved(
+      settingsAfterFailedAiSave(
+        before: before,
+        attempted: after,
+        current: container.read(settingsProvider),
+        stored: stored,
+      ),
+    );
+    throw AiSettingNotSaved(
+      e,
+      held: stricterAiSettings(stored: stored, attempted: after) == after,
+    );
+  }
+}
+
 // ================================================================== actions
 
 /// User-facing AI settings operations: each reports what happened or an
@@ -308,7 +344,7 @@ class AiSettingsActions {
       log.error('ai switch failed', e, st);
       if (!on) {
         _container.read(connectionTestProvider.notifier).reset();
-        final why = describeError(e is _SaveFailed ? e.error : e);
+        final why = describeError(e is AiSettingNotSaved ? e.error : e);
         Toast.errorOn(
           _messenger,
           "Couldn't save that change ($why), but AI is off now: nothing is "
@@ -366,44 +402,16 @@ class AiSettingsActions {
   Future<void> testConnection() =>
       _container.read(connectionTestProvider.notifier).run();
 
-  /// Applies [change] to the settings and stores them. When the write
-  /// fails, the stricter of the stored and the attempted value stays in
-  /// force for each AI setting the change made ([settingsAfterFailedAiSave]),
-  /// nothing is written, and a [_SaveFailed] is thrown. The budget guard and
-  /// the screen read that value: a change that tightens spending holds (and
-  /// is written with the next save that succeeds), one that loosens it
-  /// doesn't, and anything changed elsewhere meanwhile is kept.
-  Future<void> _apply(AppSettings Function(AppSettings s) change) async {
-    final controller = _container.read(settingsProvider.notifier);
-    final before = _container.read(settingsProvider);
-    final after = change(before);
-    try {
-      await controller.update((_) => after);
-    } on Object catch (e) {
-      // What the store holds now, not [before]: that may be an unsaved
-      // value from an earlier save still on its way, or one that failed.
-      final stored = _container.read(storedSettingsProvider);
-      controller.setUnsaved(
-        settingsAfterFailedAiSave(
-          before: before,
-          attempted: after,
-          current: _container.read(settingsProvider),
-          stored: stored,
-        ),
-      );
-      throw _SaveFailed(
-        e,
-        held: stricterAiSettings(stored: stored, attempted: after) == after,
-      );
-    }
-  }
+  /// Applies [change] and stores it, with the rollback of [applyAiSetting].
+  Future<void> _apply(AppSettings Function(AppSettings s) change) =>
+      applyAiSetting(_container, change);
 
   /// Why a save failed, as an actionable message: one that tells whether
   /// the change is in force anyway ([held], it tightens spending) or the
   /// setting stays as it was.
   String _failedMessage(Object error) {
-    final why = describeError(error is _SaveFailed ? error.error : error);
-    if (error is _SaveFailed && error.held) {
+    final why = describeError(error is AiSettingNotSaved ? error.error : error);
+    if (error is AiSettingNotSaved && error.held) {
       return "Couldn't save that change ($why), but it's in force now. It's "
           'saved with the next setting you change, or press Enter on the '
           'field to try again now.';
@@ -608,8 +616,8 @@ class AiSettingsActions {
 
 /// A settings write that failed: [error] is why, and [held] whether the
 /// change stays in force anyway because it only tightened spending.
-class _SaveFailed implements Exception {
-  const _SaveFailed(this.error, {required this.held});
+class AiSettingNotSaved implements Exception {
+  const AiSettingNotSaved(this.error, {required this.held});
 
   final Object error;
   final bool held;

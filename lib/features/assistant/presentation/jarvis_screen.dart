@@ -261,7 +261,11 @@ class _ChatState extends ConsumerState<_Chat> {
         return;
       }
       final saved = await AssistantActions.of(context).acceptConsent();
-      if (!saved || !mounted) return;
+      if (!mounted) return;
+      if (!saved) {
+        _composer.requestFocus();
+        return;
+      }
     }
     _follow = true;
     _clearWhenKept = text;

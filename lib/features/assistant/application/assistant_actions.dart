@@ -5,6 +5,7 @@ import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
 import '../../../services/log_redaction.dart';
 import '../../../services/logger.dart';
+import 'ai_settings.dart';
 import 'chat_controller.dart';
 
 /// User-facing JARVIS page operations: each reports what happened or an
@@ -22,19 +23,24 @@ class AssistantActions {
   final ScaffoldMessengerState _messenger;
 
   /// Records that the person accepted that messages go to Anthropic with
-  /// their own key. True when it was saved.
+  /// their own key. True when it was saved. When it can't be saved, consent
+  /// stays not given ([applyAiSetting]: not given is the stricter value), so
+  /// nothing can be sent until it is.
   Future<bool> acceptConsent() async {
     try {
-      await _container
-          .read(settingsProvider.notifier)
-          .update((s) => s.copyWith(aiConsentAt: _container.read(nowProvider)));
+      await applyAiSetting(
+        _container,
+        (s) => s.copyWith(aiConsentAt: _container.read(nowProvider)),
+      );
       return true;
     } on Object catch (e, st) {
       log.error('ai consent could not be saved', e, st);
+      final why = describeError(e is AiSettingNotSaved ? e.error : e);
       Toast.errorOn(
         _messenger,
-        "Couldn't save your answer (${describeError(e)}), so nothing was "
-        'sent. Try again; if it keeps failing, restart Personal OS.',
+        "Couldn't save your answer ($why), so nothing was sent and your "
+        'message is still there. Send it again to try again; if it keeps '
+        'failing, restart Personal OS.',
       );
       return false;
     }

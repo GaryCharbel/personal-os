@@ -494,6 +494,37 @@ void main() {
     expect(api.requests, hasLength(2));
   });
 
+  testWidgets('a consent answer that could not be saved leaves consent not '
+      'given, sends nothing and keeps the message', (tester) async {
+    final settingsRepo = FailingSettingsRepository(db);
+    await open(
+      tester,
+      settings: on.copyWith(aiConsentAt: null),
+      extra: [settingsRepositoryProvider.overrideWithValue(settingsRepo)],
+    );
+    settingsRepo.failing = true;
+    api.stream();
+    await send(tester, 'Hello');
+    expect(byKey('jarvis-consent'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    expect(settingsOf(tester).aiConsentAt, isNull, reason: 'not given');
+    expect(find.textContaining("Couldn't save your answer"), findsOneWidget);
+    expect(find.textContaining('nothing was sent'), findsOneWidget);
+    expect(find.textContaining('Send it again to try again'), findsOneWidget);
+    expect(composerText(tester), 'Hello', reason: 'the message is kept');
+    expect(api.requests, isEmpty);
+    // The chat itself refuses as well: consent isn't in force.
+    final outcome = await read(
+      tester,
+      () => container(tester).read(chatControllerProvider.notifier).send('x'),
+    );
+    expect(outcome, SendOutcome.refused);
+    await settleApp(tester);
+    expect(api.requests, isEmpty);
+    expect(await messages(tester), isEmpty);
+  });
+
   testWidgets('the consent link opens Settings › AI', (tester) async {
     await open(tester, settings: on.copyWith(aiConsentAt: null));
     await send(tester, 'Hello');
