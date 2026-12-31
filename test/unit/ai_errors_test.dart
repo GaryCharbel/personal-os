@@ -2,6 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/domain/services/ai_errors.dart';
 
 void main() {
+  test('the billing stop in chat says how to turn AI back on', () {
+    expect(billingLockedMessage, contains('Claude Console'));
+    expect(billingLockedMessage, contains('turn AI back on in Settings › AI'));
+  });
   group('classifyAiFailure', () {
     AiFailureKind kind({
       int? status,

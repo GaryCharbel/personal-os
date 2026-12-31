@@ -201,3 +201,10 @@ AiErrorBody parseAiErrorBody(String body) {
     return _nothing;
   }
 }
+
+/// What a chat answer says when Anthropic refused it over billing: AI is
+/// turned off by then, so the way back is to turn it on again.
+const billingLockedMessage =
+    'Anthropic stopped the request because of billing: no credit left or the '
+    'spending limit was reached, so AI is now off. Check Billing in the Claude '
+    'Console, then turn AI back on in Settings › AI.';
