@@ -1451,7 +1451,7 @@ class _DependenciesEditor extends ConsumerWidget {
                 style: context.text.labelMedium?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: waiting == 0
-                      ? AppPalette.success
+                      ? g.textSecondary
                       : AppPalette.warningText(isDark: g.isDark),
                 ),
               ),
