@@ -282,10 +282,14 @@ class SettingsGroup extends StatelessWidget {
     required this.title,
     required this.children,
     this.info,
+    this.trailing,
   });
   final String title;
   final String? info;
   final List<Widget> children;
+
+  /// A control at the right of the title (such as Show / Hide).
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -293,6 +297,7 @@ class SettingsGroup extends StatelessWidget {
     child: SectionCard(
       title: title,
       info: info,
+      trailing: trailing,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,

@@ -4,13 +4,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/widgets/common.dart';
+import '../../../domain/models/ai_limits.dart';
+import '../../../domain/models/ai_model_defaults.dart';
+import '../../../domain/models/app_settings.dart';
+import '../../../domain/services/ai_cost.dart';
 import '../../../domain/services/ai_errors.dart';
+import '../../../domain/services/ai_failed_save.dart';
 import '../../../domain/services/api_key.dart';
 import '../../../domain/services/key_store_errors.dart';
 import '../../../services/ai/anthropic_client.dart';
 import '../../../services/ai/secret_store.dart';
 import '../../../services/log_redaction.dart';
 import '../../../services/logger.dart';
+import 'ai_budget.dart';
 
 // =========================================================== infrastructure
 
@@ -280,12 +286,11 @@ class AiSettingsActions {
   final ScaffoldMessengerState _messenger;
 
   /// Turns AI on or off. Off stops anything from being sent and forgets
-  /// the last test.
+  /// the last test, even when it can't be saved: then it's off for now and
+  /// saved with the next setting that is.
   Future<void> setEnabled(bool on) async {
     try {
-      await _container
-          .read(settingsProvider.notifier)
-          .update((s) => s.copyWith(aiEnabled: on));
+      await _apply((s) => s.copyWith(aiEnabled: on));
       if (!on) _container.read(connectionTestProvider.notifier).reset();
       Toast.successOn(
         _messenger,
@@ -295,11 +300,17 @@ class AiSettingsActions {
       );
     } on Object catch (e, st) {
       log.error('ai switch failed', e, st);
-      Toast.errorOn(
-        _messenger,
-        "Couldn't save that change (${describeError(e)}). Try again; if it "
-        'keeps failing, restart Personal OS.',
-      );
+      if (!on) {
+        _container.read(connectionTestProvider.notifier).reset();
+        final why = describeError(e is _SaveFailed ? e.error : e);
+        Toast.errorOn(
+          _messenger,
+          "Couldn't save that change ($why), but AI is off now: nothing is "
+          "sent to Anthropic. It's saved with the next setting you change.",
+        );
+        return;
+      }
+      Toast.errorOn(_messenger, _failedMessage(e));
     }
   }
 
@@ -349,10 +360,254 @@ class AiSettingsActions {
   Future<void> testConnection() =>
       _container.read(connectionTestProvider.notifier).run();
 
+  /// Applies [change] to the settings and stores them. When the write
+  /// fails, the stricter of the stored and the attempted value stays in
+  /// force for each AI setting the change made ([settingsAfterFailedAiSave]),
+  /// nothing is written, and a [_SaveFailed] is thrown. The budget guard and
+  /// the screen read that value: a change that tightens spending holds (and
+  /// is written with the next save that succeeds), one that loosens it
+  /// doesn't, and anything changed elsewhere meanwhile is kept.
+  Future<void> _apply(AppSettings Function(AppSettings s) change) async {
+    final controller = _container.read(settingsProvider.notifier);
+    final before = _container.read(settingsProvider);
+    final after = change(before);
+    try {
+      await controller.update((_) => after);
+    } on Object catch (e) {
+      // What the store holds now, not [before]: that may be an unsaved
+      // value from an earlier save still on its way, or one that failed.
+      final stored = _container.read(storedSettingsProvider);
+      controller.setUnsaved(
+        settingsAfterFailedAiSave(
+          before: before,
+          attempted: after,
+          current: _container.read(settingsProvider),
+          stored: stored,
+        ),
+      );
+      throw _SaveFailed(
+        e,
+        held: stricterAiSettings(stored: stored, attempted: after) == after,
+      );
+    }
+  }
+
+  /// Why a save failed, as an actionable message: one that tells whether
+  /// the change is in force anyway ([held], it tightens spending) or the
+  /// setting stays as it was.
+  String _failedMessage(Object error) {
+    final why = describeError(error is _SaveFailed ? error.error : error);
+    if (error is _SaveFailed && error.held) {
+      return "Couldn't save that change ($why), but it's in force now. It's "
+          'saved with the next setting you change, or press Enter on the '
+          'field to try again now.';
+    }
+    return "Couldn't save that change ($why). The setting stays as it was. "
+        'Try again; if it keeps failing, restart Personal OS.';
+  }
+
+  /// Saves [change] and reports [done], or an actionable error. True when
+  /// saved; when not, the stricter of the stored and the attempted value is
+  /// in force.
+  Future<bool> _save(
+    AppSettings Function(AppSettings s) change,
+    String done,
+  ) async {
+    try {
+      await _apply(change);
+      Toast.successOn(_messenger, done);
+      return true;
+    } on Object catch (e, st) {
+      log.error('ai setting save failed', e, st);
+      Toast.errorOn(_messenger, _failedMessage(e));
+      return false;
+    }
+  }
+
+  /// JARVIS uses the model with [id] from now on.
+  Future<bool> setModel(String id) {
+    final model = AiModelDefaults.byId(id);
+    if (model == null) {
+      Toast.errorOn(
+        _messenger,
+        'That model isn’t offered any more. Pick one of the models listed.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiModelId: model.id),
+      'JARVIS will use ${model.name}.',
+    );
+  }
+
+  /// Requests stop at [cents] this month. A warn amount that isn't below
+  /// it any more moves below it, and the message says where.
+  Future<bool> setStopAt(int cents) {
+    if (cents > aiStopCapCents || cents < aiMinStopCents) {
+      Toast.errorOn(
+        _messenger,
+        'The stop amount must be from ${formatUsd(aiMinStopCents)} to '
+        '${formatUsd(aiStopCapCents)}. Type an amount in that range.',
+      );
+      return Future.value(false);
+    }
+    final warn = _container.read(settingsProvider).aiWarnAtCents;
+    final limits = AiLimits.of(warnAtCents: warn, stopAtCents: cents);
+    final moved = limits.warnAtCents != warn;
+    return _save(
+      (s) =>
+          s.copyWith(aiStopAtCents: cents, aiWarnAtCents: limits.warnAtCents),
+      'Requests stop at ${formatUsd(cents)} a month.'
+      '${moved ? ' The warning moved to ${formatUsd(limits.warnAtCents)} '
+                'to stay below it.' : ''}',
+    );
+  }
+
+  /// A warning comes at [cents], which must be below the stop amount.
+  Future<bool> setWarnAt(int cents) {
+    final stop = _container.read(aiLimitsProvider).stopAtCents;
+    if (cents < 1 || cents >= stop) {
+      Toast.errorOn(
+        _messenger,
+        'The warning must come below the stop amount (${formatUsd(stop)}). '
+        'Type a smaller amount, or raise the stop amount first.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiWarnAtCents: cents),
+      'A warning comes at ${formatUsd(cents)} a month.',
+    );
+  }
+
+  /// A reply may use up to [tokens] tokens.
+  Future<bool> setMaxOutputTokens(int tokens) {
+    const r = aiMaxOutputTokensRange;
+    if (tokens < r.min || tokens > r.max) {
+      Toast.errorOn(
+        _messenger,
+        'Max reply length must be from ${r.min} to ${r.max} tokens.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiMaxOutputTokens: tokens),
+      'Replies can use up to $tokens tokens.',
+    );
+  }
+
+  /// Requests give up after [seconds].
+  Future<bool> setTimeout(int seconds) {
+    const r = aiTimeoutSecondsRange;
+    if (seconds < r.min || seconds > r.max) {
+      Toast.errorOn(
+        _messenger,
+        'The timeout must be from ${r.min} to ${r.max} seconds.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(aiTimeoutSeconds: seconds),
+      'Requests give up after $seconds seconds.',
+    );
+  }
+
+  /// Uses [prices] for the model with [modelId] instead of its list prices.
+  /// A correction can only raise a price: one below the list price is
+  /// refused.
+  Future<bool> setPrices(String modelId, ModelPrices prices) {
+    final model = AiModelDefaults.byId(modelId);
+    final valid = [
+      prices.input,
+      prices.output,
+      prices.cacheWrite,
+      prices.cacheRead,
+    ].every(ModelPrices.isValid);
+    if (model == null || !valid) {
+      Toast.errorOn(
+        _messenger,
+        'Prices must be above \$0 and at most '
+        '${formatPerMillion(ModelPrices.maxPerMillion)} per million tokens.',
+      );
+      return Future.value(false);
+    }
+    final list = model.prices;
+    if (prices.input < list.input ||
+        prices.output < list.output ||
+        prices.cacheWrite < list.cacheWrite ||
+        prices.cacheRead < list.cacheRead) {
+      Toast.errorOn(
+        _messenger,
+        'A correction can’t be lower than the built-in price. Type the '
+        'built-in price or higher, or press Reset to go back to it.',
+      );
+      return Future.value(false);
+    }
+    return _save(
+      (s) => s.copyWith(
+        aiPriceOverrides: {...s.aiPriceOverrides, modelId: prices},
+      ),
+      'Prices for ${model.name} saved.',
+    );
+  }
+
+  /// Goes back to Anthropic's list prices for the model with [modelId].
+  Future<bool> resetPrices(String modelId) {
+    final model = AiModelDefaults.byId(modelId);
+    if (model == null) return Future.value(false);
+    return _save(
+      (s) => s.copyWith(
+        aiPriceOverrides: {...s.aiPriceOverrides}..remove(modelId),
+      ),
+      'Prices for ${model.name} are back to Anthropic’s list prices.',
+    );
+  }
+
+  /// Dates the spend recorded after today (the PC's clock was ahead) now,
+  /// so it still counts this month and stops counting from next month.
+  /// [amountMicros] is the amount the person saw, for the message. True
+  /// when the dates changed (or there was nothing left to move).
+  Future<bool> moveFutureSpendToToday(int amountMicros) async {
+    try {
+      final moved = await _container
+          .read(aiUsageRepositoryProvider)
+          .moveFutureRowsTo(_container.read(nowProvider));
+      Toast.successOn(
+        _messenger,
+        moved == 0
+            ? 'Nothing to move: no AI spend is dated after today any more.'
+            : 'Moved ${formatUsd(centsUp(amountMicros))} to today. It counts '
+                  'this month and stops counting from next month.',
+      );
+      return true;
+    } on Object catch (e, st) {
+      log.error('ai future spend move failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't change the dates (${describeError(e)}). The amount still "
+        'counts this month. Try again; if it keeps failing, restart '
+        'Personal OS.',
+      );
+      return false;
+    }
+  }
+
   String _keyStoreMessage(Object error, KeyStoreAction action) =>
       keyStoreErrorMessage(
         error,
         platform: _container.read(keyStorePlatformProvider),
         action: action,
       );
+}
+
+/// A settings write that failed: [error] is why, and [held] whether the
+/// change stays in force anyway because it only tightened spending.
+class _SaveFailed implements Exception {
+  const _SaveFailed(this.error, {required this.held});
+
+  final Object error;
+  final bool held;
+
+  @override
+  String toString() => error.toString();
 }

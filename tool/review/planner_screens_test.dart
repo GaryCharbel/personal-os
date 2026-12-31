@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -103,6 +103,81 @@ Future<void> _seed(AppDatabase db) async {
       priority: Priority.high,
     );
   }
+}
+
+/// Open tasks nobody has changed for weeks: the plan sheet's "Not touched
+/// in two weeks". [many] adds enough to pass the list's cap.
+Future<void> _seedNeglected(AppDatabase db, {bool many = false}) async {
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  Future<void> untouched(
+    String title,
+    int daysAgo, {
+    LifeEnvironment environment = LifeEnvironment.work,
+    TaskStatus status = TaskStatus.todo,
+    Priority priority = Priority.none,
+    DateTime? dueAt,
+  }) async {
+    final id = await tasks.create(
+      title: title,
+      environment: environment,
+      status: status,
+      priority: priority,
+      dueAt: dueAt,
+    );
+    // update() stamps the real time: the old time goes straight in.
+    await (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+      TasksCompanion(
+        updatedAt: Value(today.subtract(Duration(days: daysAgo, hours: -9))),
+      ),
+    );
+  }
+
+  await untouched(
+    'Write up the website relaunch retro notes with Alex Doe and the rest '
+    'of the team before the next planning round',
+    400,
+    priority: Priority.medium,
+  );
+  await untouched('Return the borrowed projector', 90);
+  await untouched(
+    'Renew the gym membership',
+    40,
+    environment: LifeEnvironment.personal,
+  );
+  // Not due for weeks: not neglected, so never listed.
+  await untouched(
+    'Book the summer trip (due later, never listed)',
+    40,
+    environment: LifeEnvironment.personal,
+    dueAt: today.add(const Duration(days: 20)),
+  );
+  // Exactly two weeks: listed. Thirteen days: not yet.
+  await untouched('Sort the shared drive folders', 14);
+  await untouched('Tidy the desk (13 days, never listed)', 13);
+  await untouched(
+    'Check the warranty on the old laptop',
+    21,
+    environment: LifeEnvironment.personal,
+    status: TaskStatus.waiting,
+  );
+  await untouched('Update the sample site footer links', 15);
+  if (many) {
+    for (var i = 0; i < 24; i++) {
+      await untouched(
+        'Old idea number ${i + 1} for the website relaunch backlog',
+        60 + i,
+      );
+    }
+  }
+}
+
+/// Scrolls the open plan sheet so "Not touched in two weeks" is at the top.
+Future<void> _toNeglected(WidgetTester tester) async {
+  await Scrollable.ensureVisible(
+    tester.element(find.byKey(const Key('plan-neglected-title'))),
+  );
 }
 
 /// Watching the day never answers: the plan row's loading state.
@@ -298,9 +373,63 @@ Future<void> main() async {
     });
   }
 
+  for (final (name, size, theme) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    testWidgets('planner neglected $name', (tester) async {
+      final (shot, _, settle) = await _open(
+        tester,
+        name,
+        size,
+        theme,
+        alsoSeed: _seedNeglected,
+      );
+      await tester.tap(find.byKey(const Key('day-plan-button')));
+      await settle();
+      await _toNeglected(tester);
+      await shot('n1_neglected');
+      expect(tester.takeException(), isNull);
+      // Not due yet, or touched only 13 days ago: not neglected.
+      expect(find.textContaining('Book the summer trip'), findsNothing);
+      expect(find.textContaining('Tidy the desk'), findsNothing);
+    });
+  }
+
   const name = 'dark_min_1100';
   const size = Size(1100, 700);
   const theme = AppThemeMode.dark;
+
+  testWidgets('planner neglected: 2x text, past the cap', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (shot, _, settle) = await _open(
+      tester,
+      name,
+      size,
+      theme,
+      alsoSeed: (db) => _seedNeglected(db, many: true),
+    );
+    await tester.tap(find.byKey(const Key('day-plan-button')));
+    await settle();
+    await _toNeglected(tester);
+    await shot('n2_neglected_2x');
+    await Scrollable.ensureVisible(
+      tester.element(find.byKey(const Key('plan-neglected-more'))),
+    );
+    await shot('n3_neglected_2x_end');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('planner neglected: nothing neglected', (tester) async {
+    final (shot, _, settle) = await _open(tester, name, size, theme);
+    await tester.tap(find.byKey(const Key('day-plan-button')));
+    await settle();
+    await _toNeglected(tester);
+    await shot('n4_neglected_empty');
+  });
 
   testWidgets('planner states: loading', (tester) async {
     final (shot, _, _) = await _open(

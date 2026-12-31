@@ -280,7 +280,9 @@ class _ProjectRow extends ConsumerWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: context.text.labelMedium?.copyWith(
-                          color: warn ? AppPalette.warning : g.textSecondary,
+                          color: warn
+                              ? AppPalette.warningText(isDark: g.isDark)
+                              : g.textSecondary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),

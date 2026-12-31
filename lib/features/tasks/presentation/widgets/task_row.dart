@@ -227,6 +227,8 @@ Future<void> showTaskMenu(
             value: 'status:${s.name}',
             child: Text('Move to ${s.label}'),
           ),
+      if (task.status.isOpen)
+        const PopupMenuItem(value: 'focus', child: Text('Focus on this')),
       if (!archived)
         PopupMenuItem(
           value: 'myday',
@@ -257,6 +259,8 @@ Future<void> showTaskMenu(
       container.read(selectedTaskProvider.notifier).select(task.id);
     case 'complete':
       await actions.toggleComplete(context, task);
+    case 'focus':
+      await actions.focusOn(context, task);
     case 'myday':
       await actions.toggleMyDay(task);
     case 'duplicate':
