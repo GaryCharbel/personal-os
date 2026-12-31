@@ -118,7 +118,7 @@ tested, and green in CI. No placeholder screens.
 | ✅ | **Habits · Analytics** | Habits with streaks, a 26-week calendar and archiving; Analytics with a tasks-per-day chart and habit and project cards |
 | ⏳ | **Command palette** | ✅ `Ctrl+K` finds pages, tasks, projects, notes and habits. Next: finding events and reminders, and commands such as creating a task |
 | ⏳ | **Focus · Inbox · Planner · Finance · Archive** | ✅ Pomodoro and stopwatch sessions, the Inbox (organise an item into a task, note, reminder or event), a morning plan and evening review inside My Day, monthly income and expenses, and an Archive that restores deleted items or deletes them for good. Next: focus history and finance budgets |
-| 🗓️ | **JARVIS** | Voice assistant using Claude for reasoning, with validated actions, a strict monthly budget, and fully optional |
+| ⏳ | **JARVIS** | ✅ Text chat with Claude on your own key, model choice and a strict monthly spend limit. Next: conversation history, tools that read and change your data with confirmation, voice. Fully optional |
 | ✅ | **Releases & installers** | Versioned releases with a Windows installer, macOS disk image and Linux .deb, built and test-installed by CI |
 
 ## Architecture

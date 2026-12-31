@@ -35,6 +35,10 @@ enum AiFailureKind {
 
   /// No answer came before the app gave up waiting.
   timeout,
+
+  /// A streamed answer stopped part way: the connection dropped before
+  /// Anthropic said the answer was complete.
+  cutOff,
   offline,
   unknown,
 }
@@ -60,8 +64,9 @@ const spendLimitErrorCode = 'enforced_spend_limit_reached';
 /// [status] (null when no answer came), the error body's [errorType],
 /// [errorCode] and [limitReached] (see [parseAiErrorBody]), whether a 200
 /// came without the body Anthropic sends ([unexpectedBody]), whether the
-/// app gave up waiting ([timedOut]) or never reached the server
-/// ([offline]), as a failure.
+/// app gave up waiting ([timedOut]), never reached the server ([offline])
+/// or lost a streamed answer part way ([cutOff]), as a failure. A 402 is a
+/// billing stop whatever its body says.
 AiFailure classifyAiFailure({
   int? status,
   String? errorType,
@@ -70,14 +75,17 @@ AiFailure classifyAiFailure({
   bool unexpectedBody = false,
   bool timedOut = false,
   bool offline = false,
+  bool cutOff = false,
 }) {
   final kind = offline
       ? AiFailureKind.offline
+      : cutOff
+      ? AiFailureKind.cutOff
       : timedOut
       ? AiFailureKind.timeout
       : unexpectedBody
       ? AiFailureKind.intercepted
-      : errorCode == spendLimitErrorCode || limitReached
+      : status == 402 || errorCode == spendLimitErrorCode || limitReached
       ? AiFailureKind.billing
       : _byType(errorType) ?? _byStatus(status);
   return AiFailure(kind, _message(kind, status), status: status);
@@ -140,6 +148,9 @@ String _message(AiFailureKind kind, int? status) => switch (kind) {
         'then try again.',
   AiFailureKind.timeout =>
     'Anthropic took too long to answer. Check your internet connection, then try again.',
+  AiFailureKind.cutOff =>
+    'The answer stopped before it finished: the connection to Anthropic '
+        'dropped. What arrived is kept. Check your connection, then Retry.',
   AiFailureKind.offline =>
     'Could not reach Anthropic. Check that this computer is online (and that '
         'a firewall or proxy allows api.anthropic.com), then try again.',
@@ -163,6 +174,10 @@ final _limitWords = RegExp(
   caseSensitive: false,
 );
 
+/// Whether an error [message] says a spend limit was reached or the credit
+/// ran out. The message is only matched, never kept.
+bool namesSpendLimit(String message) => _limitWords.hasMatch(message);
+
 /// The error type and code in an Anthropic error body
 /// (`{"type":"error","error":{"type":…,"details":{"error_code":…}}}`), as
 /// far as [body] has them, and whether its message names a spend limit.
@@ -181,9 +196,16 @@ AiErrorBody parseAiErrorBody(String body) {
     return (
       type: type is String ? type : null,
       code: code is String ? code : null,
-      limitReached: message is String && _limitWords.hasMatch(message),
+      limitReached: message is String && namesSpendLimit(message),
     );
   } on FormatException {
     return _nothing;
   }
 }
+
+/// What a chat answer says when Anthropic refused it over billing: AI is
+/// turned off by then, so the way back is to turn it on again.
+const billingLockedMessage =
+    'Anthropic stopped the request because of billing: no credit left or the '
+    'spending limit was reached, so AI is now off. Check Billing in the Claude '
+    'Console, then turn AI back on in Settings › AI.';

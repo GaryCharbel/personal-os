@@ -41,7 +41,9 @@ class Sidebar extends ConsumerWidget {
         collapsed: compact,
         shortcut: index != null && index <= 9
             ? 'Ctrl+$index'
-            : (s.id == 'settings' ? 'Ctrl+,' : null),
+            : (s.id == 'settings'
+                  ? 'Ctrl+,'
+                  : s.shortcutLabel?.replaceAll(' ', '')),
         badge: s.badge == null ? null : ref.watch(s.badge!).value,
         onTap: () => context.go(s.path),
       );

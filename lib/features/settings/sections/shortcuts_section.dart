@@ -39,6 +39,8 @@ class ShortcutsSection extends ConsumerWidget {
         ('Quick capture from any app', GlobalHotkeys.label),
       for (var i = 0; i < main.length && i < 9; i++)
         ('Go to ${main[i].label}', 'Ctrl + ${i + 1}'),
+      for (final s in appSections)
+        if (s.shortcutLabel case final keys?) ('Go to ${s.label}', keys),
     ];
     return SettingsGroup(
       title: 'Keyboard shortcuts',

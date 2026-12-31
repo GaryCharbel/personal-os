@@ -12,6 +12,7 @@ import '../data/db/app_database.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/ai_usage_repository.dart';
 import '../data/repositories/archive_purge_repository.dart';
+import '../data/repositories/assistant_repository.dart';
 import '../data/repositories/attachment_repository.dart';
 import '../data/repositories/event_repository.dart';
 import '../data/repositories/finance_repository.dart';
@@ -135,6 +136,9 @@ final focusRepositoryProvider = Provider(
     ref.watch(databaseProvider),
     clock: ref.watch(focusClockProvider),
   ),
+);
+final assistantRepositoryProvider = Provider(
+  (ref) => AssistantRepository(ref.watch(databaseProvider)),
 );
 
 /// This month's AI spend kept outside the database (`ai_spend.json`

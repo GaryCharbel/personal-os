@@ -112,6 +112,67 @@ class AiUsageRepository {
   Future<int> monthSpendMicros(DateTime from) async =>
       (await monthSpend(from)).totalMicros;
 
+  /// Reserves [reservedMicros] (the request's worst case) for a request to
+  /// [model] from [feature], made [at], before it's sent, and returns the
+  /// row's id. Until [finish] it counts against the month at that amount,
+  /// so a crash mid-request never makes the month's spend look lower.
+  Future<String> recordPending({
+    required String model,
+    required String feature,
+    required int reservedMicros,
+    required DateTime at,
+  }) async {
+    final row = await _db
+        .into(_db.aiUsage)
+        .insertReturning(
+          AiUsageCompanion.insert(
+            model: model,
+            feature: feature,
+            costMicros: Value(reservedMicros < 0 ? 0 : reservedMicros),
+            status: const Value(AiUsageStatus.pending),
+            createdAt: Value(at),
+            updatedAt: Value(at),
+          ),
+        );
+    return row.id;
+  }
+
+  /// Settles the pending row [id]: [status] ([AiUsageStatus.ok] or
+  /// [AiUsageStatus.error]), what it cost ([costMicros]), the token counts
+  /// when the API reported them (null keeps the row's zeros), the [model]
+  /// that answered when known, the error kind and how long it took. False
+  /// when the row is gone (a restored backup replaced the table).
+  Future<bool> finish(
+    String id, {
+    required String status,
+    required int costMicros,
+    int? inputTokens,
+    int? outputTokens,
+    int? cacheReadTokens,
+    int? cacheWriteTokens,
+    String? model,
+    String? errorType,
+    required int latencyMs,
+  }) async {
+    Value<int> count(int? n) =>
+        n == null ? const Value.absent() : Value(n < 0 ? 0 : n);
+    final written =
+        await (_db.update(_db.aiUsage)..where((u) => u.id.equals(id))).write(
+          AiUsageCompanion(
+            status: Value(status),
+            costMicros: Value(costMicros < 0 ? 0 : costMicros),
+            inputTokens: count(inputTokens),
+            outputTokens: count(outputTokens),
+            cacheReadTokens: count(cacheReadTokens),
+            cacheWriteTokens: count(cacheWriteTokens),
+            model: model == null ? const Value.absent() : Value(model),
+            errorType: Value(errorType),
+            latencyMs: Value(latencyMs < 0 ? 0 : latencyMs),
+          ),
+        );
+    return written > 0;
+  }
+
   /// The part of the spend recorded with a date after [today] (from local
   /// midnight at the end of [today] on): written while the PC's clock was
   /// ahead. Such rows count in every month until their date; Settings shows

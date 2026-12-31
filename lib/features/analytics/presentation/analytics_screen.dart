@@ -10,6 +10,8 @@ import '../../../core/utils/dates.dart';
 import '../../../core/widgets/charts.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
+import '../../../domain/services/focus_totals.dart';
+import '../../focus/presentation/focus_shares.dart';
 import '../../habits/application/habit_stats.dart';
 import '../../habits/application/habits.dart';
 import '../../projects/application/projects.dart';
@@ -17,8 +19,9 @@ import '../application/analytics.dart';
 import '../application/breakdowns.dart';
 
 /// Statistics from what is stored: the tasks finished per day over the last
-/// 7 days, 30 days or 12 weeks, how the habits were kept up and how far the
-/// active projects are, in the current Work/Personal view.
+/// 7 days, 30 days or 12 weeks, how the habits were kept up, how far the
+/// active projects are and where the focus time went, in the current
+/// Work/Personal view.
 class AnalyticsScreen extends ConsumerWidget {
   const AnalyticsScreen({super.key});
 
@@ -128,6 +131,8 @@ class _Body extends ConsumerWidget {
                 ],
               ),
             ),
+            const SizedBox(height: Insets.lg),
+            const _FocusCard(),
           ],
         );
       },
@@ -604,5 +609,180 @@ class _ProjectsCard extends ConsumerWidget {
     if (r.total == 0) return '$name: no tasks yet; $recent';
     return '$name: ${r.done} of ${_plural(r.total, 'task')} done '
         '(${percentLabel(r.done, r.total)}), ${r.open} open; $recent';
+  }
+}
+
+/// Focus time in the period: the total, how it splits between Work and
+/// Personal, and the tasks and projects it went to, as on the Focus
+/// page's history.
+class _FocusCard extends ConsumerWidget {
+  const _FocusCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final period = ref.watch(analyticsPeriodProvider);
+    final side = ref.watch(environmentFilterProvider).environment;
+    final data = ref.watch(focusInPeriodProvider);
+    return SectionCard(
+      key: const Key('analytics-focus'),
+      title: 'Time focused',
+      info:
+          'Finished focus sessions that started in ${period.phrase}, in the '
+          'current Work/Personal view, added up as on the Focus page’s '
+          'history. A session crossing midnight counts whole for the day it '
+          'started, so one started just before the period isn’t counted. It '
+          'keeps the side and project it started with, even if its task has '
+          'moved since. Once a task or project is deleted for good, its time '
+          'shows under “No task” or “No project”. Every figure is cut to '
+          'whole minutes, so figures can add up to a little less than the '
+          'total.',
+      child: data.when(
+        skipLoadingOnReload: true,
+        loading: () => const _CardLoading(key: Key('analytics-focus-loading')),
+        error: (e, _) => ErrorState(
+          key: const Key('analytics-focus-error'),
+          error: e,
+          what: 'Couldn’t add up your focus time.',
+          onRetry: () => ref.invalidate(focusInPeriodProvider),
+        ),
+        data: (t) => t.isEmpty
+            ? EmptyState(
+                key: const Key('analytics-focus-empty'),
+                compact: true,
+                icon: Icons.history_toggle_off_rounded,
+                title: 'No focus time in ${period.phrase}',
+                message: side == null
+                    ? 'Focus sessions you finish are added up here, by task '
+                          'and by project.'
+                    : 'Showing ${side.label} sessions only. Switch the view '
+                          'to All to count everything.',
+                action: FilledButton.icon(
+                  key: const Key('analytics-open-focus'),
+                  onPressed: () => context.go('/focus'),
+                  icon: const Icon(Icons.center_focus_strong_rounded, size: 18),
+                  label: const Text('Open Focus'),
+                ),
+              )
+            : _FocusTotals(totals: t, side: side, period: period),
+      ),
+    );
+  }
+}
+
+/// The total (with its split when both sides are shown), then the tasks
+/// and projects, side by side where there's room.
+class _FocusTotals extends StatelessWidget {
+  const _FocusTotals({
+    required this.totals,
+    required this.side,
+    required this.period,
+  });
+
+  final FocusTotals totals;
+
+  /// The one side shown; null shows both.
+  final LifeEnvironment? side;
+  final AnalyticsPeriod period;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tile(
+      String id,
+      String label,
+      Duration d,
+      IconData icon,
+      Color? c, {
+      String? footnote,
+    }) => StatTile(
+      key: Key('analytics-focus-$id'),
+      label: label,
+      value: formatMinutes(d.inMinutes),
+      icon: icon,
+      color: c,
+      footnote: footnote,
+      shrinkFigure: true,
+    );
+    final side = this.side;
+    final tiles = [
+      tile(
+        'total',
+        side == null ? 'Focused' : 'Focused · ${side.label}',
+        totals.total,
+        Icons.center_focus_strong_rounded,
+        side == null ? null : AppPalette.environment(side),
+        footnote: _capitalised(period.phrase),
+      ),
+      // One side's view leaves the other out: its "0m" would be untrue.
+      if (side == null) ...[
+        tile(
+          'work',
+          'Work',
+          totals.work,
+          Icons.work_rounded,
+          AppPalette.environment(LifeEnvironment.work),
+        ),
+        tile(
+          'personal',
+          'Personal',
+          totals.personal,
+          Icons.home_rounded,
+          AppPalette.environment(LifeEnvironment.personal),
+        ),
+      ],
+    ];
+    final tasks = FocusSharesList(
+      key: const Key('analytics-focus-tasks'),
+      title: 'By task',
+      icon: Icons.task_alt_rounded,
+      none: 'No task',
+      deleted: '(deleted task)',
+      shares: totals.byTask,
+    );
+    final projects = FocusSharesList(
+      key: const Key('analytics-focus-projects'),
+      title: 'By project',
+      icon: Icons.folder_rounded,
+      none: 'No project',
+      deleted: '(deleted project)',
+      shares: totals.byProject,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Larger text needs the room sooner.
+        final wide =
+            box.maxWidth >= MediaQuery.textScalerOf(context).scale(560);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, t) in tiles.indexed) ...[
+                    if (i > 0) const SizedBox(width: Insets.md),
+                    Expanded(child: t),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: Insets.lg),
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: tasks),
+                  const SizedBox(width: Insets.xl),
+                  Expanded(child: projects),
+                ],
+              )
+            else ...[
+              tasks,
+              const SizedBox(height: Insets.lg),
+              projects,
+            ],
+          ],
+        );
+      },
+    );
   }
 }

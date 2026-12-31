@@ -16,6 +16,7 @@ import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/services/budget_guard.dart';
 import 'package:personal_os/features/assistant/application/ai_budget.dart';
 import 'package:personal_os/features/assistant/application/ai_settings.dart';
+import 'package:personal_os/features/assistant/application/chat_controller.dart';
 import 'package:personal_os/features/settings/sections/ai_section.dart';
 import 'package:personal_os/services/ai/secret_store.dart';
 import 'package:personal_os/services/ai/spend_ledger.dart';
@@ -721,6 +722,30 @@ void main() {
       expect(containerOf(tester).read(settingsProvider).aiEnabled, isFalse);
       expect(switchValue(tester), isFalse);
       expect(find.textContaining("Couldn't save that change"), findsOneWidget);
+    });
+
+    testWidgets('turning AI on after a billing stop, when the save fails, '
+        'leaves AI off and the stop set; nothing can be sent', (tester) async {
+      await open(
+        tester,
+        settings: AppSettings(aiBillingStoppedAt: now, aiConsentAt: now),
+        secretStore: FakeSecretStore('sample-key-not-real'),
+      );
+      repo.failures = 1;
+      await tapSwitch(tester);
+      final c = containerOf(tester);
+      expect(c.read(settingsProvider).aiEnabled, isFalse);
+      expect(c.read(settingsProvider).aiBillingStoppedAt, now);
+      expect(switchValue(tester), isFalse);
+      expect(find.textContaining("Couldn't save that change"), findsOneWidget);
+      expect(repo.saved, isEmpty);
+
+      final outcome = await tester.runAsync(
+        () => c.read(chatControllerProvider.notifier).send('Hello'),
+      );
+      expect(outcome, SendOutcome.refused);
+      await settleApp(tester);
+      expect(api.requests, isEmpty);
     });
 
     for (final failFirst in [0, 1]) {
