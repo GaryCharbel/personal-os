@@ -135,6 +135,38 @@ class RecurringRepository {
   /// [d]'s day at local midnight: how due dates are kept.
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  /// The last instant of [d]'s day. The next date is looked for after the
+  /// whole due day, not after its midnight: a series that started on a day
+  /// whose midnight is skipped (a zone whose clocks go forward at
+  /// midnight) keeps 01:00 for every later date, and that day's 01:00 is
+  /// after its 00:00, so the same day would come back.
+  static DateTime _endOfDay(DateTime d) =>
+      DateTime(d.year, d.month, d.day + 1).subtract(const Duration(seconds: 1));
+
+  /// Where a series due next on [due] starts when only its [rule] changed:
+  /// on a day of the month the old series kept ([seriesDay]) when [due] was
+  /// pulled back to a shorter month's last day, so a bill on the 31st now
+  /// due on the 28th stays on the 31st. The start is the latest month
+  /// before [due], a whole number of periods back, that has that day and
+  /// from which [due] is still a date of the series; otherwise [due]
+  /// itself.
+  static DateTime _restartAt(DateTime due, int seriesDay, RecurrenceRule rule) {
+    final months = switch (rule.frequency) {
+      RecurrenceFrequency.monthly => rule.interval,
+      RecurrenceFrequency.yearly => rule.interval * 12,
+      _ => 0,
+    };
+    if (months < 1 || seriesDay <= due.day) return due;
+    for (var k = 1; k <= 48; k++) {
+      final first = DateTime(due.year, due.month - k * months);
+      if (DateTime(first.year, first.month + 1, 0).day < seriesDay) continue;
+      final start = DateTime(first.year, first.month, seriesDay);
+      final hit = rule.between(start, due, due.add(const Duration(days: 1)));
+      if (hit.isNotEmpty && hit.first.isSameDay(due)) return start;
+    }
+    return due;
+  }
+
   /// Adds a bill first due on [firstDue]'s day and returns its id. An
   /// empty [category] is "Bills". Throws a [FinanceException] when a value
   /// can't be saved.
@@ -172,10 +204,11 @@ class RecurringRepository {
     return id;
   }
 
-  /// Changes bill [id] to these values, due next on [nextDue]'s day. When
-  /// that date or the rule changes, the series starts again on it; a
-  /// change of anything else keeps the series (a bill on the 31st now due
-  /// on 28 February stays on the 31st). False when it's gone or deleted;
+  /// Changes bill [id] to these values, due next on [nextDue]'s day. A new
+  /// date starts the series again on it; a new rule alone keeps the
+  /// series' day of the month, and a change of anything else keeps the
+  /// series (either way a bill on the 31st now due on 28 February stays on
+  /// the 31st). False when it's gone or deleted;
   /// throws a [FinanceException] when a value can't be saved.
   Future<bool> update(
     String id, {
@@ -195,9 +228,15 @@ class RecurringRepository {
     return _db.transaction(() async {
       final was = await _live(id);
       if (was == null) return false;
-      final restart =
-          !was.nextDue.isSameDay(due) ||
-          RecurrenceRule.decode(was.recurrence) != rule;
+      final sameDay = was.nextDue.isSameDay(due);
+      final ruleChanged = RecurrenceRule.decode(was.recurrence) != rule;
+      // A new date starts the series on it; a new rule alone keeps the
+      // series' day of the month.
+      final DateTime? start = !sameDay
+          ? due
+          : ruleChanged
+          ? _restartAt(due, was.seriesStart.day, rule)
+          : null;
       await (_db.update(_r)..where((r) => r.id.equals(id))).write(
         RecurringItemsCompanion(
           environment: Value(environment),
@@ -208,7 +247,7 @@ class RecurringRepository {
           category: Value(_category(category)),
           recurrence: Value(encoded),
           nextDue: Value(due),
-          seriesStart: restart ? Value(due) : const Value.absent(),
+          seriesStart: start == null ? const Value.absent() : Value(start),
           isSubscription: Value(isSubscription),
           updatedAt: Value(DateTime.now()),
         ),
@@ -218,9 +257,9 @@ class RecurringRepository {
   }
 
   /// Pauses bill [id] ([active] false: it stops being due) or resumes it.
-  /// Resuming a bill whose date passed while it was paused moves it to its
-  /// next date from [today] on (today included): the payments missed while
-  /// paused aren't owed. False when it's gone or deleted.
+  /// Resuming a bill whose date has passed moves it to its next date from
+  /// [today] on (today included): anything due before that, also what was
+  /// overdue before the pause, is not counted. False when it's gone or deleted.
   Future<bool> setActive(String id, bool active, {required DateTime today}) =>
       _db.transaction(() async {
         final was = await _live(id);
@@ -283,14 +322,17 @@ class RecurringRepository {
       );
     }
     final rule = RecurrenceRule.decode(b.recurrence);
-    final next = rule?.nextAfter(b.seriesStart, b.nextDue);
-    if (next == null) {
+    final paidDue = _day(b.nextDue);
+    final next = rule?.nextAfter(b.seriesStart, _endOfDay(paidDue));
+    // Guard: the bill must move to a later day, or every press would record
+    // the same payment again.
+    if (next == null || !_day(next).isAfter(paidDue)) {
       throw FinanceException(
         'Couldn’t work out when ${b.name} is due next, so nothing was '
-        'recorded. Edit the bill and pick how often it repeats.',
+        'recorded. Edit the bill, check its next due date and how often it '
+        'repeats, then try again.',
       );
     }
-    final paidDue = _day(b.nextDue);
     final txId = newId();
     await _db
         .into(_t)
@@ -335,6 +377,9 @@ class RecurringRepository {
       _t,
     )..where((t) => t.id.equals(p.transaction.id))).getSingleOrNull();
     if (bill != p.bill || tx != p.transaction) return false;
+    // A Finance entry has nothing of its own today. If entries ever get
+    // attachments or history, this delete must go through the Archive's
+    // purge (ArchivePurgeRepository) so those go with it.
     await (_db.delete(_t)..where((t) => t.id.equals(tx!.id))).go();
     await (_db.update(_r)..where((r) => r.id.equals(bill!.id))).write(
       RecurringItemsCompanion(

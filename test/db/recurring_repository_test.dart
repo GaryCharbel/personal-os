@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/utils/money.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -150,6 +151,30 @@ void main() {
       expect(b.seriesStart, DateTime(2026, 4, 15));
     });
 
+    test('changing only the rule of a bill on the 31st now due on the 28th '
+        'keeps it on the 31st', () async {
+      final id = await add(firstDue: DateTime(2026, 1, 31));
+      await bills.markPaid(id); // due 28 Feb
+      await bills.update(
+        id,
+        environment: LifeEnvironment.personal,
+        direction: MoneyDirection.expense,
+        name: 'Rent',
+        amountMinor: 120000,
+        currency: 'USD',
+        category: 'Housing',
+        rule: monthly.copyWith(interval: 2),
+        nextDue: DateTime(2026, 2, 28),
+        isSubscription: false,
+      );
+      expect((await bill(id)).nextDue, DateTime(2026, 2, 28));
+      await bills.markPaid(id);
+      // Every two months on the 31st: April has 30 days.
+      expect((await bill(id)).nextDue, DateTime(2026, 4, 30));
+      await bills.markPaid(id);
+      expect((await bill(id)).nextDue, DateTime(2026, 6, 30));
+    });
+
     test('update of a bill that is gone is false and validates', () async {
       Future<bool> change(String id, {String name = 'Rent'}) => bills.update(
         id,
@@ -275,6 +300,27 @@ void main() {
         '2026-01-10',
         '2026-02-10',
       ]);
+    });
+
+    test('a series anchored at 01:00 (it started on a day whose midnight a '
+        'zone whose clocks go forward at midnight skips) still moves on each '
+        'time: two payments on two days', () async {
+      final id = await add(rule: weekly, firstDue: DateTime(2026, 3, 2));
+      // As such a series is kept: its start at 01:00, its next date at the
+      // day's 00:00.
+      await (db.update(db.recurringItems)..where((r) => r.id.equals(id))).write(
+        RecurringItemsCompanion(
+          seriesStart: Value(DateTime(2026, 3, 2, 1)),
+          nextDue: Value(DateTime(2026, 3, 9)),
+        ),
+      );
+      final first = (await bills.markPaid(id))!;
+      expect(first.transaction.day, '2026-03-09');
+      expect((await bill(id)).nextDue, DateTime(2026, 3, 16));
+      final second = (await bills.markPaid(id))!;
+      expect(second.transaction.day, '2026-03-16');
+      expect((await bill(id)).nextDue, DateTime(2026, 3, 23));
+      expect((await transactions()).map((t) => t.day).toSet(), hasLength(2));
     });
 
     test('a deleted bill is null and writes nothing; a paused one says to '

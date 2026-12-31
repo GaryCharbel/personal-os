@@ -139,6 +139,24 @@ void main() {
       expect(d.inWindow, 2);
     });
 
+    test('a series anchored at 01:00 (a zone whose clocks go forward at '
+        'midnight) counts each date once', () {
+      final o = upcomingBills([
+        bill(
+          'Cleaner',
+          DateTime(2026, 3, 16),
+          rule: weekly,
+          start: DateTime(2026, 3, 9, 1),
+          amount: 2500,
+        ),
+      ], today);
+      final d = o.upcoming.single;
+      // 16, 23, 30 Mar, 6 and 13 Apr: the 9th (before the due date) is
+      // left out, the 16th counted once.
+      expect(d.inWindow, 5);
+      expect(d.missed, 0);
+    });
+
     test('totals per side, currency and direction: never added together, '
         'also when both sides are shown', () {
       final o = upcomingBills(
