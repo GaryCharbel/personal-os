@@ -1,0 +1,311 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/widgets/common.dart';
+import '../../../domain/services/ai_errors.dart';
+import '../../../domain/services/api_key.dart';
+import '../../../domain/services/key_store_errors.dart';
+import '../../../services/ai/anthropic_client.dart';
+import '../../../services/ai/secret_store.dart';
+import '../../../services/log_redaction.dart';
+import '../../../services/logger.dart';
+
+// =========================================================== infrastructure
+
+/// The platform whose key store keeps the API key, for its wording. Tests
+/// override it so messages don't depend on the machine running them.
+final keyStorePlatformProvider = Provider<KeyStorePlatform>(
+  (ref) => currentKeyStorePlatform(),
+);
+
+/// Where the API key is kept. Tests override it with an in-memory store.
+final secretStoreProvider = Provider<SecretStore>(
+  (ref) =>
+      SecureStorageSecretStore(platform: ref.watch(keyStorePlatformProvider)),
+);
+
+/// [error] from the key store while doing [action] on [platform], as an
+/// actionable message. Errors that aren't a [SecretStoreException] count
+/// as unknown.
+String keyStoreErrorMessage(
+  Object error, {
+  required KeyStorePlatform platform,
+  required KeyStoreAction action,
+}) => keyStoreMessage(
+  error is SecretStoreException ? error.failure : KeyStoreFailure.unknown,
+  platform: platform,
+  action: action,
+);
+
+/// The HTTP client every request to Anthropic goes through. Tests override
+/// it with a fake that fails on any request they didn't expect.
+final aiHttpClientProvider = Provider<http.Client>((ref) {
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return client;
+});
+
+final aiClientProvider = Provider<AnthropicClient>(
+  (ref) => AnthropicClient(ref.watch(aiHttpClientProvider)),
+);
+
+// ==================================================================== state
+
+/// Whether the key store cleared a saved key it couldn't read (Windows
+/// deletes a file it can't decrypt), so Settings says so above the empty
+/// field instead of showing it as if no key was ever saved.
+class KeyClearedController extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool cleared) => state = cleared;
+}
+
+final keyClearedProvider = NotifierProvider<KeyClearedController, bool>(
+  KeyClearedController.new,
+);
+
+/// The saved key as Settings shows it ([maskKey]), or null when none is
+/// saved. The key itself is read from the store only to send a request,
+/// and never held in the app's state.
+class SavedKeyController extends AsyncNotifier<String?> {
+  @override
+  Future<String?> build() => _load();
+
+  Future<String?> _load() async {
+    final key = await ref.read(secretStoreProvider).read();
+    return key == null || key.isEmpty ? null : maskKey(key);
+  }
+
+  /// Reads the store again after a failed read. When the failure was one
+  /// that removes the entry and nothing is found now, the key was cleared:
+  /// [keyClearedProvider] says so.
+  Future<void> retry() async {
+    final last = switch (state.error) {
+      SecretStoreException(:final failure) => failure,
+      _ => null,
+    };
+    state = const AsyncLoading();
+    final next = await AsyncValue.guard(_load);
+    if (!ref.mounted) return;
+    if (next case AsyncData(:final value)) {
+      ref
+          .read(keyClearedProvider.notifier)
+          .set(keyWasCleared(lastFailure: last, found: value != null));
+    }
+    state = next;
+  }
+
+  /// The store removed the key while reading it for a request: show the
+  /// empty field, with the notice.
+  void markCleared() {
+    ref.read(keyClearedProvider.notifier).set(true);
+    state = const AsyncData(null);
+  }
+
+  /// Saves [key] (already checked with [keyProblem]) in the store.
+  Future<void> save(String key) async {
+    await ref.read(secretStoreProvider).write(key);
+    ref.read(keyClearedProvider.notifier).set(false);
+    state = AsyncData(maskKey(key));
+  }
+
+  Future<void> delete() async {
+    await ref.read(secretStoreProvider).delete();
+    ref.read(keyClearedProvider.notifier).set(false);
+    state = const AsyncData(null);
+  }
+}
+
+/// No automatic retry: a locked keyring isn't asked again and again
+/// behind the person's back; the view offers 'Try again'.
+final savedKeyProvider = AsyncNotifierProvider<SavedKeyController, String?>(
+  SavedKeyController.new,
+  retry: (_, _) => null,
+);
+
+enum ConnectionStatus { untested, testing, passed, failed }
+
+/// The last connection test: where it stands and, when it failed, why.
+class ConnectionTest {
+  const ConnectionTest(this.status, [this.failure]);
+
+  static const untested = ConnectionTest(ConnectionStatus.untested);
+
+  final ConnectionStatus status;
+  final AiFailure? failure;
+}
+
+/// Runs the connection test. A result that arrives after the key was
+/// replaced or deleted, or AI was turned off, is dropped: it's about a
+/// key or a choice that no longer stands.
+class ConnectionTestController extends Notifier<ConnectionTest> {
+  @override
+  ConnectionTest build() => ConnectionTest.untested;
+
+  int _run = 0;
+
+  /// Forgets the last result (the key changed, or AI was turned off).
+  void reset() {
+    _run++;
+    state = ConnectionTest.untested;
+  }
+
+  /// Tests the saved key, unless AI is off, no key is saved or a test is
+  /// already running. A key that can't be read from the store counts as a
+  /// failed test, with this platform's message; when the store cleared it
+  /// on the way, Settings shows the empty field with a notice. Any other
+  /// unexpected error has its own message.
+  Future<void> run() async {
+    if (!ref.read(settingsProvider).aiEnabled) return;
+    if (state.status == ConnectionStatus.testing) return;
+    final run = ++_run;
+    state = const ConnectionTest(ConnectionStatus.testing);
+    final outcome = await _test(run);
+    if (!ref.mounted || run != _run) return;
+    state = outcome;
+  }
+
+  ConnectionTest _failed(String message) => ConnectionTest(
+    ConnectionStatus.failed,
+    AiFailure(AiFailureKind.unknown, message),
+  );
+
+  Future<ConnectionTest> _test(int run) async {
+    final String? key;
+    try {
+      key = await ref.read(secretStoreProvider).read();
+    } on Object catch (e, st) {
+      log.error('ai connection test could not read the key', e, st);
+      if (ref.mounted &&
+          run == _run &&
+          e is SecretStoreException &&
+          e.failure.clearsEntry) {
+        ref.read(savedKeyProvider.notifier).markCleared();
+      }
+      return _failed(
+        keyStoreErrorMessage(
+          e,
+          platform: ref.read(keyStorePlatformProvider),
+          action: KeyStoreAction.read,
+        ),
+      );
+    }
+    if (key == null || key.isEmpty) {
+      return _failed(ApiKeyProblem.empty.message);
+    }
+    try {
+      final result = await ref.read(aiClientProvider).testConnection(key);
+      return switch (result) {
+        ConnectionOk() => const ConnectionTest(ConnectionStatus.passed),
+        ConnectionFailed(:final failure) => ConnectionTest(
+          ConnectionStatus.failed,
+          failure,
+        ),
+      };
+    } on Object catch (e, st) {
+      log.error('ai connection test failed unexpectedly', e, st);
+      return _failed(
+        'The connection test stopped on an unexpected problem in the app '
+        '(${describeError(e)}). Try again; if it keeps happening, restart '
+        'Personal OS.',
+      );
+    }
+  }
+}
+
+final connectionTestProvider =
+    NotifierProvider<ConnectionTestController, ConnectionTest>(
+      ConnectionTestController.new,
+    );
+
+// ================================================================== actions
+
+/// User-facing AI settings operations: each reports what happened or an
+/// actionable error. Like the other actions, they hold the app's container
+/// and messenger so messages survive the widget that started them.
+class AiSettingsActions {
+  AiSettingsActions._(this._container, this._messenger);
+
+  factory AiSettingsActions.of(BuildContext context) => AiSettingsActions._(
+    ProviderScope.containerOf(context, listen: false),
+    ScaffoldMessenger.of(context),
+  );
+
+  final ProviderContainer _container;
+  final ScaffoldMessengerState _messenger;
+
+  /// Turns AI on or off. Off stops anything from being sent and forgets
+  /// the last test.
+  Future<void> setEnabled(bool on) async {
+    try {
+      await _container
+          .read(settingsProvider.notifier)
+          .update((s) => s.copyWith(aiEnabled: on));
+      if (!on) _container.read(connectionTestProvider.notifier).reset();
+      Toast.successOn(
+        _messenger,
+        on
+            ? 'AI is on. Test the connection to check your key.'
+            : 'AI is off. Nothing is sent to Anthropic.',
+      );
+    } on Object catch (e, st) {
+      log.error('ai switch failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't save that change (${describeError(e)}). Try again; if it "
+        'keeps failing, restart Personal OS.',
+      );
+    }
+  }
+
+  /// Saves [typed] as the key, or reports why it can't. True when saved.
+  Future<bool> saveKey(String typed) async {
+    final problem = keyProblem(typed);
+    if (problem != null) {
+      Toast.errorOn(_messenger, problem.message);
+      return false;
+    }
+    try {
+      await _container
+          .read(savedKeyProvider.notifier)
+          .save(normalizeKey(typed));
+      _container.read(connectionTestProvider.notifier).reset();
+      Toast.successOn(_messenger, 'API key saved on this computer.');
+      return true;
+    } on Object catch (e, st) {
+      log.error('ai key save failed', e, st);
+      Toast.errorOn(_messenger, _keyStoreMessage(e, KeyStoreAction.save));
+      return false;
+    }
+  }
+
+  /// Deletes the saved key. True when it's gone.
+  Future<bool> deleteKey() async {
+    try {
+      await _container.read(savedKeyProvider.notifier).delete();
+      _container.read(connectionTestProvider.notifier).reset();
+      Toast.successOn(
+        _messenger,
+        'API key deleted from this computer. AI requests stop until you add one.',
+      );
+      return true;
+    } on Object catch (e, st) {
+      log.error('ai key delete failed', e, st);
+      Toast.errorOn(_messenger, _keyStoreMessage(e, KeyStoreAction.delete));
+      return false;
+    }
+  }
+
+  Future<void> testConnection() =>
+      _container.read(connectionTestProvider.notifier).run();
+
+  String _keyStoreMessage(Object error, KeyStoreAction action) =>
+      keyStoreErrorMessage(
+        error,
+        platform: _container.read(keyStorePlatformProvider),
+        action: action,
+      );
+}

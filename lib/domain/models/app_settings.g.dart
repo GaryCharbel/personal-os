@@ -44,6 +44,7 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
   pomodoroMinutes: json['pomodoroMinutes'] == null
       ? 25
       : pomodoroMinutesFromJson(json['pomodoroMinutes']),
+  aiEnabled: json['aiEnabled'] as bool? ?? false,
   launchAtStartup: json['launchAtStartup'] as bool? ?? false,
   startMinimized: json['startMinimized'] as bool? ?? false,
   minimizeToTray: json['minimizeToTray'] as bool? ?? true,
@@ -79,6 +80,7 @@ Map<String, dynamic> _$AppSettingsToJson(_AppSettings instance) =>
       'categoryColors': instance.categoryColors,
       'currency': instance.currency,
       'pomodoroMinutes': instance.pomodoroMinutes,
+      'aiEnabled': instance.aiEnabled,
       'launchAtStartup': instance.launchAtStartup,
       'startMinimized': instance.startMinimized,
       'minimizeToTray': instance.minimizeToTray,

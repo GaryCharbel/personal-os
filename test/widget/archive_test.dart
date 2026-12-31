@@ -18,6 +18,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
+import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
 import 'package:personal_os/data/repositories/note_repository.dart';
@@ -40,6 +41,7 @@ void main() {
   late NoteRepository notes;
   late HabitRepository habits;
   late InboxRepository inbox;
+  late FinanceRepository finance;
 
   setUp(() async {
     db = newTestDatabase();
@@ -49,6 +51,7 @@ void main() {
     notes = NoteRepository(db, activity);
     habits = HabitRepository(db);
     inbox = InboxRepository(db);
+    finance = FinanceRepository(db);
     tmp = await Directory.systemTemp.createTemp('pos_archive_test');
   });
   tearDown(() async {
@@ -109,8 +112,8 @@ void main() {
     expect(find.text('Nothing deleted'), findsOneWidget);
     expect(
       find.text(
-        'Deleted tasks, projects, events, reminders, notes, habits and Inbox '
-        'items land here, ready to restore.',
+        'Deleted tasks, projects, events, reminders, notes, habits, Inbox '
+        'items and Finance entries land here, ready to restore.',
       ),
       findsOneWidget,
     );
@@ -1610,6 +1613,323 @@ void main() {
         await settleApp(tester);
         expect(tester.takeException(), isNull, reason: 'dialog at $scale');
         await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settleApp(tester);
+      }
+    });
+  });
+
+  group('deleted Finance entries', () {
+    /// A deleted Finance entry, deleted at [at]: an expense of [minor]
+    /// cents on 20 February 2030 unless said otherwise.
+    Future<String> deletedEntry(
+      String category,
+      DateTime at, {
+      int minor = 4250,
+      LifeEnvironment env = LifeEnvironment.personal,
+      MoneyDirection direction = MoneyDirection.expense,
+      String currency = 'USD',
+      String note = '',
+      String day = '2030-02-20',
+    }) async {
+      final id = await finance.create(
+        environment: env,
+        direction: direction,
+        amountMinor: minor,
+        currency: currency,
+        day: day,
+        category: category,
+        note: note,
+      );
+      await finance.softDelete(id);
+      await deletedAt('money_transactions', id, at);
+      return id;
+    }
+
+    Future<MoneyTransaction?> entry(WidgetTester tester, String id) =>
+        tester.runAsync<MoneyTransaction?>(() => finance.getTransaction(id));
+
+    void view(WidgetTester tester, EnvironmentFilter filter) =>
+        ProviderScope.containerOf(
+          tester.element(find.byType(ArchiveScreen)),
+        ).read(environmentFilterProvider.notifier).set(filter);
+
+    testWidgets('a group of their own: category, signed amount, day and '
+        'side; newest deleted first; follows the view', (tester) async {
+      final groceries = await deletedEntry(
+        'Groceries',
+        DateTime(2030, 3, 9),
+        minor: 123450,
+        note: 'Weekly shop',
+      );
+      final invoice = await deletedEntry(
+        'Client invoice',
+        DateTime(2030, 3, 8),
+        minor: 150000,
+        currency: 'JPY',
+        direction: MoneyDirection.income,
+        env: LifeEnvironment.work,
+        day: '2030-01-31',
+      );
+      // Not deleted: never here.
+      final live = await finance.create(
+        environment: LifeEnvironment.personal,
+        direction: MoneyDirection.expense,
+        amountMinor: 900,
+        currency: 'USD',
+        day: '2030-03-01',
+        category: 'Coffee',
+      );
+      await open(tester);
+      expect(find.byKey(const Key('archive-group-finance')), findsOneWidget);
+      expect(find.text('Finance'), findsWidgets);
+      expect(find.text('Groceries'), findsOneWidget);
+      expect(
+        find.text('-1,234.50 USD · Expense · 20 Feb 2030 · Weekly shop'),
+        findsOneWidget,
+      );
+      expect(find.text('+150,000 JPY · Income · 31 Jan 2030'), findsOneWidget);
+      expect(find.byTooltip('Groceries: Weekly shop'), findsOneWidget);
+      expect(row('finance:$live'), findsNothing);
+      expect(
+        tester.getTopLeft(row('finance:$groceries')).dy,
+        lessThan(tester.getTopLeft(row('finance:$invoice')).dy),
+      );
+      // Both sides shown: each row says its side.
+      expect(
+        find.descendant(
+          of: row('finance:$invoice'),
+          matching: find.text('Work'),
+        ),
+        findsOneWidget,
+      );
+
+      view(tester, EnvironmentFilter.work);
+      await settleApp(tester);
+      expect(row('finance:$invoice'), findsOneWidget);
+      expect(row('finance:$groceries'), findsNothing);
+    });
+
+    testWidgets('Restore puts it back on its month; Undo deletes it again', (
+      tester,
+    ) async {
+      final id = await deletedEntry('Groceries', DateTime(2030, 3, 9));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-restore-finance:$id')));
+      await settleApp(tester);
+      final back = (await entry(tester, id))!;
+      expect(back.deletedAt, isNull);
+      expect(back.day, '2030-02-20');
+      expect(
+        find.text(
+          'Restored “42.50 USD, Groceries”. It’s back in Finance, in '
+          'February 2030.',
+        ),
+        findsOneWidget,
+      );
+      expect(row('finance:$id'), findsNothing);
+      await tester.tap(find.text('Undo'));
+      await settleApp(tester);
+      expect((await entry(tester, id))!.deletedAt, isNotNull);
+      expect(row('finance:$id'), findsOneWidget);
+    });
+
+    testWidgets('R on a focused row restores it; the next row gets the keys', (
+      tester,
+    ) async {
+      final first = await deletedEntry('Groceries', DateTime(2030, 3, 9));
+      final second = await deletedEntry('Rent', DateTime(2030, 3, 8));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-title-finance:$first')));
+      await tester.pump();
+      expect(focused(), 'archive-finance:$first');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await settleApp(tester);
+      expect((await entry(tester, first))!.deletedAt, isNull);
+      expect((await entry(tester, second))!.deletedAt, isNotNull);
+      expect(focused(), 'archive-finance:$second');
+    });
+
+    testWidgets('restored elsewhere meanwhile: says so, writes nothing', (
+      tester,
+    ) async {
+      final id = await deletedEntry('Groceries', DateTime(2030, 3, 9));
+      await open(tester);
+      // Restored elsewhere: the click comes before the page knows.
+      await tester.runAsync(() => finance.restore(id));
+      // Any write now fails: the second restore must not try one (it would
+      // say "Couldn't restore").
+      await tester.runAsync(
+        () => db.customStatement(
+          'CREATE TRIGGER no_write BEFORE UPDATE ON money_transactions '
+          "BEGIN SELECT RAISE(ABORT, 'written again'); END",
+        ),
+      );
+      await tester.tap(find.byKey(ValueKey('archive-restore-finance:$id')));
+      await settleApp(tester);
+      expect(
+        find.textContaining(
+          '“42.50 USD, Groceries” is no longer in the Archive',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining("Couldn't restore"), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a failed restore logs the kind and id, never the note or '
+        'amount', (tester) async {
+      final logs = Directory(p.join(tmp.path, 'logs'));
+      await tester.runAsync(() => log.init(logs));
+      addTearDown(log.close);
+      final id = await deletedEntry(
+        'Gift for Alex Doe',
+        DateTime(2030, 3, 9),
+        minor: 98765,
+        note: 'Birthday present',
+      );
+      await db.customStatement(
+        'CREATE TRIGGER refuse_money BEFORE UPDATE ON money_transactions '
+        "BEGIN SELECT RAISE(ABORT, 'refused by test'); END",
+      );
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-restore-finance:$id')));
+      await settleApp(tester);
+      expect(
+        find.textContaining(
+          'Couldn\'t restore “987.65 USD, Gift for Alex Doe”',
+        ),
+        findsOneWidget,
+        reason: 'the toast still names it',
+      );
+
+      await log.flush();
+      final written = File(
+        p.join(logs.path, 'personal_os.log'),
+      ).readAsStringSync();
+      expect(written, contains('archive action failed: restore'));
+      expect(written, contains('"kind":"finance"'));
+      expect(written, contains('"id":"$id"'));
+      expect(written, isNot(contains('Alex Doe')));
+      expect(written, isNot(contains('Birthday')));
+      expect(written, isNot(contains('987.65')));
+      expect(written, isNot(contains('98765')));
+    });
+
+    testWidgets('Delete forever asks first, Cancel focused, no Undo; only it '
+        'goes; the next row gets the keys', (tester) async {
+      final first = await deletedEntry('Groceries', DateTime(2030, 3, 9));
+      final second = await deletedEntry('Rent', DateTime(2030, 3, 8));
+      await open(tester);
+      await tester.tap(find.byKey(ValueKey('archive-title-finance:$first')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await settleApp(tester);
+      expect(
+        find.text('Delete “42.50 USD, Groceries” forever?'),
+        findsOneWidget,
+      );
+      expect(find.text('Only this Finance entry goes.'), findsOneWidget);
+      expect(
+        find.text('This can’t be undone: there’s no Undo.'),
+        findsOneWidget,
+      );
+      expect(
+        Focus.of(tester.element(find.text('Cancel'))).hasPrimaryFocus,
+        isTrue,
+        reason: 'Enter never deletes by accident',
+      );
+      await tester.tap(find.byKey(const Key('archive-purge-confirm')));
+      await settleApp(tester);
+      expect(await entry(tester, first), isNull);
+      expect((await entry(tester, second))!.deletedAt, isNotNull);
+      expect(
+        find.text('Deleted “42.50 USD, Groceries” forever.'),
+        findsOneWidget,
+      );
+      expect(focused(), 'archive-finance:$second');
+    });
+
+    testWidgets('Empty counts them per side and takes only that side’s', (
+      tester,
+    ) async {
+      final mine = await deletedEntry(
+        'Client invoice',
+        DateTime(2030, 3, 9),
+        env: LifeEnvironment.work,
+      );
+      final also = await deletedEntry(
+        'Office chair',
+        DateTime(2030, 3, 8),
+        env: LifeEnvironment.work,
+      );
+      final theirs = await deletedEntry('Groceries', DateTime(2030, 3, 8));
+      await open(tester);
+      view(tester, EnvironmentFilter.work);
+      await settleApp(tester);
+      await tester.tap(find.byKey(const Key('archive-empty-button')));
+      await settleApp(tester);
+      expect(
+        find.text('Delete all 2 Work items in the Archive forever?'),
+        findsOneWidget,
+      );
+      expect(find.text('2 Finance entries'), findsOneWidget);
+      expect(
+        find.text('Everything deleted in Personal stays in the Archive'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('archive-empty-understood')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('archive-empty-confirm')));
+      await settleApp(tester);
+      expect(
+        find.text(
+          'Deleted 2 Work items forever. Nothing in Work is left in the '
+          'Archive.',
+        ),
+        findsOneWidget,
+      );
+      expect(await entry(tester, mine), isNull);
+      expect(await entry(tester, also), isNull);
+      expect((await entry(tester, theirs))!.deletedAt, isNotNull);
+    });
+
+    testWidgets('fits the smallest window with long names and many rows', (
+      tester,
+    ) async {
+      final long = await deletedEntry(
+        // (close to the longest a category can be: 60 characters)
+        'Household and garden supplies for the whole spring season..',
+        DateTime(2030, 3, 9),
+        minor: 999999999999999,
+        note: 'Bought for the spring clean-up ' * 12,
+      );
+      for (var i = 0; i < 15; i++) {
+        await deletedEntry(
+          'Category number $i',
+          DateTime(2030, 3, 1 + i % 9),
+          env: i.isEven ? LifeEnvironment.work : LifeEnvironment.personal,
+          direction: i % 3 == 0
+              ? MoneyDirection.income
+              : MoneyDirection.expense,
+          currency: i.isEven ? 'EUR' : 'KWD',
+        );
+      }
+      for (final scale in [1.0, 1.6]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, size: const Size(1100, 700));
+        expect(tester.takeException(), isNull, reason: 'list at $scale');
+        final button = find.byKey(ValueKey('archive-purge-finance:$long'));
+        expect(tester.getRect(button).right, lessThanOrEqualTo(1100));
+        await tester.tap(button);
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'dialog at $scale');
+        await tester.tap(find.byKey(const Key('archive-purge-cancel')));
+        await settleApp(tester);
+        await tester.tap(find.byKey(const Key('archive-empty-button')));
+        await settleApp(tester);
+        expect(tester.takeException(), isNull, reason: 'Empty at $scale');
+        await tester.tap(find.byKey(const Key('archive-empty-cancel')));
         await settleApp(tester);
       }
     });

@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/utils/money.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/habit_repository.dart';
 import '../../../data/repositories/task_repository.dart';
@@ -25,6 +28,14 @@ enum ArchiveKind {
 
   /// Deleted Inbox items (not processed ones: those were organised).
   inbox('Inbox', 'Inbox item', EntityType.inbox, plural: 'Inbox items'),
+
+  /// Deleted Finance entries (one income or expense each).
+  finance(
+    'Finance',
+    'Finance entry',
+    EntityType.finance,
+    plural: 'Finance entries',
+  ),
 
   /// Archived tasks: not deleted (they stay out of the Tasks page until
   /// unarchived), so never deleted forever or emptied from here.
@@ -79,6 +90,8 @@ class ArchiveEntry {
     this.wasArchived = false,
     this.backTo,
     this.fullText,
+    this.quoteText,
+    this.day,
   });
 
   final ArchiveKind kind;
@@ -112,12 +125,26 @@ class ArchiveEntry {
   /// An archived task: the status unarchiving gives it back.
   final TaskStatus? backTo;
 
-  /// The whole text when [title] is only its first line (an Inbox item).
+  /// The whole text when [title] is only its first line (an Inbox item),
+  /// or more than the title says (a Finance entry's category and note).
   final String? fullText;
 
+  /// How a message names it when its [title] alone doesn't say which one
+  /// (a Finance entry: "12.50 USD, Groceries", as the Finance page says it).
+  final String? quoteText;
+
+  /// A Finance entry's day (yyyy-MM-dd): restored, it's back on that
+  /// day's month.
+  final String? day;
+
   /// [title] as a message quotes it: an Inbox item's shortened (its first
-  /// line can be very long).
-  String get quote => kind == ArchiveKind.inbox ? inboxQuote(title) : title;
+  /// line can be very long), a Finance entry's with its amount.
+  String get quote =>
+      quoteText ?? (kind == ArchiveKind.inbox ? inboxQuote(title) : title);
+
+  /// What the question before deleting it forever calls it: its [title],
+  /// or its amount and category for a Finance entry.
+  String get heading => quoteText ?? title;
 
   /// The most of [hoverText] a tooltip or screen reader is given.
   static const hoverMax = 500;
@@ -152,7 +179,9 @@ class ArchiveEntry {
       other.detail == detail &&
       other.wasArchived == wasArchived &&
       other.backTo == backTo &&
-      other.fullText == fullText;
+      other.fullText == fullText &&
+      other.quoteText == quoteText &&
+      other.day == day;
 
   @override
   int get hashCode => Object.hash(
@@ -169,6 +198,8 @@ class ArchiveEntry {
     wasArchived,
     backTo,
     fullText,
+    quoteText,
+    day,
   );
 
   @override
@@ -179,10 +210,11 @@ class ArchiveEntry {
 typedef ArchiveGroup = ({ArchiveKind kind, List<ArchiveEntry> entries});
 
 /// The Archive page: the deleted [tasks], [projects], [events], [reminders],
-/// [notes], [habits] (each with its logged days) and [inboxItems] (not
-/// processed ones: those were organised, not deleted), then the
-/// [archivedTasks] (archived, not deleted: their own group, last), grouped by kind in [ArchiveKind] order, each group most
-/// recently deleted first; only [env]'s when given, and empty groups left
+/// [notes], [habits] (each with its logged days), [inboxItems] (not
+/// processed ones: those were organised, not deleted) and [financeEntries],
+/// then the [archivedTasks] (archived, not deleted: their own group, last),
+/// grouped by kind in [ArchiveKind] order, each group most recently deleted
+/// first; only [env]'s when given, and empty groups left
 /// out. A task or note whose project is in [projects], or a reminder or
 /// note whose task is in [tasks] (deleted too), is marked
 /// [ArchiveEntry.parentDeleted]; a note with both points to its task.
@@ -196,6 +228,7 @@ List<ArchiveGroup> archiveGroupsOf({
   List<Note> notes = const [],
   List<DeletedHabit> habits = const [],
   List<InboxItem> inboxItems = const [],
+  List<MoneyTransaction> financeEntries = const [],
   List<Task> archivedTasks = const [],
   LifeEnvironment? env,
 }) {
@@ -306,6 +339,21 @@ List<ArchiveGroup> archiveGroupsOf({
             if (i.environment == null) 'no side, so in both views',
           ].join(' · '),
         ),
+    for (final t in financeEntries)
+      if (t.deletedAt case final at?)
+        ArchiveEntry(
+          kind: ArchiveKind.finance,
+          id: t.id,
+          title: t.category,
+          fullText: t.description.isEmpty
+              ? null
+              : '${t.category}: ${t.description}',
+          quoteText: financeQuote(t),
+          environment: t.environment,
+          deletedAt: at,
+          detail: financeDetail(t),
+          day: t.day,
+        ),
     for (final t in archivedTasks)
       if (t.deletedAt == null && t.status == TaskStatus.archived)
         entry(
@@ -364,11 +412,38 @@ String habitDetail(Habit h, int loggedDays) =>
     '${scheduleLabel(h)} · '
     '${loggedDays == 0 ? 'no logged days' : _n(loggedDays, 'logged day', 'logged days')}';
 
+/// [t]'s amount as the Finance page shows it: "+1,200.00 USD" for an
+/// income, "-42.50 USD" for an expense, in its own currency. Pure.
+String financeAmount(MoneyTransaction t) {
+  final income = t.direction == MoneyDirection.income;
+  final shown = formatAmount(
+    income ? t.amountMinor : -t.amountMinor,
+    t.currency,
+  );
+  return income ? '+$shown' : shown;
+}
+
+/// How a message names [t], as the Finance page does: "42.50 USD,
+/// Groceries". Pure.
+String financeQuote(MoneyTransaction t) =>
+    '${formatAmount(t.amountMinor, t.currency)}, ${t.category}';
+
+/// A deleted Finance entry's row detail: its signed amount, income or
+/// expense, its day and its note ("-42.50 USD · Expense · 10 Mar 2030 ·
+/// Weekly shop"). Pure.
+String financeDetail(MoneyTransaction t) => [
+  financeAmount(t),
+  t.direction.label,
+  DateFormat('d MMM yyyy').format(parseDayKey(t.day)),
+  if (t.description.isNotEmpty) t.description,
+].join(' · ');
+
 /// The message after [e] was restored; [quiet]: a reminder whose time
 /// passed while it was deleted (it won't go off). A habit or task that
 /// was archived before it was deleted says where it went back to; a live
 /// habit, that the days it spent deleted count as missed; an unarchived
-/// task, with what status. Pure.
+/// task, with what status; a Finance entry, which month it's back on.
+/// Pure.
 String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
     e.kind == ArchiveKind.archivedTask
     ? 'Unarchived “${e.quote}”: it’s back in your tasks, '
@@ -383,6 +458,9 @@ String restoredMessage(ArchiveEntry e, {bool quiet = false}) =>
           'Restored “${e.quote}”, still archived: Habits page → Show archived '
               'habits.',
         if (e.kind == ArchiveKind.inbox) 'It’s back in your Inbox, waiting.',
+        if (e.kind == ArchiveKind.finance && e.day != null)
+          'It’s back in Finance, in '
+              '${DateFormat('MMMM yyyy').format(parseDayKey(e.day!))}.',
         if (quiet) "Its time passed while it was deleted, so it won't go off.",
         // A live habit's figures run from the day it was added, so the days
         // it spent deleted count as missed.
@@ -642,6 +720,12 @@ final deletedHabitsProvider = StreamProvider.autoDispose<List<DeletedHabit>>(
   (ref) => ref.watch(habitRepositoryProvider).watchDeletedWithLogs(),
 );
 
+/// Deleted Finance entries, live.
+final deletedFinanceEntriesProvider =
+    StreamProvider.autoDispose<List<MoneyTransaction>>(
+      (ref) => ref.watch(financeRepositoryProvider).watchDeleted(),
+    );
+
 /// Archived (not deleted) tasks, live.
 final archivedTasksProvider = StreamProvider.autoDispose<List<Task>>(
   (ref) => ref.watch(taskRepositoryProvider).watchArchived(),
@@ -665,6 +749,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
   final notes = ref.watch(deletedNotesProvider);
   final habits = ref.watch(deletedHabitsProvider);
   final inbox = ref.watch(deletedInboxItemsProvider);
+  final finance = ref.watch(deletedFinanceEntriesProvider);
   final archived = ref.watch(archivedTasksProvider);
   for (final v in <AsyncValue<Object>>[
     tasks,
@@ -674,6 +759,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
     notes,
     habits,
     inbox,
+    finance,
     archived,
   ]) {
     if (v.hasError) return AsyncError(v.error!, v.stackTrace!);
@@ -685,6 +771,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       !notes.hasValue ||
       !habits.hasValue ||
       !inbox.hasValue ||
+      !finance.hasValue ||
       !archived.hasValue) {
     return const AsyncLoading();
   }
@@ -697,6 +784,7 @@ final archiveProvider = Provider.autoDispose<AsyncValue<List<ArchiveGroup>>>((
       notes: notes.value!,
       habits: habits.value!,
       inboxItems: inbox.value!,
+      financeEntries: finance.value!,
       archivedTasks: archived.value!,
       env: env,
     ),
@@ -712,5 +800,6 @@ void reloadArchive(WidgetRef ref) {
   ref.invalidate(deletedNotesProvider);
   ref.invalidate(deletedHabitsProvider);
   ref.invalidate(deletedInboxItemsProvider);
+  ref.invalidate(deletedFinanceEntriesProvider);
   ref.invalidate(archivedTasksProvider);
 }

@@ -1,19 +1,28 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/core/utils/dates.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/event_repository.dart';
 import 'package:personal_os/data/repositories/reminder_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/recurrence_rule.dart';
+import 'package:personal_os/features/overview/application/briefing.dart';
+import 'package:personal_os/features/overview/presentation/overview_screen.dart';
 import 'package:personal_os/features/tasks/presentation/task_detail_panel.dart';
+import 'package:personal_os/services/bootstrap_config.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/contrast.dart';
@@ -670,4 +679,364 @@ void main() {
       expect(all.single.status, TaskStatus.todo);
     });
   });
+
+  group('briefing', () {
+    // A fixed afternoon on the app clock: nothing depends on the real date.
+    final now = DateTime(2026, 12, 12, 13, 30);
+    final today = DateTime(2026, 12, 12);
+    final overrides = [nowProvider.overrideWithValue(now)];
+
+    String briefing(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const Key('overview-briefing-text')))
+        .textSpan!
+        .toPlainText();
+
+    Future<void> seed() async {
+      final events = EventRepository(db, ActivityRepository(db));
+      final reminders = ReminderRepository(db, ActivityRepository(db));
+      await repo.create(
+        title: 'Website relaunch',
+        environment: LifeEnvironment.work,
+        priority: Priority.high,
+        dueAt: today,
+      );
+      await repo.create(
+        title: 'Send the invoice',
+        environment: LifeEnvironment.work,
+        dueAt: DateTime(2026, 12, 10),
+      );
+      await events.create(
+        title: 'Team stand-up',
+        environment: LifeEnvironment.work,
+        startAt: DateTime(2026, 12, 12, 15),
+        endAt: DateTime(2026, 12, 12, 15, 30),
+      );
+      await reminders.create(
+        title: 'Call the bank',
+        environment: LifeEnvironment.work,
+        remindAt: DateTime(2026, 12, 12, 16),
+      );
+      // Personal: left out of the Work view.
+      await repo.create(
+        title: 'Book the dentist',
+        environment: LifeEnvironment.personal,
+        priority: Priority.critical,
+        dueAt: today,
+      );
+      await events.create(
+        title: 'Gym class',
+        environment: LifeEnvironment.personal,
+        startAt: DateTime(2026, 12, 12, 18),
+        endAt: DateTime(2026, 12, 12, 19),
+      );
+    }
+
+    testWidgets('built locally from today: tasks, events, reminder, top '
+        'priority, under the greeting', (tester) async {
+      await seed();
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: const AppSettings(userName: 'Alex Doe'),
+        overrides: overrides,
+      );
+      expect(find.text('Good afternoon, Alex.'), findsOneWidget);
+      expect(
+        briefing(tester),
+        'You have 2 tasks left today and 1 overdue. '
+        '2 events left today, starting with “Team stand-up” at 3:00 PM. '
+        'Next reminder: “Call the bank” at 4:00 PM. '
+        'Your top priority is “Book the dentist”.',
+      );
+    });
+
+    testWidgets('the Work view leaves Personal out', (tester) async {
+      await seed();
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+        overrides: overrides,
+      );
+      expect(
+        briefing(tester),
+        'You have 1 task left today and 1 overdue. '
+        '1 event left today: “Team stand-up” at 3:00 PM. '
+        'Next reminder: “Call the bank” at 4:00 PM. '
+        'Your top priority is “Website relaunch”.',
+      );
+      expect(briefing(tester), isNot(contains('dentist')));
+      expect(briefing(tester), isNot(contains('Gym')));
+    });
+
+    testWidgets('an empty day reads as one clear line', (tester) async {
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, overrides: overrides);
+      expect(
+        briefing(tester),
+        'Nothing is due today and your calendar is clear.',
+      );
+    });
+
+    testWidgets('a long name and long titles fit the smallest window, also '
+        'at double text size', (tester) async {
+      const long =
+          'Antidisestablishmentarianism pneumonoultramicroscopic '
+          'silicovolcanoconiosis report for the quarterly planning review';
+      for (var i = 0; i < 12; i++) {
+        await repo.create(
+          title: '$long $i',
+          environment: LifeEnvironment.work,
+          priority: Priority.high,
+          dueAt: today,
+        );
+      }
+      await EventRepository(db, ActivityRepository(db)).create(
+        title: long,
+        environment: LifeEnvironment.work,
+        startAt: DateTime(2026, 12, 12, 15),
+        endAt: DateTime(2026, 12, 12, 16),
+      );
+      for (final scale in [1.0, 2.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpPersonalOs(
+          tester,
+          db: db,
+          dataDir: tmp,
+          size: const Size(1100, 700),
+          settings: const AppSettings(
+            userName: 'Maximilianalexanderjonathanchristopher Doe',
+          ),
+          overrides: overrides,
+        );
+        expect(tester.takeException(), isNull, reason: 'at ${scale}x');
+        expect(find.byKey(const Key('overview-briefing')), findsOneWidget);
+      }
+    });
+
+    testWidgets('the capture field comes first and stays on the first '
+        'screen at double text size in the smallest window', (tester) async {
+      await seed();
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+        overrides: overrides,
+      );
+      expect(tester.takeException(), isNull);
+      final page = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(OverviewScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final capture = tester.getRect(find.byKey(const Key('overview-capture')));
+      final card = tester.getRect(find.byKey(const Key('overview-briefing')));
+      expect(capture.top, lessThan(card.top), reason: 'capture first');
+      expect(capture.top, greaterThanOrEqualTo(page.top));
+      expect(capture.bottom, lessThanOrEqualTo(page.bottom));
+    });
+
+    testWidgets('a spinner while a source is still loading', (tester) async {
+      final never = StreamController<List<EventOccurrence>>();
+      addTearDown(never.close);
+      await pumpUnsettled(
+        tester,
+        db: db,
+        dataDir: tmp,
+        overrides: [
+          ...overrides,
+          todayEventsProvider.overrideWith((ref) => never.stream),
+        ],
+      );
+      final card = find.byKey(const Key('overview-briefing'));
+      expect(
+        find.descendant(of: card, matching: find.byType(LoadingState)),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('overview-briefing-text')), findsNothing);
+    });
+
+    testWidgets('an error is one compact line with Try again', (tester) async {
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        size: const Size(1100, 700),
+        overrides: [
+          ...overrides,
+          todayEventsProvider.overrideWith(
+            (ref) => Stream.error(StateError('the database is busy')),
+          ),
+        ],
+      );
+      expect(tester.takeException(), isNull);
+      final card = find.byKey(const Key('overview-briefing'));
+      final message = find.descendant(
+        of: card,
+        matching: find.textContaining("Couldn't put together"),
+      );
+      final retry = find.descendant(of: card, matching: find.text('Try again'));
+      expect(message, findsOneWidget);
+      expect(retry, findsOneWidget);
+      // One row: the message beside the button, not a tall block.
+      expect(
+        (tester.getCenter(message).dy - tester.getCenter(retry).dy).abs(),
+        lessThan(12),
+      );
+      expect(tester.getSize(card).height, lessThan(130));
+    });
+
+    testWidgets('Try again refreshes the finished-today count too', (
+      tester,
+    ) async {
+      await seed();
+      final failing = _FailsOnceTaskRepository(db, ActivityRepository(db));
+      await pumpPersonalOs(
+        tester,
+        db: db,
+        dataDir: tmp,
+        overrides: [
+          ...overrides,
+          taskRepositoryProvider.overrideWithValue(failing),
+        ],
+      );
+      final card = find.byKey(const Key('overview-briefing'));
+      expect(find.byKey(const Key('overview-briefing-text')), findsNothing);
+      await tester.tap(
+        find.descendant(of: card, matching: find.text('Try again')),
+      );
+      await settleApp(tester);
+      expect(failing.failures, 0);
+      expect(briefing(tester), startsWith('You have 2 tasks left today'));
+    });
+
+    testWidgets('switching to Work never builds a briefing with Personal '
+        'items', (tester) async {
+      await seed();
+      // Personal and sooner than the Work one: what a stale source shows.
+      await ReminderRepository(db, ActivityRepository(db)).create(
+        title: 'Water the plants',
+        environment: LifeEnvironment.personal,
+        remindAt: DateTime(2026, 12, 12, 14),
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, overrides: overrides);
+      expect(briefing(tester), contains('Water the plants'));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byKey(const Key('overview-briefing'))),
+      );
+      final built = <(EnvironmentFilter, String)>[];
+      final sub = container.listen(todayBriefingProvider, (_, next) {
+        final b = next.value;
+        if (b != null) {
+          built.add((container.read(environmentFilterProvider), b.spoken));
+        }
+      });
+      addTearDown(sub.close);
+
+      container
+          .read(environmentFilterProvider.notifier)
+          .set(EnvironmentFilter.work);
+      await settleApp(tester);
+
+      final work = [
+        for (final (env, text) in built)
+          if (env == EnvironmentFilter.work) text,
+      ];
+      expect(work, isNotEmpty);
+      for (final text in work) {
+        expect(text, isNot(contains('Water the plants')));
+        expect(text, isNot(contains('Gym')));
+        expect(text, isNot(contains('dentist')));
+      }
+      expect(briefing(tester), contains('Call the bank'));
+    });
+
+    testWidgets('a title with typographic quotes is bold as a whole', (
+      tester,
+    ) async {
+      await repo.create(
+        title: 'The “big” launch”',
+        environment: LifeEnvironment.work,
+        priority: Priority.high,
+        dueAt: today,
+      );
+      await pumpPersonalOs(tester, db: db, dataDir: tmp, overrides: overrides);
+      final bold = <String>[];
+      tester
+          .widget<Text>(find.byKey(const Key('overview-briefing-text')))
+          .textSpan!
+          .visitChildren((span) {
+            if (span is TextSpan &&
+                span.style?.fontWeight == FontWeight.w800 &&
+                span.text != null) {
+              bold.add(span.text!);
+            }
+            return true;
+          });
+      expect(bold, contains('“The “big” launch””'));
+    });
+  });
+}
+
+/// A task repository whose finished-today stream fails the first time.
+class _FailsOnceTaskRepository extends TaskRepository {
+  _FailsOnceTaskRepository(super.db, super.activity);
+
+  var failures = 1;
+
+  @override
+  Stream<List<CompletedTask>> watchCompletedBetween(
+    DateTime start,
+    DateTime end,
+  ) {
+    if (failures > 0) {
+      failures--;
+      return Stream.error(StateError('the database is busy'));
+    }
+    return super.watchCompletedBetween(start, end);
+  }
+}
+
+/// Opens the app without waiting for it to settle (a spinner never does):
+/// real time for drift, then a few frames.
+Future<void> pumpUnsettled(
+  WidgetTester tester, {
+  required AppDatabase db,
+  required Directory dataDir,
+  List<Override> overrides = const [],
+}) async {
+  tester.view.physicalSize = const Size(1440, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
+  final bootstrap = await tester.runAsync(() => BootstrapConfig.load(dataDir));
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        initialSettingsProvider.overrideWithValue(const AppSettings()),
+        bootstrapConfigProvider.overrideWithValue(bootstrap!),
+        appDataDirProvider.overrideWithValue(() async => dataDir),
+        ...overrides,
+      ],
+      child: const PersonalOsApp(),
+    ),
+  );
+  for (var i = 0; i < 4; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+  }
 }

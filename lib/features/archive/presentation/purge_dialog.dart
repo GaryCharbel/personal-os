@@ -52,7 +52,7 @@ class PurgeDialog extends StatelessWidget {
           message: entry.hoverText,
           waitDuration: const Duration(milliseconds: 500),
           child: Text(
-            'Delete “${entry.title}” forever?',
+            'Delete “${entry.heading}” forever?',
             key: const Key('archive-purge-title'),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
