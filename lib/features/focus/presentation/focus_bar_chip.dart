@@ -125,6 +125,12 @@ class _ChipState extends ConsumerState<_Chip> {
             'it',
       _ => 'Focus session$about: open Focus to pause or stop it',
     };
+    // What a screen reader is told the button does: the tooltip is for the eye.
+    final hint = switch (t.phase) {
+      FocusChipPhase.paused => 'Opens Focus, to resume or stop it',
+      FocusChipPhase.overtime => 'Opens Focus, to stop it',
+      _ => 'Opens Focus, to pause or stop it',
+    };
 
     Widget face(bool withTitle) {
       final timeStyle = context.text.labelLarge?.copyWith(
@@ -213,6 +219,7 @@ class _ChipState extends ConsumerState<_Chip> {
                 container: true,
                 button: true,
                 label: t.spoken,
+                hint: hint,
                 child: Material(
                   key: const Key('focus-bar-chip'),
                   // A change of colour (paused, done) fades in, unless

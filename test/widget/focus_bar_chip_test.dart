@@ -441,6 +441,10 @@ void main() {
     );
     final node = tester.getSemantics(find.byKey(chip));
     expect(node.label, isNot(contains(':')));
+    // What it does is said as a hint (the tooltip is only for the eye), and
+    // a screen reader can press it.
+    expect(node.hint, 'Opens Focus, to pause or stop it');
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     expect(node.flagsCollection.isButton, isTrue);
     expect(node.flagsCollection.isLiveRegion, isFalse);
     // A Tab stop: it says it can take the keyboard, and (below) that it has.
