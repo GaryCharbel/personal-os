@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../tasks/application/task_actions.dart';
@@ -1056,7 +1057,7 @@ Future<void> _showDay(
   BuildContext context,
   DateTime day,
   List<CalendarItem> items,
-) => showDialog<void>(
+) => showAppDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
     title: Text(DateFormat('EEEE d MMMM').format(day)),

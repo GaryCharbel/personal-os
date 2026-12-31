@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/attachment_repository.dart';
@@ -1003,7 +1004,7 @@ class _ProjectPicker extends ConsumerWidget {
   }
 
   Future<String?> _createProject(BuildContext context, WidgetRef ref) async {
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
       builder: (dialogContext) => _withAppTheme(
         context,
@@ -1422,7 +1423,7 @@ class _DependenciesEditor extends ConsumerWidget {
 
   Future<void> _add(BuildContext context, List<Task> current) async {
     final actions = TaskActions.of(context);
-    final picked = await showDialog<Task>(
+    final picked = await showAppDialog<Task>(
       context: context,
       builder: (_) => _withAppTheme(
         context,
@@ -1541,7 +1542,7 @@ class _RepeatButton extends ConsumerWidget {
             ? () async {
                 final messenger = ScaffoldMessenger.of(context);
                 final repo = ref.read(taskRepositoryProvider);
-                final result = await showDialog<RepeatResult>(
+                final result = await showAppDialog<RepeatResult>(
                   context: context,
                   builder: (_) => _withAppTheme(
                     context,
@@ -1642,34 +1643,47 @@ class _LinkedNotes extends ConsumerWidget {
                       onTap: () => showNoteEditor(context, note: n),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              n.pinned
-                                  ? Icons.push_pin_rounded
-                                  : Icons.sticky_note_2_outlined,
-                              size: 16,
-                              color: n.pinned ? g.accent : g.textSecondary,
-                            ),
-                            const SizedBox(width: Insets.sm),
-                            Expanded(
-                              child: Text(
-                                noteHeading(n),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.text.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
+                        child: LayoutBuilder(
+                          builder: (context, row) => Row(
+                            children: [
+                              Icon(
+                                n.pinned
+                                    ? Icons.push_pin_rounded
+                                    : Icons.sticky_note_2_outlined,
+                                size: 16,
+                                color: n.pinned ? g.accent : g.textSecondary,
+                              ),
+                              const SizedBox(width: Insets.sm),
+                              Expanded(
+                                child: Text(
+                                  noteHeading(n),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: Insets.sm),
-                            Text(
-                              editedLabel(n, formats, today),
-                              style: context.text.labelSmall?.copyWith(
-                                color: g.textSecondary,
+                              const SizedBox(width: Insets.sm),
+                              // Shown in full unless it would take more than
+                              // half the row (large text): then it shrinks to
+                              // one line, like an event's date below, and the
+                              // title keeps the rest.
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: row.maxWidth / 2,
+                                ),
+                                child: Text(
+                                  editedLabel(n, formats, today),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.labelSmall?.copyWith(
+                                    color: g.textSecondary,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),

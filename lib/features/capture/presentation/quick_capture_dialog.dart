@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart' show InboxItem;
@@ -41,7 +42,7 @@ Future<bool> showQuickCapture(
   // Undo or Open stays: what it offers would be lost).
   Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
   try {
-    final added = await showDialog<bool>(
+    final added = await showAppDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
       builder: (_) => QuickCaptureDialog(initialText: initialText),
@@ -70,7 +71,7 @@ Future<bool> showOrganiseAsTask(BuildContext context, InboxItem item) async {
   if (_openIn[navigator] == true) return false;
   _openIn[navigator] = true;
   try {
-    final left = await showDialog<bool>(
+    final left = await showAppDialog<bool>(
       context: navigator.context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
       builder: (_) =>

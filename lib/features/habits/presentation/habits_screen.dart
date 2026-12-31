@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -384,7 +385,7 @@ class _HabitRow extends ConsumerWidget {
     final counted = countedDays(habit, done);
     if (counted.isNotEmpty) {
       final n = counted.length;
-      final ok = await showDialog<bool>(
+      final ok = await showAppDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           key: const Key('habit-delete-confirm'),

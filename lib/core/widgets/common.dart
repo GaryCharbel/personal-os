@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/enums.dart';
 import '../theme/app_theme.dart';
+import 'app_dialog.dart';
 import 'focus_ring.dart';
 import 'glass.dart';
 
@@ -1502,7 +1503,7 @@ Future<bool> confirmDiscard(
   String title = 'Discard what you typed?',
   String message = 'It hasn’t been saved.',
 }) async {
-  final discard = await showDialog<bool>(
+  final discard = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       key: const Key('discard-prompt'),
@@ -1527,14 +1528,17 @@ Future<bool> confirmDiscard(
 }
 
 /// Confirmation dialog for destructive actions. Returns true when confirmed.
+/// With [focusCancel], Cancel has the focus when it opens instead of the
+/// confirm button, for actions that can't be undone.
 Future<bool> confirmAction(
   BuildContext context, {
   required String title,
   required String message,
   String confirmLabel = 'Delete',
   bool destructive = true,
+  bool focusCancel = false,
 }) async {
-  final result = await showDialog<bool>(
+  final result = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),
@@ -1544,6 +1548,7 @@ Future<bool> confirmAction(
       ),
       actions: [
         TextButton(
+          autofocus: focusCancel,
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
@@ -1551,7 +1556,7 @@ Future<bool> confirmAction(
           style: destructive
               ? FilledButton.styleFrom(backgroundColor: AppPalette.danger)
               : null,
-          autofocus: true,
+          autofocus: !focusCancel,
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(confirmLabel),
         ),

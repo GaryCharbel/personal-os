@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/glass.dart';
 import '../../../data/db/app_database.dart';
@@ -71,9 +72,10 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
         actions.linkGone('event');
         return;
       }
-      // Something else is open on top (an editor being filled in): don't
-      // put another dialog over it. The reminder is on the page behind.
-      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      // Something else is open on top (an editor being filled in, a dialog
+      // included): don't put another dialog over it. The reminder is on
+      // the page behind.
+      if (!isTopRoute(context)) return;
       await showEventEditor(context, event: e);
     }
   }
