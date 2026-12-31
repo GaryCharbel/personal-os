@@ -68,7 +68,11 @@ int? parseMinor(String text, {int decimals = 2}) {
 
 /// [minor] as "1,234.56 USD": thousands separated, [decimals] decimals,
 /// the code after the figure, and a minus sign when it's below zero.
-String formatMinor(int minor, String currency, {int decimals = 2}) {
+String formatMinor(int minor, String currency, {int decimals = 2}) =>
+    '${formatFigure(minor, decimals: decimals)} $currency';
+
+/// [minor] as "1,234.56" (see [formatMinor]) without the currency code.
+String formatFigure(int minor, {int decimals = 2}) {
   final negative = minor < 0;
   final digits = minor.abs().toString().padLeft(decimals + 1, '0');
   final whole = digits.substring(0, digits.length - decimals);
@@ -79,7 +83,7 @@ String formatMinor(int minor, String currency, {int decimals = 2}) {
     grouped.write(whole[i]);
   }
   final figure = decimals == 0 ? '$grouped' : '$grouped.$fraction';
-  return '${negative ? '-' : ''}$figure $currency';
+  return '${negative ? '-' : ''}$figure';
 }
 
 /// A typed amount in [currency]'s minor units (see [parseMinor]).

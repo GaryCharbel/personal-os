@@ -44,6 +44,12 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
   pomodoroMinutes: json['pomodoroMinutes'] == null
       ? 25
       : pomodoroMinutesFromJson(json['pomodoroMinutes']),
+  workdayStartMinutes: json['workdayStartMinutes'] == null
+      ? defaultWorkdayStartMinutes
+      : workdayMinuteFromJson(json['workdayStartMinutes']),
+  workdayEndMinutes: json['workdayEndMinutes'] == null
+      ? defaultWorkdayEndMinutes
+      : workdayMinuteFromJson(json['workdayEndMinutes']),
   aiEnabled: json['aiEnabled'] as bool? ?? false,
   aiModelId: aiModelIdFromJson(json['aiModelId']),
   aiWarnAtCents: json['aiWarnAtCents'] == null
@@ -102,6 +108,8 @@ Map<String, dynamic> _$AppSettingsToJson(_AppSettings instance) =>
       'categoryColors': instance.categoryColors,
       'currency': instance.currency,
       'pomodoroMinutes': instance.pomodoroMinutes,
+      'workdayStartMinutes': instance.workdayStartMinutes,
+      'workdayEndMinutes': instance.workdayEndMinutes,
       'aiEnabled': instance.aiEnabled,
       'aiModelId': instance.aiModelId,
       'aiWarnAtCents': instance.aiWarnAtCents,
