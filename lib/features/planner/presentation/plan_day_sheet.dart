@@ -18,6 +18,7 @@ import '../../tasks/application/task_list.dart';
 import '../application/planner.dart';
 import '../application/planner_actions.dart';
 import 'planner_widgets.dart';
+import 'time_blocks_sheet.dart';
 
 /// Opens "Plan today" for today's date, in the current Work/Personal view:
 /// the intention, and today's list with My Day's suggestions to add or
@@ -468,6 +469,30 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
               icon: const Icon(Icons.undo_rounded),
             ),
           ),
+        if (o.picked.isNotEmpty) ...[
+          const SizedBox(height: Insets.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Tooltip(
+              message: open
+                  ? 'Lay these tasks into your working hours as calendar '
+                        'blocks, to look over before anything is added'
+                  : passed,
+              child: OutlinedButton.icon(
+                key: const Key('plan-time-blocks'),
+                onPressed: open
+                    ? () => showTimeBlocksSheet(
+                        context,
+                        day: widget.day,
+                        environment: widget.environment,
+                      )
+                    : null,
+                icon: const Icon(Icons.view_timeline_rounded, size: 18),
+                label: const Text('Suggest time blocks'),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: Insets.lg),
         PlannerSectionTitle(
           title: [
