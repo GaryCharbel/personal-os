@@ -273,9 +273,7 @@ class _ColumnHeader extends StatelessWidget {
                         style: context.text.labelMedium?.copyWith(
                           fontWeight: FontWeight.w800,
                           height: 1.15,
-                          color: completed
-                              ? AppPalette.success
-                              : g.textSecondary,
+                          color: g.textSecondary,
                         ),
                       ),
                     ),

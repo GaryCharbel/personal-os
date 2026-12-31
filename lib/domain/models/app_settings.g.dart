@@ -51,6 +51,22 @@ _AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => _AppSettings(
       ? defaultWorkdayEndMinutes
       : workdayEndFromJson(json['workdayEndMinutes']),
   aiEnabled: json['aiEnabled'] as bool? ?? false,
+  aiModelId: aiModelIdFromJson(json['aiModelId']),
+  aiWarnAtCents: json['aiWarnAtCents'] == null
+      ? defaultAiWarnAtCents
+      : aiWarnAtCentsFromJson(json['aiWarnAtCents']),
+  aiStopAtCents: json['aiStopAtCents'] == null
+      ? defaultAiStopAtCents
+      : aiStopAtCentsFromJson(json['aiStopAtCents']),
+  aiMaxOutputTokens: json['aiMaxOutputTokens'] == null
+      ? defaultAiMaxOutputTokens
+      : aiMaxOutputTokensFromJson(json['aiMaxOutputTokens']),
+  aiTimeoutSeconds: json['aiTimeoutSeconds'] == null
+      ? defaultAiTimeoutSeconds
+      : aiTimeoutSecondsFromJson(json['aiTimeoutSeconds']),
+  aiPriceOverrides: json['aiPriceOverrides'] == null
+      ? const <String, ModelPrices>{}
+      : aiPriceOverridesFromJson(json['aiPriceOverrides']),
   launchAtStartup: json['launchAtStartup'] as bool? ?? false,
   startMinimized: json['startMinimized'] as bool? ?? false,
   minimizeToTray: json['minimizeToTray'] as bool? ?? true,
@@ -89,6 +105,12 @@ Map<String, dynamic> _$AppSettingsToJson(_AppSettings instance) =>
       'workdayStartMinutes': instance.workdayStartMinutes,
       'workdayEndMinutes': instance.workdayEndMinutes,
       'aiEnabled': instance.aiEnabled,
+      'aiModelId': instance.aiModelId,
+      'aiWarnAtCents': instance.aiWarnAtCents,
+      'aiStopAtCents': instance.aiStopAtCents,
+      'aiMaxOutputTokens': instance.aiMaxOutputTokens,
+      'aiTimeoutSeconds': instance.aiTimeoutSeconds,
+      'aiPriceOverrides': aiPriceOverridesToJson(instance.aiPriceOverrides),
       'launchAtStartup': instance.launchAtStartup,
       'startMinimized': instance.startMinimized,
       'minimizeToTray': instance.minimizeToTray,

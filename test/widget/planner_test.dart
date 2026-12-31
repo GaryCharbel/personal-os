@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/planning_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
+import 'package:personal_os/features/tasks/application/task_list.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -55,6 +57,19 @@ class _Day extends Notifier<DateTime> {
 
 final _day = NotifierProvider<_Day, DateTime>(_Day.new);
 
+/// Watching the neglected tasks fails: that section's error state.
+class _BrokenNeglected extends TaskRepository {
+  _BrokenNeglected(AppDatabase db) : super(db, ActivityRepository(db));
+
+  @override
+  Stream<NeglectedTasks> watchNeglected(
+    DateTime before, {
+    required DateTime tomorrow,
+    LifeEnvironment? environment,
+    int limit = TaskRepository.neglectedLimit,
+  }) => Stream.error(StateError('disk unavailable'));
+}
+
 void main() {
   late AppDatabase db;
   late Directory tmp;
@@ -80,6 +95,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1440, 900),
     PlanningRepository? planning,
+    TaskRepository? taskRepo,
   }) => pumpPersonalOs(
     tester,
     db: db,
@@ -90,6 +106,7 @@ void main() {
       todayProvider.overrideWith((ref) => ref.watch(_day)),
       if (planning != null)
         planningRepositoryProvider.overrideWithValue(planning),
+      if (taskRepo != null) taskRepositoryProvider.overrideWithValue(taskRepo),
     ],
   );
 
@@ -791,5 +808,169 @@ void main() {
     await settleApp(tester);
     expect((await byTitle('Open one')).myDayDate, todayKey);
     expect((await byTitle('Open two')).myDayDate, todayKey);
+  });
+
+  group('not touched in two weeks', () {
+    /// A task last changed on [touched] (update() stamps the real time, so
+    /// it is written straight to the row).
+    Future<String> untouched(
+      String title,
+      DateTime touched, {
+      DateTime? dueAt,
+    }) async {
+      final id = await tasks.create(
+        title: title,
+        environment: LifeEnvironment.work,
+        dueAt: dueAt,
+      );
+      await (db.update(db.tasks)..where((t) => t.id.equals(id))).write(
+        TasksCompanion(updatedAt: Value(touched)),
+      );
+      return id;
+    }
+
+    testWidgets('listed with when each was last changed; Add to today puts '
+        'it on the list and it leaves the section', (tester) async {
+      final old = await untouched('Renew the passport', DateTime(2026, 3, 9));
+      final recent = await untouched('Tidy the desk', DateTime(2026, 3, 20));
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+
+      final row = find.byKey(ValueKey('plan-neglected-$old'));
+      expect(row, findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text('3 weeks ago')),
+        findsOneWidget,
+      );
+      expect(find.byKey(ValueKey('plan-neglected-$recent')), findsNothing);
+      // Nothing is changed by looking.
+      expect((await byTitle('Renew the passport')).myDayDate, isNull);
+
+      await tapKey(tester, 'plan-neglected-add-$old');
+      expect((await byTitle('Renew the passport')).myDayDate, todayKey);
+      expect(find.byKey(ValueKey('plan-picked-$old')), findsOneWidget);
+      expect(find.byKey(ValueKey('plan-neglected-$old')), findsNothing);
+      expect(find.byKey(const Key('plan-neglected-empty')), findsOneWidget);
+      // The keyboard isn't lost with the row: it's on the intention.
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<TextField>()
+            ?.key,
+        const Key('plan-intention'),
+      );
+    });
+
+    testWidgets('a task already suggested is not listed twice', (tester) async {
+      final both = await untouched(
+        'Send the overdue invoice',
+        DateTime(2026, 2, 1),
+        dueAt: DateTime(2026, 3, 20),
+      );
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+      expect(find.byKey(ValueKey('plan-suggestion-$both')), findsOneWidget);
+      expect(find.byKey(ValueKey('plan-neglected-$both')), findsNothing);
+      expect(find.byKey(const Key('plan-neglected-empty')), findsOneWidget);
+    });
+
+    testWidgets('a task due or starting later is not neglected yet', (
+      tester,
+    ) async {
+      final later = await untouched(
+        'Book the dentist',
+        DateTime(2026, 1, 5),
+        dueAt: DateTime(2026, 4, 7),
+      );
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+      expect(find.byKey(ValueKey('plan-neglected-$later')), findsNothing);
+      expect(find.byKey(const Key('plan-neglected-empty')), findsOneWidget);
+    });
+
+    testWidgets('nothing neglected: a short empty state', (tester) async {
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+      expect(find.byKey(const Key('plan-neglected-title')), findsOneWidget);
+      expect(find.byKey(const Key('plan-neglected-empty')), findsOneWidget);
+      expect(find.text('Nothing neglected'), findsOneWidget);
+    });
+
+    testWidgets('Open closes the sheet and shows the task; typed text is '
+        'asked about first', (tester) async {
+      final id = await untouched('Renew the passport', DateTime(2026, 3, 1));
+      await pump(tester);
+      await tapKey(tester, 'day-plan-button');
+      await tester.enterText(
+        find.byKey(const Key('plan-intention')),
+        'Half a thought',
+      );
+      await tapKey(tester, 'plan-neglected-open-$id');
+      expect(find.byKey(const Key('plan-discard')), findsOneWidget);
+      await tapKey(tester, 'planner-keep-editing');
+      expect(find.byKey(const Key('plan-sheet')), findsOneWidget);
+
+      await tapKey(tester, 'plan-neglected-open-$id');
+      await tapKey(tester, 'planner-discard-confirm');
+      expect(find.byKey(const Key('plan-sheet')), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(Scaffold).first),
+      );
+      expect(container.read(selectedTaskProvider), id);
+      // Opening isn't a change.
+      expect(
+        (await byTitle('Renew the passport')).updatedAt,
+        DateTime(2026, 3, 1),
+      );
+    });
+
+    testWidgets('a list that cannot load says so, with Try again', (
+      tester,
+    ) async {
+      await pump(tester, taskRepo: _BrokenNeglected(db));
+      await tapKey(tester, 'day-plan-button');
+      expect(find.byKey(const Key('plan-neglected-error')), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      // The rest of the sheet still works.
+      expect(find.byKey(const Key('plan-picked-empty')), findsOneWidget);
+    });
+
+    testWidgets('fits the smallest window at 2x text: long names, more than '
+        'are listed', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const extra = TaskRepository.neglectedLimit + 4;
+      for (var i = 0; i < extra; i++) {
+        await untouched(
+          'Neglected task number $i with a long title that keeps on going '
+          'well past the edge of the row',
+          DateTime(2025, 10, 1 + i),
+        );
+      }
+      await pump(tester, size: const Size(1100, 700));
+      await tapKey(tester, 'day-plan-button');
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith(
+                'plan-neglected-add-',
+              ),
+        ),
+        findsNWidgets(TaskRepository.neglectedLimit),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('plan-neglected-more')),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('plan-sheet')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('And 4 more not shown'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -19,8 +19,9 @@ abstract final class AppPalette {
   /// [warning] as small text (a link, a note, a label on an amber pill):
   /// amber on the dark theme, darkened on the light one so it keeps 4.5:1
   /// on a card at any glass intensity, on the pill's tint, under the page's
-  /// glows.
-  static const warningTextLight = Color(0xFF765D1E);
+  /// glows. Darkened within [warning]'s own hue (an ochre, not an olive), as
+  /// a pill's label is, so plain amber text and amber pills match.
+  static const warningTextLight = Color(0xFF7B5902);
   static Color warningText({required bool isDark}) =>
       isDark ? warning : warningTextLight;
 
