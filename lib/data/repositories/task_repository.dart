@@ -29,6 +29,11 @@ typedef CompletedTask = ({
   int? actualMinutes,
 });
 
+/// The open tasks nobody has changed for a while (see
+/// [TaskRepository.watchNeglected]): the oldest [tasks], at most the
+/// limit, and how many there are in all ([total]).
+typedef NeglectedTasks = ({List<Task> tasks, int total});
+
 /// What a move to the other side took along (see
 /// [TaskRepository.moveToEnvironment]): the linked calendar [events] and
 /// [notes] that aren't deleted, and how many of those left a project that
@@ -750,6 +755,54 @@ class TaskRepository {
                 (t.myDayDate.isNull() | t.myDayDate.equals(day).not()),
           ))
           .watch();
+
+  /// How many neglected tasks [watchNeglected] lists at most.
+  static const neglectedLimit = 20;
+
+  /// Open tasks (Inbox, To do, In progress or Waiting; not deleted) last
+  /// changed before [before], oldest change first, in one Work/Personal
+  /// view ([environment]; null: both). Lists at most [limit] of them and
+  /// counts them all. Every change to a task moves its `updatedAt`, so a
+  /// task leaves the list as soon as it is touched.
+  Stream<NeglectedTasks> watchNeglected(
+    DateTime before, {
+    LifeEnvironment? environment,
+    int limit = neglectedLimit,
+  }) {
+    Expression<bool> neglected($TasksTable t) {
+      final open =
+          t.deletedAt.isNull() &
+          t.status.isInValues([
+            TaskStatus.inbox,
+            TaskStatus.todo,
+            TaskStatus.inProgress,
+            TaskStatus.waiting,
+          ]) &
+          t.updatedAt.isSmallerThanValue(before);
+      return environment == null
+          ? open
+          : open & t.environment.equalsValue(environment);
+    }
+
+    final count = countAll();
+    final total = _db.selectOnly(_t)
+      ..addColumns([count])
+      ..where(neglected(_t));
+    final list = _db.select(_t)
+      ..where(neglected)
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.updatedAt),
+        (t) => OrderingTerm.asc(t.createdAt),
+        (t) => OrderingTerm.asc(t.id),
+      ])
+      ..limit(limit);
+    // Both read the tasks table only: the count is taken whenever the list
+    // changes, so the two always agree.
+    return list.watch().asyncMap(
+      (tasks) async =>
+          (tasks: tasks, total: (await total.getSingle()).read(count)!),
+    );
+  }
 
   /// Open tasks due in [start]..[end) (not deleted or archived), by due
   /// time: the Overview's "next 7 days".
