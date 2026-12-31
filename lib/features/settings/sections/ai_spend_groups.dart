@@ -719,9 +719,18 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   /// second commit of it (Enter, then leaving the field) isn't sent again.
   T? _sent;
 
-  /// The value whose save just failed. The app may already show it, but
+  /// The value whose save just failed: the field keeps showing it, and
   /// Enter (or leaving the field) sends it again until a save succeeds.
   T? _unsaved;
+
+  /// [current] when [_unsaved] was sent: the stored value the setting went
+  /// back to when its save failed.
+  T? _unsavedOver;
+
+  /// Whether a save is on its way. Meanwhile [current] moves to the value
+  /// sent and, if the save fails, back again: the result decides what the
+  /// field shows, not those moves.
+  bool _saving = false;
 
   static const _notSaved = 'Not saved. Press Enter to try again.';
 
@@ -734,9 +743,16 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   @override
   void didUpdateWidget(_CommitField<T> old) {
     super.didUpdateWidget(old);
-    if (old.current == widget.current) return;
+    if (old.current == widget.current || _saving) return;
+    // The setting went back to the stored value after the failed save:
+    // the field keeps the unsaved value and its mark.
+    if (_unsaved != null && widget.current == _unsavedOver) return;
     _sent = null;
-    if (widget.current != _unsaved) _unsaved = null;
+    if (widget.current != _unsaved) {
+      _unsaved = null;
+      _unsavedOver = null;
+      if (_error == _notSaved) _error = null;
+    }
     // Shows the new value unless the field holds an edit of its own (text
     // that isn't the value it showed before).
     if (!_focus.hasFocus || widget.parse(_controller.text) == old.current) {
@@ -768,17 +784,27 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
     if (value == null || value == _sent) return;
     if (value == widget.current && value != _unsaved) return;
     _sent = value;
-    final saved = await widget.onCommit(value);
+    final over = widget.current;
+    _saving = true;
+    final bool saved;
+    try {
+      saved = await widget.onCommit(value);
+    } finally {
+      _saving = false;
+    }
     if (!mounted) return;
     if (saved) {
       _unsaved = null;
+      _unsavedOver = null;
       return;
     }
-    // The action has shown why; the field says it holds an unsaved value
-    // and lets the next Enter try again.
+    // The action has shown why and put the stored value back in force;
+    // the field keeps the unsaved value, says so, and lets the next Enter
+    // try again.
     setState(() {
       _sent = null;
       _unsaved = value;
+      _unsavedOver = over;
       _error = _notSaved;
     });
   }
