@@ -525,13 +525,46 @@ class ReminderOpenRequests extends Notifier<int> {
 final reminderOpenRequestsProvider =
     NotifierProvider<ReminderOpenRequests, int>(ReminderOpenRequests.new);
 
+/// The payload of the notification saying a focus block is done: a click
+/// on it reports `info:focus`.
+const focusNotificationPayload = 'focus';
+
+/// A click on the "focus block done" notification: bring the app forward
+/// on the Focus page (the shell goes there). Each request bumps the count.
+class FocusOpenRequests extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  /// From a notification, so possibly while the window is hidden or
+  /// minimised: bring it back and let it draw a frame first.
+  Future<void> requestFromOutside() async {
+    try {
+      await ref.read(windowServiceProvider)?.showAndFocus();
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } on Object catch (e) {
+      log.warn('bringing the window forward for focus', e);
+    }
+    if (ref.mounted) state++;
+  }
+}
+
+final focusOpenRequestsProvider = NotifierProvider<FocusOpenRequests, int>(
+  FocusOpenRequests.new,
+);
+
 final reminderSchedulerProvider = Provider<ReminderScheduler>((ref) {
   final scheduler = ReminderScheduler(
     reminders: ref.watch(reminderRepositoryProvider),
     tasks: ref.watch(taskRepositoryProvider),
     notifications: ref.watch(notificationServiceProvider),
     onOpen: (id) => unawaited(
-      ref.read(reminderOpenRequestsProvider.notifier).requestFromOutside(id),
+      id == 'info:$focusNotificationPayload'
+          ? ref.read(focusOpenRequestsProvider.notifier).requestFromOutside()
+          : ref
+                .read(reminderOpenRequestsProvider.notifier)
+                .requestFromOutside(id),
     ),
   );
   ref.onDispose(scheduler.stop);

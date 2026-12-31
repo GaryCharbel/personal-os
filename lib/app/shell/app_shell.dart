@@ -6,10 +6,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/common.dart';
 import '../../core/widgets/glass.dart';
 import '../../features/capture/presentation/quick_capture_dialog.dart';
 import '../../features/focus/application/focus.dart';
 import '../../features/focus/application/focus_actions.dart';
+import '../../features/focus/application/focus_block_end.dart';
 import '../../features/focus/presentation/focus_recovery_dialog.dart';
 import '../../features/palette/application/palette.dart';
 import '../../features/palette/presentation/command_palette.dart';
@@ -129,6 +131,17 @@ class AppShell extends ConsumerWidget {
     // Stamps a running focus session as alive, on every page and while the
     // window is in the tray.
     ref.listen(focusHeartbeatProvider, (_, _) {});
+    // A focus block reaching its length: a notification (from the
+    // provider) and, here, the same words as a toast, once.
+    ref.listen(focusBlockEndProvider, (_, _) {});
+    ref.listen(focusBlockAnnouncementsProvider, (_, done) {
+      if (done == null) return;
+      Toast.successOn(ScaffoldMessenger.of(context), done.message, long: true);
+    });
+    // A click on that notification: the Focus page.
+    ref.listen(focusOpenRequestsProvider, (_, _) {
+      GoRouter.of(context).go('/focus');
+    });
     // A focus session left open by a quit or a crash: ask what to do with
     // it (read once, at launch).
     ref.listen(focusRecoveryProvider, (_, next) {
