@@ -8,9 +8,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/inbox_repository.dart';
+import 'package:personal_os/domain/services/chat_request.dart';
+import 'package:personal_os/services/ai/anthropic_client.dart';
 import 'package:personal_os/services/log_redaction.dart';
 import 'package:personal_os/services/logger.dart';
 
+import '../helpers/fake_ai_http.dart';
 import '../helpers/test_db.dart';
 
 void main() {
@@ -244,5 +247,60 @@ void main() {
     expect(entry['details'], '<text omitted, ${typed.length} chars>');
     expect(lines.single, isNot(contains('Alex')));
     expect(lines.single, isNot(contains('quoted')));
+  });
+
+  group('a streamed message to JARVIS', () {
+    /// Made up: it looks nothing like a real key.
+    const key = 'sample-key-not-real-0001';
+    const asked = 'Plan the Website relaunch with Alex Doe';
+    const answered = 'Start with the sample homepage';
+    const request = ChatRequest(
+      model: 'sample-model',
+      system: 'Address the user as Alex Doe.',
+      turns: [ChatTurn(ChatRole.user, asked)],
+      maxTokens: 500,
+    );
+
+    Future<void> stream(FakeAiHttp api) =>
+        AnthropicClient(api.client).streamMessage(key, request).drain<void>();
+
+    test('logs the status, the model and token counts, never the text or '
+        'the key', () async {
+      final api = FakeAiHttp();
+      final sse = api.stream();
+      final done = stream(api);
+      await Future<void>.delayed(Duration.zero);
+      sse
+        ..start(input: 40, cacheRead: 5, cacheWrite: 6)
+        ..text(answered)
+        ..finish(output: 33);
+      await done;
+      final text = await written();
+      final line = text
+          .split('\n')
+          .firstWhere((l) => l.contains('"ai message"'));
+      final entry = jsonDecode(line) as Map<String, Object?>;
+      expect(entry['status'], 200);
+      expect(entry['result'], 'end_turn');
+      expect(entry['model'], 'sample-model');
+      expect(entry['inputTokens'], 40);
+      expect(entry['outputTokens'], 33);
+      expect(entry['cacheReadTokens'], 5);
+      expect(entry['cacheWriteTokens'], 6);
+      for (final secret in [key, 'Alex', 'Website relaunch', 'homepage']) {
+        expect(text, isNot(contains(secret)), reason: secret);
+      }
+    });
+
+    test('a failure logs its kind only', () async {
+      final api = FakeAiHttp()..error(402, 'billing_error');
+      await stream(api);
+      final text = await written();
+      expect(text, contains('"result":"billing"'));
+      expect(text, contains('"status":402'));
+      expect(text, isNot(contains('Sample error message')));
+      expect(text, isNot(contains(key)));
+      expect(text, isNot(contains('Alex')));
+    });
   });
 }
