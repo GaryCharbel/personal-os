@@ -324,11 +324,17 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
             allDay: true,
           ),
         if (blocks == 0)
-          const EmptyState(
-            key: Key('blocks-none'),
+          EmptyState(
+            key: const Key('blocks-none'),
             compact: true,
-            icon: Icons.event_busy_rounded,
-            title: 'Nothing can be placed today',
+            icon: _allBlocked(p)
+                ? Icons.event_available_rounded
+                : Icons.event_busy_rounded,
+            title: _allBlocked(p)
+                ? 'Every task is on the calendar already'
+                : p.leftOut.any((l) => l.reason == LeftOutReason.workdayOver)
+                ? 'Your workday is over'
+                : 'Nothing can be placed today',
           ),
         for (final e in p.day)
           switch (e) {
@@ -382,6 +388,11 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
       ],
     );
   }
+
+  /// Whether every planned task already has an event that day.
+  static bool _allBlocked(TimeBlockPlan p) =>
+      p.leftOut.isNotEmpty &&
+      p.leftOut.every((l) => l.reason == LeftOutReason.alreadyOnCalendar);
 
   DateTime _wall(int minutes) => DateTime(
     widget.day.year,
@@ -578,19 +589,23 @@ class _EventRow extends ConsumerWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
-              Insets.md,
+              Insets.xs,
               Insets.sm,
               Insets.md,
               Insets.sm,
             ),
             child: Row(
               children: [
-                Icon(
-                  allDay ? Icons.today_rounded : Icons.event_rounded,
-                  size: 20,
-                  color: g.textSecondary,
+                // As wide as a block's tick, so the times line up.
+                SizedBox(
+                  width: kMinInteractiveDimension,
+                  child: Icon(
+                    allDay ? Icons.today_rounded : Icons.event_rounded,
+                    size: 20,
+                    color: g.textSecondary,
+                  ),
                 ),
-                const SizedBox(width: Insets.md),
+                const SizedBox(width: Insets.xs),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

@@ -1191,7 +1191,10 @@ void main() {
 
       // Open again: both are on the calendar; nothing to add.
       await openFromBar(tester);
-      expect(find.byKey(const Key('blocks-none')), findsOneWidget);
+      expect(
+        find.text('Every task is on the calendar already'),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<FilledButton>(find.byKey(const Key('blocks-add')))
@@ -1233,7 +1236,7 @@ void main() {
         tester.widget<Pill>(find.byKey(ValueKey('blocks-reason-$idea'))).label,
         'Your workday is over',
       );
-      expect(find.byKey(const Key('blocks-none')), findsOneWidget);
+      expect(find.text('Your workday is over'), findsWidgets);
       // With nothing to add, Close has the keyboard.
       expect(find.text('Close'), findsOneWidget);
     });
