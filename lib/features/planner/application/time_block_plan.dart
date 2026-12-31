@@ -17,7 +17,10 @@ enum LeftOutReason {
   longerThanAnyGap,
 
   /// The working hours are over for today.
-  workdayOver;
+  workdayOver,
+
+  /// The task is Waiting: it is on someone else, so it gets no time.
+  waiting;
 
   /// The reason in words, for the sheet.
   String get label => switch (this) {
@@ -25,6 +28,7 @@ enum LeftOutReason {
     noRoomLeft => 'No room left today',
     longerThanAnyGap => 'Longer than any free gap today',
     workdayOver => 'Your workday is over',
+    waiting => 'Waiting on someone',
   };
 }
 
@@ -69,6 +73,9 @@ class LeftOut {
   final int? minutes;
 }
 
+/// What an event of the other side is called in the sheet.
+const busyTitle = 'Busy';
+
 /// What the time blocks sheet shows for one day.
 class TimeBlockPlan {
   const TimeBlockPlan({
@@ -77,7 +84,9 @@ class TimeBlockPlan {
     required this.leftOut,
     required this.conflicts,
     required this.planned,
+    required this.done,
     required this.hours,
+    this.side,
   });
 
   /// The suggested blocks and the timed events inside the working hours,
@@ -93,11 +102,30 @@ class TimeBlockPlan {
   /// Events that overlap each other inside the working hours, from now on.
   final List<BusyConflict> conflicts;
 
-  /// How many open tasks are planned for the day.
+  /// How many open tasks are planned for the day (Waiting ones too).
   final int planned;
+
+  /// How many tasks on the day's list are done already.
+  final int done;
+
+  /// The Work/Personal view the plan is for (null: both).
+  final LifeEnvironment? side;
 
   /// The working hours used (minutes from midnight).
   final ({int start, int end}) hours;
+
+  /// Whether every planned task is Waiting, so none gets a block.
+  bool get onlyWaiting =>
+      planned > 0 &&
+      leftOut.length == planned &&
+      leftOut.every((l) => l.reason == LeftOutReason.waiting);
+
+  /// Whether [e] is on the other side than the one viewed: it shows only
+  /// as busy time, never its title (the two sides are kept apart).
+  bool hides(Event e) => side != null && e.environment != side;
+
+  /// [e]'s title as the sheet may show it: "Busy" for [hides].
+  String titleOf(Event e) => hides(e) ? busyTitle : e.title;
 
   /// The suggested blocks, in time order.
   List<SuggestedBlock> get blocks => [
@@ -115,7 +143,11 @@ class TimeBlockPlan {
 /// it is left out as [LeftOutReason.alreadyOnCalendar] (its event is busy
 /// like any other), so approving twice never doubles a block. A task the
 /// scheduler finds no room for once [now] is past the end of the working
-/// hours is left out as [LeftOutReason.workdayOver]. The scheduler's
+/// hours is left out as [LeftOutReason.workdayOver]. A Waiting task is on
+/// someone else: it gets no block and takes no time
+/// ([LeftOutReason.waiting]). With a [side] (the Work/Personal view), the
+/// other side's events stay busy time but lose their titles ("Busy"), in
+/// the overlaps too. The scheduler's
 /// conflicts are cut to the working hours from [now] on; the ones outside
 /// are dropped. Takes [day] and [now], never the clock; [local] builds
 /// wall-clock times (tests pass a fake time zone). Pure.
@@ -126,6 +158,7 @@ TimeBlockPlan planTimeBlocks({
   required DateTime now,
   required int workStart,
   required int workEnd,
+  LifeEnvironment? side,
   WallClock local = DateTime.new,
 }) {
   final hours = workdayHours(workStart, workEnd);
@@ -141,9 +174,10 @@ TimeBlockPlan planTimeBlocks({
         t,
   ];
   final linked = {for (final o in events) ?o.event.taskId};
+  bool waiting(Task t) => t.status == TaskStatus.waiting;
   final toPlace = [
     for (final t in open)
-      if (!linked.contains(t.id)) t,
+      if (!linked.contains(t.id) && !waiting(t)) t,
   ];
 
   final result = suggestBlocks(
@@ -161,7 +195,9 @@ TimeBlockPlan planTimeBlocks({
       for (final o in events)
         BusyInterval(
           id: '${o.event.id}@${o.start.toIso8601String()}',
-          title: o.event.title,
+          title: side != null && o.event.environment != side
+              ? busyTitle
+              : o.event.title,
           start: o.start,
           end: o.end,
           allDay: o.event.allDay,
@@ -192,6 +228,8 @@ TimeBlockPlan planTimeBlocks({
     for (final t in open)
       if (linked.contains(t.id))
         LeftOut(t, LeftOutReason.alreadyOnCalendar)
+      else if (waiting(t))
+        LeftOut(t, LeftOutReason.waiting)
       else
         ?unplaced[t.id],
   ];
@@ -233,6 +271,41 @@ TimeBlockPlan planTimeBlocks({
     leftOut: leftOut,
     conflicts: conflicts,
     planned: open.length,
+    done: [
+      for (final t in planned)
+        if (t.deletedAt == null && t.status == TaskStatus.completed) t,
+    ].length,
     hours: hours,
+    side: side,
   );
+}
+
+/// What adding time blocks says: how many were [added], and when some
+/// ticked ones were left out, how many and why ([alreadyOnCalendar]: their
+/// task has an event today already; [gone]: their task was deleted
+/// meanwhile). Never a bare smaller number. Pure.
+String blocksAddedMessage({
+  required int added,
+  int alreadyOnCalendar = 0,
+  int gone = 0,
+}) {
+  final left = alreadyOnCalendar + gone;
+  if (left == 0) {
+    return 'Added $added time ${added == 1 ? 'block' : 'blocks'} to the '
+        'calendar.';
+  }
+  final one = left == 1;
+  final why = gone == 0
+      ? (one
+            ? 'its task is already on the calendar today'
+            : 'their tasks are already on the calendar today')
+      : alreadyOnCalendar == 0
+      ? (one
+            ? 'its task was deleted meanwhile'
+            : 'their tasks were deleted meanwhile')
+      : '$alreadyOnCalendar ${alreadyOnCalendar == 1 ? 'is' : 'are'} already '
+            'on the calendar today, $gone ${gone == 1 ? 'was' : 'were'} '
+            'deleted meanwhile';
+  final start = added == 0 ? 'Nothing added.' : 'Added $added.';
+  return '$start $left ${one ? 'was' : 'were'} left out: $why.';
 }

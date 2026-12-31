@@ -259,19 +259,21 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
               onPressed: _leave,
               child: Text(nothingToAdd ? 'Close' : 'Cancel'),
             ),
-            Tooltip(
-              message: ticked == 0
-                  ? 'Tick at least one block to add'
-                  : 'Add the ticked blocks to the calendar (Enter)',
-              child: FilledButton.icon(
-                key: const Key('blocks-add'),
-                onPressed: _saving || ticked == 0 ? null : _add,
-                icon: const Icon(Icons.event_available_rounded, size: 18),
-                label: Text(
-                  ticked == 0 ? 'Add to calendar' : 'Add $ticked to calendar',
+            // Not offered while there is nothing that could be added.
+            if (!nothingToAdd)
+              Tooltip(
+                message: ticked == 0
+                    ? 'Tick at least one block to add'
+                    : 'Add the ticked blocks to the calendar (Enter)',
+                child: FilledButton.icon(
+                  key: const Key('blocks-add'),
+                  onPressed: _saving || ticked == 0 ? null : _add,
+                  icon: const Icon(Icons.event_available_rounded, size: 18),
+                  label: Text(
+                    ticked == 0 ? 'Add to calendar' : 'Add $ticked to calendar',
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -279,6 +281,14 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
   }
 
   Widget _body(BuildContext context, TimeBlockPlan p, DateFormats formats) {
+    if (p.planned == 0 && p.done > 0) {
+      return const EmptyState(
+        key: Key('blocks-all-done'),
+        compact: true,
+        icon: Icons.check_circle_outline_rounded,
+        title: 'Everything on today’s list is done.',
+      );
+    }
     if (p.planned == 0) {
       return const EmptyState(
         key: Key('blocks-no-tasks'),
@@ -321,6 +331,8 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
           _EventRow(
             key: ValueKey('blocks-allday-${o.event.id}'),
             occurrence: o,
+            title: p.titleOf(o.event),
+            hidden: p.hides(o.event),
             allDay: true,
           ),
         if (blocks == 0)
@@ -329,9 +341,13 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
             compact: true,
             icon: _allBlocked(p)
                 ? Icons.event_available_rounded
+                : p.onlyWaiting
+                ? Icons.hourglass_empty_rounded
                 : Icons.event_busy_rounded,
             title: _allBlocked(p)
                 ? 'Every task is on the calendar already'
+                : p.onlyWaiting
+                ? 'Today’s tasks are all waiting on someone'
                 : p.leftOut.any((l) => l.reason == LeftOutReason.workdayOver)
                 ? 'Your workday is over'
                 : 'Nothing can be placed today',
@@ -353,6 +369,8 @@ class _TimeBlocksSheetState extends ConsumerState<TimeBlocksSheet> {
                 '${occurrence.start.millisecondsSinceEpoch}',
               ),
               occurrence: occurrence,
+              title: p.titleOf(occurrence.event),
+              hidden: p.hides(occurrence.event),
             ),
           },
         if (p.leftOut.isNotEmpty) ...[
@@ -558,8 +576,19 @@ class _BlockRowState extends ConsumerState<_BlockRow> {
 
 /// An event already on the calendar, between the blocks: greyed, fixed.
 class _EventRow extends ConsumerWidget {
-  const _EventRow({super.key, required this.occurrence, this.allDay = false});
+  const _EventRow({
+    super.key,
+    required this.occurrence,
+    required this.title,
+    required this.hidden,
+    this.allDay = false,
+  });
   final EventOccurrence occurrence;
+
+  /// What it's called here: its title, or "Busy" when it is on the other
+  /// side than the one viewed ([hidden]).
+  final String title;
+  final bool hidden;
   final bool allDay;
 
   @override
@@ -571,10 +600,10 @@ class _EventRow extends ConsumerWidget {
         ? 'All day'
         : _range(f, occurrence.start, occurrence.end);
     final sentence = allDay
-        ? 'All day, ${e.title}, on your calendar; it takes no time from '
+        ? 'All day, $title, on your calendar; it takes no time from '
               'the blocks.'
         : '${f.time(occurrence.start)} to ${f.time(occurrence.end)}, '
-              '${e.title}, already on your calendar.';
+              '$title, already on your calendar.';
     return Padding(
       padding: const EdgeInsets.only(bottom: Insets.xs),
       child: Semantics(
@@ -619,9 +648,9 @@ class _EventRow extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Tooltip(
-                        message: e.title,
+                        message: title,
                         child: Text(
-                          e.title,
+                          title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: context.text.bodyMedium?.copyWith(
@@ -635,7 +664,8 @@ class _EventRow extends ConsumerWidget {
                 ),
                 const SizedBox(width: Insets.sm),
                 Pill(
-                  label: e.category == EventRepository.timeBlockCategory
+                  label:
+                      !hidden && e.category == EventRepository.timeBlockCategory
                       ? 'Time block'
                       : 'On the calendar',
                   icon: Icons.lock_outline_rounded,

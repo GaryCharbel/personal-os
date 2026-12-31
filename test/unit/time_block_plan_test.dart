@@ -40,13 +40,14 @@ void main() {
     DateTime end, {
     bool allDay = false,
     String? taskId,
+    LifeEnvironment environment = LifeEnvironment.work,
   }) {
     n++;
     final e = Event(
       id: 'e$n',
       title: title,
       description: '',
-      environment: LifeEnvironment.work,
+      environment: environment,
       location: '',
       startAt: start,
       endAt: end,
@@ -64,6 +65,7 @@ void main() {
     DateTime? now,
     int start = 9 * 60,
     int end = 18 * 60,
+    LifeEnvironment? side,
   }) => planTimeBlocks(
     planned: planned,
     events: events,
@@ -71,6 +73,7 @@ void main() {
     now: now ?? at(8),
     workStart: start,
     workEnd: end,
+    side: side,
   );
 
   String describe(DayPlanEntry e) => switch (e) {
@@ -207,5 +210,177 @@ void main() {
   test('blocks follow now, rounded up to the next five minutes', () {
     final p = plan([task('Draft', estimate: 30)], now: at(10, 2));
     expect(p.blocks.single.start, at(10, 5));
+  });
+  test('a Waiting task gets no block and takes no time', () {
+    final waiting = task(
+      'Hear back from Alex Doe',
+      estimate: 60,
+      status: TaskStatus.waiting,
+    );
+    final draft = task('Draft the timeline', estimate: 30);
+    final p = plan([waiting, draft]);
+    expect(p.blocks.map((b) => b.task.id), [draft.id]);
+    expect(p.blocks.single.start, at(9));
+    expect(p.leftOut.single.task.id, waiting.id);
+    expect(p.leftOut.single.reason, LeftOutReason.waiting);
+    expect(LeftOutReason.waiting.label, 'Waiting on someone');
+    expect(p.onlyWaiting, isFalse);
+  });
+
+  test('only Waiting tasks planned: the plan says so', () {
+    final p = plan([task('Hear back', status: TaskStatus.waiting)]);
+    expect(p.onlyWaiting, isTrue);
+    expect(p.blocks, isEmpty);
+  });
+
+  test('everything on the list done: counted apart from nothing planned', () {
+    final p = plan([
+      task('Done one', status: TaskStatus.completed),
+      task('Done two', status: TaskStatus.completed),
+    ]);
+    expect(p.planned, 0);
+    expect(p.done, 2);
+    expect(plan([]).done, 0);
+  });
+
+  test('an all-day event linked to a task counts as already on the '
+      'calendar', () {
+    final t = task('Prepare the offsite', estimate: 60);
+    final p = plan(
+      [t],
+      events: [
+        event(
+          'Offsite prep',
+          day,
+          DateTime(2026, 4, 1),
+          allDay: true,
+          taskId: t.id,
+        ),
+      ],
+    );
+    expect(p.blocks, isEmpty);
+    expect(p.leftOut.single.reason, LeftOutReason.alreadyOnCalendar);
+  });
+
+  group('the other side’s events', () {
+    const personal = LifeEnvironment.personal;
+
+    test('in the Work view a Personal event is just busy: no title', () {
+      final p = plan(
+        [task('Draft', estimate: 30)],
+        side: LifeEnvironment.work,
+        events: [
+          event('Doctor', at(9), at(10), environment: personal),
+          event('Standup', at(10), at(10, 30)),
+          event('Dentist', at(10, 15), at(11), environment: personal),
+          event(
+            'Birthday',
+            day,
+            DateTime(2026, 4, 1),
+            allDay: true,
+            environment: personal,
+          ),
+        ],
+      );
+      final shown = [
+        for (final e in p.day.whereType<EventEntry>())
+          p.titleOf(e.occurrence.event),
+      ];
+      expect(shown, ['Busy', 'Standup', 'Busy']);
+      expect(p.titleOf(p.allDay.single.event), 'Busy');
+      expect(p.hides(p.allDay.single.event), isTrue);
+      // The overlap note doesn't name it either.
+      final c = p.conflicts.single;
+      expect({c.first.title, c.second.title}, {'Standup', 'Busy'});
+      // Still busy time: the block goes after them.
+      expect(p.blocks.single.start, at(11));
+    });
+
+    test('the All view shows every title', () {
+      final p = plan(
+        [],
+        events: [event('Doctor', at(9), at(10), environment: personal)],
+      );
+      final e = p.day.whereType<EventEntry>().single.occurrence.event;
+      expect(p.hides(e), isFalse);
+      expect(p.titleOf(e), 'Doctor');
+    });
+  });
+
+  test('a clock-change day: blocks are real minutes, in wall-clock time', () {
+    // A fake zone at UTC+1 whose clocks go forward to UTC+2 at 12:00 on
+    // 29 March 2026, whatever the machine's zone.
+    DateTime zone(int y, int mo, int d, [int h = 0, int mi = 0, int s = 0]) {
+      final wall = DateTime.utc(y, mo, d, h, mi, s);
+      final change = DateTime.utc(2026, 3, 29, 11);
+      final before = wall.subtract(const Duration(hours: 1));
+      if (before.isBefore(change)) return before;
+      final after = wall.subtract(const Duration(hours: 2));
+      return after.isBefore(change) ? before : after;
+    }
+
+    String wall(DateTime t) {
+      final w = t.add(
+        Duration(hours: t.isBefore(DateTime.utc(2026, 3, 29, 11)) ? 1 : 2),
+      );
+      return '${w.hour}:${w.minute.toString().padLeft(2, '0')}';
+    }
+
+    final a = task('Morning', estimate: 240);
+    final b = task('Afternoon', estimate: 240);
+    final c = task('One more', estimate: 5);
+    final p = planTimeBlocks(
+      planned: [a, b, c],
+      events: const [],
+      day: DateTime(2026, 3, 29),
+      now: zone(2026, 3, 29, 8),
+      workStart: 9 * 60,
+      workEnd: 18 * 60,
+      local: zone,
+    );
+    // 09:00 to 18:00 on the wall holds 8 real hours that day.
+    expect(
+      [for (final x in p.blocks) '${wall(x.start)}-${wall(x.end)}'],
+      ['9:00-14:00', '14:00-18:00'],
+    );
+    expect(p.leftOut.single.task.id, c.id);
+    expect(p.leftOut.single.reason, LeftOutReason.noRoomLeft);
+  });
+
+  group('what adding says', () {
+    test('all added', () {
+      expect(
+        blocksAddedMessage(added: 3),
+        'Added 3 time blocks to the calendar.',
+      );
+      expect(
+        blocksAddedMessage(added: 1),
+        'Added 1 time block to the calendar.',
+      );
+    });
+
+    test('some left out: how many and why', () {
+      expect(
+        blocksAddedMessage(added: 2, alreadyOnCalendar: 1),
+        'Added 2. 1 was left out: its task is already on the calendar today.',
+      );
+      expect(
+        blocksAddedMessage(added: 1, gone: 2),
+        'Added 1. 2 were left out: their tasks were deleted meanwhile.',
+      );
+      expect(
+        blocksAddedMessage(added: 1, alreadyOnCalendar: 1, gone: 1),
+        'Added 1. 2 were left out: 1 is already on the calendar today, 1 '
+        'was deleted meanwhile.',
+      );
+    });
+
+    test('none added', () {
+      expect(
+        blocksAddedMessage(added: 0, alreadyOnCalendar: 2),
+        'Nothing added. 2 were left out: their tasks are already on the '
+        'calendar today.',
+      );
+    });
   });
 }

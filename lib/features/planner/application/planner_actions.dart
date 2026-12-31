@@ -111,6 +111,7 @@ final timeBlockPlanProvider = Provider.autoDispose
           // Read through workdayHours inside: stored values may be invalid.
           workStart: hours.start,
           workEnd: hours.end,
+          side: key.environment,
         ),
       );
     });
@@ -265,6 +266,7 @@ class PlannerActions {
   /// event that day gets no second one. Says how many were added, with
   /// Undo. True when the sheet can close (also when nothing was new).
   Future<bool> addTimeBlocks(List<SuggestedBlock> blocks, DateTime day) async {
+    var already = 0, gone = 0;
     final made = await _guard(
       'add the time blocks to the calendar',
       () => _events.createBlocks(
@@ -278,21 +280,25 @@ class PlannerActions {
             ),
         ],
         skipLinkedIn: (from: day, to: addCalendarDays(day, 1)),
+        onSkipped: (_, why) => switch (why) {
+          BlockSkip.alreadyOnCalendar => already++,
+          BlockSkip.taskGone => gone++,
+        },
       ),
     );
     if (made == null) return false;
+    final message = blocksAddedMessage(
+      added: made.length,
+      alreadyOnCalendar: already,
+      gone: gone,
+    );
     if (made.isEmpty) {
-      Toast.successOn(
-        _messenger,
-        'Nothing added: those tasks are already on the calendar that day, '
-        'or were deleted meanwhile.',
-      );
+      Toast.successOn(_messenger, message);
       return true;
     }
-    final n = made.length;
     Toast.successOn(
       _messenger,
-      'Added $n time ${n == 1 ? 'block' : 'blocks'} to the calendar.',
+      message,
       undo: true,
       action: SnackBarAction(
         label: 'Undo',

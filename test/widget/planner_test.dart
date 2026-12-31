@@ -1021,11 +1021,13 @@ void main() {
       int? estimate,
       Priority priority = Priority.none,
       LifeEnvironment environment = LifeEnvironment.work,
+      TaskStatus status = TaskStatus.todo,
     }) => tasks.create(
       title: title,
       environment: environment,
       estimatedMinutes: estimate,
       priority: priority,
+      status: status,
       myDayDate: todayKey,
     );
 
@@ -1195,12 +1197,8 @@ void main() {
         find.text('Every task is on the calendar already'),
         findsOneWidget,
       );
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const Key('blocks-add')))
-            .onPressed,
-        isNull,
-      );
+      // Nothing could be added: Add isn't offered.
+      expect(find.byKey(const Key('blocks-add')), findsNothing);
       await press(tester, LogicalKeyboardKey.enter);
       expect(await saved(), hasLength(2));
     });
@@ -1344,5 +1342,135 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+    testWidgets('a task with yesterday’s block gets today’s, and the toast '
+        'counts it', (tester) async {
+      final carried = await planned(
+        'Carried over from yesterday',
+        estimate: 60,
+      );
+      final fresh = await planned('Water the plants');
+      await events.create(
+        title: 'Carried over from yesterday',
+        environment: LifeEnvironment.work,
+        startAt: DateTime(2026, 3, 30, 9),
+        endAt: DateTime(2026, 3, 30, 10),
+        taskId: carried,
+      );
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(find.byKey(ValueKey('blocks-block-$carried')), findsOneWidget);
+      await tapKey(tester, 'blocks-add');
+      expect(find.text('Added 2 time blocks to the calendar.'), findsOneWidget);
+      final today = (await saved()).where(
+        (e) => e.startAt.isAfter(DateTime(2026, 3, 31)),
+      );
+      expect(today.map((e) => e.taskId), unorderedEquals([carried, fresh]));
+    });
+
+    testWidgets('in the Work view a Personal event is just “Busy”; the All '
+        'view names it', (tester) async {
+      await planned('Draft the timeline', estimate: 30);
+      await events.create(
+        title: 'Doctor appointment',
+        environment: LifeEnvironment.personal,
+        startAt: at(9),
+        endAt: at(10),
+      );
+      await events.create(
+        title: 'Standup',
+        environment: LifeEnvironment.work,
+        startAt: at(9, 30),
+        endAt: at(10, 30),
+      );
+      await pumpAt(
+        tester,
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await openFromBar(tester);
+      final sheet = find.byKey(const Key('blocks-sheet'));
+      expect(
+        find.descendant(of: sheet, matching: find.textContaining('Doctor')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.text('Busy')),
+        findsOneWidget,
+      );
+      expect(find.text('Standup'), findsOneWidget);
+      // The overlap note and the screen reader don't name it either.
+      expect(
+        find.text('“Busy” and “Standup” overlap 9:30 AM – 10:00 AM'),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(RegExp('Doctor')), findsNothing);
+      expect(
+        find.bySemanticsLabel(
+          '9:00 AM to 10:00 AM, Busy, already on your '
+          'calendar.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the All view shows the other side’s title', (tester) async {
+      await planned('Draft the timeline', estimate: 30);
+      await events.create(
+        title: 'Doctor appointment',
+        environment: LifeEnvironment.personal,
+        startAt: at(9),
+        endAt: at(10),
+      );
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(find.text('Doctor appointment'), findsOneWidget);
+    });
+
+    testWidgets('everything on today’s list done: its own state, no Add', (
+      tester,
+    ) async {
+      await planned('Done already', status: TaskStatus.completed);
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(find.byKey(const Key('blocks-all-done')), findsOneWidget);
+      expect(find.text('Everything on today’s list is done.'), findsOneWidget);
+      expect(find.text('Pick today’s tasks first'), findsNothing);
+      expect(find.byKey(const Key('blocks-add')), findsNothing);
+      expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('a Waiting task gets no block: “Waiting on someone”', (
+      tester,
+    ) async {
+      final waiting = await planned(
+        'Hear back from Alex Doe',
+        estimate: 60,
+        status: TaskStatus.waiting,
+      );
+      final draft = await planned('Draft the timeline', estimate: 30);
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(find.byKey(ValueKey('blocks-block-$waiting')), findsNothing);
+      expect(find.byKey(ValueKey('blocks-block-$draft')), findsOneWidget);
+      expect(find.text('9:00 AM – 9:30 AM'), findsOneWidget);
+      expect(
+        tester
+            .widget<Pill>(find.byKey(ValueKey('blocks-reason-$waiting')))
+            .label,
+        'Waiting on someone',
+      );
+    });
+
+    testWidgets('only Waiting tasks: the sheet says so and offers no Add', (
+      tester,
+    ) async {
+      await planned('Hear back from Alex Doe', status: TaskStatus.waiting);
+      await pumpAt(tester);
+      await openFromBar(tester);
+      expect(
+        find.text('Today’s tasks are all waiting on someone'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('blocks-add')), findsNothing);
+    });
   });
 }
