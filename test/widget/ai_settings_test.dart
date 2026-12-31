@@ -211,8 +211,9 @@ void main() {
     expect(store.value, sampleKey);
     expect(
       find.text(
-        'The system keyring is locked or not running, so the key was not '
-        'saved. Unlock it, then try again.',
+        "The system keyring is locked or not running, so the app couldn't "
+        'check for a saved key and the new key was not saved. Unlock it, '
+        'then try again.',
       ),
       findsOneWidget,
     );

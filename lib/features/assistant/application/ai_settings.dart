@@ -27,17 +27,25 @@ final secretStoreProvider = Provider<SecretStore>(
 );
 
 /// [error] from the key store while doing [action] on [platform], as an
-/// actionable message. Errors that aren't a [SecretStoreException] count
-/// as unknown.
+/// actionable message: for the step that failed when the error names one
+/// (a save that failed while checking for a saved key). Errors that aren't
+/// a [SecretStoreException] count as unknown.
 String keyStoreErrorMessage(
   Object error, {
   required KeyStorePlatform platform,
   required KeyStoreAction action,
-}) => keyStoreMessage(
-  error is SecretStoreException ? error.failure : KeyStoreFailure.unknown,
-  platform: platform,
-  action: action,
-);
+}) => switch (error) {
+  SecretStoreException(:final failure, action: final step) => keyStoreMessage(
+    failure,
+    platform: platform,
+    action: step ?? action,
+  ),
+  _ => keyStoreMessage(
+    KeyStoreFailure.unknown,
+    platform: platform,
+    action: action,
+  ),
+};
 
 /// The HTTP client every request to Anthropic goes through. Tests override
 /// it with a fake that fails on any request they didn't expect.

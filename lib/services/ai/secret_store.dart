@@ -21,13 +21,19 @@ abstract class SecretStore {
   /// was saved, or the key already saved (and nothing was written). A
   /// saved key the store had to clear because it couldn't be read (Windows
   /// deletes a file it can't decrypt) counts as none; any other failure to
-  /// check is thrown, with nothing written.
+  /// check is thrown, with nothing written, as a [SecretStoreException]
+  /// whose action is [KeyStoreAction.checkBeforeSave].
   Future<String?> saveIfAbsent(String key) async {
     String? existing;
     try {
       existing = await read();
     } on SecretStoreException catch (e) {
-      if (!e.failure.clearsEntry) rethrow;
+      if (!e.failure.clearsEntry) {
+        throw SecretStoreException(
+          e.failure,
+          action: KeyStoreAction.checkBeforeSave,
+        );
+      }
       existing = null;
     }
     if (existing != null && existing.isNotEmpty) return existing;
@@ -46,12 +52,19 @@ abstract class SecretStore {
 /// A key-store failure, reduced to its kind before anything else sees it:
 /// it carries no plugin text and no key material, so it's safe to log.
 class SecretStoreException implements Exception {
-  const SecretStoreException(this.failure);
+  const SecretStoreException(this.failure, {this.action});
 
   final KeyStoreFailure failure;
 
+  /// The step that failed, when it isn't the one the caller asked for (a
+  /// save that failed while checking for a saved key), so the message
+  /// gives that step's advice.
+  final KeyStoreAction? action;
+
   @override
-  String toString() => 'SecretStoreException(${failure.name})';
+  String toString() => action == null
+      ? 'SecretStoreException(${failure.name})'
+      : 'SecretStoreException(${failure.name}, ${action!.name})';
 }
 
 /// The platform this app runs on, as the key-store wording sees it.

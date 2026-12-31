@@ -94,11 +94,13 @@ void main() {
       await expectLater(
         store.saveIfAbsent(typed),
         throwsA(
-          isA<SecretStoreException>().having(
-            (e) => e.failure,
-            'failure',
-            KeyStoreFailure.locked,
-          ),
+          isA<SecretStoreException>()
+              .having((e) => e.failure, 'failure', KeyStoreFailure.locked)
+              .having(
+                (e) => e.action,
+                'action',
+                KeyStoreAction.checkBeforeSave,
+              ),
         ),
       );
       expect(storage.writes, 0);
@@ -196,5 +198,14 @@ void main() {
   test('the exception is logged by its kind, with no plugin text', () {
     const e = SecretStoreException(KeyStoreFailure.notRunning);
     expect(describeError(e), 'SecretStoreException(notRunning)');
+    expect(
+      describeError(
+        const SecretStoreException(
+          KeyStoreFailure.locked,
+          action: KeyStoreAction.checkBeforeSave,
+        ),
+      ),
+      'SecretStoreException(locked, checkBeforeSave)',
+    );
   });
 }
