@@ -1,7 +1,8 @@
 // Renders the Analytics screen from the REAL widget tree to PNGs for visual
 // review (layout, contrast, overflow). Not part of the test suite.
 // Run:  flutter test tool/review/analytics_screens_test.dart
-// Output: build/review_frames/analytics_*.png
+// Output: build/review_frames/analytics_*.png (another folder with
+// --dart-define=REVIEW_OUT=<folder>)
 //
 // Uses an in-memory database with made-up tasks and a fixed date: no
 // personal data.
@@ -24,16 +25,21 @@ import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/shell/app_shell.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/activity_repository.dart';
+import 'package:personal_os/data/repositories/focus_repository.dart';
 import 'package:personal_os/data/repositories/habit_repository.dart';
 import 'package:personal_os/data/repositories/project_repository.dart';
 import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/domain/services/focus_totals.dart';
 import 'package:personal_os/features/analytics/application/analytics.dart';
 import 'package:personal_os/features/analytics/application/breakdowns.dart';
 import 'package:personal_os/features/habits/application/habits.dart';
 import 'package:personal_os/services/bootstrap_config.dart';
 
-const outDir = 'build/review_frames';
+const outDir = String.fromEnvironment(
+  'REVIEW_OUT',
+  defaultValue: 'build/review_frames',
+);
 
 /// A fixed Wednesday morning, so the frames are the same on every run.
 final _now = DateTime(2026, 3, 18, 10);
@@ -206,6 +212,121 @@ Future<void> _seedHabitsOnly(AppDatabase db) =>
 /// Habits and projects with very long names, nothing else.
 Future<void> _seedLong(AppDatabase db) =>
     _seedHabitsAndProjects(db, long: true);
+
+/// The usual page, and focus sessions on made-up tasks over the last few
+/// weeks: eight tasks in the last 7 days (so "N more" shows), one without
+/// a task, one deleted, and one session crossing midnight.
+Future<void> _seedFocus(AppDatabase db) async {
+  await _seed(db);
+  final projects = {
+    for (final p in await db.select(db.projects).get()) p.name: p.id,
+  };
+  final tasks = TaskRepository(db, ActivityRepository(db));
+  var clock = _now;
+  final focus = FocusRepository(db, clock: () => clock);
+  final today = DateTime(_now.year, _now.month, _now.day);
+  final specs = [
+    // (task, project, side, days ago, start hour, minutes)
+    (
+      'Draft the pricing page copy',
+      'Website relaunch',
+      LifeEnvironment.work,
+      0,
+      8,
+      95,
+    ),
+    (
+      'Draft the pricing page copy',
+      'Website relaunch',
+      LifeEnvironment.work,
+      2,
+      9,
+      50,
+    ),
+    (
+      'Quarterly plan: first outline',
+      'Quarterly plan',
+      LifeEnvironment.work,
+      1,
+      10,
+      75,
+    ),
+    (
+      'Prepare the workshop slides for Alex Doe',
+      'Workshop with Alex Doe',
+      LifeEnvironment.work,
+      3,
+      14,
+      60,
+    ),
+    (null, null, LifeEnvironment.work, 4, 11, 25),
+    (
+      'Plan the raised beds',
+      'Garden beds',
+      LifeEnvironment.personal,
+      5,
+      18,
+      40,
+    ),
+    ('Read two chapters', 'Reading list', LifeEnvironment.personal, 1, 23, 70),
+    ('Clean up the shared drive', null, LifeEnvironment.work, 6, 15, 20),
+    ('Renew the gym membership', null, LifeEnvironment.personal, 2, 19, 15),
+    (
+      'Sort the photo archive',
+      'Photo archive',
+      LifeEnvironment.personal,
+      3,
+      20,
+      30,
+    ),
+    // Further back: the 30 days and 12 weeks only.
+    (
+      'Quarterly plan: first outline',
+      'Quarterly plan',
+      LifeEnvironment.work,
+      12,
+      9,
+      120,
+    ),
+    (
+      'Plan the raised beds',
+      'Garden beds',
+      LifeEnvironment.personal,
+      20,
+      10,
+      45,
+    ),
+    (
+      'Draft the pricing page copy',
+      'Website relaunch',
+      LifeEnvironment.work,
+      40,
+      9,
+      90,
+    ),
+  ];
+  final ids = <String, String>{};
+  for (final (title, project, env, ago, hour, minutes) in specs) {
+    String? taskId;
+    if (title != null) {
+      taskId = ids[title] ??= await tasks.create(
+        title: title,
+        environment: env,
+        projectId: project == null ? null : projects[project],
+      );
+    }
+    clock = DateTime(today.year, today.month, today.day - ago, hour);
+    final id = await focus.start(
+      mode: FocusMode.stopwatch,
+      taskId: taskId,
+      env: env,
+    );
+    clock = clock.add(Duration(minutes: minutes));
+    await focus.stop(id);
+  }
+  // Deleted, still in the Archive: its time is marked so.
+  await tasks.softDelete([ids['Renew the gym membership']!]);
+}
 
 /// One task finished today, nothing else.
 Future<void> _seedOne(AppDatabase db) async {
@@ -501,6 +622,9 @@ Future<void> main() async {
         overrides: [
           analyticsHabitsProvider.overrideWith((ref) => const AsyncLoading()),
           analyticsProjectsProvider.overrideWith((ref) => const AsyncLoading()),
+          focusInPeriodProvider.overrideWith(
+            (ref) => Stream<FocusTotals>.multi((_) {}),
+          ),
         ],
         steps: (shot) async {
           await toCards(tester);
@@ -522,10 +646,50 @@ Future<void> main() async {
               StateError('database is locked'),
             ),
           ),
+          focusInPeriodProvider.overrideWith(
+            (ref) =>
+                Stream<FocusTotals>.error(StateError('database is locked')),
+          ),
         ],
         steps: (shot) async {
           await toCards(tester);
           await shot('19_cards_error');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: time focused', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedFocus,
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('21_focus_7days');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+          await toCards(tester);
+          await shot('22_focus_30days');
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+          await tester.tap(find.text('WORK').first);
+          await toCards(tester);
+          await shot('23_focus_work');
+        },
+      );
+    });
+
+    testWidgets('analytics $combo: time focused, large text', (tester) async {
+      await scene(
+        tester,
+        combo: combo,
+        size: size,
+        theme: theme,
+        seed: _seedFocus,
+        textScale: 2,
+        steps: (shot) async {
+          await toCards(tester);
+          await shot('24_focus_2x_text');
         },
       );
     });
