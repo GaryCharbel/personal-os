@@ -51,7 +51,8 @@ String _describe(Object error, int depth) {
     FileSystemException(:final message, :final osError) =>
       '$type${_withoutPath(message, ': ')}'
           '${osError == null ? '' : ' (OS error ${osError.errorCode}${_withoutPath(osError.message, ': ')})'}',
-    SecretStoreException(:final failure) => '$type(${failure.name})',
+    SecretStoreException(:final failure, :final action) =>
+      '$type(${failure.name}${action == null ? '' : ', ${action.name}'})',
     PlatformException(:final code) when _identifier.hasMatch(code) =>
       '$type($code)',
     TimeoutException(:final duration) => '$type after $duration',

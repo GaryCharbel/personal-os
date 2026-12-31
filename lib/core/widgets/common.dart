@@ -1493,12 +1493,15 @@ Future<bool> confirmDiscard(
 }
 
 /// Confirmation dialog for destructive actions. Returns true when confirmed.
+/// With [focusCancel], Cancel has the focus when it opens instead of the
+/// confirm button, for actions that can't be undone.
 Future<bool> confirmAction(
   BuildContext context, {
   required String title,
   required String message,
   String confirmLabel = 'Delete',
   bool destructive = true,
+  bool focusCancel = false,
 }) async {
   final result = await showAppDialog<bool>(
     context: context,
@@ -1510,6 +1513,7 @@ Future<bool> confirmAction(
       ),
       actions: [
         TextButton(
+          autofocus: focusCancel,
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
@@ -1517,7 +1521,7 @@ Future<bool> confirmAction(
           style: destructive
               ? FilledButton.styleFrom(backgroundColor: AppPalette.danger)
               : null,
-          autofocus: true,
+          autofocus: !focusCancel,
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(confirmLabel),
         ),

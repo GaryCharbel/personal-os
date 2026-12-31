@@ -114,10 +114,10 @@ AiFailureKind _byStatus(int? status) => switch (status) {
 String _message(AiFailureKind kind, int? status) => switch (kind) {
   AiFailureKind.invalidKey =>
     'Anthropic did not accept this API key. It may be mistyped, disabled, '
-        'deleted or expired. Check it in the Claude Console, then replace it here.',
+        'deleted or expired. Check it in the Claude Console, then delete it here and paste a working key.',
   AiFailureKind.forbidden =>
     'This API key is not allowed to do this. Check the key\'s workspace and '
-        'your role in the Claude Console, or create a new key and replace it here.',
+        'your role in the Claude Console, or create a new key, delete the saved one here and paste the new key.',
   AiFailureKind.badRequest =>
     'Anthropic refused the request. If you set a spend limit in the Claude '
         'Console it may have been reached; check it there, then try again.',
