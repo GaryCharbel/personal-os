@@ -298,11 +298,20 @@ class FocusActions {
           );
         }
       case FocusRecoveryChoice.discard:
-        final gone = await _guard(
+        final found = await _guard(
           'discard it',
-          () => _repo.discard(e.session.id),
+          () async => (await _repo.discard(e.session.id),),
         );
-        if (gone == null) return;
+        if (found == null) return; // Failed: reported.
+        final gone = found.$1;
+        if (gone == null) {
+          Toast.errorOn(
+            _messenger,
+            'That focus session had already been stopped and saved, so it '
+            'was kept and nothing was discarded.',
+          );
+          return;
+        }
         _say(
           'Discarded the unfinished focus session.',
           undo: () async {
