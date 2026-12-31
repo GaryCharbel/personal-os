@@ -4,6 +4,7 @@ import '../../../app/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/task_repository.dart';
+import '../../../domain/services/focus_totals.dart';
 
 /// The stretch of time the Analytics page looks at, always ending today.
 enum AnalyticsPeriod {
@@ -165,3 +166,19 @@ final completedPerDayProvider =
           .watch(completedInPeriodProvider)
           .whenData((rows) => completedPerDay(rows, range.start, range.end));
     });
+
+/// Focus time in the period, in the current Work/Personal view: the
+/// finished sessions that started in it, added up as the Focus history
+/// does (a session crossing midnight, or the period's start, counts whole
+/// for the day it started).
+final focusInPeriodProvider = StreamProvider.autoDispose<FocusTotals>((ref) {
+  final range = ref.watch(analyticsRangeProvider);
+  return ref
+      .watch(focusRepositoryProvider)
+      .watchBetween(
+        range.start,
+        range.end,
+        environment: ref.watch(environmentFilterProvider).environment,
+      )
+      .map(focusTotals);
+});
