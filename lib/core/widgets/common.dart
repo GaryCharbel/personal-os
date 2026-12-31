@@ -1150,8 +1150,7 @@ class Pill extends StatelessWidget {
 
   /// The label's and icon's colour instead of [color]: for an icon that
   /// must read too (the label alone is darkened to read on its own, see
-  /// [labelColor]), or a pill that sits on the page rather than on a card.
-  /// Defaults to [color].
+  /// [labelColor]). Defaults to [color].
   final Color? textColor;
   final IconData? icon;
   final VoidCallback? onTap;
@@ -1160,11 +1159,12 @@ class Pill extends StatelessWidget {
   final String? semanticLabel;
 
   /// The label colour for [fg] on a pill tinted [tint]. Dark theme: [fg]
-  /// lightened toward white. Light theme: [fg] darkened toward the text
-  /// colour just enough to read at 4.5:1 on the tint over a card at the
-  /// current glass setting, under every page glow at full strength (darker
-  /// than anywhere a card sits), so the label keeps as much of its colour
-  /// as it can. Worked out once per colour and setting, then remembered.
+  /// lightened toward white. Light theme: [fg] darkened within its own hue
+  /// and saturation (a red label stays a bold red, never a greyed brown;
+  /// a grey stays grey), only as far as it takes to read at 4.5:1 on the
+  /// tint over a card at the current glass setting, under every page glow
+  /// at full strength (darker than anywhere a card sits). Worked out once
+  /// per colour and setting, then remembered.
   static Color labelColor(
     Color fg, {
     required Color tint,
@@ -1180,14 +1180,10 @@ class Pill extends StatelessWidget {
     // (a few dozen colours at most, but the glass slider makes a new card
     // colour at every step while it is dragged)
     if (_labels.length > 256) _labels.clear();
-    final key = (fg, behind, g.textPrimary);
-    return _labels.putIfAbsent(
-      key,
-      () => readableOn(fg, behind, toward: g.textPrimary),
-    );
+    return _labels.putIfAbsent((fg, behind), () => darkenedToRead(fg, behind));
   }
 
-  static final _labels = <(Color, Color, Color), Color>{};
+  static final _labels = <(Color, Color), Color>{};
 
   @override
   Widget build(BuildContext context) {

@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/core/theme/app_theme.dart';
 import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/core/widgets/glass.dart';
+import 'package:personal_os/domain/models/app_settings.dart';
 import 'package:personal_os/domain/models/enums.dart';
 
 /// Every colour the app gives a pill: the accents, the status colours, the
@@ -34,53 +37,67 @@ GlassTokens _tokens({
   blurIntensity: 0.5,
 );
 
-/// A pill's own tint over a card over the page with every glow at full
-/// strength: darker than anywhere a card sits on screen.
-Color _behindPill(Color tint, GlassTokens g) {
+/// The glass settings checked: the default, half and none.
+final _glasses = {const AppSettings().glassIntensity, 0.5, 0.0};
+
+/// A pill's own tint over a card (or straight over the page, when not
+/// [onCard]) over the page with every glow at full strength: darker than
+/// anywhere it sits on screen.
+Color _behindPill(Color tint, GlassTokens g, {bool onCard = true}) {
   var c = g.background;
   for (final glow in AmbientBackground.glows(g)) {
     c = Color.alphaBlend(glow.color, c);
   }
-  c = Color.alphaBlend(g.surface, c);
+  if (onCard) c = Color.alphaBlend(g.surface, c);
   return Color.alphaBlend(tint.withValues(alpha: 0.14), c);
 }
 
 void main() {
-  group('readableOn', () {
+  group('darkenedToRead', () {
     const white = Color(0xFFFFFFFF);
-    const ink = Color(0xFF0E1322);
 
     test('leaves a colour that already reads alone', () {
-      expect(readableOn(ink, white, toward: ink), ink);
+      const ink = Color(0xFF0E1322);
+      expect(darkenedToRead(ink, white), ink);
       expect(
-        readableOn(AppPalette.workOnLight, white, toward: ink),
+        darkenedToRead(AppPalette.workOnLight, white),
         AppPalette.workOnLight,
       );
     });
 
-    test('moves a pale colour just far enough to reach the ratio', () {
-      final out = readableOn(AppPalette.warning, white, toward: ink);
-      expect(contrastRatio(out, white), greaterThanOrEqualTo(4.5));
-      // Not much further: a step back toward the amber falls short.
-      final t = _lerpAmount(AppPalette.warning, ink, out);
-      final less = Color.lerp(AppPalette.warning, ink, t - 0.01)!;
-      expect(contrastRatio(less, white), lessThan(4.5));
+    test('darkens a pale colour within its hue and saturation, just far '
+        'enough to reach the ratio', () {
+      for (final tone in [
+        AppPalette.warning,
+        AppPalette.danger,
+        AppPalette.blue,
+      ]) {
+        final out = darkenedToRead(tone, white);
+        expect(contrastRatio(out, white), greaterThanOrEqualTo(4.5));
+        final (a, b) = (HSLColor.fromColor(tone), HSLColor.fromColor(out));
+        expect(b.hue, closeTo(a.hue, 1.5));
+        expect(b.saturation, closeTo(a.saturation, 0.02));
+        // Not much further: a shade lighter falls short.
+        final lighter = b.withLightness(b.lightness + 0.01).toColor();
+        expect(contrastRatio(lighter, white), lessThan(4.5));
+      }
     });
 
     test('takes another ratio', () {
-      final out = readableOn(AppPalette.cyan, white, toward: ink, ratio: 3);
+      final out = darkenedToRead(AppPalette.cyan, white, ratio: 3);
       expect(contrastRatio(out, white), greaterThanOrEqualTo(3));
       expect(contrastRatio(out, white), lessThan(3.1));
     });
 
-    test('stops at the target colour when even that cannot reach it', () {
+    test('stops at the darkest lightness when even that cannot reach it', () {
       const grey = Color(0xFF808080);
-      expect(readableOn(white, grey, toward: grey), grey);
+      final out = darkenedToRead(AppPalette.blue, grey, darkest: 0.3);
+      expect(HSLColor.fromColor(out).lightness, closeTo(0.3, 0.005));
     });
   });
 
   group('Pill.labelColor', () {
-    for (final glass in [0.5, 0.0]) {
+    for (final glass in _glasses) {
       for (final (ai, accent) in AppPalette.accents.indexed) {
         test('every tone reads at 4.5:1 on its tint over a light card '
             '(glass $glass, accent $ai)', () {
@@ -97,9 +114,76 @@ void main() {
       }
     }
 
+    test('every tone has room to darken: its darkest shade reads with '
+        'room to spare straight over the page', () {
+      for (final glass in _glasses) {
+        for (final accent in AppPalette.accents) {
+          final g = _tokens(dark: false, glass: glass, accent: accent);
+          for (final MapEntry(key: name, value: tone) in _tones.entries) {
+            final darkest = HSLColor.fromColor(tone).withLightness(0.15);
+            expect(
+              contrastRatio(
+                darkest.toColor(),
+                _behindPill(tone, g, onCard: false),
+              ),
+              greaterThan(5),
+              reason: '$name, glass $glass',
+            );
+          }
+        }
+      }
+    });
+
+    test('a coloured label stays its own colour: same hue, still '
+        'saturated, not greyed toward the text colour', () {
+      for (final glass in _glasses) {
+        final g = _tokens(dark: false, glass: glass);
+        for (final MapEntry(key: name, value: tone) in _tones.entries) {
+          final before = HSLColor.fromColor(tone);
+          if (before.saturation < 0.5) continue;
+          final after = HSLColor.fromColor(
+            Pill.labelColor(tone, tint: tone, g: g),
+          );
+          final turn = (after.hue - before.hue).abs() % 360;
+          expect(math.min(turn, 360 - turn), lessThan(2), reason: name);
+          expect(
+            after.saturation,
+            closeTo(before.saturation, 0.03),
+            reason: name,
+          );
+        }
+      }
+    });
+
+    test('a grey label stays grey', () {
+      final g = _tokens(dark: false, glass: 0);
+      for (final tone in [
+        AppPalette.lightTextSecondary,
+        AppPalette.priority(Priority.low),
+      ]) {
+        final label = HSLColor.fromColor(
+          Pill.labelColor(tone, tint: tone, g: g),
+        );
+        expect(label.saturation, lessThan(0.25));
+      }
+    });
+
+    test('a label is only as dark as it needs to be', () {
+      final g = _tokens(dark: false, glass: 0.5);
+      for (final MapEntry(key: name, value: tone) in _tones.entries) {
+        final label = Pill.labelColor(tone, tint: tone, g: g);
+        if (label == tone) continue;
+        expect(
+          contrastRatio(label, _behindPill(tone, g)),
+          lessThan(4.6),
+          reason: name,
+        );
+      }
+    });
+
     test('an amber label passed for the text is still checked on the '
         "amber pill's tint", () {
-      for (final glass in [0.5, 0.0]) {
+      for (final glass in _glasses) {
         final g = _tokens(dark: false, glass: glass);
         final label = Pill.labelColor(
           AppPalette.warningTextLight,
@@ -115,7 +199,7 @@ void main() {
     });
 
     test('is unchanged in the dark theme: lightened toward white', () {
-      for (final glass in [0.5, 0.0]) {
+      for (final glass in _glasses) {
         final g = _tokens(dark: true, glass: glass);
         for (final tone in _tones.values) {
           expect(
@@ -126,12 +210,4 @@ void main() {
       }
     });
   });
-}
-
-/// How far along the line from [from] to [to] the colour [c] lies (by its
-/// red channel, or green if red does not move).
-double _lerpAmount(Color from, Color to, Color c) {
-  final dr = to.r - from.r;
-  if (dr.abs() > 0.01) return (c.r - from.r) / dr;
-  return (c.g - from.g) / (to.g - from.g);
 }
