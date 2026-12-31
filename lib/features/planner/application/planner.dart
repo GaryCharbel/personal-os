@@ -1,5 +1,7 @@
 import '../../../core/utils/dates.dart';
 import '../../../data/db/app_database.dart';
+import '../../../data/repositories/task_repository.dart';
+import '../../../domain/services/day_arithmetic.dart';
 import '../../my_day/application/suggestions.dart';
 
 /// What "Plan today" offers: the open tasks already on today's list (each
@@ -37,6 +39,43 @@ PlanOffer planOffer({
     ],
     minutesPlanned: minutes,
   );
+}
+
+/// How long a task goes without any change before the plan sheet calls it
+/// neglected ("not touched in two weeks").
+const neglectedDays = 14;
+
+/// The instant before which a task's last change makes it neglected on
+/// [today] (any time in it): the start of the day [neglectedDays] calendar
+/// days earlier. A task changed on that day or later is not neglected; one
+/// last changed the day before is. Takes [today], never the clock; [local]
+/// builds local times (tests pass a fake time zone). Pure.
+DateTime neglectedCutoff(DateTime today, {WallClock local = DateTime.new}) =>
+    addCalendarDays(
+      local(today.year, today.month, today.day),
+      -neglectedDays,
+      local: local,
+    );
+
+/// What the plan sheet's "Not touched in two weeks" section lists: the
+/// neglected [tasks] not already on the list or suggested, how many there
+/// are in all ([count]) and how many of those aren't listed ([more]).
+typedef NeglectedOffer = ({List<Task> tasks, int count, int more});
+
+/// The neglected tasks the plan sheet offers: [neglected] without the ones
+/// already picked or suggested in [offer] (a task is offered once, with
+/// its more pressing reason). Pure.
+NeglectedOffer neglectedOffer(NeglectedTasks neglected, PlanOffer offer) {
+  final shown = {
+    for (final t in offer.picked) t.id,
+    for (final s in offer.suggestions) s.task.id,
+  };
+  final tasks = [
+    for (final t in neglected.tasks)
+      if (!shown.contains(t.id)) t,
+  ];
+  final count = neglected.total - (neglected.tasks.length - tasks.length);
+  return (tasks: tasks, count: count, more: count - tasks.length);
 }
 
 /// The day's My Day tasks split for the review: [done] (completed) and

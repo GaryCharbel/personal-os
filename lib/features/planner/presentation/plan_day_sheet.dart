@@ -14,6 +14,7 @@ import '../../../data/db/app_database.dart';
 import '../../../data/repositories/planning_repository.dart';
 import '../../my_day/application/my_day.dart';
 import '../../my_day/application/suggestions.dart';
+import '../../tasks/application/task_list.dart';
 import '../application/planner.dart';
 import '../application/planner_actions.dart';
 import 'planner_widgets.dart';
@@ -76,9 +77,9 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
   /// "Put back" until it closes (or the task is completed or deleted).
   final _takenOff = <Task>[];
 
-  /// Where the keyboard goes once a just-added suggestion has left the
-  /// suggestions: the one that took its place.
-  ({String id, int index})? _refocus;
+  /// Where the keyboard goes once a just-added suggestion (or neglected
+  /// task) has left its section: the one that took its place.
+  ({String id, int index, bool neglected})? _refocus;
 
   /// A row taken off or put back: its button keeps the keyboard.
   ({String id, bool picked})? _follow;
@@ -143,9 +144,10 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
     }
   }
 
-  /// Closes without saving; asks first when typed text would be lost.
-  Future<void> _leave() async {
-    if (_saving) return;
+  /// Whether the sheet may close without saving: asks first when typed
+  /// text would be lost.
+  Future<bool> _mayLeave() async {
+    if (_saving) return false;
     if (_dirty &&
         !await confirmPlannerDiscard(
           context,
@@ -155,9 +157,23 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
               : 'Discard this plan?',
           kept: 'Changes to the day’s list are kept.',
         )) {
-      return;
+      return false;
     }
-    if (mounted) Navigator.of(context).pop();
+    return mounted;
+  }
+
+  /// Closes without saving; asks first when typed text would be lost.
+  Future<void> _leave() async {
+    if (await _mayLeave() && mounted) Navigator.of(context).pop();
+  }
+
+  /// Closes the sheet (asking first, as [_leave] does) and opens [t] in the
+  /// details panel beside My Day. Opening changes nothing.
+  Future<void> _open(Task t) async {
+    if (!await _mayLeave() || !mounted) return;
+    final selected = ref.read(selectedTaskProvider.notifier);
+    Navigator.of(context).pop();
+    selected.select(t.id);
   }
 
   Future<void> _takeOff(Task t) async {
@@ -184,22 +200,28 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
     _intentionFocus.requestFocus();
   }
 
-  Future<void> _add(Task t, int index) async {
-    _refocus = (id: t.id, index: index);
+  /// Adds a suggestion (or, with [neglected], a neglected task) to the
+  /// day's list: the same pick either way.
+  Future<void> _add(Task t, int index, {bool neglected = false}) async {
+    _refocus = (id: t.id, index: index, neglected: neglected);
     if (!await widget.actions.putOn(t, _dayKey, putBack: false)) {
       _refocus = null;
     }
   }
 
-  /// Once the added suggestion has gone from [suggested], focuses the one
-  /// in its place (or the intention when none is left).
-  void _applyRefocus(List<MyDaySuggestion> suggested) {
+  /// Once the added task has gone from its section's [listed] tasks,
+  /// focuses the one in its place (or the intention when none is left).
+  void _applyRefocus(List<Task> listed, {required bool neglected}) {
     final r = _refocus;
-    if (r == null || suggested.any((s) => s.task.id == r.id)) return;
+    if (r == null ||
+        r.neglected != neglected ||
+        listed.any((t) => t.id == r.id)) {
+      return;
+    }
     _refocus = null;
-    final target = suggested.isEmpty
+    final target = listed.isEmpty
         ? _intentionFocus
-        : _nodeFor(suggested[math.min(r.index, suggested.length - 1)].task.id);
+        : _nodeFor(listed[math.min(r.index, listed.length - 1)].id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) target.requestFocus();
     });
@@ -381,7 +403,7 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
       for (final s in o.suggestions)
         if (!takenIds.contains(s.task.id)) s,
     ];
-    _applyRefocus(suggested);
+    _applyRefocus([for (final s in suggested) s.task], neglected: false);
     _applyFollow(pickedIds);
     final minutes = o.minutesPlanned;
     final side = widget.environment;
@@ -481,8 +503,102 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
               ),
             ),
           ),
+        const SizedBox(height: Insets.lg),
+        ..._neglected(context, o, open: open),
       ],
     );
+  }
+
+  /// "Not touched in two weeks": open tasks nobody has changed in
+  /// [neglectedDays] days, each with when it was last changed, Open and
+  /// Add to today (the same pick as a suggestion). Has its own loading and
+  /// error states, so the rest of the sheet works either way.
+  List<Widget> _neglected(
+    BuildContext context,
+    PlanOffer o, {
+    required bool open,
+  }) {
+    final listed = ref.watch(neglectedTasksProvider(_listKey));
+    final today = ref.watch(todayProvider);
+    final formats = ref.watch(dateFormatsProvider);
+    final offer = switch (listed.value) {
+      final n? => neglectedOffer(n, o),
+      null => null,
+    };
+    if (offer != null) _applyRefocus(offer.tasks, neglected: true);
+    const passed = 'This day has passed';
+    return [
+      PlannerSectionTitle(
+        key: const Key('plan-neglected-title'),
+        title: [
+          'Not touched in two weeks',
+          ?widget.environment?.label,
+        ].join(' · '),
+        icon: Icons.history_rounded,
+        count: offer == null || offer.count == 0 ? null : offer.count,
+        info:
+            'Open tasks nobody has changed for $neglectedDays days or more, '
+            'oldest first, that aren’t on the list or suggested already. '
+            'Nothing is changed until you add one.',
+      ),
+      const SizedBox(height: Insets.sm),
+      if (listed.hasError && offer == null)
+        ErrorState(
+          key: const Key('plan-neglected-error'),
+          error: listed.error!,
+          what: "Couldn't load the tasks not touched in two weeks.",
+          onRetry: () => ref.invalidate(neglectedTasksProvider(_listKey)),
+        )
+      else if (offer == null)
+        const SizedBox(height: 80, child: LoadingState())
+      else if (offer.tasks.isEmpty)
+        const EmptyState(
+          key: Key('plan-neglected-empty'),
+          compact: true,
+          icon: Icons.check_circle_outline_rounded,
+          title: 'Nothing neglected',
+        )
+      else ...[
+        for (final (i, t) in offer.tasks.indexed)
+          _PlanRow(
+            key: ValueKey('plan-neglected-${t.id}'),
+            task: t,
+            touched: (
+              label: timeAgo(t.updatedAt, today),
+              tooltip:
+                  'Last changed ${formats.relativeDay(t.updatedAt, now: today)}',
+            ),
+            extra: IconButton(
+              key: ValueKey('plan-neglected-open-${t.id}'),
+              tooltip: 'Open the task',
+              onPressed: () => _open(t),
+              icon: const Icon(Icons.open_in_new_rounded),
+            ),
+            button: IconButton(
+              key: ValueKey('plan-neglected-add-${t.id}'),
+              focusNode: _nodeFor(t.id),
+              tooltip: open ? 'Add to today' : passed,
+              onPressed: open ? () => _add(t, i, neglected: true) : null,
+              icon: Icon(
+                Icons.add_circle_outline_rounded,
+                color: context.glass.accent,
+              ),
+            ),
+          ),
+        if (offer.more > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: Insets.xs),
+            child: Text(
+              'And ${offer.more} more not shown',
+              key: const Key('plan-neglected-more'),
+              style: context.text.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: context.glass.textSecondary,
+              ),
+            ),
+          ),
+      ],
+    ];
   }
 }
 
@@ -501,20 +617,28 @@ class _TakenOffRow extends ConsumerWidget {
   }
 }
 
-/// One task in the plan sheet: priority, title, why it's suggested, and
-/// its add / take off / put back button.
+/// One task in the plan sheet: priority, title, why it's suggested or when
+/// it was last changed, and its add / take off / put back button (with
+/// [extra] before it).
 class _PlanRow extends ConsumerWidget {
   const _PlanRow({
     super.key,
     required this.task,
     required this.button,
     this.reason,
+    this.touched,
+    this.extra,
     this.takenOff = false,
   });
 
   final Task task;
   final Widget button;
   final SuggestionReason? reason;
+
+  /// When a neglected task was last changed ("3 weeks ago"), and the date
+  /// for its tooltip.
+  final ({String label, String tooltip})? touched;
+  final Widget? extra;
   final bool takenOff;
 
   @override
@@ -523,6 +647,7 @@ class _PlanRow extends ConsumerWidget {
     final formats = ref.watch(dateFormatsProvider);
     final due = task.dueAt;
     final reason = this.reason;
+    final touched = this.touched;
     return Padding(
       padding: const EdgeInsets.only(bottom: Insets.xs),
       child: GlassCard(
@@ -567,7 +692,20 @@ class _PlanRow extends ConsumerWidget {
                     : null,
               ),
             ],
+            if (touched != null) ...[
+              const SizedBox(width: Insets.sm),
+              Tooltip(
+                message: touched.tooltip,
+                child: Pill(
+                  label: touched.label,
+                  icon: Icons.history_rounded,
+                  color: AppPalette.warning,
+                  textColor: AppPalette.warningText(isDark: g.isDark),
+                ),
+              ),
+            ],
             const SizedBox(width: Insets.xs),
+            ?extra,
             button,
           ],
         ),

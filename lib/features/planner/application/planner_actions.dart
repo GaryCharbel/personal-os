@@ -44,6 +44,20 @@ final planOfferProvider = Provider.autoDispose
       return AsyncData(planOffer(myDay: l, suggestions: s));
     });
 
+/// The tasks not touched in two weeks, for one day in one Work/Personal
+/// view: open tasks last changed before that day's [neglectedCutoff],
+/// oldest first. Keyed by the day, so a sheet left open past midnight
+/// keeps its own day's list.
+final neglectedTasksProvider = StreamProvider.autoDispose
+    .family<NeglectedTasks, MyDayKey>(
+      (ref, key) => ref
+          .watch(taskRepositoryProvider)
+          .watchNeglected(
+            neglectedCutoff(parseDayKey(key.day)),
+            environment: key.environment,
+          ),
+    );
+
 /// One task as it is now (null once purged): lets the plan sheet drop a
 /// taken-off row whose task was completed or deleted meanwhile.
 final plannerTaskProvider = StreamProvider.autoDispose.family<Task?, String>(
