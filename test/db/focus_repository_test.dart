@@ -536,7 +536,9 @@ void main() {
 
     test('a discarded session does not count', () async {
       await session(task, const Duration(minutes: 10));
-      final gone = await session(task, const Duration(minutes: 30));
+      // Discard is for a session still open: one that has ended is kept.
+      final gone = await startPomodoro(taskId: task);
+      wait(const Duration(minutes: 30));
       await focus.discard(gone);
       expect(
         await focus.watchTaskFocus(task).first,
