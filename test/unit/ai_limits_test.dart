@@ -11,6 +11,7 @@ void main() {
       expect(AiModelDefaults.models.map((m) => m.tier), [
         AiTier.economy,
         AiTier.balanced,
+        AiTier.advanced,
         AiTier.best,
       ]);
       expect(AiModelDefaults.defaultModel.tier, AiTier.balanced);
@@ -43,14 +44,58 @@ void main() {
       expect(AiModelDefaults.resolve(best.id), best);
     });
 
-    test('no other file in lib/ names a model id', () {
-      final id = RegExp(r'claude-(haiku|sonnet|opus|fable|mythos)-[0-9]');
+    test('the advanced model is Opus 5.6 at its list prices', () {
+      final opus = AiModelDefaults.byId('claude-opus-5-6')!;
+      expect(opus.tier, AiTier.advanced);
+      expect(opus.tier.label, 'Advanced');
+      expect(opus.longPrompt, isNull);
+      expect(
+        opus.prices,
+        const ModelPrices(
+          input: 4000000,
+          output: 20000000,
+          cacheWrite: 5000000,
+          cacheRead: 200000,
+        ),
+      );
+      expect(AiModelDefaults.defaultModel.id, isNot(opus.id));
+    });
+
+    test('the scan below catches model ids old and new, and prices', () {
+      for (final line in [
+        "const m = 'claude-sonnet-5-6';",
+        "const m = 'claude-3-5-sonnet-20241022';",
+        "const m = 'claude-3-opus-latest';",
+        "const m = 'claude-2.1';",
+        "const m = 'claude-instant-1.2';",
+        'const inputPrice = 3000000;',
+        'final pricePerMillion = 15_000_000;',
+        r'// Sonnet costs $3 per million tokens in',
+        'const p = ModelPrices(input: 1, output: 1, cacheWrite: 1, '
+            'cacheRead: 1);',
+      ]) {
+        expect(_modelIdOrPrice(line), isTrue, reason: line);
+      }
+      for (final line in [
+        "'Prices must be above \\\$0 and at most '",
+        'final million = BigInt.from(1000000);',
+        "label: 'Claude settings'",
+        'int get stopMicros => stopAtCents * 10000;',
+      ]) {
+        expect(_modelIdOrPrice(line), isFalse, reason: line);
+      }
+    });
+
+    test('no other file in lib/ names a model id or writes down a price', () {
       final offenders = <String>[];
       for (final f in Directory('lib').listSync(recursive: true)) {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final path = f.path.replaceAll(r'\', '/');
         if (path.endsWith('domain/models/ai_model_defaults.dart')) continue;
-        if (id.hasMatch(f.readAsStringSync())) offenders.add(path);
+        final lines = f.readAsLinesSync();
+        for (final (i, line) in lines.indexed) {
+          if (_modelIdOrPrice(line)) offenders.add('$path:${i + 1}: $line');
+        }
       }
       expect(offenders, isEmpty);
     });
@@ -175,6 +220,17 @@ void main() {
         aiStopCapCents,
       );
     });
+
+    test(r'no constructor can build warn 0 or a stop above $50', () {
+      final l = AiLimits(warnAtCents: 0, stopAtCents: 900000);
+      expect((l.warnAtCents, l.stopAtCents), (4000, aiStopCapCents));
+      final upside = AiLimits(warnAtCents: 3000, stopAtCents: 2000);
+      expect(upside.warnAtCents, lessThan(upside.stopAtCents));
+      expect(
+        (AiLimits.defaults.warnAtCents, AiLimits.defaults.stopAtCents),
+        (defaultAiWarnAtCents, defaultAiStopAtCents),
+      );
+    });
   });
 
   group('typed amounts', () {
@@ -223,5 +279,46 @@ void main() {
       expect(parsePricePerMillion('1000.01'), isNull);
       expect(parsePricePerMillion('-1'), isNull);
     });
+
+    test('a price correction can only raise the built-in price', () {
+      expect(parsePriceCorrection('12', listMicros: 10000000).micros, 12000000);
+      expect(parsePriceCorrection('10', listMicros: 10000000).micros, 10000000);
+      final low = parsePriceCorrection('1', listMicros: 10000000);
+      expect(low.micros, isNull);
+      expect(
+        low.error,
+        r"Can't be lower than the built-in price ($10.00). Corrections can "
+        'only raise a price.',
+      );
+      expect(
+        parsePriceCorrection('0.005', listMicros: 10000).error,
+        contains(r'($0.01)'),
+      );
+      expect(
+        parsePriceCorrection('abc', listMicros: 10000).error,
+        contains('up to 6 decimals'),
+      );
+    });
   });
+}
+
+/// A model id in any of Anthropic's forms (claude-sonnet-5-6,
+/// claude-3-5-sonnet-20241022, claude-2.1, claude-instant-1.2), a
+/// ModelPrices built from literals, or a price written down: a line that
+/// talks about a price or "per million" and holds a dollar amount or a
+/// number of four digits or more.
+bool _modelIdOrPrice(String line) {
+  final id = RegExp(
+    r'claude-(?:(?:haiku|sonnet|opus|fable|mythos)-[0-9]|[0-9]+(?:[-.][0-9]+)*'
+    r'(?:-|\b)|instant\b)',
+    caseSensitive: false,
+  );
+  final literalPrices = RegExp(r'ModelPrices\(\s*input:\s*[0-9]');
+  final aboutPrice = RegExp(r'price|per[ -_]?million', caseSensitive: false);
+  final amount = RegExp(
+    r'\$(?:[1-9][0-9,]*(?:\.[0-9]+)?|0\.[0-9]+)|\b[0-9][0-9_]{3,}\b',
+  );
+  return id.hasMatch(line) ||
+      literalPrices.hasMatch(line) ||
+      (aboutPrice.hasMatch(line) && amount.hasMatch(line));
 }
