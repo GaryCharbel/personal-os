@@ -31,9 +31,10 @@ typedef CompletedTask = ({
 
 /// What a move to the other side took along (see
 /// [TaskRepository.moveToEnvironment]): the linked calendar [events] and
-/// [notes] that aren't deleted, and how many of those left a project that
-/// stayed on the old side ([leftProject]).
-typedef MovedAlong = ({int events, int notes, int leftProject});
+/// [notes] that aren't deleted, how many of those left a project that
+/// stayed on the old side ([leftProject]), and how many blocked-by links
+/// to tasks on the old side were removed ([links]).
+typedef MovedAlong = ({int events, int notes, int leftProject, int links});
 
 /// Declarative task filter used by every task view.
 class TaskQuery {
@@ -1209,18 +1210,26 @@ class TaskRepository {
     // Blocked-by links only ever join tasks of one environment: drop links
     // (either way) to tasks that stay on the other side. Only now that all
     // of them have moved, so a link between two moved tasks stays (#280).
+    var links = 0;
     if (moved.isNotEmpty) {
       final otherSide = _db.selectOnly(_t)
         ..addColumns([_t.id])
         ..where(_t.environment.equalsValue(env).not());
-      await (_db.delete(_db.taskDependencies)..where(
-            (d) =>
-                (d.taskId.isIn(moved) & d.dependsOnId.isInQuery(otherSide)) |
-                (d.dependsOnId.isIn(moved) & d.taskId.isInQuery(otherSide)),
-          ))
-          .go();
+      links =
+          await (_db.delete(_db.taskDependencies)..where(
+                (d) =>
+                    (d.taskId.isIn(moved) &
+                        d.dependsOnId.isInQuery(otherSide)) |
+                    (d.dependsOnId.isIn(moved) & d.taskId.isInQuery(otherSide)),
+              ))
+              .go();
     }
-    return (events: events, notes: notes, leftProject: leftProject);
+    return (
+      events: events,
+      notes: notes,
+      leftProject: leftProject,
+      links: links,
+    );
   });
 
   Future<String> duplicate(String id) async {

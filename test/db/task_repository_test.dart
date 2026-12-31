@@ -449,7 +449,10 @@ void main() {
       );
       await tasks.addDependency(a, b); // A waits for B
       await tasks.addDependency(c, a); // C waits for A
-      await tasks.moveToEnvironment([a], LifeEnvironment.personal);
+      final along = await tasks.moveToEnvironment([
+        a,
+      ], LifeEnvironment.personal);
+      expect(along.links, 2);
       expect(await tasks.watchDependencies(a).first, isEmpty);
       expect(await tasks.watchDependencies(c).first, isEmpty);
       expect(await tasks.watchBlockedIds().first, isEmpty);
@@ -469,7 +472,8 @@ void main() {
         final design = await task('Design the home page');
         final build = await task('Build the home page');
         await tasks.addDependency(build, design); // build waits for design
-        await tasks.moveToEnvironment([design, build], personal);
+        final along = await tasks.moveToEnvironment([design, build], personal);
+        expect(along.links, 0);
         expect(await waitsFor(build), [design]);
         expect(await tasks.watchBlockedIds().first, {build});
         // The same in the other order: which one moves first doesn't matter.
@@ -485,7 +489,8 @@ void main() {
         await tasks.addDependency(build, design); // both move: kept
         await tasks.addDependency(design, brief); // brief stays: dropped
         await tasks.addDependency(launch, build); // launch stays: dropped
-        await tasks.moveToEnvironment([build, design], personal);
+        final along = await tasks.moveToEnvironment([build, design], personal);
+        expect(along.links, 2);
         expect(await waitsFor(build), [design]);
         expect(await waitsFor(design), isEmpty);
         expect(await waitsFor(launch), isEmpty);
@@ -498,7 +503,8 @@ void main() {
         final build = await task('Build the home page');
         await tasks.addDependency(design, brief); // brief stays: dropped
         await tasks.addDependency(build, design); // both move: kept
-        await tasks.moveToEnvironment([design, build], personal);
+        final along = await tasks.moveToEnvironment([design, build], personal);
+        expect(along.links, 1);
         expect(await waitsFor(design), isEmpty);
         expect(await waitsFor(build), [design]);
         expect((await tasks.getTask(brief))!.environment, work);

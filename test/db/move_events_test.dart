@@ -102,7 +102,7 @@ void main() {
       final along = await tasks.moveToEnvironment([task], personal);
 
       // (for the message: the deleted one went too, but isn't counted)
-      expect(along, (events: 1, notes: 0, leftProject: 1));
+      expect(along, (events: 1, notes: 0, leftProject: 1, links: 0));
       await expectOn(personal, [linked, removed]);
       await expectOn(work, [other]);
       final after = await get(linked);
@@ -166,11 +166,12 @@ void main() {
 
     final along = await tasks.moveToEnvironment([a, b], personal);
 
-    expect(along, (events: 3, notes: 1, leftProject: 2));
+    expect(along, (events: 3, notes: 1, leftProject: 2, links: 0));
     expect(await tasks.moveToEnvironment([a, b], personal), (
       events: 0,
       notes: 0,
       leftProject: 0,
+      links: 0,
     ), reason: 'already there: nothing moved');
   });
 
@@ -217,7 +218,7 @@ void main() {
       final along = await projects.moveToEnvironment(project, personal);
 
       // (for the message: not the deleted one, nor the one that stayed)
-      expect(along, (events: 3, notes: 0, leftProject: 1));
+      expect(along, (events: 3, notes: 0, leftProject: 1, links: 0));
       await expectOn(personal, [ofProject, removed, ofTask, ofTaskElsewhere]);
       await expectOn(work, [staying, unrelated]);
       expect((await get(ofProject)).projectId, project);
