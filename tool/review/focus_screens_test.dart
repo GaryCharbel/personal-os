@@ -68,6 +68,13 @@ enum _Scene {
 
   /// A Pomodoro length chosen in Settings, and the setting itself.
   pomodoro,
+
+  /// The timer in the top bar, seen from Tasks: running, paused, and past
+  /// the end of its block.
+  chip,
+
+  /// The timer in the top bar with the largest text.
+  chipLargeText,
 }
 
 /// The test's world: database, clock, repositories.
@@ -242,6 +249,7 @@ Future<void> main() async {
       ('light_$label', size, true, _Scene.recovery),
       ('light_$label', size, true, _Scene.history),
       ('light_$label', size, true, _Scene.pomodoro),
+      ('light_$label', size, true, _Scene.chip),
     ],
   ];
 
@@ -282,11 +290,11 @@ Future<void> main() async {
             w.clock = _at(14, 9);
             await w.focus.heartbeat(id);
             w.clock = _at(16, 5);
-          case _Scene.sleep:
+          case _Scene.sleep || _Scene.chip || _Scene.chipLargeText:
             launchTask = await w.seedDay();
         }
       });
-      if (scene == _Scene.recoveryLargeText) {
+      if (scene == _Scene.recoveryLargeText || scene == _Scene.chipLargeText) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       }
@@ -559,6 +567,30 @@ Future<void> main() async {
           await tester.enterText(field, '4');
           await settle();
           await shot('settings_focus_invalid');
+        case _Scene.chip || _Scene.chipLargeText:
+          final large = scene == _Scene.chipLargeText ? '_2x_text' : '';
+          final id = await write(
+            () => w.focus.start(
+              mode: FocusMode.pomodoro,
+              plannedMinutes: 25,
+              taskId: launchTask,
+              env: LifeEnvironment.work,
+            ),
+          );
+          GoRouter.of(tester.element(find.byType(AppShell))).go('/tasks');
+          await settle();
+          await advance(const Duration(minutes: 7, seconds: 12));
+          await shot('chip_running$large');
+          await write(() => w.focus.pause(id));
+          await settle();
+          await shot('chip_paused$large');
+          await write(() => w.focus.resume(id));
+          await settle();
+          for (var i = 0; i < 10; i++) {
+            await advance(const Duration(minutes: 2));
+          }
+          await advance(const Duration(minutes: 1, seconds: 58));
+          await shot('chip_overtime$large');
       }
     });
   }
