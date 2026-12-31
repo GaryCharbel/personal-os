@@ -26,8 +26,9 @@ final aiSpendMonthProvider = Provider<(DateTime, DateTime)>(
   (ref) => spendMonth(ref.watch(todayProvider)),
 );
 
-/// This month's AI spend, settled and reserved, kept current.
+/// This month's AI spend, settled and reserved, kept current: everything
+/// from the start of the month on, so a clock moved back hides nothing.
 final monthSpendProvider = StreamProvider<MonthSpend>((ref) {
-  final (from, to) = ref.watch(aiSpendMonthProvider);
-  return ref.watch(aiUsageRepositoryProvider).watchMonthSpend(from, to);
+  final (from, _) = ref.watch(aiSpendMonthProvider);
+  return ref.watch(aiUsageRepositoryProvider).watchMonthSpend(from);
 });
