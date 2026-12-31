@@ -258,7 +258,13 @@ class TrayFocusLink {
   /// can't run now: the app is asking about the session, or can't show
   /// messages yet.
   Future<FocusActions?> _ready() async {
-    if (_waiting) {
+    // A session that went quiet (the PC slept with the window in the
+    // tray) is caught here, not a minute later by the heartbeat: the gap
+    // must never be saved as focus. True also while a question is up,
+    // being raised or being checked.
+    if (_waiting ||
+        await _container.read(focusRecoveryProvider.notifier).checkGap()) {
+      _push(); // The menu shows the waiting line at once.
       await _notify(trayFocusWaitingNotice);
       return null;
     }

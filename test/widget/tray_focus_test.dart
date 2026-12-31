@@ -144,6 +144,16 @@ void main() {
 
   TrayService tray() => trayService;
 
+  /// Stamps the open session alive at [clock], as the app's heartbeat does
+  /// each minute: moving the clock on without it looks like a sleep.
+  Future<void> alive(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      final e = await focus.running();
+      if (e != null) await focus.heartbeat(e.session.id);
+    });
+    await settleApp(tester);
+  }
+
   void click(TrayService tray, String key) =>
       tray.onTrayMenuItemClick(MenuItem(key: key));
 
@@ -177,6 +187,7 @@ void main() {
     await tester.runAsync(() => startOn(task));
     await settleApp(tester);
     clock = clock.add(const Duration(minutes: 24, seconds: 30));
+    await alive(tester);
 
     click(tray, TrayMenuKeys.stopFocus);
     await until(tester, () => notifications.infos.isNotEmpty);
@@ -227,6 +238,7 @@ void main() {
     await tester.runAsync(() => startOn(task));
     await settleApp(tester);
     clock = clock.add(const Duration(minutes: 5));
+    await alive(tester);
 
     click(tray, TrayMenuKeys.stopFocus);
     await until(tester, () => host.menus.last.length == 3);
@@ -243,6 +255,7 @@ void main() {
     await tester.runAsync(() => startOn(task));
     await settleApp(tester);
     clock = clock.add(const Duration(minutes: 5));
+    await alive(tester);
 
     click(tray, TrayMenuKeys.stopFocus);
     await until(tester, () => notifications.infos.isNotEmpty);
@@ -317,6 +330,7 @@ void main() {
     await tester.runAsync(() => startOn(null));
     await until(tester, () => host.menus.last.length > 3);
     clock = clock.add(const Duration(minutes: 5));
+    await alive(tester);
 
     for (final action in [link.stop, link.pause]) {
       notifications.infos.clear();
@@ -342,6 +356,7 @@ void main() {
 
     // Nothing about the session changes: only the minute tick updates it.
     clock = clock.add(const Duration(minutes: 3));
+    await alive(tester);
     await tester.pump(const Duration(minutes: 1));
     expect(host.menus.last[2].label, 'Focusing · 22 min left');
 
@@ -460,6 +475,48 @@ void main() {
         find.text('Discarded the unfinished focus session.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('after a sleep the tray first asks the app: nothing is saved '
+        'as focus, and the menu says to open the app', (tester) async {
+      await open(tester);
+      final id = await tester.runAsync(() => startOn(null));
+      await until(tester, () => host.menus.last.length > 3);
+      // The PC slept 8 hours; no heartbeat has noticed yet.
+      clock = clock.add(const Duration(hours: 8));
+      final before = await row(tester);
+
+      // Clicked (not run in real time): the check holds the session and
+      // re-reads it, which needs frames in between, as in the app.
+      for (final key in [
+        TrayMenuKeys.stopFocus,
+        TrayMenuKeys.pauseFocus,
+        TrayMenuKeys.resumeFocus,
+      ]) {
+        notifications.infos.clear();
+        click(tray(), key);
+        await until(tester, () => notifications.infos.isNotEmpty);
+        expect(notifications.infos.single, (
+          'Focus session waiting',
+          'Open Personal OS to answer the question about your focus session.',
+        ));
+      }
+      final now = (await row(tester));
+      expect(now.id, id);
+      expect(now.endedAt, isNull, reason: 'not stopped');
+      expect(now.pausedSeconds, before.pausedSeconds);
+      expect(find.byKey(const Key('focus-recovery')), findsOneWidget);
+      expect(
+        host.menus.last[2].label,
+        'Focus session waiting: open Personal OS',
+      );
+      expect(host.menus.last.map((i) => i.key), [
+        TrayMenuKeys.open,
+        null,
+        TrayMenuKeys.focusStatus,
+        null,
+        TrayMenuKeys.quit,
+      ]);
     });
 
     testWidgets('once answered, the actions come back', (tester) async {
