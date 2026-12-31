@@ -209,6 +209,7 @@ class ChatState {
     this.failures = const {},
     this.ended,
     this.endedId,
+    this.keptMessages = 0,
     this.pauseNotSaved = false,
   });
 
@@ -224,6 +225,11 @@ class ChatState {
   /// How the last answer sent in this session ended; null before one has.
   final AnswerOutcome? ended;
   final String? endedId;
+
+  /// How many messages this session has written to a conversation. The
+  /// composer empties when it rises, whether or not the message then goes
+  /// out (one that doesn't is kept with a failed answer and Retry).
+  final int keptMessages;
 
   /// Whether AI was paused over billing for this session only, because
   /// the pause could not be saved ([billingPauseNotSavedMessage]).
@@ -243,6 +249,7 @@ class ChatState {
     Map<String, String>? failures,
     AnswerOutcome? Function()? ended,
     String? Function()? endedId,
+    int? keptMessages,
     bool? pauseNotSaved,
   }) => ChatState(
     phase: phase ?? this.phase,
@@ -253,6 +260,7 @@ class ChatState {
     failures: failures ?? this.failures,
     ended: ended == null ? this.ended : ended(),
     endedId: endedId == null ? this.endedId : endedId(),
+    keptMessages: keptMessages ?? this.keptMessages,
     pauseNotSaved: pauseNotSaved ?? this.pauseNotSaved,
   );
 }
@@ -345,12 +353,18 @@ class ChatController extends Notifier<ChatState> {
           : await _repo.turnsOf(current.id);
       return await _run(
         turns: [...previous, ChatTurn(ChatRole.user, message)],
-        keep: (model, at) async => (await _repo.startExchange(
-          conversationId: current?.id,
-          text: message,
-          model: model,
-          at: at,
-        )).answerId,
+        keep: (model, at) async {
+          final answerId = (await _repo.startExchange(
+            conversationId: current?.id,
+            text: message,
+            model: model,
+            at: at,
+          )).answerId;
+          if (ref.mounted) {
+            state = state.copyWith(keptMessages: state.keptMessages + 1);
+          }
+          return answerId;
+        },
       );
     } on Object catch (e, st) {
       return _unexpected('sending a message', e, st);

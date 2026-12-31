@@ -817,6 +817,37 @@ void main() {
     );
   });
 
+  testWidgets('a message kept but not sent because the settings changed '
+      'leaves the composer empty, so Send cannot store it twice', (
+    tester,
+  ) async {
+    await open(tester);
+    store.readGate = Completer<void>();
+    await tester.enterText(byKey('jarvis-composer'), 'Hello');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    final c = container(tester);
+    await read(
+      tester,
+      () => c
+          .read(settingsProvider.notifier)
+          .update(
+            (s) => s.copyWith(aiMaxOutputTokens: s.aiMaxOutputTokens + 1),
+          ),
+    );
+    store.readGate!.complete();
+    await settleApp(tester);
+    expect(api.requests, isEmpty);
+    expect(byKey('jarvis-notice'), findsOneWidget);
+    expect(composerText(tester), isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settleApp(tester);
+    final kept = await messages(tester);
+    expect(kept.where((m) => m.role == 'user'), hasLength(1));
+    expect(kept.last.status, AiMessageStatus.failed, reason: 'it has Retry');
+    expect(api.requests, isEmpty);
+  });
+
   testWidgets('text typed while a message is starting is kept', (tester) async {
     await open(tester);
     store.readGate = Completer<void>();

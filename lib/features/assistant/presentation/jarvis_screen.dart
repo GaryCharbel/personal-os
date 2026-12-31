@@ -297,10 +297,9 @@ class _ChatState extends ConsumerState<_Chat> {
   Widget build(BuildContext context) {
     final chat = ref.watch(chatControllerProvider);
     ref.listen(chatControllerProvider, (was, now) {
-      // The message was kept and is on its way: the composer empties,
-      // unless it holds something typed since.
-      if (was?.phase == ChatPhase.starting &&
-          now.phase == ChatPhase.streaming) {
+      // The message was kept (whether or not it then goes out): the
+      // composer empties, unless it holds something typed since.
+      if (was != null && now.keptMessages != was.keptMessages) {
         if (_clearWhenKept != null && _text.text == _clearWhenKept) {
           _text.clear();
         }
