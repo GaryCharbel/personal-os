@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/focus_repository.dart';
-import 'package:personal_os/domain/models/enums.dart';
 import 'package:personal_os/features/focus/application/focus_chip.dart';
 
 void main() {
