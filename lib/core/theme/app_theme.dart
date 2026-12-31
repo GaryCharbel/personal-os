@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_colors.dart';
 
 export 'app_colors.dart';
+export 'contrast.dart';
 
 /// Spacing, radii and motion constants.
 abstract final class Insets {

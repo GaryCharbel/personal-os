@@ -171,6 +171,8 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
               label: p.status.label,
               color: late ? AppPalette.warning : null,
               textColor: late ? AppPalette.warningText(isDark: g.isDark) : null,
+              // In the page header, straight on the page.
+              onCard: false,
             ),
             Tooltip(
               message: 'Change its name, status, dates, colour…',
@@ -198,7 +200,9 @@ class _ProjectScreenState extends ConsumerState<ProjectScreen>
                 key: const Key('project-dates'),
                 style: context.text.labelLarge?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: late ? AppPalette.warning : g.textSecondary,
+                  color: late
+                      ? AppPalette.warningText(isDark: g.isDark)
+                      : g.textSecondary,
                 ),
               ),
               if (p.description.trim().isNotEmpty) ...[
@@ -382,7 +386,9 @@ class _TaskRow extends ConsumerWidget {
                     : '${late ? 'Overdue · ' : ''}$due',
                 style: context.text.labelMedium?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: late ? AppPalette.warning : g.textSecondary,
+                  color: late
+                      ? AppPalette.warningText(isDark: g.isDark)
+                      : g.textSecondary,
                 ),
               ),
             ],
