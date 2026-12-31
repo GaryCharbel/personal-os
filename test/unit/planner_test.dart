@@ -4,6 +4,8 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/features/my_day/application/suggestions.dart';
 import 'package:personal_os/features/planner/application/planner.dart';
 
+import '../helpers/gap_zone.dart';
+
 void main() {
   final today = DateTime(2026, 3, 31);
   const todayKey = '2026-03-31';
@@ -153,6 +155,117 @@ void main() {
         canPutBack(task('Deleted', deletedAt: DateTime(2026, 3, 31, 9))),
         isFalse,
       );
+    });
+  });
+
+  group('neglectedCutoff', () {
+    test('the start of the day thirteen days before, whatever the time', () {
+      // Touched on 17 Mar is 14 days before the 31st: neglected. Touched on
+      // 18 Mar is 13 days before: not yet.
+      expect(neglectedCutoff(DateTime(2026, 3, 31)), DateTime(2026, 3, 18));
+      expect(
+        neglectedCutoff(DateTime(2026, 3, 31, 23, 59, 59)),
+        DateTime(2026, 3, 18),
+      );
+    });
+
+    test('across a month end and a year end', () {
+      expect(neglectedCutoff(DateTime(2026, 3, 5)), DateTime(2026, 2, 20));
+      expect(neglectedCutoff(DateTime(2026, 1, 3)), DateTime(2025, 12, 21));
+      // A leap year's February.
+      expect(neglectedCutoff(DateTime(2028, 3, 10)), DateTime(2028, 2, 26));
+    });
+
+    test('across a daylight-saving change: still a start of day', () {
+      // Clocks go forward at 02:00 on 29 Mar: the cutoff after the change
+      // is midnight, not an hour off.
+      final spring = clocksForwardAt(2026, 3, 29, 2);
+      expect(
+        neglectedCutoff(DateTime.utc(2026, 4, 5, 15), local: spring),
+        DateTime.utc(2026, 3, 23),
+      );
+      expect(
+        neglectedCutoff(DateTime.utc(2026, 4, 11, 8), local: spring),
+        DateTime.utc(2026, 3, 29),
+      );
+      // Where midnight itself is skipped, that day starts at 01:00.
+      expect(
+        neglectedCutoff(DateTime.utc(2026, 4, 11, 8), local: gapAtMidnight),
+        DateTime.utc(2026, 3, 29, 1),
+      );
+    });
+  });
+
+  group('notYetDueFrom', () {
+    test('the start of the next day, whatever the time', () {
+      expect(notYetDueFrom(DateTime(2026, 3, 31)), DateTime(2026, 4, 1));
+      expect(
+        notYetDueFrom(DateTime(2026, 3, 31, 23, 59, 59)),
+        DateTime(2026, 4, 1),
+      );
+      expect(notYetDueFrom(DateTime(2026, 12, 31)), DateTime(2027, 1, 1));
+    });
+
+    test('across a daylight-saving change: still a start of day', () {
+      final spring = clocksForwardAt(2026, 3, 29, 2);
+      expect(
+        notYetDueFrom(DateTime.utc(2026, 3, 28, 15), local: spring),
+        DateTime.utc(2026, 3, 29),
+      );
+      expect(
+        notYetDueFrom(DateTime.utc(2026, 3, 28, 15), local: gapAtMidnight),
+        DateTime.utc(2026, 3, 29, 1),
+      );
+    });
+  });
+
+  group('neglectedOffer', () {
+    PlanOffer offer({List<Task> myDay = const [], List<Task> due = const []}) =>
+        planOffer(myDay: myDay, suggestions: suggestForMyDay(due, today));
+
+    test('leaves out what is already picked or suggested; counts the rest', () {
+      final picked = task('On the list');
+      final overdue = task(
+        'Overdue and old',
+        myDayDate: null,
+        dueAt: DateTime(2026, 3, 2),
+      );
+      final quiet = task('Quiet one', myDayDate: null);
+      final n = neglectedOffer((
+        tasks: [picked, overdue, quiet],
+        ids: [picked.id, overdue.id, quiet.id, 'a', 'b', 'c', 'd'],
+      ), offer(myDay: [picked], due: [overdue]));
+      expect(titles(n.tasks), ['Quiet one']);
+      // 7 in all, 2 of them shown elsewhere: 5, of which 4 aren't listed.
+      expect(n.count, 5);
+      expect(n.more, 4);
+    });
+
+    test('a picked or suggested task past the cap is not counted', () {
+      // Only the first two are listed; the picked and the suggested tasks
+      // are among the ones past the cap and must not be counted as "more".
+      final a = task('First old one', myDayDate: null);
+      final b = task('Second old one', myDayDate: null);
+      final picked = task('On the list');
+      final overdue = task(
+        'Overdue and old',
+        myDayDate: null,
+        dueAt: DateTime(2026, 3, 2),
+      );
+      final n = neglectedOffer((
+        tasks: [a, b],
+        ids: [a.id, b.id, picked.id, overdue.id, 'e'],
+      ), offer(myDay: [picked], due: [overdue]));
+      expect(titles(n.tasks), ['First old one', 'Second old one']);
+      expect(n.count, 3);
+      expect(n.more, 1);
+    });
+
+    test('nothing neglected', () {
+      final n = neglectedOffer((tasks: const [], ids: const []), offer());
+      expect(n.tasks, isEmpty);
+      expect(n.count, 0);
+      expect(n.more, 0);
     });
   });
 

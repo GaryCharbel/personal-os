@@ -29,6 +29,11 @@ typedef CompletedTask = ({
   int? actualMinutes,
 });
 
+/// The open tasks nobody has changed for a while (see
+/// [TaskRepository.watchNeglected]): the oldest [tasks], at most the
+/// limit, and the [ids] of all of them, listed or not.
+typedef NeglectedTasks = ({List<Task> tasks, List<String> ids});
+
 /// What a move to the other side took along (see
 /// [TaskRepository.moveToEnvironment]): the linked calendar [events] and
 /// [notes] that aren't deleted, how many of those left a project that
@@ -752,6 +757,62 @@ class TaskRepository {
           ))
           .watch();
 
+  /// How many neglected tasks [watchNeglected] lists at most.
+  static const neglectedLimit = 20;
+
+  /// Open tasks (Inbox, To do, In progress or Waiting; not deleted) last
+  /// changed before [before] that are already due, oldest change first, in
+  /// one Work/Personal view ([environment]; null: both). A task that starts
+  /// or is due at [tomorrow] (the start of the day after today) or later is
+  /// not due yet and is left out; a due date without a time is stored at
+  /// the start of its day, so it compares the same way. Lists at most
+  /// [limit] of them and returns the ids of them all. Every change to a
+  /// task moves its `updatedAt`, so a task leaves the list as soon as it
+  /// is touched.
+  Stream<NeglectedTasks> watchNeglected(
+    DateTime before, {
+    required DateTime tomorrow,
+    LifeEnvironment? environment,
+    int limit = neglectedLimit,
+  }) {
+    Expression<bool> neglected($TasksTable t) {
+      final open =
+          t.deletedAt.isNull() &
+          t.status.isInValues([
+            TaskStatus.inbox,
+            TaskStatus.todo,
+            TaskStatus.inProgress,
+            TaskStatus.waiting,
+          ]) &
+          t.updatedAt.isSmallerThanValue(before) &
+          (t.startDate.isNull() | t.startDate.isSmallerThanValue(tomorrow)) &
+          (t.dueAt.isNull() | t.dueAt.isSmallerThanValue(tomorrow));
+      return environment == null
+          ? open
+          : open & t.environment.equalsValue(environment);
+    }
+
+    final all = _db.selectOnly(_t)
+      ..addColumns([_t.id])
+      ..where(neglected(_t));
+    final list = _db.select(_t)
+      ..where(neglected)
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.updatedAt),
+        (t) => OrderingTerm.asc(t.createdAt),
+        (t) => OrderingTerm.asc(t.id),
+      ])
+      ..limit(limit);
+    // Both read the tasks table only: the ids are read whenever the list
+    // changes, so the two always agree.
+    return list.watch().asyncMap(
+      (tasks) async => (
+        tasks: tasks,
+        ids: [for (final r in await all.get()) r.read(_t.id)!],
+      ),
+    );
+  }
+
   /// Open tasks due in [start]..[end) (not deleted or archived), by due
   /// time: the Overview's "next 7 days".
   Stream<List<Task>> watchOpenDueBetween(DateTime start, DateTime end) =>
@@ -1426,34 +1487,68 @@ class TaskRepository {
     await _touch(taskId);
   }
 
-  Future<void> toggleSubtask(String subtaskId, bool done) async {
-    await (_db.update(
-      _db.subtasks,
-    )..where((s) => s.id.equals(subtaskId))).write(
-      SubtasksCompanion(isDone: Value(done), updatedAt: Value(DateTime.now())),
-    );
-  }
+  /// The checklist item's task, or null when the item is gone.
+  Future<String?> _subtaskOwner(String subtaskId) async => (await (_db.select(
+    _db.subtasks,
+  )..where((s) => s.id.equals(subtaskId))).getSingleOrNull())?.taskId;
 
-  Future<void> renameSubtask(String subtaskId, String title) =>
-      (_db.update(_db.subtasks)..where((s) => s.id.equals(subtaskId))).write(
-        SubtasksCompanion(
-          title: Value(title.trim()),
-          updatedAt: Value(DateTime.now()),
-        ),
-      );
-
-  Future<void> deleteSubtask(String subtaskId) =>
-      (_db.delete(_db.subtasks)..where((s) => s.id.equals(subtaskId))).go();
-
-  Future<void> reorderSubtasks(List<String> orderedIds) => _db.batch((b) {
-    for (var i = 0; i < orderedIds.length; i++) {
-      b.update(
-        _db.subtasks,
-        SubtasksCompanion(sortOrder: Value(i)),
-        where: ($SubtasksTable s) => s.id.equals(orderedIds[i]),
-      );
-    }
+  /// Runs [change] on a checklist item and marks its task as changed, in
+  /// one transaction: a change to the checklist is a change to the task
+  /// (it is no longer "not touched"). An item that is gone changes nothing.
+  Future<void> _changeSubtask(
+    String subtaskId,
+    Future<void> Function() change,
+  ) => _db.transaction(() async {
+    final taskId = await _subtaskOwner(subtaskId);
+    if (taskId == null) return;
+    await change();
+    await _touch(taskId);
   });
+
+  Future<void> toggleSubtask(String subtaskId, bool done) => _changeSubtask(
+    subtaskId,
+    () =>
+        (_db.update(_db.subtasks)..where((s) => s.id.equals(subtaskId))).write(
+          SubtasksCompanion(
+            isDone: Value(done),
+            updatedAt: Value(DateTime.now()),
+          ),
+        ),
+  );
+
+  Future<void> renameSubtask(String subtaskId, String title) => _changeSubtask(
+    subtaskId,
+    () =>
+        (_db.update(_db.subtasks)..where((s) => s.id.equals(subtaskId))).write(
+          SubtasksCompanion(
+            title: Value(title.trim()),
+            updatedAt: Value(DateTime.now()),
+          ),
+        ),
+  );
+
+  Future<void> deleteSubtask(String subtaskId) => _changeSubtask(
+    subtaskId,
+    () => (_db.delete(_db.subtasks)..where((s) => s.id.equals(subtaskId))).go(),
+  );
+
+  /// Puts a task's checklist in [orderedIds]' order and marks the task as
+  /// changed, in one transaction.
+  Future<void> reorderSubtasks(List<String> orderedIds) =>
+      _db.transaction(() async {
+        final owners = <String>{};
+        for (var i = 0; i < orderedIds.length; i++) {
+          final taskId = await _subtaskOwner(orderedIds[i]);
+          if (taskId == null) continue;
+          owners.add(taskId);
+          await (_db.update(_db.subtasks)
+                ..where((s) => s.id.equals(orderedIds[i])))
+              .write(SubtasksCompanion(sortOrder: Value(i)));
+        }
+        for (final id in owners) {
+          await _touch(id);
+        }
+      });
 
   // ---------------------------------------------------------- dependencies
 
