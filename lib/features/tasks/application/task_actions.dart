@@ -22,24 +22,31 @@ Future<bool> hiddenByTaskFilters(ProviderContainer container, String id) async {
   return !matching.any((t) => t.id == id && matchesDue(t, filters.due, now));
 }
 
-/// The sentence a move's message adds about the linked events and notes
-/// that came along, with a leading space, or '' when none did: " 2 linked
-/// events came along; 1 left its project." Pure.
+/// The sentences a move's message adds about the linked events and notes
+/// that came along and the blocked-by links that were removed, each with a
+/// leading space, or '' when there is nothing to say: " 2 linked events
+/// came along; 1 left its project. 1 blocked-by link to the other side was
+/// removed." Pure.
 String movedAlongLine(MovedAlong m) {
   String n(int count, String one) => '$count $one${count == 1 ? '' : 's'}';
+  final links = m.links == 0
+      ? ''
+      : ' ${n(m.links, 'blocked-by link')} to the other side '
+            '${m.links == 1 ? 'was' : 'were'} removed.';
   final what = [
     if (m.events > 0) n(m.events, 'linked event'),
     if (m.notes > 0) n(m.notes, m.events > 0 ? 'note' : 'linked note'),
   ];
-  if (what.isEmpty) return '';
+  if (what.isEmpty) return links;
   final total = m.events + m.notes;
   final along = ' ${what.join(' and ')} came along';
-  if (m.leftProject == 0) return '$along.';
+  if (m.leftProject == 0) return '$along.$links';
   if (m.leftProject == total) {
-    return '$along and left ${total == 1 ? 'its project' : 'their projects'}.';
+    return '$along and left '
+        '${total == 1 ? 'its project' : 'their projects'}.$links';
   }
   return '$along; ${m.leftProject} left '
-      '${m.leftProject == 1 ? 'its project' : 'their projects'}.';
+      '${m.leftProject == 1 ? 'its project' : 'their projects'}.$links';
 }
 
 /// User-facing task operations: each one reports success or an actionable
@@ -341,7 +348,7 @@ class TaskActions {
     Toast.successOn(
       _messenger,
       'Moved ${_count(ids.length)} to ${env.label}. Their projects, '
-      'categories, tags and blocked-by links from the other side were '
+      'categories and tags from the other side were '
       'removed.${movedAlongLine(along)}',
       // Several sentences: it stays as long as an error does.
       long: true,
@@ -559,9 +566,9 @@ class TaskActions {
     if (along == null || !_messenger.mounted) return;
     Toast.successOn(
       _messenger,
-      'Moved to ${env.label}. Its project, category, '
-      '${task.environment.label.toLowerCase()} tags and blocked-by links '
-      'were removed.${movedAlongLine(along)}',
+      'Moved to ${env.label}. Its project, category and '
+      '${task.environment.label.toLowerCase()} tags were '
+      'removed.${movedAlongLine(along)}',
       // Several sentences: it stays as long as an error does.
       long: true,
     );
