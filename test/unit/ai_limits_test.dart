@@ -425,6 +425,70 @@ void main() {
       );
     });
 
+    test('a set billing stop wins over a cleared one', () {
+      final stoppedAt = DateTime.utc(2027, 1, 9, 10);
+      final laterStop = DateTime.utc(2027, 1, 9, 11);
+      // Turning AI on (which clears the stop) failed: the stop stays.
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiBillingStoppedAt: stoppedAt),
+          attempted: stored,
+        ).aiBillingStoppedAt,
+        stoppedAt,
+      );
+      // Recording a stop failed: it holds.
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored.copyWith(aiBillingStoppedAt: laterStop),
+        ).aiBillingStoppedAt,
+        laterStop,
+      );
+      // Both set: the stored stamp is kept.
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiBillingStoppedAt: stoppedAt),
+          attempted: stored.copyWith(aiBillingStoppedAt: laterStop),
+        ).aiBillingStoppedAt,
+        stoppedAt,
+      );
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored,
+        ).aiBillingStoppedAt,
+        isNull,
+      );
+    });
+
+    test('consent counts only when both the stored and the attempted '
+        'settings have it', () {
+      final consentAt = DateTime.utc(2027, 1, 9, 10);
+      // Giving consent failed: it isn't given.
+      expect(
+        stricterAiSettings(
+          stored: stored,
+          attempted: stored.copyWith(aiConsentAt: consentAt),
+        ).aiConsentAt,
+        isNull,
+      );
+      // Taking consent back failed: it stays taken back.
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiConsentAt: consentAt),
+          attempted: stored,
+        ).aiConsentAt,
+        isNull,
+      );
+      expect(
+        stricterAiSettings(
+          stored: stored.copyWith(aiConsentAt: consentAt),
+          attempted: stored.copyWith(aiConsentAt: consentAt),
+        ).aiConsentAt,
+        consentAt,
+      );
+    });
+
     test('settings that aren\'t about AI are the attempted ones', () {
       expect(
         stricterAiSettings(
@@ -478,6 +542,36 @@ void main() {
             stored: stored,
           ).aiStopAtCents,
           1000,
+        );
+      });
+
+      test('a failed turn-on keeps AI off and the billing stop set', () {
+        final stoppedAt = DateTime.utc(2027, 1, 9, 10);
+        final off = stored.copyWith(
+          aiEnabled: false,
+          aiBillingStoppedAt: stoppedAt,
+        );
+        final turnedOn = stored.copyWith(aiEnabled: true);
+        final now = settingsAfterFailedAiSave(
+          before: off,
+          attempted: turnedOn,
+          current: turnedOn,
+          stored: off,
+        );
+        expect(now.aiEnabled, isFalse);
+        expect(now.aiBillingStoppedAt, stoppedAt);
+      });
+
+      test('a failed consent save leaves consent not given', () {
+        final given = stored.copyWith(aiConsentAt: DateTime.utc(2027, 1, 9));
+        expect(
+          settingsAfterFailedAiSave(
+            before: stored,
+            attempted: given,
+            current: given,
+            stored: stored,
+          ).aiConsentAt,
+          isNull,
         );
       });
 
