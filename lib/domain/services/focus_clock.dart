@@ -95,6 +95,27 @@ Duration? remaining({
   return left.isNegative ? Duration.zero : left;
 }
 
+/// The instant a running Pomodoro or custom block reaches its length: its
+/// start plus [pausedSeconds] plus [plannedMinutes], the moment [remaining]
+/// reaches zero. Null for a stopwatch (or no planned length), while paused
+/// ([pausedAt] set: the end isn't known until it resumes, and each resume
+/// moves it later by the paused span), and once stopped ([endedAt] set).
+/// May be in the past: the block is done and the session keeps counting.
+DateTime? blockEndsAt({
+  required FocusMode mode,
+  required int? plannedMinutes,
+  required DateTime startedAt,
+  required int pausedSeconds,
+  DateTime? pausedAt,
+  DateTime? endedAt,
+}) {
+  if (mode == FocusMode.stopwatch || plannedMinutes == null) return null;
+  if (pausedAt != null || endedAt != null) return null;
+  return startedAt.add(
+    Duration(minutes: plannedMinutes, seconds: pausedSeconds),
+  );
+}
+
 /// Whole seconds paused from [pausedAt] to [until] (a resume or a stop);
 /// zero when the clock went backwards meanwhile.
 int pausedSpanSeconds({required DateTime pausedAt, required DateTime until}) {

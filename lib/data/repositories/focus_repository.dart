@@ -39,6 +39,17 @@ class FocusEntry {
     now: now,
   );
 
+  /// When its block reaches its length (see [blockEndsAt]): null for a
+  /// stopwatch, while paused and once stopped.
+  DateTime? get blockEnd => blockEndsAt(
+    mode: session.mode,
+    plannedMinutes: session.plannedMinutes,
+    startedAt: session.startedAt,
+    pausedSeconds: session.pausedSeconds,
+    pausedAt: pausedAt,
+    endedAt: session.endedAt,
+  );
+
   /// When it was last known to be running (for recovery at launch).
   DateTime get lastActive => lastActivity(
     startedAt: session.startedAt,

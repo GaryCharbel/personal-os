@@ -227,4 +227,102 @@ void main() {
     );
     expect(clockFace(const Duration(milliseconds: 900)), '00:00');
   });
+
+  group('blockEndsAt', () {
+    final start = DateTime.utc(2026, 5, 4, 9);
+
+    test('a Pomodoro ends its length after the start', () {
+      expect(
+        blockEndsAt(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          startedAt: start,
+          pausedSeconds: 0,
+        ),
+        DateTime.utc(2026, 5, 4, 9, 25),
+      );
+    });
+
+    test('a custom block too', () {
+      expect(
+        blockEndsAt(
+          mode: FocusMode.custom,
+          plannedMinutes: 90,
+          startedAt: start,
+          pausedSeconds: 0,
+        ),
+        DateTime.utc(2026, 5, 4, 10, 30),
+      );
+    });
+
+    test('a stopwatch has no end', () {
+      expect(
+        blockEndsAt(
+          mode: FocusMode.stopwatch,
+          plannedMinutes: null,
+          startedAt: start,
+          pausedSeconds: 0,
+        ),
+        isNull,
+      );
+    });
+
+    test('no end while paused (the clock stands still) or once stopped', () {
+      expect(
+        blockEndsAt(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          startedAt: start,
+          pausedSeconds: 0,
+          pausedAt: start.add(const Duration(minutes: 10)),
+        ),
+        isNull,
+      );
+      expect(
+        blockEndsAt(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          startedAt: start,
+          pausedSeconds: 0,
+          endedAt: start.add(const Duration(minutes: 10)),
+        ),
+        isNull,
+      );
+    });
+
+    test('a pause, once resumed, moves the end later by its length', () {
+      expect(
+        blockEndsAt(
+          mode: FocusMode.pomodoro,
+          plannedMinutes: 25,
+          startedAt: start,
+          pausedSeconds: 7 * 60 + 30,
+        ),
+        DateTime.utc(2026, 5, 4, 9, 32, 30),
+      );
+    });
+
+    test('an end already past is given as it was, the moment remaining() '
+        'reached zero', () {
+      final end = blockEndsAt(
+        mode: FocusMode.custom,
+        plannedMinutes: 10,
+        startedAt: start,
+        pausedSeconds: 60,
+      )!;
+      final now = start.add(const Duration(hours: 2));
+      expect(end, DateTime.utc(2026, 5, 4, 9, 11));
+      expect(end.isBefore(now), isTrue);
+      Duration? left(DateTime at) => remaining(
+        mode: FocusMode.custom,
+        plannedMinutes: 10,
+        focused: focusedTime(startedAt: start, pausedSeconds: 60, now: at),
+      );
+      expect(left(end), Duration.zero);
+      expect(
+        left(end.subtract(const Duration(seconds: 1))),
+        isNot(Duration.zero),
+      );
+    });
+  });
 }
