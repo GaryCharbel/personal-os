@@ -510,9 +510,10 @@ class _PlanDaySheetState extends ConsumerState<PlanDaySheet> {
   }
 
   /// "Not touched in two weeks": open tasks already due (or with no dates)
-  /// nobody has changed in [neglectedDays] days or more, each with when it was last changed, Open and
-  /// Add to today (the same pick as a suggestion). Has its own loading and
-  /// error states, so the rest of the sheet works either way.
+  /// nobody has changed in [neglectedDays] days or more, each with when it
+  /// was last changed, Open and Add to today (the same pick as a
+  /// suggestion). Has its own loading and error states, so the rest of the
+  /// sheet works either way.
   List<Widget> _neglected(
     BuildContext context,
     PlanOffer o, {
