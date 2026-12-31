@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../domain/models/ai_limits.dart';
 import '../../domain/services/budget_guard.dart' show spendMonth;
 import '../../domain/services/spend_high_water.dart';
 import '../db/app_database.dart';
@@ -17,6 +18,16 @@ abstract final class AiUsageStatus {
   /// month's spend look lower than it may be.
   static const pending = 'pending';
 }
+
+/// How old a pending row must be before it counts as left behind (a crash
+/// mid-request, or a restored backup brought it back): the longest timeout
+/// a request may wait, plus ten minutes. A request this session is still
+/// running is never treated as left behind, however long it takes.
+final stalePendingAfter = Duration(seconds: aiTimeoutSecondsRange.max + 600);
+
+/// What [AiUsageRepository.recordPending] reserved for a request still
+/// running in this session.
+typedef _Reservation = ({String model, String feature, DateTime at});
 
 /// This month's AI spend: [settledMicros] from finished requests (failed
 /// ones included) and [pendingMicros] reserved for unfinished ones.
@@ -64,6 +75,9 @@ class AiUsageRepository {
   final AppDatabase _db;
   final SpendHighWater? _highWater;
 
+  /// The requests this session reserved and hasn't finished, by row id.
+  final _running = <String, _Reservation>{};
+
   /// The spend of every row created from [from] (the start of the month
   /// the clock shows) on, split into settled and pending. There's no upper
   /// bound: a row stamped later than this month (the PC's clock was moved
@@ -81,12 +95,39 @@ class AiUsageRepository {
   Stream<MonthSpend> watchMonthSpend(DateTime from) =>
       _query(from).watch().map((rows) => _spendOf(rows, from)).distinct();
 
-  /// Adds up the month [now] falls in, which records its settled spend
-  /// outside the database too. Called after spend is settled and before a
-  /// restore replaces the table, so the figure is kept even when nothing
-  /// is showing the month.
-  Future<MonthSpend> noteMonthSpend(DateTime now) =>
-      monthSpend(spendMonth(now).$1);
+  /// Settles the pending rows left behind (see [settleStalePending]), then
+  /// adds up the month [now] falls in, which records its settled spend
+  /// outside the database too. Called at start, after spend is settled and
+  /// before a restore replaces the table, so the figure is kept even when
+  /// nothing is showing the month.
+  Future<MonthSpend> noteMonthSpend(DateTime now) async {
+    await settleStalePending(now);
+    return monthSpend(spendMonth(now).$1);
+  }
+
+  /// Settles every pending row created more than [stalePendingAfter]
+  /// before [now] that isn't a request this session is still running: a
+  /// crash left it, or a restored backup brought it back, so it will never
+  /// be finished. It keeps its reserved worst case as its cost (status
+  /// error, error type "unfinished"), so it still counts and is now part
+  /// of the settled spend the month's figure keeps. Returns how many rows
+  /// were settled.
+  Future<int> settleStalePending(DateTime now) {
+    final cutoff = now.subtract(stalePendingAfter);
+    final running = _running.keys.toList();
+    return (_db.update(_db.aiUsage)..where(
+          (u) =>
+              u.status.equals(AiUsageStatus.pending) &
+              u.createdAt.isSmallerThanValue(cutoff) &
+              u.id.isNotIn(running),
+        ))
+        .write(
+          const AiUsageCompanion(
+            status: Value(AiUsageStatus.error),
+            errorType: Value('unfinished'),
+          ),
+        );
+  }
 
   /// After a restore replaced the table: keeps the month [now] falls in at
   /// [figureBeforeMicros], the settled figure noted just before it (from
@@ -115,7 +156,8 @@ class AiUsageRepository {
   /// Reserves [reservedMicros] (the request's worst case) for a request to
   /// [model] from [feature], made [at], before it's sent, and returns the
   /// row's id. Until [finish] it counts against the month at that amount,
-  /// so a crash mid-request never makes the month's spend look lower.
+  /// so a crash mid-request never makes the month's spend look lower. The
+  /// request is remembered as running until [finish].
   Future<String> recordPending({
     required String model,
     required String feature,
@@ -134,14 +176,20 @@ class AiUsageRepository {
             updatedAt: Value(at),
           ),
         );
+    _running[row.id] = (model: model, feature: feature, at: at);
     return row.id;
   }
 
   /// Settles the pending row [id]: [status] ([AiUsageStatus.ok] or
   /// [AiUsageStatus.error]), what it cost ([costMicros]), the token counts
   /// when the API reported them (null keeps the row's zeros), the [model]
-  /// that answered when known, the error kind and how long it took. False
-  /// when the row is gone (a restored backup replaced the table).
+  /// that answered when known, the error kind and how long it took.
+  ///
+  /// When the row is gone (a backup was restored while the request ran)
+  /// and this session reserved it, it is recorded again, settled, with the
+  /// same id, the reserved model unless [model] is given, and the time it
+  /// was reserved, so what the request cost is never lost. False only when
+  /// the row is gone and this session never reserved it.
   Future<bool> finish(
     String id, {
     required String status,
@@ -156,21 +204,37 @@ class AiUsageRepository {
   }) async {
     Value<int> count(int? n) =>
         n == null ? const Value.absent() : Value(n < 0 ? 0 : n);
-    final written =
-        await (_db.update(_db.aiUsage)..where((u) => u.id.equals(id))).write(
-          AiUsageCompanion(
-            status: Value(status),
-            costMicros: Value(costMicros < 0 ? 0 : costMicros),
-            inputTokens: count(inputTokens),
-            outputTokens: count(outputTokens),
-            cacheReadTokens: count(cacheReadTokens),
-            cacheWriteTokens: count(cacheWriteTokens),
-            model: model == null ? const Value.absent() : Value(model),
-            errorType: Value(errorType),
-            latencyMs: Value(latencyMs < 0 ? 0 : latencyMs),
-          ),
-        );
-    return written > 0;
+    final settled = AiUsageCompanion(
+      status: Value(status),
+      costMicros: Value(costMicros < 0 ? 0 : costMicros),
+      inputTokens: count(inputTokens),
+      outputTokens: count(outputTokens),
+      cacheReadTokens: count(cacheReadTokens),
+      cacheWriteTokens: count(cacheWriteTokens),
+      model: model == null ? const Value.absent() : Value(model),
+      errorType: Value(errorType),
+      latencyMs: Value(latencyMs < 0 ? 0 : latencyMs),
+    );
+    final reserved = _running.remove(id);
+    return _db.transaction(() async {
+      final written = await (_db.update(
+        _db.aiUsage,
+      )..where((u) => u.id.equals(id))).write(settled);
+      if (written > 0) return true;
+      if (reserved == null) return false;
+      await _db
+          .into(_db.aiUsage)
+          .insert(
+            settled.copyWith(
+              id: Value(id),
+              model: Value(model ?? reserved.model),
+              feature: Value(reserved.feature),
+              createdAt: Value(reserved.at),
+              updatedAt: Value(reserved.at),
+            ),
+          );
+      return true;
+    });
   }
 
   /// The part of the spend recorded with a date after [today] (from local

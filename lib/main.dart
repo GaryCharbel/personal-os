@@ -96,6 +96,17 @@ Future<void> _start(List<String> args, Directory appDir) async {
     ],
   );
 
+  // AI requests a crash left pending are settled at their reserved worst
+  // case, and the month is counted into the spend file, before anything
+  // can send a new one. A failure is logged: the guard still counts them.
+  try {
+    await container
+        .read(aiUsageRepositoryProvider)
+        .noteMonthSpend(container.read(nowProvider));
+  } on Object catch (e, st) {
+    log.error('ai spend not counted at start', e, st);
+  }
+
   final tray = TrayService();
   // A focus session still running is left open: the next launch offers
   // it for recovery. (Closing the window to the tray keeps it running.)
