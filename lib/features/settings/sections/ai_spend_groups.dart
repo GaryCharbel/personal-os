@@ -45,6 +45,13 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
     final enabled = s.aiEnabled;
     final model = ref.watch(aiModelProvider);
     final limits = ref.watch(aiLimitsProvider);
+    // What the store holds, for the fields to say when the value in force
+    // (kept after a failed save) isn't saved yet.
+    final stored = ref.watch(storedSettingsProvider);
+    final storedLimits = AiLimits.of(
+      warnAtCents: stored.aiWarnAtCents,
+      stopAtCents: stored.aiStopAtCents,
+    );
     final actions = AiSettingsActions.of(context);
     final options = [
       for (final m in AiModelDefaults.models)
@@ -131,6 +138,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Warn at',
                 enabled: enabled,
                 current: limits.warnAtCents,
+                stored: storedLimits.warnAtCents,
                 format: _dollarsText,
                 parse: (t) =>
                     parseWarnAmount(t, stopCents: limits.stopAtCents).cents,
@@ -151,6 +159,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Stop at',
                 enabled: enabled,
                 current: limits.stopAtCents,
+                stored: storedLimits.stopAtCents,
                 format: _dollarsText,
                 parse: (t) => parseStopAmount(t).cents,
                 error: (t) => parseStopAmount(t).error,
@@ -175,6 +184,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Max reply length',
                 enabled: enabled,
                 current: s.aiMaxOutputTokens,
+                stored: stored.aiMaxOutputTokens,
                 format: (v) => '$v',
                 parse: parseMaxOutputTokens,
                 error: (t) => parseMaxOutputTokens(t) == null
@@ -196,6 +206,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                 label: 'Timeout',
                 enabled: enabled,
                 current: s.aiTimeoutSeconds,
+                stored: stored.aiTimeoutSeconds,
                 format: (v) => '$v',
                 parse: parseTimeoutSeconds,
                 error: (t) => parseTimeoutSeconds(t) == null
@@ -248,6 +259,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                   key: Key('ai-prices-${m.id}'),
                   model: m,
                   prices: effectivePrices(m, s.aiPriceOverrides),
+                  storedPrices: effectivePrices(m, stored.aiPriceOverrides),
                   longPrices: _longPrices(m, s.aiPriceOverrides),
                   corrected: s.aiPriceOverrides.containsKey(m.id),
                   enabled: enabled,
@@ -654,6 +666,7 @@ class _PriceEditor extends StatelessWidget {
     super.key,
     required this.model,
     required this.prices,
+    required this.storedPrices,
     required this.longPrices,
     required this.corrected,
     required this.enabled,
@@ -663,6 +676,10 @@ class _PriceEditor extends StatelessWidget {
 
   final AiModel model;
   final ModelPrices prices;
+
+  /// The prices the store holds, which differ from [prices] while a raise
+  /// whose save failed is kept in force.
+  final ModelPrices storedPrices;
 
   /// The long-prompt prices in force, for the models that have them.
   final ModelPrices? longPrices;
@@ -680,6 +697,7 @@ class _PriceEditor extends StatelessWidget {
       String label,
       String part,
       int value,
+      int stored,
       int list,
       ModelPrices Function(int v) change,
     ) => Column(
@@ -699,6 +717,7 @@ class _PriceEditor extends StatelessWidget {
           label: '${model.name} $label price per million tokens',
           enabled: enabled,
           current: value,
+          stored: stored,
           format: (v) => formatPerMillion(v).substring(1).replaceAll(',', ''),
           parse: (t) => parsePriceCorrection(t, listMicros: list).micros,
           error: (t) => parsePriceCorrection(t, listMicros: list).error,
@@ -764,6 +783,7 @@ class _PriceEditor extends StatelessWidget {
                 'Input',
                 'input',
                 prices.input,
+                storedPrices.input,
                 model.prices.input,
                 (v) => prices.copyWith(input: v),
               ),
@@ -771,6 +791,7 @@ class _PriceEditor extends StatelessWidget {
                 'Output',
                 'output',
                 prices.output,
+                storedPrices.output,
                 model.prices.output,
                 (v) => prices.copyWith(output: v),
               ),
@@ -778,6 +799,7 @@ class _PriceEditor extends StatelessWidget {
                 'Cache write',
                 'cache-write',
                 prices.cacheWrite,
+                storedPrices.cacheWrite,
                 model.prices.cacheWrite,
                 (v) => prices.copyWith(cacheWrite: v),
               ),
@@ -785,6 +807,7 @@ class _PriceEditor extends StatelessWidget {
                 'Cache read',
                 'cache-read',
                 prices.cacheRead,
+                storedPrices.cacheRead,
                 model.prices.cacheRead,
                 (v) => prices.copyWith(cacheRead: v),
               ),
@@ -806,6 +829,7 @@ class _CommitField<T> extends StatefulWidget {
     required this.label,
     required this.enabled,
     required this.current,
+    required this.stored,
     required this.format,
     required this.parse,
     required this.error,
@@ -826,6 +850,11 @@ class _CommitField<T> extends StatefulWidget {
   final String label;
   final bool enabled;
   final T current;
+
+  /// The value the store holds: when [current] is a value kept after its
+  /// save failed (a tightening), the field says it isn't saved yet until
+  /// this catches up.
+  final T stored;
   final String Function(T value) format;
   final T? Function(String text) parse;
   final String? Function(String text) error;
@@ -865,6 +894,17 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   bool _saving = false;
 
   static const _notSaved = 'Not saved. Press Enter to try again.';
+  static const _inForceNotSaved =
+      'In force now, not saved yet. Press Enter to save.';
+
+  /// What the field says about [_unsaved]: in force but not saved (the
+  /// stricter value was kept), or not saved and not in force.
+  String? get _unsavedMark {
+    final unsaved = _unsaved;
+    if (unsaved == null) return null;
+    if (unsaved != widget.current) return _notSaved;
+    return unsaved == widget.stored ? null : _inForceNotSaved;
+  }
 
   @override
   void initState() {
@@ -875,6 +915,14 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   @override
   void didUpdateWidget(_CommitField<T> old) {
     super.didUpdateWidget(old);
+    // Another save wrote the value kept in force: nothing left to save.
+    if (!_saving &&
+        _unsaved != null &&
+        widget.current == _unsaved &&
+        widget.stored == _unsaved) {
+      _unsaved = null;
+      _unsavedOver = null;
+    }
     if (old.current == widget.current || _saving) return;
     // The setting went back to the stored value after the failed save:
     // the field keeps the unsaved value and its mark.
@@ -883,7 +931,6 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
     if (widget.current != _unsaved) {
       _unsaved = null;
       _unsavedOver = null;
-      if (_error == _notSaved) _error = null;
     }
     // Shows the new value unless the field holds an edit of its own (text
     // that isn't the value it showed before).
@@ -929,14 +976,13 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
       _unsavedOver = null;
       return;
     }
-    // The action has shown why and put the stored value back in force;
-    // the field keeps the unsaved value, says so, and lets the next Enter
-    // try again.
+    // The action has shown why and left the stricter of the stored and
+    // the typed value in force; the field keeps the typed value, says
+    // which, and lets the next Enter try again.
     setState(() {
       _sent = null;
       _unsaved = value;
       _unsavedOver = over;
-      _error = _notSaved;
     });
   }
 
@@ -970,7 +1016,7 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
           isDense: true,
           prefixText: widget.prefix,
           suffixText: widget.suffix,
-          errorText: _error,
+          errorText: _error ?? _unsavedMark,
           // Room for the longest message (a refused price correction) in
           // the narrow price fields, never cut short.
           errorMaxLines: 6,
