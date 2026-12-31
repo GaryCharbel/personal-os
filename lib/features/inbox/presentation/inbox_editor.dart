@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/repositories/inbox_repository.dart';
@@ -19,7 +20,7 @@ Future<bool> showInboxEditor(BuildContext context) async {
   // An earlier plain toast doesn't stay up behind the box (one with
   // Undo or Open stays: what it offers would be lost).
   Toast.hidePlain(ScaffoldMessenger.maybeOf(context));
-  final kept = await showDialog<bool>(
+  final kept = await showAppDialog<bool>(
     context: context,
     // A click outside doesn't throw away what was typed.
     barrierDismissible: false,

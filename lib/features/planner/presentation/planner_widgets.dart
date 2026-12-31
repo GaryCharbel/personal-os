@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 
 /// A section title inside a planner sheet: bold, with an optional count
 /// and ⓘ tooltip, and something on the right ([trailing]).
@@ -189,7 +190,7 @@ Future<bool> confirmPlannerDiscard(
   required String title,
   String? kept,
 }) async {
-  final discard = await showDialog<bool>(
+  final discard = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       key: key,
