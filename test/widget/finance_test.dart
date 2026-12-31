@@ -1,15 +1,23 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/app/sections.dart';
+import 'package:personal_os/app/shell/app_shell.dart';
+import 'package:personal_os/core/theme/app_theme.dart';
+import 'package:personal_os/core/widgets/common.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/repositories/archive_purge_repository.dart';
 import 'package:personal_os/data/repositories/attachment_repository.dart';
 import 'package:personal_os/data/repositories/finance_repository.dart';
 import 'package:personal_os/domain/models/app_settings.dart';
+import 'package:personal_os/features/finance/application/finance_summary.dart';
+import 'package:personal_os/features/finance/application/finance_summary_providers.dart';
 
 import '../helpers/app_harness.dart';
 import '../helpers/test_db.dart';
@@ -36,6 +44,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1440, 900),
     AppSettings settings = const AppSettings(),
+    List<Object> overrides = const [],
   }) => pumpPersonalOs(
     tester,
     db: db,
@@ -43,7 +52,7 @@ void main() {
     size: size,
     settings: settings,
     location: '/finance',
-    overrides: [todayProvider.overrideWithValue(today)],
+    overrides: [todayProvider.overrideWithValue(today), ...overrides.cast()],
   );
 
   Future<String> add(
@@ -713,5 +722,349 @@ void main() {
     await settleApp(tester);
     expect(find.textContaining('removed for good'), findsNothing);
     expect(find.byKey(ValueKey('finance-tx-$id')), findsOneWidget);
+  });
+
+  group('summary', () {
+    Future<void> showSummary(WidgetTester tester) async {
+      await tester.tap(find.text('SUMMARY'));
+      await settleApp(tester);
+    }
+
+    /// Both sides, two currencies, and spellings of one category that
+    /// differ only in capitals; one entry before the last six months.
+    Future<void> seed() async {
+      await add(
+        500000,
+        env: LifeEnvironment.work,
+        direction: MoneyDirection.income,
+        day: '2026-01-10',
+        category: 'Consulting',
+      );
+      await add(
+        20000,
+        env: LifeEnvironment.work,
+        day: '2026-03-02',
+        category: 'Software',
+      );
+      await add(
+        9000,
+        env: LifeEnvironment.work,
+        currency: 'EUR',
+        day: '2026-02-05',
+        category: 'Travel',
+      );
+      await add(
+        300000,
+        direction: MoneyDirection.income,
+        day: '2026-03-01',
+        category: 'Salary',
+      );
+      for (final d in ['03', '04', '05']) {
+        await add(30000, day: '2026-03-$d', category: 'Food');
+      }
+      await add(10000, day: '2026-03-06', category: 'food');
+      await add(120000, day: '2026-02-01', category: 'Rent');
+      await add(77700, day: '2025-09-20', category: 'Old thing');
+    }
+
+    Finder inside(String key, Finder f) =>
+        find.descendant(of: find.byKey(Key(key)), matching: f);
+
+    testWidgets('the switch offers Month and Summary and works from the '
+        'keyboard; the choice is kept for the session', (tester) async {
+      await open(tester);
+      final segments = find.descendant(
+        of: find.byKey(const Key('finance-view')),
+        matching: find.byType(Text),
+      );
+      expect(tester.widgetList<Text>(segments).map((t) => t.data), [
+        'MONTH',
+        'SUMMARY',
+      ]);
+      // Month as it was.
+      expect(find.byKey(const Key('finance-month')), findsOneWidget);
+      expect(find.byKey(const Key('finance-new')), findsOneWidget);
+
+      // The keyboard on the switch: Right picks Summary and stays on the
+      // switch, so Left comes back.
+      Focus.of(
+        tester.element(inside('finance-view', find.text('MONTH'))),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-summary-view')), findsOneWidget);
+      expect(find.byKey(const Key('finance-month')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-month')), findsOneWidget);
+
+      // Kept while going to another page and back.
+      await showSummary(tester);
+      final router = GoRouter.of(tester.element(find.byType(AppShell)));
+      router.go('/tasks');
+      await settleApp(tester);
+      router.go('/finance');
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-summary-view')), findsOneWidget);
+    });
+
+    testWidgets('Month keeps its keys after a trip to Summary', (tester) async {
+      await open(tester);
+      await showSummary(tester);
+      await tester.tap(find.text('MONTH'));
+      await settleApp(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await settleApp(tester);
+      expect(monthShown(tester), 'February 2026');
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await settleApp(tester);
+      expect(monthShown(tester), 'March 2026');
+    });
+
+    testWidgets('per side and currency, never added together; capitals '
+        'merged; the period choice', (tester) async {
+      await seed();
+      // Tall enough for every block at once.
+      await open(tester, size: const Size(1440, 2600));
+      await showSummary(tester);
+      expect(
+        find.text('October 2025 – March 2026'),
+        findsOneWidget,
+        reason: 'six months ending with the app day\'s month',
+      );
+      expect(
+        tileText(tester, 'summary-income-work-USD'),
+        contains('5,000.00 USD'),
+      );
+      expect(
+        tileText(tester, 'summary-expenses-work-USD'),
+        contains('200.00 USD'),
+      );
+      expect(
+        tileText(tester, 'summary-net-work-USD'),
+        contains('4,800.00 USD'),
+      );
+      expect(tileText(tester, 'summary-net-work-EUR'), contains('-90.00 EUR'));
+      expect(
+        tileText(tester, 'summary-income-personal-USD'),
+        contains('3,000.00 USD'),
+      );
+      expect(
+        tileText(tester, 'summary-expenses-personal-USD'),
+        contains('2,200.00 USD'),
+      );
+      // Never a combined dollar figure across the sides.
+      expect(find.textContaining('8,000.00'), findsNothing);
+      expect(find.textContaining('2,400.00'), findsNothing);
+      // Work first, the default currency first within it.
+      double top(String key) => tester.getTopLeft(find.byKey(Key(key))).dy;
+      expect(
+        top('summary-block-work-USD'),
+        lessThan(top('summary-block-work-EUR')),
+      );
+      expect(
+        top('summary-block-work-EUR'),
+        lessThan(top('summary-block-personal-USD')),
+      );
+      // "Food" and "food" are one row; shares add up to 100%.
+      await tester.ensureVisible(
+        find.byKey(const Key('summary-categories-personal-USD')),
+      );
+      await settleApp(tester);
+      final cats = find.byKey(const Key('summary-categories-personal-USD'));
+      expect(
+        find.descendant(of: cats, matching: find.text('Food')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cats, matching: find.text('food')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: cats, matching: find.text('1,000.00 USD')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cats, matching: find.text('45.45%')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: cats, matching: find.text('54.55%')),
+        findsOneWidget,
+      );
+      expect(find.text('Old thing'), findsNothing);
+
+      // 3 picks the last 12 months: the older entry comes in.
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await settleApp(tester);
+      expect(find.text('April 2025 – March 2026'), findsOneWidget);
+      expect(
+        tileText(tester, 'summary-expenses-personal-USD'),
+        contains('2,977.00 USD'),
+      );
+      // 1 the last 3 months: January to March.
+      await tester.tap(find.text('3 MONTHS'));
+      await settleApp(tester);
+      expect(find.text('January 2026 – March 2026'), findsOneWidget);
+    });
+
+    testWidgets('a net below zero has its sign and the readable danger '
+        'colour', (tester) async {
+      await seed();
+      await open(
+        tester,
+        settings: const AppSettings(themeMode: AppThemeMode.light),
+      );
+      await showSummary(tester);
+      final figure = tester
+          .widgetList<Text>(inside('summary-net-work-EUR', find.byType(Text)))
+          .firstWhere((t) => t.data == '-90.00 EUR');
+      expect(figure.style?.color, AppPalette.dangerText(isDark: false));
+    });
+
+    testWidgets('the chart lists every month and figure for screen readers', (
+      tester,
+    ) async {
+      await seed();
+      await open(tester);
+      await showSummary(tester);
+      final label = tester
+          .getSemantics(find.byKey(const Key('summary-trend-work-EUR')))
+          .label;
+      expect(label, contains('October 2025: income 0.00 EUR'));
+      expect(
+        label,
+        contains(
+          'February 2026: income 0.00 EUR, expenses '
+          '90.00 EUR, net -90.00 EUR.',
+        ),
+      );
+      expect(label, contains('March 2026'));
+      // Told apart by words, not colour alone.
+      expect(
+        inside('summary-block-work-EUR', find.text('Income')),
+        findsWidgets,
+      );
+      expect(
+        inside('summary-block-work-EUR', find.text('Expenses')),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('follows the Work/Personal view', (tester) async {
+      await seed();
+      await open(
+        tester,
+        settings: const AppSettings(defaultEnvironment: EnvironmentFilter.work),
+      );
+      await showSummary(tester);
+      expect(find.byKey(const Key('summary-block-work-USD')), findsOneWidget);
+      expect(find.byKey(const Key('summary-block-personal-USD')), findsNothing);
+      expect(find.text('Finance · Work'), findsOneWidget);
+    });
+
+    testWidgets('nothing in the period: says what to do; N adds one; Page Up '
+        'does nothing here', (tester) async {
+      await add(1000, day: '2025-01-10');
+      await open(tester);
+      await showSummary(tester);
+      expect(find.byKey(const Key('summary-empty')), findsOneWidget);
+      expect(find.text('Nothing in the last 6 months'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-summary-view')), findsOneWidget);
+      expect(find.text('October 2025 – March 2026'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await settleApp(tester);
+      expect(find.byKey(const Key('finance-editor')), findsOneWidget);
+    });
+
+    testWidgets('one side with nothing: its own empty note, the other '
+        'side\'s figures', (tester) async {
+      await add(1000, env: LifeEnvironment.work, day: '2026-03-02');
+      await open(tester);
+      await showSummary(tester);
+      expect(find.byKey(const Key('summary-block-work-USD')), findsOneWidget);
+      expect(
+        find.byKey(const Key('summary-side-empty-personal')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('loading state', (tester) async {
+      await open(
+        tester,
+        overrides: [
+          financePeriodSummaryProvider.overrideWith(
+            (ref) => StreamController<List<SideBlock>>().stream,
+          ),
+        ],
+      );
+      // (a spinner never settles: pump a few frames instead)
+      await tester.tap(find.text('SUMMARY'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        inside('finance-summary-view', find.byType(LoadingState)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a sum too large to add up: an error that says what to do', (
+      tester,
+    ) async {
+      for (final day in ['2026-03-01', '2026-03-02']) {
+        await db
+            .into(db.moneyTransactions)
+            .insert(
+              MoneyTransactionsCompanion.insert(
+                environment: LifeEnvironment.personal,
+                direction: MoneyDirection.expense,
+                amountMinor: 1 << 62,
+                currency: const Value('USD'),
+                day: day,
+              ),
+            );
+      }
+      await open(tester);
+      await showSummary(tester);
+      expect(find.byKey(const Key('summary-error')), findsOneWidget);
+      expect(find.textContaining('too large to add up'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('the smallest window at ${scale}x text: long names, many '
+          'categories, two currencies, no overflow', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await seed();
+        for (var i = 0; i < 8; i++) {
+          await add(
+            999999999999 + i,
+            day: '2026-0${1 + i % 3}-1${i % 9}',
+            category:
+                'A very long category name that goes on and on for testing $i',
+            env: i.isEven ? LifeEnvironment.work : LifeEnvironment.personal,
+          );
+        }
+        await add(999999999999999, currency: 'JPY', day: '2026-03-03');
+        await open(tester, size: const Size(1100, 700));
+        await showSummary(tester);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('12 MONTHS'));
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
+        await tester.drag(
+          find.byKey(const Key('finance-summary')),
+          const Offset(0, -3000),
+        );
+        await settleApp(tester);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/widgets/common.dart';
 import '../application/finance_view.dart';
 import 'finance_month_view.dart';
+import 'finance_summary_view.dart';
 
 /// The Finance page: hosts the view switch and the view picked. Each view
 /// is its own widget and file, and builds its whole page (header, keys,
@@ -41,6 +42,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           );
     return switch (view) {
       FinanceView.month => FinanceMonthView(viewSwitch: viewSwitch),
+      FinanceView.summary => FinanceSummaryView(viewSwitch: viewSwitch),
     };
   }
 }
