@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../data/db/app_database.dart';
@@ -68,7 +69,7 @@ Future<void> showNoteEditor(
     if (tags == null || !navigator.mounted) return;
     draft = NoteDraft.of(note, tags: tags);
   }
-  await showDialog<void>(
+  await showAppDialog<void>(
     context: navigator.context,
     // A click outside doesn't throw away what was typed.
     barrierDismissible: false,
@@ -274,7 +275,7 @@ class _NoteEditorState extends State<NoteEditor> {
   Future<void> _leave() async {
     if (_saving) return;
     if (_dirty) {
-      final discard = await showDialog<bool>(
+      final discard = await showAppDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           key: const Key('note-discard'),

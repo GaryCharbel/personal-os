@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1164,6 +1165,120 @@ void main() {
       await tester.tap(find.byKey(const Key('note-save')));
       await settleApp(tester);
       expect((await all(tester)).single.taskId, isNull);
+    });
+
+    group('its row in the task’s details', () {
+      /// Opens the details of a task with one linked note, edited at
+      /// [editedAt] (by default last year: the longest "Edited …" label),
+      /// at [scale] times the text size, in the smallest window.
+      Future<String> openRow(
+        WidgetTester tester, {
+        required double scale,
+        DateTime? editedAt,
+      }) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final task = await tasks.create(
+          title: 'Book venue',
+          environment: LifeEnvironment.work,
+        );
+        final id = await notes.create(
+          environment: LifeEnvironment.work,
+          title: 'Venue options for the website relaunch party',
+          taskId: task,
+        );
+        await (db.update(db.notes)..where((n) => n.id.equals(id))).write(
+          NotesCompanion(
+            updatedAt: Value(editedAt ?? DateTime(2025, 11, 30, 9)),
+          ),
+        );
+        await pumpPersonalOs(
+          tester,
+          db: db,
+          dataDir: tmp,
+          location: '/tasks',
+          size: const Size(1100, 700),
+          overrides: [todayProvider.overrideWithValue(DateTime(2026, 3, 9))],
+        );
+        await tester.tap(find.text('Book venue'));
+        await settleApp(tester);
+        // The details are a lazy list: scroll down to the row (holding on
+        // to the list itself, as its top scrolls out of the tree).
+        final details = tester.widget(
+          find
+              .ancestor(
+                of: find.byKey(const Key('detail-title')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(ValueKey('task-note-$id')),
+          200,
+          scrollable: find.byWidget(details),
+        );
+        await settleApp(tester);
+        return id;
+      }
+
+      RenderParagraph paragraph(WidgetTester tester, String id, Pattern text) =>
+          tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.byKey(ValueKey('task-note-$id')),
+              matching: find.textContaining(text),
+            ),
+          );
+
+      testWidgets('at double text size: nothing overflows, the title '
+          'keeps room', (tester) async {
+        final id = await openRow(tester, scale: 2);
+        expect(tester.takeException(), isNull);
+        final title = tester.getRect(
+          find.descendant(
+            of: find.byKey(ValueKey('task-note-$id')),
+            matching: find.textContaining('Venue options'),
+          ),
+        );
+        final row = tester.getRect(find.byKey(ValueKey('task-note-$id')));
+        // The label takes at most half the row; the title keeps the rest.
+        expect(title.width, greaterThan(row.width / 3));
+        expect(
+          paragraph(tester, id, 'Edited').didExceedMaxLines,
+          isTrue,
+          reason: 'the label shrinks to one line, with an ellipsis',
+        );
+      });
+
+      testWidgets('at normal text size: fits the smallest window', (
+        tester,
+      ) async {
+        final id = await openRow(tester, scale: 1);
+        expect(tester.takeException(), isNull);
+        final title = tester.getRect(
+          find.descendant(
+            of: find.byKey(ValueKey('task-note-$id')),
+            matching: find.textContaining('Venue options'),
+          ),
+        );
+        final row = tester.getRect(find.byKey(ValueKey('task-note-$id')));
+        expect(title.width, greaterThan(row.width / 3));
+      });
+
+      testWidgets('with room for it: the label is shown in full', (
+        tester,
+      ) async {
+        // (A short label: the test font draws every letter as wide as it
+        // is tall, so last year's date takes over half the row here, which
+        // it doesn't with the app's font.)
+        final id = await openRow(
+          tester,
+          scale: 1,
+          editedAt: DateTime(2026, 3, 3, 9),
+        );
+        expect(find.text('Edited 3 Mar'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        expect(paragraph(tester, id, 'Edited').didExceedMaxLines, isFalse);
+      });
     });
 
     testWidgets('a note of a deleted task says so, and keeps the link', (

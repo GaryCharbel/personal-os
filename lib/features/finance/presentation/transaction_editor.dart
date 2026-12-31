@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/widgets/app_dialog.dart';
 import '../../../core/widgets/common.dart';
 import '../../../core/widgets/form_row.dart';
 import '../../../core/widgets/glass.dart';
@@ -33,7 +34,7 @@ Future<void> showTransactionEditor(
   // The page's actions report through the app's messenger, which outlives
   // the dialog.
   final actions = FinanceActions.of(context);
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (_) => TransactionEditor(
       initial: draft,
