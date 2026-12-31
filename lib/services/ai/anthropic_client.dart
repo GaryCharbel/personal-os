@@ -200,6 +200,7 @@ class AnthropicClient {
                 errorCode: error.code,
                 limitReached: error.limitReached,
               ),
+              reach: RequestReach.refused,
             ),
           );
           return;
@@ -245,11 +246,20 @@ class AnthropicClient {
             e is http.ClientException;
         if (!lostConnection) log.error('ai message failed unexpectedly', e);
         // A connection that failed before the answer began is offline; one
-        // lost part way through is a cut-off answer.
+        // lost part way through is a cut-off answer. Only a failure that
+        // proves nothing went out counts as never sent.
         final failure = lostConnection
             ? classifyAiFailure(offline: status == null, cutOff: status != null)
             : classifyAiFailure();
-        finish(StreamFailed(failure, usage: decoder.usage));
+        finish(
+          StreamFailed(
+            failure,
+            usage: decoder.usage,
+            reach: status == null && provesNotSent(e)
+                ? RequestReach.notSent
+                : RequestReach.maybeProcessed,
+          ),
+        );
       }
     }
 
@@ -280,4 +290,43 @@ class AnthropicClient {
       return false;
     }
   }
+}
+
+/// The OS error codes that prove a connection was refused, per system:
+/// Windows reports WSAECONNREFUSED or ERROR_CONNECTION_REFUSED, Linux and
+/// macOS their ECONNREFUSED (which differ: 61 is something else on Linux).
+const _refusedCodes = {
+  'windows': {10061, 1225},
+  'linux': {111},
+  'android': {111},
+  'macos': {61},
+  'ios': {61},
+};
+
+/// The OS error codes that prove a host name wasn't found (Windows:
+/// WSAHOST_NOT_FOUND, WSATRY_AGAIN, WSANO_DATA). Elsewhere the wording
+/// says so ("Failed host lookup", which dart:io writes on every system).
+const _lookupCodes = {
+  'windows': {11001, 11002, 11004},
+};
+
+/// Whether [error], thrown before any answer came, proves the request
+/// never left this computer, so it can't have been billed: the host
+/// wasn't found, the connection was refused, or the TLS handshake failed.
+/// Anything else (a reset, a closed connection, a broken pipe) may have
+/// come after the request was sent. [os] is the running system
+/// (`Platform.operatingSystem`), since error codes differ.
+bool provesNotSent(Object error, {String? os}) {
+  if (error is HandshakeException) return true;
+  if (error is! SocketException) return false;
+  final system = os ?? Platform.operatingSystem;
+  final message = error.message.toLowerCase();
+  if (message.contains('failed host lookup') ||
+      message.contains('connection refused')) {
+    return true;
+  }
+  final code = error.osError?.errorCode;
+  if (code == null) return false;
+  return (_refusedCodes[system]?.contains(code) ?? false) ||
+      (_lookupCodes[system]?.contains(code) ?? false);
 }

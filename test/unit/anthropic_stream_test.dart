@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:personal_os/domain/services/ai_errors.dart';
 import 'package:personal_os/domain/services/chat_request.dart';
 import 'package:personal_os/services/ai/anthropic_client.dart';
@@ -235,5 +237,194 @@ void main() {
     await sub.cancel();
     await flush();
     expect(sse.aborted, isTrue);
+  });
+
+  group('how far a failed request got', () {
+    Future<StreamFailed> failed() async {
+      final c = Collected(client.streamMessage(sampleKey, request));
+      await c.done;
+      return c.last as StreamFailed;
+    }
+
+    test('a host that was not found: never sent', () async {
+      api.failWith(
+        const SocketException(
+          "Failed host lookup: 'api.anthropic.com'",
+          osError: OSError('No such host is known.', 11001),
+        ),
+      );
+      final f = await failed();
+      expect(f.reach, RequestReach.notSent);
+      expect(f.failure.kind, AiFailureKind.offline);
+    });
+
+    test('a refused connection: never sent', () async {
+      api.failWith(
+        const SocketException(
+          'Connection refused',
+          osError: OSError('Connection refused', 111),
+        ),
+      );
+      expect((await failed()).reach, RequestReach.notSent);
+    });
+
+    test('a failed TLS handshake: never sent', () async {
+      api.failWith(const HandshakeException('Handshake error in client'));
+      expect((await failed()).reach, RequestReach.notSent);
+    });
+
+    test('a reset or a closed connection: it may have been sent', () async {
+      api.failWith(
+        const SocketException(
+          'Connection reset by peer',
+          osError: OSError('Connection reset by peer', 104),
+        ),
+      );
+      expect((await failed()).reach, RequestReach.maybeProcessed);
+      api.failWith(
+        http.ClientException('Connection closed before full header'),
+      );
+      expect((await failed()).reach, RequestReach.maybeProcessed);
+    });
+
+    test('an error status with no stream: refused', () async {
+      for (final status in [402, 429, 500, 529]) {
+        api.error(status, 'api_error');
+        expect((await failed()).reach, RequestReach.refused, reason: '$status');
+      }
+      api.answer(302);
+      expect((await failed()).reach, RequestReach.refused);
+    });
+
+    test('a 200 that is not a stream: it may have been processed', () async {
+      api.answer(200, '<html>Sign in to the Wi-Fi</html>');
+      expect((await failed()).reach, RequestReach.maybeProcessed);
+    });
+
+    test('a timeout, a cut-off and an error event: maybe processed', () async {
+      api.hang();
+      final t = Collected(
+        client.streamMessage(
+          sampleKey,
+          request,
+          timeout: const Duration(milliseconds: 1),
+        ),
+      );
+      await t.done;
+      expect((t.last as StreamFailed).reach, RequestReach.maybeProcessed);
+
+      var sse = api.stream();
+      var c = Collected(client.streamMessage(sampleKey, request));
+      await flush();
+      sse
+        ..start()
+        ..drop();
+      await c.done;
+      expect((c.last as StreamFailed).reach, RequestReach.maybeProcessed);
+
+      sse = api.stream();
+      c = Collected(client.streamMessage(sampleKey, request));
+      await flush();
+      sse
+        ..start()
+        ..error('overloaded_error');
+      await c.done;
+      expect((c.last as StreamFailed).reach, RequestReach.maybeProcessed);
+    });
+  });
+
+  group('provesNotSent', () {
+    test('host lookups, by wording or by code', () {
+      expect(
+        provesNotSent(const SocketException("Failed host lookup: 'x'")),
+        isTrue,
+      );
+      for (final code in [11001, 11002, 11004]) {
+        expect(
+          provesNotSent(
+            SocketException('lookup', osError: OSError('', code)),
+            os: 'windows',
+          ),
+          isTrue,
+          reason: '$code',
+        );
+      }
+    });
+
+    test('refused connections, by each system\'s code', () {
+      for (final (os, code) in [
+        ('windows', 10061),
+        ('linux', 111),
+        ('macos', 61),
+      ]) {
+        expect(
+          provesNotSent(
+            SocketException('connect', osError: OSError('', code)),
+            os: os,
+          ),
+          isTrue,
+          reason: os,
+        );
+      }
+      // 61 means something else on Linux: not proof.
+      expect(
+        provesNotSent(
+          const SocketException('connect', osError: OSError('', 61)),
+          os: 'linux',
+        ),
+        isFalse,
+      );
+    });
+
+    test('a TLS handshake failure', () {
+      expect(provesNotSent(const HandshakeException('bad cert')), isTrue);
+    });
+
+    test('anything else is not proof', () {
+      for (final e in <Object>[
+        const SocketException(
+          'Connection reset by peer',
+          osError: OSError('', 104),
+        ),
+        const SocketException('Broken pipe', osError: OSError('', 32)),
+        http.ClientException('Connection closed while receiving data'),
+        const TlsException('bad record'),
+        StateError('sample'),
+      ]) {
+        expect(provesNotSent(e, os: 'linux'), isFalse, reason: '$e');
+      }
+    });
+  });
+
+  test('a character split across two chunks arrives whole', () async {
+    final sse = api.stream();
+    final c = Collected(client.streamMessage(sampleKey, request));
+    await flush();
+    sse.start();
+    final event = utf8.encode(
+      'event: content_block_delta\n'
+      'data: {"type": "content_block_delta", "index": 0, '
+      '"delta": {"type": "text_delta", "text": "café \u{1F600}"}}\n\n',
+    );
+    // Splits inside the two bytes of the e with an accent.
+    final cut = event.indexOf(0xC3) + 1;
+    sse.bytes(event.sublist(0, cut));
+    await flush();
+    sse.bytes(event.sublist(cut));
+    await flush();
+    // And inside the four bytes of the emoji, one byte at a time.
+    final emoji = utf8.encode(
+      'event: content_block_delta\n'
+      'data: {"type": "content_block_delta", "index": 0, '
+      '"delta": {"type": "text_delta", "text": "\u{1F680}"}}\n\n',
+    );
+    for (final b in emoji) {
+      sse.bytes([b]);
+      await flush();
+    }
+    sse.finish();
+    await c.done;
+    expect(c.text, 'café \u{1F600}\u{1F680}');
+    expect(c.text.contains('�'), isFalse);
   });
 }

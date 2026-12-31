@@ -78,6 +78,7 @@ void main() {
     expect(done.usage.cacheWrite, 7);
     expect(done.usage.cacheRead, 3);
     expect(done.usage.output, 15);
+    expect(done.usageFinal, isTrue, reason: 'message_delta brought it');
     expect(done.model, 'sample-model');
   });
 
@@ -207,5 +208,27 @@ void main() {
     expect(f.kind, AiFailureKind.cutOff);
     expect(f.message, contains('kept'));
     expect(f.message, contains('Retry'));
+  });
+
+  test('an end without a message_delta usage is not a final count', () {
+    final out = decode([
+      start(),
+      blockStart(0),
+      text('Hi'),
+      messageDelta('end_turn', const {}),
+      stop,
+    ]);
+    final done = out.last as StreamDone;
+    expect(done.usage.output, 1, reason: 'only what message_start said');
+    expect(done.usageFinal, isFalse);
+  });
+
+  test('a message_delta usage without the output count is not final', () {
+    final out = decode([
+      start(),
+      messageDelta('end_turn', {'input_tokens': 30}),
+      stop,
+    ]);
+    expect((out.last as StreamDone).usageFinal, isFalse);
   });
 }

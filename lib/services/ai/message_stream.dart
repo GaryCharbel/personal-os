@@ -99,25 +99,60 @@ class StreamText extends StreamUpdate {
 }
 
 /// The answer is complete: why it stopped, the usage and the model that
-/// answered. Always the last update.
+/// answered. [usageFinal] says whether a `message_delta` brought the final
+/// output count; without it [usage] holds only what `message_start` said
+/// (an output of about one token), so it isn't what the answer cost.
+/// Always the last update.
 class StreamDone extends StreamUpdate {
-  const StreamDone({required this.stopReason, required this.usage, this.model});
+  const StreamDone({
+    required this.stopReason,
+    required this.usage,
+    this.model,
+    this.usageFinal = false,
+  });
 
   final String stopReason;
   final StreamUsage usage;
   final String? model;
 
+  /// Whether [usage] is the final count Anthropic reports at the end.
+  final bool usageFinal;
+
   AnswerEnd get end => answerEndOf(stopReason);
 }
 
 /// The answer failed part way or before it began. [usage] is what was
-/// reported before it failed, or null when nothing was. Always the last
-/// update.
+/// reported before it failed, or null when nothing was; [reach] how far
+/// the request got. Always the last update.
 class StreamFailed extends StreamUpdate {
-  const StreamFailed(this.failure, {this.usage});
+  const StreamFailed(
+    this.failure, {
+    this.usage,
+    this.reach = RequestReach.maybeProcessed,
+  });
 
   final AiFailure failure;
   final StreamUsage? usage;
+
+  /// How far the request got, which says whether it can have been billed.
+  /// The safe default: it may have been.
+  final RequestReach reach;
+}
+
+/// How far a failed request got.
+enum RequestReach {
+  /// It never left this computer: the host wasn't found, the connection
+  /// was refused, or the secure connection couldn't be set up.
+  notSent,
+
+  /// An error status came back (Anthropic's, or a redirect) with no
+  /// answer stream.
+  refused,
+
+  /// It was sent and may have been worked on: lost after it may have gone
+  /// out, timed out, cut off, an error in the stream, or a 200 that wasn't
+  /// an answer stream.
+  maybeProcessed,
 }
 
 /// The person stopped the answer. [usage] as for [StreamFailed]. Always
@@ -133,6 +168,7 @@ class MessageStreamDecoder {
   StreamUsage? _usage;
   String? _model;
   String? _stopReason;
+  bool _usageFinal = false;
   bool _finished = false;
 
   /// The usage reported so far, or null when none was.
@@ -190,6 +226,11 @@ class MessageStreamDecoder {
         }
         if (data['usage'] case final Map<Object?, Object?> usage) {
           _usage = (_usage ?? const StreamUsage()).merge(usage);
+          // The output count here is the real one (message_start's is a
+          // placeholder of about one).
+          if (usage['output_tokens'] case final int n when n >= 0) {
+            _usageFinal = true;
+          }
         }
       case 'message_stop':
         _finished = true;
@@ -198,6 +239,7 @@ class MessageStreamDecoder {
             stopReason: _stopReason ?? 'end_turn',
             usage: _usage ?? const StreamUsage(),
             model: _model,
+            usageFinal: _usageFinal,
           ),
         ];
       case 'error':

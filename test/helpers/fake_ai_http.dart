@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -38,6 +39,11 @@ class FakeSse {
   /// Writes [text] as it is, in UTF-8.
   void raw(String text) {
     if (!_bytes.isClosed) _bytes.add(utf8.encode(text));
+  }
+
+  /// Writes [bytes] as they are (part of a character, for example).
+  void bytes(List<int> bytes) {
+    if (!_bytes.isClosed) _bytes.add(bytes);
   }
 
   /// Writes one event named [name] with [data] (its `type` added).
@@ -182,10 +188,17 @@ class FakeAiHttp {
     }),
   );
 
-  /// The next request fails before any answer (no network).
+  /// The next request fails before any answer: the host can't be found
+  /// (no network), so it never left the computer.
   void offline() => _answers.add(
-    _Answer(error: http.ClientException('Connection refused (sample)')),
+    _Answer(
+      error: const SocketException("Failed host lookup: 'sample.invalid'"),
+    ),
   );
+
+  /// The next request fails with [error] before any answer, as the
+  /// connection reports it (a socket or TLS failure, a reset).
+  void failWith(Object error) => _answers.add(_Answer(error: error));
 
   /// The next request fails with an error the client doesn't expect (a
   /// bug, not a network failure).
@@ -250,8 +263,8 @@ class FakeAiHttp {
 /// An in-memory [SecretStore]. [failing] makes every call throw, as a
 /// locked keyring does; [failingRead] makes only reads throw (and, for a
 /// failure that clears the entry, forgets the key first, as Windows does
-/// with a file it can't decrypt). A write waits for [writeGate] when one
-/// is set.
+/// with a file it can't decrypt). A write waits for [writeGate] and a
+/// read for [readGate] when one is set.
 class FakeSecretStore extends SecretStore {
   FakeSecretStore([this.value]);
 
@@ -259,10 +272,14 @@ class FakeSecretStore extends SecretStore {
   Object? failing;
   Object? failingRead;
   Completer<void>? writeGate;
+
+  /// A read waits for this when one is set.
+  Completer<void>? readGate;
   int writes = 0;
 
   @override
   Future<String?> read() async {
+    await readGate?.future;
     if (failing != null) throw failing!;
     if (failingRead case final error?) {
       if (error is SecretStoreException && error.failure.clearsEntry) {
