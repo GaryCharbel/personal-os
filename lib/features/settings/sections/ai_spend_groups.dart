@@ -606,7 +606,7 @@ class _PriceEditor extends StatelessWidget {
                       'pay the long-prompt prices '
                       '(${formatPerMillion(longP.input)} in, '
                       '${formatPerMillion(longP.output)} out). A correction '
-                      'above one of those raises it too.',
+                      'raises them in proportion.',
                   child: Icon(
                     Icons.info_outline_rounded,
                     size: 15,

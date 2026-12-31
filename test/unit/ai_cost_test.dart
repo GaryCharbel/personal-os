@@ -145,29 +145,116 @@ void main() {
       );
     });
 
-    test('a correction above the long-prompt rate raises it too; one below '
-        'leaves it', () {
+    test('a correction scales the long-prompt card by the same factor; one '
+        'at or below the list price leaves it', () {
       const overrides = {
         'sample-tiered': ModelPrices(
-          input: 1000000,
-          output: 20000000, // above the long card's $10
-          cacheWrite: 1250000,
-          cacheRead: 100000,
+          input: 2000000, // twice the list price
+          output: 20000000, // ten times
+          cacheWrite: 1250000, // the list price
+          cacheRead: 50000, // below the list price
         ),
       };
-      // 1,001 prompt tokens: the long card, its output raised to $20.
+      expect(
+        pricesForPrompt(_tiered, 1001, overrides),
+        const ModelPrices(
+          input: 10000000, // $5 x 2
+          output: 100000000, // $10 x 10
+          cacheWrite: 6250000, // unchanged
+          cacheRead: 500000, // never below the long list price
+        ),
+      );
+      // 1,001 prompt tokens: the long card, scaled.
       expect(
         responseCostMicros(
           const AiTokenUsage(input: 1001, output: 1000),
           _tiered,
           overrides: overrides,
         ),
-        // 1,001 x $5 / 1M = 5005 -> 5005; 1,000 x $20 / 1M = 20000.
-        5005 + 20000,
+        // 1,001 x $10 / 1M = 10010; 1,000 x $100 / 1M = 100000.
+        10010 + 100000,
       );
+      // At the threshold or below, the normal card with the correction.
       expect(
-        pricesForPrompt(_tiered, 1001, overrides),
-        _tiered.longPrompt!.prices.copyWith(output: 20000000),
+        pricesForPrompt(_tiered, 1000, overrides),
+        effectivePrices(_tiered, overrides),
+      );
+    });
+
+    test(
+      'a correction equal to the list price changes no long-prompt price',
+      () {
+        final overrides = {'sample-tiered': _tiered.prices};
+        expect(
+          pricesForPrompt(_tiered, 1001, overrides),
+          _tiered.longPrompt!.prices,
+        );
+      },
+    );
+
+    test('a scaled long-prompt price rounds up to a whole micro-dollar', () {
+      const odd = AiModel(
+        id: 'sample-odd',
+        name: 'Sample odd',
+        tier: AiTier.economy,
+        prices: ModelPrices(input: 3, output: 3, cacheWrite: 3, cacheRead: 3),
+        longPrompt: LongPromptPrices(
+          aboveTokens: 10,
+          prices: ModelPrices(input: 7, output: 7, cacheWrite: 7, cacheRead: 7),
+        ),
+      );
+      const overrides = {
+        // 7 x 4 / 3 = 9.33 -> 10; 7 x 5 / 3 = 11.67 -> 12; 7 x 6 / 3 = 14.
+        'sample-odd': ModelPrices(
+          input: 4,
+          output: 5,
+          cacheWrite: 6,
+          cacheRead: 3,
+        ),
+      };
+      expect(
+        pricesForPrompt(odd, 11, overrides),
+        const ModelPrices(input: 10, output: 12, cacheWrite: 14, cacheRead: 7),
+      );
+    });
+
+    test('the largest correction scales without overflowing', () {
+      const tiny = AiModel(
+        id: 'sample-tiny',
+        name: 'Sample tiny',
+        tier: AiTier.economy,
+        prices: ModelPrices(input: 1, output: 1, cacheWrite: 1, cacheRead: 1),
+        longPrompt: LongPromptPrices(
+          aboveTokens: 10,
+          prices: ModelPrices(
+            input: ModelPrices.maxPerMillion,
+            output: 1,
+            cacheWrite: 1,
+            cacheRead: 1,
+          ),
+        ),
+      );
+      const overrides = {
+        'sample-tiny': ModelPrices(
+          input: ModelPrices.maxPerMillion,
+          output: 1,
+          cacheWrite: 1,
+          cacheRead: 1,
+        ),
+      };
+      // $1,000 x 1,000,000,000 is past the largest cost: held there.
+      expect(pricesForPrompt(tiny, 11, overrides).input, maxCostMicros);
+    });
+
+    test("doubling the economy model's input price doubles its long-prompt "
+        'input price', () {
+      final haiku = AiModelDefaults.models.first;
+      final list = haiku.prices;
+      final long = haiku.longPrompt!;
+      final overrides = {haiku.id: list.copyWith(input: list.input * 2)};
+      expect(
+        pricesForPrompt(haiku, long.aboveTokens + 1, overrides).input,
+        long.prices.input * 2,
       );
     });
 
