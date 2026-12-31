@@ -191,10 +191,10 @@ final backupServiceProvider = Provider((ref) {
       figureBefore = null;
       try {
         final now = ref.read(nowProvider);
-        final spend = await ref
+        final micros = await ref
             .read(aiUsageRepositoryProvider)
-            .noteMonthSpend(now);
-        figureBefore = (at: now, micros: spend.settledMicros);
+            .figureBeforeRestore(now);
+        figureBefore = (at: now, micros: micros);
       } on Object catch (e, st) {
         log.error('ai spend not noted before a restore', e, st);
       }

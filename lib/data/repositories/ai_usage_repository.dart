@@ -97,30 +97,59 @@ class AiUsageRepository {
 
   /// Settles the pending rows left behind (see [settleStalePending]), then
   /// adds up the month [now] falls in, which records its settled spend
-  /// outside the database too. Called at start, after spend is settled and
-  /// before a restore replaces the table, so the figure is kept even when
-  /// nothing is showing the month.
-  Future<MonthSpend> noteMonthSpend(DateTime now) async {
-    await settleStalePending(now);
+  /// outside the database too. Called at start ([atStart]: nothing can be
+  /// running yet, so every pending row is left over, whatever its age) and
+  /// after spend is settled, so the figure is kept even when nothing is
+  /// showing the month.
+  Future<MonthSpend> noteMonthSpend(
+    DateTime now, {
+    bool atStart = false,
+  }) async {
+    await settleStalePending(now, whateverAge: atStart);
     return monthSpend(spendMonth(now).$1);
   }
 
+  /// The settled figure in force for the month [now] falls in, plus every
+  /// pending row this session isn't running (whatever its age): just before
+  /// a restore, this session can never finish those, and the restore may
+  /// take them, so their worst case is carried. Writes nothing to the
+  /// database (it runs inside the restore's transaction, and a failed
+  /// restore must leave those rows pending, not counted twice); pass the
+  /// result to [keepFigureAfterRestore].
+  Future<int> figureBeforeRestore(DateTime now) async {
+    final from = spendMonth(now).$1;
+    final spend = await monthSpend(from);
+    final u = _db.aiUsage;
+    final unfinished =
+        await (_db.selectOnly(u)
+              ..addColumns([_sum])
+              ..where(
+                u.status.equals(AiUsageStatus.pending) &
+                    u.createdAt.isBiggerOrEqualValue(from) &
+                    u.costMicros.isBiggerThanValue(0) &
+                    u.id.isNotIn(_running.keys.toList()),
+              ))
+            .getSingle();
+    return spend.settledMicros + (unfinished.read(_sum) ?? 0);
+  }
+
   /// Settles every pending row created more than [stalePendingAfter]
-  /// before [now] that isn't a request this session is still running: a
-  /// crash left it, or a restored backup brought it back, so it will never
-  /// be finished. It keeps its reserved worst case as its cost (status
-  /// error, error type "unfinished"), so it still counts and is now part
-  /// of the settled spend the month's figure keeps. Returns how many rows
-  /// were settled.
-  Future<int> settleStalePending(DateTime now) {
+  /// before [now] (any pending row with [whateverAge]) that isn't a request
+  /// this session is still running: a crash left it, or a restored backup
+  /// brought it back, so it will never be finished. It keeps its reserved
+  /// worst case as its cost (status error, error type "unfinished"), so it
+  /// still counts and is now part of the settled spend the month's figure
+  /// keeps. Returns how many rows were settled.
+  Future<int> settleStalePending(DateTime now, {bool whateverAge = false}) {
     final cutoff = now.subtract(stalePendingAfter);
     final running = _running.keys.toList();
-    return (_db.update(_db.aiUsage)..where(
-          (u) =>
-              u.status.equals(AiUsageStatus.pending) &
-              u.createdAt.isSmallerThanValue(cutoff) &
-              u.id.isNotIn(running),
-        ))
+    return (_db.update(_db.aiUsage)..where((u) {
+          final left =
+              u.status.equals(AiUsageStatus.pending) & u.id.isNotIn(running);
+          return whateverAge
+              ? left
+              : left & u.createdAt.isSmallerThanValue(cutoff);
+        }))
         .write(
           const AiUsageCompanion(
             status: Value(AiUsageStatus.error),
@@ -130,11 +159,13 @@ class AiUsageRepository {
   }
 
   /// After a restore replaced the table: keeps the month [now] falls in at
-  /// [figureBeforeMicros], the settled figure noted just before it (from
-  /// [noteMonthSpend]), never lower and no higher unless the restored rows
-  /// add up to more. Rows a restore brings back are then not counted on
-  /// top of the carry they used to need. Returns the month as it now
-  /// stands.
+  /// [figureBeforeMicros], the figure noted just before it (from
+  /// [figureBeforeRestore]), never lower and no higher unless the restored
+  /// rows add up to more. Rows a restore brings back are then not counted
+  /// on top of the carry they used to need. One exception, on the high
+  /// side: a backup that brings back as pending a row this database had
+  /// already settled counts it twice until it is settled again. Returns
+  /// the month as it now stands.
   Future<MonthSpend> keepFigureAfterRestore(
     DateTime now,
     int figureBeforeMicros,

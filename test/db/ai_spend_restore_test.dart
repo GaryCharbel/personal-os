@@ -7,7 +7,10 @@ import 'package:path/path.dart' as p;
 import 'package:personal_os/app/providers.dart';
 import 'package:personal_os/data/backup/backup_service.dart';
 import 'package:personal_os/data/db/app_database.dart';
+import 'package:personal_os/data/repositories/activity_repository.dart';
 import 'package:personal_os/data/repositories/ai_usage_repository.dart';
+import 'package:personal_os/data/repositories/project_repository.dart';
+import 'package:personal_os/data/repositories/task_repository.dart';
 import 'package:personal_os/domain/models/ai_limits.dart';
 import 'package:personal_os/domain/services/budget_guard.dart';
 import 'package:personal_os/services/ai/spend_ledger.dart';
@@ -153,8 +156,10 @@ void main() {
   // A request running while a backup is restored: it may finish before,
   // during or after the restore. Each case lets the restore run a different
   // number of turns before the request finishes. Its cost is counted every
-  // time, whether its row survived or vanished.
-  for (final turns in [0, 1, 2, 3, 4, 6, 8, 12, 20, 40]) {
+  // time, whether its row was settled before the restore took it (the
+  // earliest timing) or recorded again after it (the latest).
+  const timings = [0, 1, 2, 3, 4, 6, 8, 12, 20, 40];
+  for (final turns in timings) {
     test('a request finishing during or just after a restore is counted '
         '(after $turns turns)', () async {
       await spend(db, DateTime(2027, 1, 3), 10 * usd);
@@ -185,8 +190,100 @@ void main() {
       final s = await usage.monthSpend(from);
       expect(s.settledMicros, 48 * usd);
       expect(s.pendingMicros, 0);
+      // Which path ran: a row with the request's id after the restore can
+      // only be the one finish recorded again once the restore took it.
+      final recordedAgain = await (db.select(
+        db.aiUsage,
+      )..where((u) => u.id.equals(id))).getSingleOrNull();
+      if (turns == timings.first) {
+        expect(recordedAgain, isNull, reason: 'settled before the restore');
+      }
+      if (turns == timings.last) {
+        expect(recordedAgain?.costMicros, 3 * usd, reason: 'recorded after');
+      }
     });
   }
+
+  test('a request left pending by a crash, then a restore within minutes: '
+      'its worst case still counts and a request past the stop is '
+      'refused', () async {
+    await spend(db, DateTime(2027, 1, 3), 10 * usd);
+    final older = await backup.exportData();
+    await spend(db, DateTime(2027, 1, 12), 35 * usd);
+    // The last session crashed five minutes ago with $5 reserved.
+    await spend(
+      db,
+      now.subtract(const Duration(minutes: 5)),
+      5 * usd,
+      status: AiUsageStatus.pending,
+    );
+    expect((await usage.monthSpend(from)).totalMicros, 50 * usd);
+
+    await backup.importData(older);
+    final s = await usage.monthSpend(from);
+    expect(s.totalMicros, 50 * usd);
+    expect(s.settledMicros, 50 * usd);
+    // The stop is reached: even a cent more is refused, and so is $5.
+    expect(guard(s, 10000).allowed, isFalse);
+    expect(guard(s, 5 * usd).allowed, isFalse);
+  });
+
+  test('a failed restore after a crash leaves the month as it was, never '
+      'counting the crashed request twice', () async {
+    final activity = ActivityRepository(db);
+    final project = await ProjectRepository(
+      db,
+      activity,
+    ).create(name: 'Website relaunch', environment: LifeEnvironment.work);
+    await TaskRepository(db, activity).create(
+      title: 'Sample task',
+      environment: LifeEnvironment.work,
+      projectId: project,
+    );
+    final data = await backup.exportData();
+    final broken = Map<String, Object?>.from(data['tables']! as Map)
+      ..['projects'] = <Object?>[];
+    await spend(db, DateTime(2027, 1, 12), 45 * usd);
+    await spend(
+      db,
+      now.subtract(const Duration(minutes: 5)),
+      5 * usd,
+      status: AiUsageStatus.pending,
+    );
+    await expectLater(
+      backup.importData({...data, 'tables': broken}),
+      throwsA(isA<BackupException>()),
+    );
+    final s = await usage.monthSpend(from);
+    expect(s.totalMicros, 50 * usd);
+  });
+
+  test('the clock moved back a month after a restore still counts the later '
+      'month\'s spend', () async {
+    final (december, _) = spendMonth(DateTime(2026, 12, 15, 12));
+    await spend(db, DateTime(2026, 12, 10), 20 * usd);
+    expect((await usage.monthSpend(december)).settledMicros, 20 * usd);
+    final lastOfDecember = await backup.exportData();
+    await spend(db, DateTime(2027, 1, 12), 45 * usd);
+    expect((await usage.monthSpend(from)).settledMicros, 45 * usd);
+
+    await backup.importData(lastOfDecember);
+    expect((await usage.monthSpend(from)).settledMicros, 45 * usd);
+    // The clock is set to 15 December: everything since 1 December counts,
+    // as it did while January's rows were in the database.
+    final s = await usage.monthSpend(december);
+    expect(s.settledMicros, 65 * usd);
+    expect(
+      checkBudget(
+        spentMicros: s.settledMicros,
+        pendingMicros: s.pendingMicros,
+        nextCostMicros: 10000,
+        limits: limits,
+        now: DateTime(2026, 12, 15, 12),
+      ).allowed,
+      isFalse,
+    );
+  });
 
   test('a restore whose after-hook fails still restores, and the figure is '
       'at least what it was before', () async {

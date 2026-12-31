@@ -96,13 +96,14 @@ Future<void> _start(List<String> args, Directory appDir) async {
     ],
   );
 
-  // AI requests a crash left pending are settled at their reserved worst
+  // AI requests a crash left pending (nothing can be running yet, so every
+  // pending row, whatever its age) are settled at their reserved worst
   // case, and the month is counted into the spend file, before anything
   // can send a new one. A failure is logged: the guard still counts them.
   try {
     await container
         .read(aiUsageRepositoryProvider)
-        .noteMonthSpend(container.read(nowProvider));
+        .noteMonthSpend(container.read(nowProvider), atStart: true);
   } on Object catch (e, st) {
     log.error('ai spend not counted at start', e, st);
   }

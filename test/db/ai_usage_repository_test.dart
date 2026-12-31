@@ -286,6 +286,21 @@ void main() {
         expect(after.pendingMicros, 80000);
       });
 
+      test('at start every pending row is left over, whatever its age: it is '
+          'settled at its worst case', () async {
+        await pendingRow(now.subtract(const Duration(minutes: 1)), 500000);
+        // While the app runs, a minute-old row is left alone...
+        expect(
+          await usage.noteMonthSpend(now),
+          const MonthSpend(pendingMicros: 500000),
+        );
+        // ...but at start nothing can still be running.
+        expect(
+          await usage.noteMonthSpend(now, atStart: true),
+          const MonthSpend(settledMicros: 500000),
+        );
+      });
+
       test('counting the month settles them too', () async {
         await pendingRow(DateTime(2027, 1, 2), 700000);
         final s = await usage.noteMonthSpend(now);
