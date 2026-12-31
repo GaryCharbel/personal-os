@@ -563,8 +563,9 @@ class _MonthSpendMeter extends ConsumerWidget {
 }
 
 /// Under the meter, only when the spend in force includes [micros] the
-/// database no longer holds (a backup was restored, or another database
-/// file opened): the meter counts it, and this says why.
+/// database no longer holds (a backup was restored, another database file
+/// opened, or usage rows went missing): the meter counts it, and this says
+/// why. The amount stays as new spend settles; it resets with the month.
 class _RestoredSpendNote extends StatelessWidget {
   const _RestoredSpendNote({required this.micros});
 
@@ -580,8 +581,10 @@ class _RestoredSpendNote extends StatelessWidget {
         child: Tooltip(
           message:
               'Personal OS keeps this month’s spend outside the database '
-              'too, so restoring a backup or opening another database never '
-              'lowers it. It stops counting when the month ends.',
+              'too. Restoring an older backup or opening another database '
+              'file takes rows away, but never lowers the month: what they '
+              'held still counts, and new spend adds to it. This only '
+              'resets when the new month starts.',
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -596,8 +599,8 @@ class _RestoredSpendNote extends StatelessWidget {
               const SizedBox(width: Insets.xs),
               Expanded(
                 child: Text(
-                  'Includes ${formatUsd(centsUp(micros))} spent before a '
-                  'backup was restored.',
+                  'Includes ${formatUsd(centsUp(micros))} counted earlier '
+                  'this month that the database no longer holds.',
                   key: const Key('ai-restored-spend'),
                   style: context.text.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,

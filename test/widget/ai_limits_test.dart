@@ -394,7 +394,10 @@ void main() {
       );
       expect(text.text.toPlainText(), r'$12.00 of $50.00');
       expect(
-        find.text(r'Includes $10.00 spent before a backup was restored.'),
+        find.text(
+          r'Includes $10.00 counted earlier this month that the database '
+          'no longer holds.',
+        ),
         findsOneWidget,
       );
       final tip = tester.widget<Tooltip>(
@@ -404,6 +407,8 @@ void main() {
         ),
       );
       expect(tip.message, contains('never lowers'));
+      expect(tip.message, contains('another database'));
+      expect(tip.message, contains('new month'));
     });
 
     testWidgets('shows nothing while the database holds all of it', (
