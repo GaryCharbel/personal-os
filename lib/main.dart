@@ -13,6 +13,7 @@ import 'app/providers.dart';
 import 'app/startup/recovery_app.dart';
 import 'app/startup/startup_failed_app.dart';
 import 'app/startup/startup_tasks.dart';
+import 'app/tray_focus.dart';
 import 'data/db/app_database.dart';
 import 'data/repositories/settings_repository.dart';
 import 'features/capture/application/capture.dart';
@@ -109,6 +110,12 @@ Future<void> _start(List<String> args, Directory appDir) async {
   }
 
   final tray = TrayService();
+  // Keeps the tray menu's focus items in step with the open session.
+  final trayFocus = TrayFocusLink(
+    container: container,
+    tray: tray,
+    messenger: () => appMessengerKey.currentState,
+  );
   // A focus session still running is left open: the next launch offers
   // it for recovery. (Closing the window to the tray keeps it running.)
   Future<void> quit() async {
@@ -126,6 +133,7 @@ Future<void> _start(List<String> args, Directory appDir) async {
     // Text still typed in quick capture goes to the Inbox, not away.
     await keepUnsavedCapture(container);
     await window.save();
+    trayFocus.dispose();
     await tray.dispose();
     // The month's AI spend reaches its file before the app goes.
     try {
@@ -162,6 +170,8 @@ Future<void> _start(List<String> args, Directory appDir) async {
       child: const PersonalOsApp(),
     ),
   );
+
+  if (tray.isAvailable) trayFocus.start();
 
   // Everything below is non-blocking: the first frame is already on screen.
   unawaited(runStartupTasks(container, moveError: moveError));

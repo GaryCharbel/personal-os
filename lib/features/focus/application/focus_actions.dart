@@ -23,6 +23,13 @@ class FocusActions {
     ScaffoldMessenger.of(context),
   );
 
+  /// For callers without a widget (the tray menu): the app's [container]
+  /// and the app-wide [messenger] its messages go to.
+  factory FocusActions.on(
+    ProviderContainer container,
+    ScaffoldMessengerState messenger,
+  ) => FocusActions._(container, messenger);
+
   final ProviderContainer _container;
   final ScaffoldMessengerState _messenger;
 
@@ -206,13 +213,15 @@ class FocusActions {
 
   /// Stops [e] now (or at [at]), with Undo; under a minute it's thrown
   /// away, and the message says so. Already stopped (a second click):
-  /// nothing to say.
-  Future<void> stop(FocusEntry e, {DateTime? at}) async {
+  /// nothing to say. Returns what the stop did; null when it was already
+  /// stopped or the stop failed (reported).
+  Future<FocusStopResult?> stop(FocusEntry e, {DateTime? at}) async {
     final result = await _guard(
       'stop the session',
       () => _repo.stop(e.session.id, at: at),
     );
     if (result != null) _sayStopped(result, at: at, what: _what(e));
+    return result;
   }
 
   void _sayStopped(FocusStopResult r, {DateTime? at, String what = ''}) {
@@ -289,11 +298,20 @@ class FocusActions {
           );
         }
       case FocusRecoveryChoice.discard:
-        final gone = await _guard(
+        final found = await _guard(
           'discard it',
-          () => _repo.discard(e.session.id),
+          () async => (await _repo.discard(e.session.id),),
         );
-        if (gone == null) return;
+        if (found == null) return; // Failed: reported.
+        final gone = found.$1;
+        if (gone == null) {
+          Toast.infoOn(
+            _messenger,
+            'That focus session had already ended elsewhere, so nothing was '
+            'discarded.',
+          );
+          return;
+        }
         _say(
           'Discarded the unfinished focus session.',
           undo: () async {

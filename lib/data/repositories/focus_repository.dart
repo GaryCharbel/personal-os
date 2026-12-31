@@ -540,15 +540,18 @@ class FocusRepository {
     );
   }
 
-  /// Removes session [id] (open or finished). Returns what was removed,
-  /// with its pause, for [restore]; null when it's already gone.
+  /// Removes open session [id] (the recovery question's Discard). Returns
+  /// what was removed, with its pause, for [restore]; null, changing
+  /// nothing, when it's gone or has already ended: a session saved
+  /// meanwhile (stopped elsewhere) is never thrown away by a Discard meant
+  /// for the open one.
   Future<({FocusSession session, DateTime? pausedAt})?> discard(String id) =>
       _db.transaction(() async {
         final s = await (_db.select(
           _f,
         )..where((f) => f.id.equals(id))).getSingleOrNull();
-        if (s == null) return null;
-        final pausedAt = s.endedAt == null ? await _pausedAt(id) : null;
+        if (s == null || s.endedAt != null) return null;
+        final pausedAt = await _pausedAt(id);
         if (pausedAt != null) await _clearPause();
         await (_db.delete(_f)..where((f) => f.id.equals(id))).go();
         return (session: s, pausedAt: pausedAt);
