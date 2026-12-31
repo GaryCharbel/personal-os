@@ -98,31 +98,33 @@ class StreamText extends StreamUpdate {
   final String text;
 }
 
-/// The answer is complete: why it stopped, the usage and the model that
-/// answered. [usageFinal] says whether a `message_delta` brought the final
-/// output count; without it [usage] holds only what `message_start` said
-/// (an output of about one token), so it isn't what the answer cost.
-/// Always the last update.
+/// The answer is complete: why it stopped, the usage (null when no input
+/// count was reported) and the model that answered. [usageFinal] says
+/// whether both an input count and the final output count (from a
+/// `message_delta`) came; without them [usage] isn't what the answer cost
+/// (`message_start` gives an output of about one token). Always the last
+/// update.
 class StreamDone extends StreamUpdate {
   const StreamDone({
     required this.stopReason,
-    required this.usage,
+    this.usage,
     this.model,
     this.usageFinal = false,
   });
 
   final String stopReason;
-  final StreamUsage usage;
+  final StreamUsage? usage;
   final String? model;
 
-  /// Whether [usage] is the final count Anthropic reports at the end.
+  /// Whether [usage] is the final count Anthropic reports at the end, with
+  /// its input count.
   final bool usageFinal;
 
   AnswerEnd get end => answerEndOf(stopReason);
 }
 
 /// The answer failed part way or before it began. [usage] is what was
-/// reported before it failed, or null when nothing was; [reach] how far
+/// reported before it failed, or null when no input count was; [reach] how far
 /// the request got. Always the last update.
 class StreamFailed extends StreamUpdate {
   const StreamFailed(
@@ -168,11 +170,13 @@ class MessageStreamDecoder {
   StreamUsage? _usage;
   String? _model;
   String? _stopReason;
-  bool _usageFinal = false;
+  bool _inputSeen = false;
+  bool _outputFinal = false;
   bool _finished = false;
 
-  /// The usage reported so far, or null when none was.
-  StreamUsage? get usage => _usage;
+  /// The usage reported so far, or null until an input count was: without
+  /// one, an input of 0 would be counted as what was sent.
+  StreamUsage? get usage => _inputSeen ? _usage : null;
 
   /// Whether a last update ([StreamDone] or [StreamFailed]) was given.
   bool get finished => _finished;
@@ -203,7 +207,7 @@ class MessageStreamDecoder {
         if (data['message'] case final Map<Object?, Object?> message) {
           if (message['model'] case final String model) _model = model;
           if (message['usage'] case final Map<Object?, Object?> usage) {
-            _usage = (_usage ?? const StreamUsage()).merge(usage);
+            _merge(usage);
           }
         }
       case 'content_block_start':
@@ -225,11 +229,11 @@ class MessageStreamDecoder {
           _stopReason = reason;
         }
         if (data['usage'] case final Map<Object?, Object?> usage) {
-          _usage = (_usage ?? const StreamUsage()).merge(usage);
+          _merge(usage);
           // The output count here is the real one (message_start's is a
           // placeholder of about one).
           if (usage['output_tokens'] case final int n when n >= 0) {
-            _usageFinal = true;
+            _outputFinal = true;
           }
         }
       case 'message_stop':
@@ -237,9 +241,9 @@ class MessageStreamDecoder {
         return [
           StreamDone(
             stopReason: _stopReason ?? 'end_turn',
-            usage: _usage ?? const StreamUsage(),
+            usage: usage,
             model: _model,
-            usageFinal: _usageFinal,
+            usageFinal: _outputFinal && _inputSeen,
           ),
         ];
       case 'error':
@@ -266,8 +270,14 @@ class MessageStreamDecoder {
     return _fail(classifyAiFailure(cutOff: true));
   }
 
+  /// Puts the counts [usage] holds in place, noting an input count.
+  void _merge(Map<Object?, Object?> usage) {
+    _usage = (_usage ?? const StreamUsage()).merge(usage);
+    if (usage['input_tokens'] case final int n when n >= 0) _inputSeen = true;
+  }
+
   StreamFailed _fail(AiFailure failure) {
     _finished = true;
-    return StreamFailed(failure, usage: _usage);
+    return StreamFailed(failure, usage: usage);
   }
 }

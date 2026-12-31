@@ -82,6 +82,13 @@ void main() {
       expect(s.costMicros, maximum(early));
       expect(s.tokens!.output, maxOut);
     });
+
+    test('with no input count reported counts at the estimate', () {
+      final s = settle(const StreamDone(stopReason: 'end_turn'));
+      expect(s.basis, SettleBasis.maximumOutput);
+      expect(s.costMicros, maximum(null));
+      expect(s.tokens, isNull);
+    });
   });
 
   group('an answer that did not finish counts at its maximum output', () {

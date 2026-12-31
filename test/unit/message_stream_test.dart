@@ -74,10 +74,10 @@ void main() {
     final done = out.last as StreamDone;
     expect(done.stopReason, 'end_turn');
     expect(done.end, AnswerEnd.complete);
-    expect(done.usage.input, 25);
-    expect(done.usage.cacheWrite, 7);
-    expect(done.usage.cacheRead, 3);
-    expect(done.usage.output, 15);
+    expect(done.usage!.input, 25);
+    expect(done.usage!.cacheWrite, 7);
+    expect(done.usage!.cacheRead, 3);
+    expect(done.usage!.output, 15);
     expect(done.usageFinal, isTrue, reason: 'message_delta brought it');
     expect(done.model, 'sample-model');
   });
@@ -95,9 +95,9 @@ void main() {
       stop,
     ]);
     final done = out.last as StreamDone;
-    expect(done.usage.input, 30);
-    expect(done.usage.cacheRead, 2);
-    expect(done.usage.output, 9);
+    expect(done.usage!.input, 30);
+    expect(done.usage!.cacheRead, 2);
+    expect(done.usage!.output, 9);
     expect(done.end, AnswerEnd.lengthLimit);
   });
 
@@ -219,7 +219,7 @@ void main() {
       stop,
     ]);
     final done = out.last as StreamDone;
-    expect(done.usage.output, 1, reason: 'only what message_start said');
+    expect(done.usage!.output, 1, reason: 'only what message_start said');
     expect(done.usageFinal, isFalse);
   });
 
@@ -230,5 +230,47 @@ void main() {
       stop,
     ]);
     expect((out.last as StreamDone).usageFinal, isFalse);
+  });
+
+  test('a final output count without an input count is not final', () {
+    for (final first in [
+      start(usage: {'output_tokens': 1}),
+      ev('message_start', {
+        'message': {'id': 'msg_sample', 'model': 'sample-model'},
+      }),
+    ]) {
+      final out = decode([
+        first,
+        text('Hi'),
+        messageDelta('end_turn', {'output_tokens': 15}),
+        stop,
+      ]);
+      final done = out.last as StreamDone;
+      expect(done.usageFinal, isFalse, reason: 'no input count was seen');
+      expect(done.usage, isNull, reason: 'an input of 0 is not a count');
+    }
+  });
+
+  test('an input count in message_delta makes the usage final', () {
+    final out = decode([
+      start(usage: {'output_tokens': 1}),
+      messageDelta('end_turn', {'input_tokens': 30, 'output_tokens': 15}),
+      stop,
+    ]);
+    final done = out.last as StreamDone;
+    expect(done.usageFinal, isTrue);
+    expect(done.usage!.input, 30);
+    expect(done.usage!.output, 15);
+  });
+
+  test('a failure with no input count reported carries no usage', () {
+    final out = decode([
+      start(usage: {'output_tokens': 1}),
+      text('Half'),
+      messageDelta(null, {'output_tokens': 9}),
+    ]);
+    final failed = out.last as StreamFailed;
+    expect(failed.failure.kind, AiFailureKind.cutOff);
+    expect(failed.usage, isNull);
   });
 }
