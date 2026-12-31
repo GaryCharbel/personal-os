@@ -317,6 +317,140 @@ class EventRepository {
     return id;
   }
 
+  /// The category approved time blocks are filed under, so they can be
+  /// told apart on the calendar (and given a colour in Settings).
+  static const timeBlockCategory = 'Time block';
+
+  /// The longest event title the table takes.
+  static const maxTitle = 300;
+
+  /// Adds approved time blocks to the calendar in one go: one event for
+  /// each of [blocks] (each giving its `title`, `startAt`, `endAt` and
+  /// `taskId`), or none at all when one can't be saved.
+  ///
+  /// Each event takes its side (Work or Personal) and project from its
+  /// task as saved now, has no reminder, isn't all-day or repeating, and
+  /// is filed under [timeBlockCategory]. A block whose task is gone or
+  /// deleted is left out. With [skipLinkedIn] (local times), a block
+  /// whose task already has an event in that window (an earlier block, or
+  /// one made by hand) is left out too, so approving twice adds nothing
+  /// more. A title longer than [maxTitle] is cut to fit.
+  ///
+  /// Throws [ArgumentError] (and saves nothing) when a block doesn't end
+  /// after it starts or names no task. Returns the events as saved, for
+  /// [purgeBlocks].
+  Future<List<Event>> createBlocks(
+    List<EventsCompanion> blocks, {
+    ({DateTime from, DateTime to})? skipLinkedIn,
+  }) => _db.transaction(() async {
+    final made = <Event>[];
+    final linked = <String>{};
+    for (final b in blocks) {
+      final taskId = b.taskId.present ? b.taskId.value : null;
+      if (taskId == null) {
+        throw ArgumentError('A time block must name its task.');
+      }
+      final start = b.startAt.value, end = b.endAt.value;
+      if (!end.isAfter(start)) {
+        throw ArgumentError('The event must end after it starts.');
+      }
+      final task = await (_db.select(
+        _db.tasks,
+      )..where((t) => t.id.equals(taskId))).getSingleOrNull();
+      if (task == null || task.deletedAt != null) continue;
+      if (skipLinkedIn != null &&
+          (linked.contains(taskId) ||
+              await _hasEventIn(taskId, skipLinkedIn.from, skipLinkedIn.to))) {
+        continue;
+      }
+      final title = _fitTitle(
+        b.title.present && b.title.value.trim().isNotEmpty
+            ? b.title.value
+            : task.title,
+      );
+      final id = newId();
+      await _db
+          .into(_e)
+          .insert(
+            EventsCompanion.insert(
+              id: Value(id),
+              title: title,
+              environment: task.environment,
+              startAt: start,
+              endAt: end,
+              category: const Value(timeBlockCategory),
+              projectId: Value(task.projectId),
+              taskId: Value(taskId),
+            ),
+          );
+      await _activity.log(
+        EntityType.event,
+        id,
+        'created',
+        details: title,
+        projectId: task.projectId,
+      );
+      linked.add(taskId);
+      made.add((await getEvent(id))!);
+    }
+    return made;
+  });
+
+  /// Whether task [taskId] has an event (not deleted) with an occurrence
+  /// in [from, to) (local times).
+  Future<bool> _hasEventIn(String taskId, DateTime from, DateTime to) async {
+    final rows =
+        await (_db.select(_e)..where(
+              (e) =>
+                  e.taskId.equals(taskId) &
+                  e.deletedAt.isNull() &
+                  e.startAt.isSmallerThanValue(to),
+            ))
+            .get();
+    return expand(rows, from, to).isNotEmpty;
+  }
+
+  /// [title] trimmed and cut to [maxTitle] UTF-16 units, never through
+  /// the middle of a character made of two.
+  static String _fitTitle(String title) {
+    final t = title.trim();
+    if (t.length <= maxTitle) return t;
+    var cut = maxTitle;
+    final last = t.codeUnitAt(cut - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) cut--;
+    return t.substring(0, cut).trimRight();
+  }
+
+  /// Undoes [createBlocks]: each of [created] that is still exactly as it
+  /// was saved is deleted for good, with its history, so undone blocks
+  /// don't fill the Archive. One changed since in any way (edited, moved,
+  /// deleted, taken to the other side with its task) is kept; one already
+  /// gone is skipped. Returns how many were kept.
+  Future<int> purgeBlocks(List<Event> created) => _db.transaction(() async {
+    var kept = 0;
+    final remove = <String>[];
+    for (final was in created) {
+      final now = await getEvent(was.id);
+      if (now == null) continue;
+      if (now != was) {
+        kept++;
+        continue;
+      }
+      remove.add(was.id);
+    }
+    if (remove.isNotEmpty) {
+      await _db.dismissRemindersWhere((r) => r.eventId.isIn(remove));
+      await (_db.delete(_e)..where((e) => e.id.isIn(remove))).go();
+      await (_db.delete(_db.activityLogs)..where(
+            (a) =>
+                a.entityType.equalsValue(EntityType.event) &
+                a.entityId.isIn(remove),
+          ))
+          .go();
+    }
+    return kept;
+  });
+
   /// Saves [changes]; the event must still end after it starts. Its
   /// reminder follows. [log] names the change in the activity history
   /// (null: not logged, e.g. internal moves that log their own).
