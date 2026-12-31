@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
@@ -1407,6 +1408,23 @@ abstract final class Toast {
   /// Per messenger: whether the toast it showed last has an action.
   static final _hasAction = Expando<bool>('toast has an action');
 
+  /// Per messenger: the toast in front, while it's up.
+  static final _front =
+      Expando<ScaffoldFeatureController<SnackBar, SnackBarClosedReason>>(
+        'toast in front',
+      );
+
+  /// Per messenger: the one message waiting for the toast in front to
+  /// close ([successQueued]). Kept here, not in Flutter's list, so a toast
+  /// the user causes meanwhile still shows at once, ahead of it.
+  static final _waiting = Expando<({String message, Duration duration})>(
+    'toast waiting',
+  );
+
+  /// How long a message waits after an action button (Undo) was pressed,
+  /// so the action's own result, reported after its write, comes first.
+  static const _afterAction = Duration(milliseconds: 800);
+
   /// Takes down the toast on screen unless it has an action (Undo, Open):
   /// for a box that opens over it. A toast with an action stays, so what it
   /// offers isn't lost.
@@ -1466,21 +1484,45 @@ abstract final class Toast {
 
   /// A success message nobody asked for just now (set off by a timer):
   /// shown like [successOn], except that a toast with an action (Undo)
-  /// is never taken down for it. Then it waits its turn, after that one.
+  /// is never taken down for it. Then it waits until the toasts in front,
+  /// including any the user causes meanwhile, have closed. One message
+  /// waits at a time: a newer one takes its place.
   static void successQueued(
     ScaffoldMessengerState messenger,
     String message, {
     bool long = false,
   }) {
     if (!messenger.mounted) return;
+    final duration = Duration(seconds: long ? 6 : 3);
+    if (_hasAction[messenger] == true && _front[messenger] != null) {
+      _waiting[messenger] = (message: message, duration: duration);
+      return;
+    }
     _present(
       messenger,
       message,
       Icons.check_circle_rounded,
       AppPalette.success,
       null,
-      Duration(seconds: long ? 6 : 3),
-      queue: _hasAction[messenger] == true,
+      duration,
+    );
+  }
+
+  /// Shows the waiting message, unless a toast is in front again (its
+  /// closing calls this once more).
+  static void _showWaiting(ScaffoldMessengerState messenger) {
+    final next = _waiting[messenger];
+    if (next == null || _front[messenger] != null || !messenger.mounted) {
+      return;
+    }
+    _waiting[messenger] = null;
+    _present(
+      messenger,
+      next.message,
+      Icons.check_circle_rounded,
+      AppPalette.success,
+      null,
+      next.duration,
     );
   }
 
@@ -1520,9 +1562,8 @@ abstract final class Toast {
     IconData icon,
     Color color,
     SnackBarAction? action,
-    Duration duration, {
-    bool queue = false,
-  }) {
+    Duration duration,
+  ) {
     // A toast with an action (Undo) stays long enough to reach the button.
     final shownFor = action != null && duration < _actionDuration
         ? _actionDuration
@@ -1530,14 +1571,12 @@ abstract final class Toast {
     // Flutter 3.50 keeps every SnackBar with an action up until it's
     // dismissed. Toasts leave after their duration, except for screen-reader
     // and switch users, who keep the action until they get to it.
-    // [queue]: the toast showing (with its action) stays and still counts
-    // as the one on screen; this one follows it.
-    if (!queue) _hasAction[messenger] = action != null;
+    _hasAction[messenger] = action != null;
     final persist =
         action != null &&
         (MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false);
-    if (!queue) messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
+    messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
       SnackBar(
         duration: shownFor,
         persist: persist,
@@ -1551,6 +1590,18 @@ abstract final class Toast {
         ),
       ),
     );
+    _front[messenger] = controller;
+    controller.closed.then((reason) {
+      // Replaced by a newer toast: that one's closing takes over.
+      if (!identical(_front[messenger], controller)) return;
+      _front[messenger] = null;
+      if (_waiting[messenger] == null) return;
+      if (reason == SnackBarClosedReason.action) {
+        Timer(_afterAction, () => _showWaiting(messenger));
+      } else {
+        _showWaiting(messenger);
+      }
+    });
   }
 }
 

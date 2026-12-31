@@ -584,8 +584,81 @@ void main() {
       await tester.tap(find.text('Undo'));
       await settleApp(tester);
       expect(undone, 1);
+      // A moment for Undo's own result (none here), then the waiting one.
+      await tester.pump(const Duration(seconds: 1));
+      await settleApp(tester);
       expect(find.textContaining('Focus block done: Website'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a toast the user causes while block-done waits shows at '
+        'once; block-done follows it', (tester) async {
+      await open(tester, location: '/tasks');
+      await startBlock(tester, 'Website relaunch');
+      clock = clock.add(const Duration(seconds: 59));
+      await tester.pump(const Duration(seconds: 59));
+      await settleApp(tester);
+      final messenger = ScaffoldMessenger.of(
+        tester.element(find.byType(AppShell)),
+      );
+      Toast.successOn(
+        messenger,
+        'Task deleted.',
+        undo: true,
+        action: SnackBarAction(label: 'Undo', onPressed: () {}),
+      );
+      await settleApp(tester);
+      clock = clock.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await settleApp(tester);
+      expect(notifications.infos, hasLength(1), reason: 'the block ended');
+      // The user does something else: its result shows now.
+      Toast.successOn(messenger, 'Note saved.');
+      await settleApp(tester);
+      expect(find.text('Note saved.'), findsOneWidget);
+      expect(find.textContaining('Focus block done'), findsNothing);
+      // Then, once it is gone, the waiting one.
+      await tester.pump(const Duration(seconds: 4));
+      await settleApp(tester);
+      expect(find.text('Note saved.'), findsNothing);
+      expect(find.textContaining('Focus block done: Website'), findsOneWidget);
+    });
+
+    testWidgets('pressing Undo with block-done waiting: Undo\'s own result '
+        'first, even after a wait', (tester) async {
+      await open(tester, location: '/tasks');
+      await startBlock(tester, 'Website relaunch');
+      clock = clock.add(const Duration(seconds: 59));
+      await tester.pump(const Duration(seconds: 59));
+      await settleApp(tester);
+      final messenger = ScaffoldMessenger.of(
+        tester.element(find.byType(AppShell)),
+      );
+      Toast.successOn(
+        messenger,
+        'Task deleted.',
+        undo: true,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            // The undo writes first, then reports.
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            Toast.successOn(messenger, 'Task restored.');
+          },
+        ),
+      );
+      await settleApp(tester);
+      clock = clock.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await settleApp(tester);
+      await tester.tap(find.text('Undo'));
+      await tester.pump(const Duration(milliseconds: 250));
+      await settleApp(tester);
+      expect(find.text('Task restored.'), findsOneWidget);
+      expect(find.textContaining('Focus block done'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      await settleApp(tester);
+      expect(find.textContaining('Focus block done: Website'), findsOneWidget);
     });
 
     testWidgets('a block-done toast with nothing to protect still replaces a '
