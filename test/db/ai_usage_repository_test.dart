@@ -126,10 +126,7 @@ void main() {
       ),
       isTrue,
     );
-    expect(
-      await usage.monthSpend(from),
-      const MonthSpend(settledMicros: 1234),
-    );
+    expect(await usage.monthSpend(from), const MonthSpend(settledMicros: 1234));
     final row = await db.select(db.aiUsage).getSingle();
     expect(row.status, AiUsageStatus.ok);
     expect(row.inputTokens, 40);
