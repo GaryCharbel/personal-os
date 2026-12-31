@@ -56,10 +56,12 @@ String trayFocusLabel(FocusEntry e, DateTime now) {
   return '$head · $time';
 }
 
+/// [title] cut to [trayTaskTitleMax] characters as a person counts them,
+/// so an emoji or an accented letter is never split.
 String _cut(String title) {
-  final t = title.trim();
-  if (t.length <= trayTaskTitleMax) return t;
-  return '${t.substring(0, trayTaskTitleMax - 1).trimRight()}…';
+  final t = title.trim().characters;
+  if (t.length <= trayTaskTitleMax) return t.string;
+  return '${t.take(trayTaskTitleMax - 1).string.trimRight()}…';
 }
 
 /// "under 1 min", "12 min", "1 h", "1 h 5 min".
@@ -74,7 +76,12 @@ String _minutes(int minutes) {
 /// What the tray shows for [e] at [now]; null when no session is open.
 TrayFocusState? trayFocusFor(FocusEntry? e, DateTime now) => e == null
     ? null
-    : (running: !e.paused, paused: e.paused, label: trayFocusLabel(e, now));
+    : (
+        running: !e.paused,
+        paused: e.paused,
+        waiting: false,
+        label: trayFocusLabel(e, now),
+      );
 
 /// A notification's title and body after a stop from the tray.
 typedef TrayStopNotice = ({String title, String body});
@@ -123,14 +130,49 @@ String _spoken(int minutes) {
   return m == 0 ? unit(h, 'hour') : '${unit(h, 'hour')} ${unit(m, 'minute')}';
 }
 
+/// The notification when a Pause or Resume from the tray failed.
+const TrayStopNotice trayPauseFailedNotice = (
+  title: 'Couldn’t pause focus',
+  body:
+      'The focus session is still running. Open Personal OS and pause it '
+      'on the Focus page.',
+);
+
+/// The notification when a Resume from the tray failed.
+const TrayStopNotice trayResumeFailedNotice = (
+  title: 'Couldn’t resume focus',
+  body:
+      'The focus session is still paused. Open Personal OS and resume it on '
+      'the Focus page.',
+);
+
+/// The notification when a tray action came while the app is asking what
+/// to do with a session left open (the click raced the menu's update).
+const TrayStopNotice trayFocusWaitingNotice = (
+  title: 'Focus session waiting',
+  body: 'Open Personal OS to answer the question about your focus session.',
+);
+
+/// The notification when a tray action came before the app could show its
+/// messages (still starting).
+const TrayStopNotice trayAppStartingNotice = (
+  title: 'Personal OS is still starting',
+  body: 'Try again in a moment.',
+);
+
 /// Keeps the tray menu in step with the open focus session and carries out
 /// its Pause, Resume and Stop through the same [FocusActions] as the Focus
 /// page (messages, with Undo, go to [messenger], the app-wide one). The
 /// line is refreshed when the session changes, when the menu opens, and
 /// once a minute while a session is open (the Linux tray opens its menu
-/// itself, without telling the app). A stop from the tray also shows a
-/// notification, since the window may be hidden: what was saved, or what
-/// went wrong (when notifications are on in Settings).
+/// itself, without telling the app).
+///
+/// While the app is asking what to do with a session left open (a quit,
+/// a crash or a sleep), the session is held for that question: the menu
+/// then offers no actions, and an action that raced the menu's update does
+/// nothing. Anything the tray can't do, or that fails, is told by
+/// notification (the window may be hidden), as is what a stop saved; all
+/// only when notifications are on in Settings.
 class TrayFocusLink {
   TrayFocusLink({
     required ProviderContainer container,
@@ -144,62 +186,99 @@ class TrayFocusLink {
   final TrayService _tray;
   final ScaffoldMessengerState? Function() _messenger;
 
-  ProviderSubscription<AsyncValue<FocusEntry?>>? _sub;
+  final _subs = <ProviderSubscription<Object?>>[];
   Timer? _tick;
+
+  /// Whether the once-a-minute refresh is running (while a session is
+  /// open).
+  @visibleForTesting
+  bool get ticking => _tick != null;
 
   DateTime _now() => _container.read(focusClockProvider)();
 
   FocusEntry? get _entry => _container.read(focusRunningProvider).value;
 
+  /// The app is asking (or about to ask) what to do with a session left
+  /// open, and holds it paused for that.
+  bool get _waiting {
+    final r = _container.read(focusRecoveryProvider);
+    return r.isLoading || r.value != null;
+  }
+
+  TrayFocusState? _state() {
+    final e = _entry;
+    if (e == null) return null;
+    if (_waiting) {
+      return (running: false, paused: true, waiting: true, label: null);
+    }
+    return trayFocusFor(e, _now());
+  }
+
   /// Starts following the session and binds the menu's focus items.
   void start() {
     _tray.bindFocus(
-      current: () => trayFocusFor(_entry, _now()),
+      current: _state,
       onStop: stop,
       onPause: pause,
       onResume: resume,
     );
-    _sub = _container.listen(
-      focusRunningProvider,
-      (_, _) => _push(),
-      fireImmediately: true,
-    );
+    _subs
+      ..add(_container.listen(focusRecoveryProvider, (_, _) => _push()))
+      ..add(
+        _container.listen(
+          focusRunningProvider,
+          (_, _) => _push(),
+          fireImmediately: true,
+        ),
+      );
   }
 
   void _push() {
-    final e = _entry;
-    if (e == null) {
+    if (_entry == null) {
       _tick?.cancel();
       _tick = null;
     } else {
       _tick ??= Timer.periodic(const Duration(minutes: 1), (_) => _push());
     }
-    final f = trayFocusFor(e, _now());
+    final f = _state();
     unawaited(
       _tray.setFocus(
         running: f?.running ?? false,
         paused: f?.paused ?? false,
+        waiting: f?.waiting ?? false,
         label: f?.label,
       ),
     );
   }
 
-  FocusActions? _actions() {
-    final m = _messenger();
-    return m == null ? null : FocusActions.on(_container, m);
-  }
-
   Future<FocusEntry?> _open() =>
       _container.read(focusRepositoryProvider).running();
+
+  /// The actions to run a tray click with, or null after telling why it
+  /// can't run now: the app is asking about the session, or can't show
+  /// messages yet.
+  Future<FocusActions?> _ready() async {
+    if (_waiting) {
+      await _notify(trayFocusWaitingNotice);
+      return null;
+    }
+    final m = _messenger();
+    if (m == null) {
+      await _notify(trayAppStartingNotice);
+      return null;
+    }
+    return FocusActions.on(_container, m);
+  }
 
   /// Stops the open session as the Focus page's Stop does (saved with
   /// Undo; under a minute not saved), and says so in a notification.
   Future<void> stop() async {
     try {
+      final actions = await _ready();
+      if (actions == null) return;
       final e = await _open();
       if (e == null) return; // Stopped elsewhere meanwhile: nothing to do.
-      final actions = _actions();
-      final r = actions == null ? null : await actions.stop(e);
+      final r = await actions.stop(e);
       if (r != null) {
         await _notify(
           trayStopNotice(r, taskTitle: e.taskTitle, taskDeleted: e.taskDeleted),
@@ -219,23 +298,30 @@ class TrayFocusLink {
   }
 
   /// Pauses the open session.
-  Future<void> pause() async {
-    final e = await _openOrNull();
-    if (e != null && !e.paused) await _actions()?.pause(e);
-  }
+  Future<void> pause() => _setPaused(true);
 
   /// Resumes the open, paused session.
-  Future<void> resume() async {
-    final e = await _openOrNull();
-    if (e != null && e.paused) await _actions()?.resume(e);
-  }
+  Future<void> resume() => _setPaused(false);
 
-  Future<FocusEntry?> _openOrNull() async {
+  Future<void> _setPaused(bool paused) async {
+    final failed = paused ? trayPauseFailedNotice : trayResumeFailedNotice;
     try {
-      return await _open();
+      // Checked first: while the app asks about the session it is held
+      // paused, and a Pause then must still say why nothing happens.
+      final actions = await _ready();
+      if (actions == null) return;
+      final e = await _open();
+      if (e == null || e.paused == paused) return; // Nothing to do.
+      await (paused ? actions.pause(e) : actions.resume(e));
+      // The action reports a session found ended itself; one still open
+      // and unchanged means it failed.
+      final now = await _open();
+      if (now?.session.id == e.session.id && now!.paused != paused) {
+        await _notify(failed);
+      }
     } on Object catch (e, st) {
-      log.error('reading the focus session for the tray failed', e, st);
-      return null;
+      log.error('pausing or resuming focus from the tray failed', e, st);
+      await _notify(failed);
     }
   }
 
@@ -256,8 +342,10 @@ class TrayFocusLink {
   }
 
   void dispose() {
-    _sub?.close();
-    _sub = null;
+    for (final s in _subs) {
+      s.close();
+    }
+    _subs.clear();
     _tick?.cancel();
     _tick = null;
   }

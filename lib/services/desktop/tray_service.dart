@@ -54,19 +54,31 @@ class TrayMenuEntry {
 /// The tray menu's items. Always Open, Quick capture (when [quickCapture])
 /// and Quit. While a focus session is open (running or paused) a disabled
 /// line saying what runs ([focusLabel], or a plain "Focusing") and Pause or
-/// Resume and Stop come above Quit. Pure.
+/// Resume and Stop come above Quit. While the app is asking what to do with
+/// a session left open ([focusWaiting]) there is only a disabled line
+/// saying to open the app: an action from the tray then would race the
+/// answer. Pure.
 List<TrayMenuEntry> trayMenuItems({
   required bool focusRunning,
   required bool focusPaused,
   String? focusLabel,
+  bool focusWaiting = false,
   bool quickCapture = true,
 }) {
-  final open = focusRunning || focusPaused;
+  final open = !focusWaiting && (focusRunning || focusPaused);
   return [
     const TrayMenuEntry(TrayMenuKeys.open, 'Open Personal OS'),
     if (quickCapture)
       const TrayMenuEntry(TrayMenuKeys.capture, 'Quick capture'),
     const TrayMenuEntry.separator(),
+    if (focusWaiting) ...[
+      const TrayMenuEntry(
+        TrayMenuKeys.focusStatus,
+        'Focus session waiting: open Personal OS',
+        enabled: false,
+      ),
+      const TrayMenuEntry.separator(),
+    ],
     if (open) ...[
       TrayMenuEntry(
         TrayMenuKeys.focusStatus,
@@ -83,17 +95,29 @@ List<TrayMenuEntry> trayMenuItems({
   ];
 }
 
-/// The tray icon's hover text: it says when a focus session is open.
-String trayToolTip({required bool focusRunning, required bool focusPaused}) =>
-    focusPaused
+/// The tray icon's hover text: it says when a focus session is open, or
+/// waiting for an answer in the app.
+String trayToolTip({
+  required bool focusRunning,
+  required bool focusPaused,
+  bool focusWaiting = false,
+}) => focusWaiting
+    ? 'Personal OS · focus session waiting'
+    : focusPaused
     ? 'Personal OS · focus paused'
     : focusRunning
     ? 'Personal OS · focusing'
     : 'Personal OS';
 
 /// What the tray shows about the open focus session, as [TrayService.setFocus]
-/// takes it; null when none is open.
-typedef TrayFocusState = ({bool running, bool paused, String? label});
+/// takes it; null when none is open. [waiting]: the app is asking what to
+/// do with it.
+typedef TrayFocusState = ({
+  bool running,
+  bool paused,
+  bool waiting,
+  String? label,
+});
 
 /// What the tray service asks of the system tray. The app uses
 /// [PluginTrayHost]; tests record the calls instead.
@@ -167,6 +191,11 @@ class TrayService with TrayListener {
   String? _toolTip;
   TrayFocusState? _focus;
 
+  /// The menu is up. The plugin replaces a menu's items in place (with new
+  /// ids) while its popup still takes clicks, so a click could land on a
+  /// different item: updates wait until it closes.
+  bool _menuOpen = false;
+
   bool get isAvailable => _available;
 
   Future<void> initialize({
@@ -211,22 +240,37 @@ class TrayService with TrayListener {
     focusRunning: f?.running ?? false,
     focusPaused: f?.paused ?? false,
     focusLabel: f?.label,
+    focusWaiting: f?.waiting ?? false,
     quickCapture: _onQuickCapture != null,
   );
 
-  /// Shows the open focus session ([running] or [paused], with [label]) or
-  /// none. The menu and hover text are sent to the tray only when what
-  /// they show changed.
+  /// Shows the open focus session ([running] or [paused], with [label];
+  /// [waiting] while the app asks about it) or none. The menu and hover
+  /// text are sent to the tray only when what they show changed.
   Future<void> setFocus({
     required bool running,
     required bool paused,
+    bool waiting = false,
     String? label,
   }) async {
-    final open = running || paused;
-    _focus = open ? (running: running, paused: paused, label: label) : null;
+    final open = running || paused || waiting;
+    _focus = open
+        ? (running: running, paused: paused, waiting: waiting, label: label)
+        : null;
+    if (_menuOpen) return; // Applied when the menu closes.
+    await _sync();
+  }
+
+  /// Sends what [_focus] shows, where it differs from what the tray has.
+  Future<void> _sync() async {
     if (!_available) return;
-    final items = _menuFor(_focus);
-    final tip = trayToolTip(focusRunning: running, focusPaused: paused);
+    final f = _focus;
+    final items = _menuFor(f);
+    final tip = trayToolTip(
+      focusRunning: f?.running ?? false,
+      focusPaused: f?.paused ?? false,
+      focusWaiting: f?.waiting ?? false,
+    );
     // Marked as sent before the await, so a second call meanwhile with the
     // same state sends nothing.
     if (!listEquals(items, _items)) {
@@ -249,20 +293,30 @@ class TrayService with TrayListener {
     }
   }
 
-  /// Brings the focus line up to date, then pops the menu up.
+  /// Brings the focus line up to date, then pops the menu up. While it is
+  /// up the menu is left alone; the latest state is applied once it closes
+  /// (the popup call returns when the menu closes).
   Future<void> openMenu() async {
+    if (_menuOpen) return;
     try {
       if (_focusNow != null) {
         final f = _focusNow!();
         await setFocus(
           running: f?.running ?? false,
           paused: f?.paused ?? false,
+          waiting: f?.waiting ?? false,
           label: f?.label,
         );
       }
+      _menuOpen = true;
       await _host.popUpMenu();
     } on Object catch (e, st) {
       log.error('tray menu failed to open', e, st);
+    } finally {
+      if (_menuOpen) {
+        _menuOpen = false;
+        await _sync();
+      }
     }
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/app/tray_focus.dart';
 import 'package:personal_os/data/db/app_database.dart';
@@ -11,6 +13,9 @@ class FakeTrayHost implements TrayHost {
   final toolTips = <String>[];
   int popUps = 0;
 
+  /// When set, the menu stays open until this completes.
+  Completer<void>? holdOpen;
+
   @override
   Future<void> setIcon(String path) async {}
   @override
@@ -18,7 +23,11 @@ class FakeTrayHost implements TrayHost {
   @override
   Future<void> setMenu(List<TrayMenuEntry> items) async => menus.add(items);
   @override
-  Future<void> popUpMenu() async => popUps++;
+  Future<void> popUpMenu() async {
+    popUps++;
+    await holdOpen?.future;
+  }
+
   @override
   void addListener(TrayListener listener) {}
   @override
@@ -91,6 +100,27 @@ void main() {
         TrayMenuKeys.quit,
       ]);
       expect(items[4].label, 'Resume focus');
+    });
+
+    test('waiting for an answer in the app: only a disabled line', () {
+      final items = trayMenuItems(
+        focusRunning: false,
+        focusPaused: true,
+        focusWaiting: true,
+        focusLabel: 'ignored',
+      );
+      expect(items, const [
+        TrayMenuEntry(TrayMenuKeys.open, 'Open Personal OS'),
+        TrayMenuEntry(TrayMenuKeys.capture, 'Quick capture'),
+        TrayMenuEntry.separator(),
+        TrayMenuEntry(
+          TrayMenuKeys.focusStatus,
+          'Focus session waiting: open Personal OS',
+          enabled: false,
+        ),
+        TrayMenuEntry.separator(),
+        TrayMenuEntry(TrayMenuKeys.quit, 'Quit'),
+      ]);
     });
 
     test('open without a label: a plain line still says so', () {
@@ -197,6 +227,18 @@ void main() {
       expect(label, 'Focusing: Prepare the quarterly websi… · 20 min left');
       expect(label.length, lessThanOrEqualTo(60));
     });
+
+    test('the cut never splits an emoji or an accented letter', () {
+      // 26 letters, then emoji: the cut falls inside the second one.
+      final title = '${'a' * 26}🚀🚀🚀 and more';
+      final label = trayFocusLabel(entry(task: title), after(5));
+      expect(label, 'Focusing: ${'a' * 26}🚀… · 20 min left');
+      final accented = '${'e' * 26}éé and more';
+      expect(
+        trayFocusLabel(entry(task: accented), after(5)),
+        'Focusing: ${'e' * 26}é… · 20 min left',
+      );
+    });
   });
 
   group('trayStopNotice', () {
@@ -292,9 +334,19 @@ void main() {
       await tray.setFocus(running: false, paused: false);
       expect(host.menus, hasLength(1), reason: 'nothing changed');
 
-      await tray.setFocus(running: true, paused: false, label: 'Focusing · 9');
+      await tray.setFocus(
+        running: true,
+        paused: false,
+        waiting: false,
+        label: 'Focusing · 9',
+      );
       expect(host.menus, hasLength(2));
-      await tray.setFocus(running: true, paused: false, label: 'Focusing · 9');
+      await tray.setFocus(
+        running: true,
+        paused: false,
+        waiting: false,
+        label: 'Focusing · 9',
+      );
       expect(host.menus, hasLength(2), reason: 'same label');
 
       await tray.setFocus(running: true, paused: false, label: 'Focusing · 8');
@@ -331,7 +383,8 @@ void main() {
     test('opening the menu first brings the line up to date', () async {
       var label = 'Focusing · 12 min left';
       tray.bindFocus(
-        current: () => (running: true, paused: false, label: label),
+        current: () =>
+            (running: true, paused: false, waiting: false, label: label),
         onStop: () async {},
         onPause: () async {},
         onResume: () async {},
@@ -346,6 +399,55 @@ void main() {
       await tray.openMenu();
       expect(host.menus.last[3].label, 'Focusing · 11 min left');
       expect(host.popUps, 3);
+    });
+
+    test('never rebuilt while the menu is open: the latest is applied '
+        'once it closes', () async {
+      tray.bindFocus(
+        current: () => (
+          running: true,
+          paused: false,
+          waiting: false,
+          label: 'Focusing · 9',
+        ),
+        onStop: () async {},
+        onPause: () async {},
+        onResume: () async {},
+      );
+      host.holdOpen = Completer<void>();
+      final opening = tray.openMenu();
+      await Future<void>.delayed(Duration.zero);
+      expect(host.popUps, 1);
+      final built = host.menus.length;
+      expect(host.menus.last[3].label, 'Focusing · 9');
+
+      await tray.setFocus(running: true, paused: false, label: 'Focusing · 8');
+      await tray.setFocus(running: true, paused: true, label: 'Paused · 8');
+      expect(host.menus, hasLength(built), reason: 'held while open');
+
+      host.holdOpen!.complete();
+      await opening;
+      expect(host.menus, hasLength(built + 1), reason: 'only the latest');
+      expect(host.menus.last[3].label, 'Paused · 8');
+      expect(host.menus.last[4].key, TrayMenuKeys.resumeFocus);
+    });
+
+    test('waiting: no actions, and the hover text says so', () async {
+      await tray.setFocus(
+        running: false,
+        paused: true,
+        waiting: true,
+        label: 'Paused · 2 min focused',
+      );
+      expect(host.menus.last.map((i) => i.key), [
+        TrayMenuKeys.open,
+        TrayMenuKeys.capture,
+        null,
+        TrayMenuKeys.focusStatus,
+        null,
+        TrayMenuKeys.quit,
+      ]);
+      expect(host.toolTips.last, 'Personal OS · focus session waiting');
     });
 
     test('the focus items call what was bound', () async {
