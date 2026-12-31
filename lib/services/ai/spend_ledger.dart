@@ -46,15 +46,17 @@ class SpendFileOnDisk implements SpendFileAccess {
   }
 }
 
-/// The month's highest settled AI spend, kept in memory for the session
-/// and in the spend file across sessions, so it only ever goes up within
-/// a month. The usage repository raises it whenever it adds up the month,
-/// and uses the higher figure.
+/// This month's AI spend figure, kept in memory for the session and in
+/// the spend file across sessions: per month the highest figure counted
+/// and the carried offset (see `countMonth`), so it never goes down within
+/// a month and spend after a restore still counts. The usage repository
+/// counts through it whenever it adds up the month.
 ///
 /// Loaded once before the app starts. A missing, unreadable or damaged
 /// file counts as zero and is rewritten from the database at the first
-/// count. A write that fails is logged (its status only) and the higher
-/// figure still holds for this session; the next change writes again.
+/// count; a file in the older format is read and rewritten in the new one.
+/// A write that fails is logged (its status only) and the figure still
+/// holds for this session; the next change writes again.
 class SpendLedger implements SpendHighWater {
   SpendLedger._(this._file, this._months, {required bool rewrite})
     : _dirty = rewrite;
@@ -72,31 +74,46 @@ class SpendLedger implements SpendHighWater {
       log.warn('ai spend file unreadable; counting from the database', e);
       unreadable = true;
     }
-    final months = readSpendFile(text);
-    // A file that gave nothing usable is written again from the database.
-    final rewrite = unreadable || months.isEmpty;
-    return SpendLedger._(file, months, rewrite: rewrite);
+    final read = readSpendFile(text);
+    // A file that gave nothing usable, or an older format, is written
+    // again at the first count.
+    final rewrite = unreadable || read.months.isEmpty || read.outdated;
+    return SpendLedger._(file, read.months, rewrite: rewrite);
   }
 
   final SpendFileAccess? _file;
-  Map<String, int> _months;
+  Map<String, MonthHighWater> _months;
   bool _dirty;
   Future<void> _writing = Future.value();
 
   @override
   int raise(String month, int settledMicros) {
-    final next = raiseSpend(_months, month, settledMicros);
+    final counted = countMonth(_months[month], settledMicros);
+    _keep(month, counted.next);
+    return counted.figure;
+  }
+
+  @override
+  void restored(
+    String month, {
+    required int figureBefore,
+    required int settledAfter,
+  }) => _keep(
+    month,
+    afterRestore(figureBefore: figureBefore, settledAfter: settledAfter),
+  );
+
+  /// Waits until every write asked for so far is done (or has failed).
+  Future<void> flush() => _writing;
+
+  void _keep(String month, MonthHighWater entry) {
+    final next = keepMonth(_months, month, entry);
     if (_dirty || !_same(next, _months)) {
       _months = next;
       _dirty = false;
       _save();
     }
-    final kept = highWaterFor(_months, month);
-    return settledMicros > kept ? settledMicros : kept;
   }
-
-  /// Waits until every write asked for so far is done (or has failed).
-  Future<void> flush() => _writing;
 
   void _save() {
     final file = _file;
@@ -115,6 +132,8 @@ class SpendLedger implements SpendHighWater {
     });
   }
 
-  static bool _same(Map<String, int> a, Map<String, int> b) =>
-      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+  static bool _same(
+    Map<String, MonthHighWater> a,
+    Map<String, MonthHighWater> b,
+  ) => a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 }

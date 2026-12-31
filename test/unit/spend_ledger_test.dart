@@ -33,21 +33,98 @@ void main() {
   const january = '2027-01';
   const february = '2027-02';
 
-  Map<String, int> stored(_FakeSpendFile f) => readSpendFile(f.text);
+  /// The highest figure kept per month in [f].
+  Map<String, int> stored(_FakeSpendFile f) => {
+    for (final e in readSpendFile(f.text).months.entries) e.key: e.value.high,
+  };
 
-  test('the figure in force is the higher of the database and the file, and '
-      'never goes down within a month', () async {
-    final f = _FakeSpendFile(writeSpendFile({january: 30000000}));
+  /// A file holding [highs] per month, with no carry.
+  String fileOf(Map<String, int> highs) => writeSpendFile({
+    for (final e in highs.entries) e.key: MonthHighWater(high: e.value),
+  });
+
+  test('the figure never goes down within a month, and spend after the '
+      'database lost rows counts on top', () async {
+    final f = _FakeSpendFile(fileOf({january: 30000000}));
     final ledger = await SpendLedger.load(f);
+    // The database holds $1 of the $30: $29 is carried.
     expect(ledger.raise(january, 1000000), 30000000);
-    expect(ledger.raise(january, 31000000), 31000000);
+    expect(ledger.raise(january, 2000000), 31000000);
     expect(ledger.raise(january, 0), 31000000);
     await ledger.flush();
     expect(stored(f), {january: 31000000});
+    expect(
+      readSpendFile(f.text).months[january],
+      const MonthHighWater(high: 31000000, carry: 31000000),
+    );
+  });
+
+  test('a version-1 file is upgraded: its figure kept, no carry, written '
+      'in the new format at the first count', () async {
+    final f = _FakeSpendFile(
+      jsonEncode({
+        'version': 1,
+        'months': {january: 45000000},
+      }),
+    );
+    final ledger = await SpendLedger.load(f);
+    expect(ledger.raise(january, 10000000), 45000000);
+    expect(ledger.raise(january, 13000000), 48000000);
+    await ledger.flush();
+    expect(jsonDecode(f.text!), {
+      'version': spendFileVersion,
+      'months': {
+        january: {'high': 48000000, 'carry': 35000000},
+      },
+    });
+  });
+
+  test('a version-1 file is rewritten even when the figure stays the '
+      'same', () async {
+    final f = _FakeSpendFile(
+      jsonEncode({
+        'version': 1,
+        'months': {january: 5},
+      }),
+    );
+    final ledger = await SpendLedger.load(f);
+    expect(ledger.raise(january, 5), 5);
+    await ledger.flush();
+    expect(readSpendFile(f.text).outdated, isFalse);
+  });
+
+  test('after a restore the figure is the one from just before it, and is '
+      'written', () async {
+    final f = _FakeSpendFile();
+    final ledger = await SpendLedger.load(f);
+    expect(ledger.raise(january, 45000000), 45000000);
+    // An older backup ($10) restored, then counted on top of the carry.
+    ledger.restored(january, figureBefore: 45000000, settledAfter: 10000000);
+    expect(ledger.raise(january, 10000000), 45000000);
+    // A stray count saw the newer backup's rows on top of the carry.
+    expect(ledger.raise(january, 45000000), 80000000);
+    // The restore of the newer backup puts it back to the figure before.
+    ledger.restored(january, figureBefore: 45000000, settledAfter: 45000000);
+    expect(ledger.raise(january, 45000000), 45000000);
+    await ledger.flush();
+    expect(
+      readSpendFile(f.text).months[january],
+      const MonthHighWater(high: 45000000),
+    );
+  });
+
+  test('a clock two months ahead and back again keeps this month', () async {
+    final f = _FakeSpendFile();
+    final ledger = await SpendLedger.load(f);
+    expect(ledger.raise(january, 45000000), 45000000);
+    expect(ledger.raise('2027-03', 1000000), 1000000);
+    expect(ledger.raise(january, 0), 45000000);
+    await ledger.flush();
+    expect(stored(f), {january: 45000000, '2027-03': 1000000});
   });
 
   test('a new month starts from the database alone', () async {
-    final f = _FakeSpendFile(writeSpendFile({january: 45000000}));
+    final f = _FakeSpendFile(fileOf({january: 45000000}));
     final ledger = await SpendLedger.load(f);
     expect(ledger.raise(february, 2000000), 2000000);
     await ledger.flush();
@@ -56,9 +133,7 @@ void main() {
 
   test('the clock moved back: the month it shows applies, a later one is '
       'kept but not used', () async {
-    final f = _FakeSpendFile(
-      writeSpendFile({january: 3000000, february: 40000000}),
-    );
+    final f = _FakeSpendFile(fileOf({january: 3000000, february: 40000000}));
     final ledger = await SpendLedger.load(f);
     expect(ledger.raise(january, 1000000), 3000000);
     await ledger.flush();
@@ -82,7 +157,7 @@ void main() {
   });
 
   test('an unreadable file is zero, never an error', () async {
-    final f = _FakeSpendFile(writeSpendFile({january: 9}))..failReads = true;
+    final f = _FakeSpendFile(fileOf({january: 9}))..failReads = true;
     final ledger = await SpendLedger.load(f);
     expect(ledger.raise(january, 500), 500);
     await ledger.flush();
@@ -96,7 +171,7 @@ void main() {
     await ledger.flush();
     ledger
       ..raise(january, 700)
-      ..raise(january, 600);
+      ..raise(january, 700);
     await ledger.flush();
     expect(f.writes, 1);
   });
@@ -138,7 +213,9 @@ void main() {
       final file = File(p.join(tmp.path, spendFileName));
       expect(jsonDecode(await file.readAsString()), {
         'version': spendFileVersion,
-        'months': {january: 4200000},
+        'months': {
+          january: {'high': 4200000, 'carry': 0},
+        },
       });
       expect(File('${file.path}.tmp').existsSync(), isFalse);
 
@@ -152,7 +229,9 @@ void main() {
       final ledger = await SpendLedger.load(SpendFileOnDisk.inFolder(tmp));
       expect(ledger.raise(january, 3), 3);
       await ledger.flush();
-      expect(readSpendFile(await file.readAsString()), {january: 3});
+      expect(readSpendFile(await file.readAsString()).months, {
+        january: const MonthHighWater(high: 3),
+      });
     });
 
     test('a folder it cannot write to leaves the figure in memory', () async {

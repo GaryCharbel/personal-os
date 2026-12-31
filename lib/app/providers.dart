@@ -174,19 +174,37 @@ final archivePurgeRepositoryProvider = Provider(
 );
 final backupServiceProvider = Provider((ref) {
   final root = ref.watch(appDataDirProvider);
+  // The month's AI spend figure noted just before a restore, and the
+  // moment it was noted: right after the restore the figure is set back to
+  // it, so the restore neither lowers it nor counts returning rows twice.
+  // If noting or setting fails the restore still goes ahead: the figure
+  // never goes down within a month either way.
+  ({DateTime at, int micros})? figureBefore;
   return BackupService(
     ref.watch(databaseProvider),
     backupDir: () async => Directory(p.join((await root()).path, 'backups')),
-    // The month's AI spend is recorded before the restore replaces it. If
-    // that fails the restore still goes ahead: the figure counted earlier
-    // in the session (or last written to the file) still holds.
     beforeReplace: () async {
+      figureBefore = null;
+      try {
+        final now = ref.read(nowProvider);
+        final spend = await ref
+            .read(aiUsageRepositoryProvider)
+            .noteMonthSpend(now);
+        figureBefore = (at: now, micros: spend.settledMicros);
+      } on Object catch (e, st) {
+        log.error('ai spend not noted before a restore', e, st);
+      }
+    },
+    afterReplace: () async {
+      final before = figureBefore;
+      figureBefore = null;
+      if (before == null) return;
       try {
         await ref
             .read(aiUsageRepositoryProvider)
-            .noteMonthSpend(ref.read(nowProvider));
+            .keepFigureAfterRestore(before.at, before.micros);
       } on Object catch (e, st) {
-        log.error('ai spend not noted before a restore', e, st);
+        log.error('ai spend not kept after a restore', e, st);
       }
     },
   );

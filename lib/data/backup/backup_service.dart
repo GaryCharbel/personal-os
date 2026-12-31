@@ -19,7 +19,12 @@ class BackupException implements Exception {
 /// The export format is table → list of raw rows (SQL column names, dates as
 /// UTC epoch seconds), so it round-trips losslessly and stays readable.
 class BackupService {
-  BackupService(this._db, {required this.backupDir, this.beforeReplace});
+  BackupService(
+    this._db, {
+    required this.backupDir,
+    this.beforeReplace,
+    this.afterReplace,
+  });
 
   final AppDatabase _db;
   final Future<Directory> Function() backupDir;
@@ -28,6 +33,13 @@ class BackupService {
   /// data, while the current rows are still there (the app records this
   /// month's AI spend outside the database, so the restore can't lower it).
   final Future<void> Function()? beforeReplace;
+
+  /// Runs once a backup has replaced the data, before open lists and views
+  /// re-read it (the app sets this month's AI spend back to the figure from
+  /// just before the restore). Never for a refused or failed import. If it
+  /// throws, the restore still counts as done: the data is already
+  /// replaced, so the error is the hook's to report.
+  final Future<void> Function()? afterReplace;
 
   static const format = 'personal-os-backup';
   static const backupPrefix = 'personal_os_backup_';
@@ -134,6 +146,11 @@ class BackupService {
       });
     } finally {
       await _db.customStatement('PRAGMA foreign_keys = ON');
+    }
+    try {
+      await afterReplace?.call();
+    } on Object {
+      // The data is already replaced; see [afterReplace].
     }
     // The raw statements above don't tell drift what changed: tell every
     // open list and view to re-read, so nothing keeps showing old rows.

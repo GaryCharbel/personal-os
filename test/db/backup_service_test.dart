@@ -191,6 +191,38 @@ void main() {
     expect(await db.select(db.tasks).get(), isEmpty);
   });
 
+  test('afterReplace runs once the backup has replaced the data, before open '
+      'views re-read; never for a refused file', () async {
+    final data = await backup.exportData();
+    await seed();
+    final tasksSeen = <int>[];
+    final hooked = BackupService(
+      db,
+      backupDir: () async => Directory(p.join(tmp.path, 'backups')),
+      afterReplace: () async =>
+          tasksSeen.add((await db.select(db.tasks).get()).length),
+    );
+    await expectLater(
+      hooked.importData({'format': 'other'}),
+      throwsA(isA<BackupException>()),
+    );
+    expect(tasksSeen, isEmpty);
+    await hooked.importData(data);
+    expect(tasksSeen, [0]);
+  });
+
+  test('a failing afterReplace never fails the restore', () async {
+    final data = await backup.exportData();
+    await seed();
+    final hooked = BackupService(
+      db,
+      backupDir: () async => Directory(p.join(tmp.path, 'backups')),
+      afterReplace: () async => throw StateError('made up'),
+    );
+    await hooked.importData(data);
+    expect(await db.select(db.tasks).get(), isEmpty);
+  });
+
   test('an export holds only the database tables (never the spend file)', () {
     return backup.exportData().then((data) {
       expect(

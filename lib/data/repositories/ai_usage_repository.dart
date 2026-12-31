@@ -27,15 +27,15 @@ class MonthSpend {
     this.carriedMicros = 0,
   });
 
-  /// The settled spend in force: the higher of the database's sum and the
-  /// month's highest ever counted (kept outside the database), so it
-  /// includes [carriedMicros].
+  /// The settled spend in force: the database's sum plus [carriedMicros].
   final int settledMicros;
   final int pendingMicros;
 
   /// The part of [settledMicros] the database no longer holds: spend
-  /// counted earlier this month whose rows a restored backup (or another
-  /// database file) replaced. 0 when the database holds all of it.
+  /// counted earlier this month whose rows a restored backup, another
+  /// database file or rows deleted while the app was closed took away. It
+  /// never shrinks as new spend settles; it resets with the new month (and
+  /// a restore sets it so the figure stays what it was just before).
   final int carriedMicros;
 
   int get totalMicros => settledMicros + pendingMicros;
@@ -54,9 +54,10 @@ class MonthSpend {
 /// What AI requests have cost, from the `ai_usage` table.
 ///
 /// With [highWater] (the app always passes it), the month's settled spend
-/// is never lower than the highest it has been counted this month: each
-/// sum is recorded there and the higher figure is the one returned, so a
-/// restored backup, another database file or lost rows can't lower it.
+/// is the database's sum plus a carried offset kept outside the database:
+/// it never goes down within a month, so a restored backup, another
+/// database file or lost rows can't lower it, and spend settled after
+/// them counts in full.
 class AiUsageRepository {
   AiUsageRepository(this._db, {SpendHighWater? highWater})
     : _highWater = highWater;
@@ -68,8 +69,8 @@ class AiUsageRepository {
   /// bound: a row stamped later than this month (the PC's clock was moved
   /// back) still counts, so turning the clock back never hides spend. A row
   /// with a negative cost (which the app never writes) is left out rather
-  /// than lowering the total. The settled part is never below the month's
-  /// highest ever counted (see [MonthSpend.carriedMicros]).
+  /// than lowering the total. The settled part includes the month's carry
+  /// (see [MonthSpend.carriedMicros]).
   ///
   /// This, [watchMonthSpend] and `monthSpendProvider` are the month's spend
   /// every reader uses: the spend guard, Settings and the chat.
@@ -86,6 +87,26 @@ class AiUsageRepository {
   /// is showing the month.
   Future<MonthSpend> noteMonthSpend(DateTime now) =>
       monthSpend(spendMonth(now).$1);
+
+  /// After a restore replaced the table: keeps the month [now] falls in at
+  /// [figureBeforeMicros], the settled figure noted just before it (from
+  /// [noteMonthSpend]), never lower and no higher unless the restored rows
+  /// add up to more. Rows a restore brings back are then not counted on
+  /// top of the carry they used to need. Returns the month as it now
+  /// stands.
+  Future<MonthSpend> keepFigureAfterRestore(
+    DateTime now,
+    int figureBeforeMicros,
+  ) async {
+    final from = spendMonth(now).$1;
+    final rows = await _query(from).get();
+    _highWater?.restored(
+      spendMonthKey(from),
+      figureBefore: figureBeforeMicros,
+      settledAfter: _sums(rows).settled,
+    );
+    return _spendOf(rows, from);
+  }
 
   /// Everything counted against the month: settled plus pending.
   Future<int> monthSpendMicros(DateTime from) async =>
@@ -141,7 +162,7 @@ class AiUsageRepository {
       ..groupBy([u.status]);
   }
 
-  MonthSpend _spendOf(List<TypedResult> rows, DateTime from) {
+  ({int settled, int pending}) _sums(List<TypedResult> rows) {
     var settled = 0;
     var pending = 0;
     for (final r in rows) {
@@ -152,6 +173,11 @@ class AiUsageRepository {
         settled += micros;
       }
     }
+    return (settled: settled, pending: pending);
+  }
+
+  MonthSpend _spendOf(List<TypedResult> rows, DateTime from) {
+    final (:settled, :pending) = _sums(rows);
     final kept = _highWater?.raise(spendMonthKey(from), settled) ?? settled;
     final inForce = kept > settled ? kept : settled;
     return MonthSpend(
