@@ -298,6 +298,44 @@ Future<void> main() async {
     });
   }
 
+  // The working hours in Settings › General: as they start, the picker,
+  // and an end picked before the start.
+  for (final (name, size, theme) in [
+    ('dark_1600', const Size(1600, 1000), AppThemeMode.dark),
+    ('light_1600', const Size(1600, 1000), AppThemeMode.light),
+    ('dark_min_1100', const Size(1100, 700), AppThemeMode.dark),
+    ('light_min_1100', const Size(1100, 700), AppThemeMode.light),
+  ]) {
+    testWidgets('planner working hours $name', (tester) async {
+      final (shot, _, settle) = await _open(tester, name, size, theme);
+      GoRouter.of(tester.element(find.byType(AppShell))).go('/settings');
+      await settle();
+      final end = find.byKey(const Key('settings-workday-end'));
+      await tester.ensureVisible(find.text('Planner'));
+      await settle();
+      await shot('w1_settings_hours');
+      await tester.tap(end);
+      await settle();
+      await tester.tap(find.byTooltip('Switch to text input mode'));
+      await settle();
+      final fields = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.at(0), '7');
+      await tester.enterText(fields.at(1), '30');
+      await tester.tap(find.text('AM'));
+      FocusManager.instance.primaryFocus?.unfocus();
+      await shot('w2_picker');
+      await tester.tap(find.text('OK'));
+      await settle();
+      await tester.ensureVisible(find.text('Planner'));
+      await settle();
+      await shot('w3_end_before_start');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   const name = 'dark_min_1100';
   const size = Size(1100, 700);
   const theme = AppThemeMode.dark;
