@@ -100,4 +100,71 @@ void main() {
     expect(seen.first, 0);
     expect(seen.last, 700);
   });
+
+  group('rows dated after today (the clock was ahead)', () {
+    final today = DateTime(2027, 1, 20);
+    final now = DateTime(2027, 1, 20, 15, 30);
+
+    test('are added up; today and earlier are not', () async {
+      await row(DateTime(2027, 1, 20, 23, 59, 59), 100); // today
+      await row(DateTime(2027, 1, 21), 2000000); // the first instant after
+      await row(DateTime(2027, 3, 9, 12), 300000);
+      await row(DateTime(2027, 2, 1), 7, status: AiUsageStatus.pending);
+      await row(DateTime(2027, 2, 2), -50); // a bad row lowers nothing
+      expect(await usage.futureSpendMicros(today), 2300007);
+    });
+
+    test('none: nothing to show', () async {
+      await row(DateTime(2027, 1, 3), 100);
+      expect(await usage.futureSpendMicros(today), 0);
+    });
+
+    test(
+      'moving them to now keeps them in this month and out of the next',
+      () async {
+        await row(DateTime(2027, 1, 3), 100);
+        await row(DateTime(2027, 3, 9, 12), 4000000);
+        await row(DateTime(2027, 2, 1), 5, status: AiUsageStatus.pending);
+        final february = DateTime(2027, 2);
+        // Before: a March date counts in January and in February.
+        expect(await usage.monthSpendMicros(february), 4000005);
+
+        expect(await usage.moveFutureRowsTo(now), 2);
+
+        expect(await usage.futureSpendMicros(today), 0);
+        final january = await usage.monthSpend(from);
+        expect(january.settledMicros, 4000100);
+        expect(january.pendingMicros, 5);
+        expect(await usage.monthSpendMicros(february), 0);
+        final dates =
+            await (db.select(db.aiUsage)
+                  ..where((u) => u.costMicros.isBiggerThanValue(100)))
+                .map((u) => u.createdAt)
+                .get();
+        expect(dates, everyElement(now));
+      },
+    );
+
+    test('moving when there are none changes nothing', () async {
+      await row(DateTime(2027, 1, 20, 9), 100);
+      expect(await usage.moveFutureRowsTo(now), 0);
+      final dates = await db.select(db.aiUsage).map((u) => u.createdAt).get();
+      expect(dates, [DateTime(2027, 1, 20, 9)]);
+    });
+
+    test('the stream follows a move', () async {
+      await row(DateTime(2027, 2, 1), 900);
+      final seen = <int>[];
+      final sub = usage.watchFutureSpendMicros(today).listen(seen.add);
+      addTearDown(sub.cancel);
+      while (seen.isEmpty) {
+        await pumpEventQueue();
+      }
+      expect(seen.first, 900);
+      await usage.moveFutureRowsTo(now);
+      while (seen.last != 0) {
+        await pumpEventQueue();
+      }
+    });
+  });
 }

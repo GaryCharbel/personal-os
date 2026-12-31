@@ -58,6 +58,41 @@ class AiUsageRepository {
   Future<int> monthSpendMicros(DateTime from) async =>
       (await monthSpend(from)).totalMicros;
 
+  /// The part of the spend recorded with a date after [today] (from local
+  /// midnight at the end of [today] on): written while the PC's clock was
+  /// ahead. Such rows count in every month until their date; Settings shows
+  /// this amount so they can be moved to now. Negative costs are left out,
+  /// as in [monthSpend].
+  Future<int> futureSpendMicros(DateTime today) =>
+      _futureQuery(today).getSingle().then((r) => r.read(_sum) ?? 0);
+
+  /// [futureSpendMicros], again whenever the table changes.
+  Stream<int> watchFutureSpendMicros(DateTime today) => _futureQuery(
+    today,
+  ).watchSingle().map((r) => r.read(_sum) ?? 0).distinct();
+
+  /// Gives every row dated after [now]'s day the date [now], so it still
+  /// counts this month and stops counting once the month is over. Returns
+  /// how many rows moved (0 when there were none).
+  Future<int> moveFutureRowsTo(DateTime now) =>
+      (_db.update(_db.aiUsage)
+            ..where((u) => u.createdAt.isBiggerOrEqualValue(_dayAfter(now))))
+          .write(AiUsageCompanion(createdAt: Value(now)));
+
+  /// Local midnight at the end of [day].
+  static DateTime _dayAfter(DateTime day) =>
+      DateTime(day.year, day.month, day.day + 1);
+
+  Selectable<TypedResult> _futureQuery(DateTime today) {
+    final u = _db.aiUsage;
+    return _db.selectOnly(u)
+      ..addColumns([_sum])
+      ..where(
+        u.createdAt.isBiggerOrEqualValue(_dayAfter(today)) &
+            u.costMicros.isBiggerThanValue(0),
+      );
+  }
+
   /// One instance, so a row's sum is read back with the same expression
   /// that selected it.
   late final Expression<int> _sum = _db.aiUsage.costMicros.sum();

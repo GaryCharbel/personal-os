@@ -32,3 +32,13 @@ final monthSpendProvider = StreamProvider<MonthSpend>((ref) {
   final (from, _) = ref.watch(aiSpendMonthProvider);
   return ref.watch(aiUsageRepositoryProvider).watchMonthSpend(from);
 });
+
+/// The part of the spend recorded with a date after today (written while
+/// the PC's clock was ahead), kept current; 0 when there is none. It counts
+/// in every month until its date, so Settings › AI offers to move it to
+/// today.
+final futureSpendProvider = StreamProvider<int>(
+  (ref) => ref
+      .watch(aiUsageRepositoryProvider)
+      .watchFutureSpendMicros(ref.watch(todayProvider)),
+);

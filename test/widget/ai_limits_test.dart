@@ -50,6 +50,7 @@ void main() {
   late _CountingSettingsRepository repo;
   // A fixed day, so the month never depends on when the tests run.
   final today = DateTime(2027, 1, 20);
+  final now = DateTime(2027, 1, 20, 10, 15);
   final economy = AiModelDefaults.models.first;
   const balanced = AiModelDefaults.defaultModel;
 
@@ -78,6 +79,7 @@ void main() {
     aiHttp: api.client,
     overrides: [
       todayProvider.overrideWithValue(today),
+      nowProvider.overrideWithValue(now),
       settingsRepositoryProvider.overrideWithValue(repo),
     ],
   );
@@ -257,6 +259,102 @@ void main() {
       byKey('ai-month-meter'),
     );
     expect(meter.value, closeTo(42.300001 / 50, 0.0001));
+  });
+
+  group('spend dated after today (the PC clock was ahead)', () {
+    const line =
+        r'Includes $2.50 recorded with a date after today (the PC clock was '
+        'ahead).';
+
+    Future<List<DateTime>> dates(WidgetTester tester) async => (await tester
+        .runAsync(() => db.select(db.aiUsage).map((u) => u.createdAt).get()))!;
+
+    testWidgets('shows only when there is some', (tester) async {
+      await tester.runAsync(() => spend(DateTime(2027, 1, 20, 9), 1000000));
+      await open(tester);
+      expect(byKey('ai-future-spend'), findsNothing);
+      expect(byKey('ai-future-move'), findsNothing);
+    });
+
+    testWidgets('says how much, and Move to today dates it now after asking', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await spend(DateTime(2027, 1, 10), 1000000);
+        await spend(DateTime(2027, 2, 3, 8), 2500000);
+      });
+      await open(tester);
+      expect(find.text(line), findsOneWidget);
+      expect(find.textContaining(r'$3.50 of $50.00'), findsOneWidget);
+
+      // Cancel changes nothing.
+      await tester.ensureVisible(byKey('ai-future-move'));
+      await tester.tap(byKey('ai-future-move'));
+      await settleApp(tester);
+      expect(find.text('Move this spend to today?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settleApp(tester);
+      expect(await dates(tester), contains(DateTime(2027, 2, 3, 8)));
+
+      await tester.tap(byKey('ai-future-move'));
+      await settleApp(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Move to today'));
+      await settleApp(tester);
+      expect(
+        find.text(
+          r'Moved $2.50 to today. It counts this month and stops counting '
+          'from next month.',
+        ),
+        findsOneWidget,
+      );
+      expect(await dates(tester), [DateTime(2027, 1, 10), now]);
+      expect(byKey('ai-future-spend'), findsNothing);
+      // Still counted this month.
+      expect(find.textContaining(r'$3.50 of $50.00'), findsOneWidget);
+    });
+
+    testWidgets('works from the keyboard and leaves focus on the next field', (
+      tester,
+    ) async {
+      await tester.runAsync(() => spend(DateTime(2027, 3, 1), 2500000));
+      await open(tester);
+      await tester.ensureVisible(byKey('ai-future-move'));
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: byKey('ai-future-move'),
+            matching: find.text('Move to today'),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      // The confirm button has the keyboard.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settleApp(tester);
+      expect(await dates(tester), [now]);
+      expect(byKey('ai-future-spend'), findsNothing);
+      expect(field(tester, 'ai-warn-at').focusNode!.hasFocus, isTrue);
+    });
+
+    testWidgets('a failed move says what to do', (tester) async {
+      await tester.runAsync(() => spend(DateTime(2027, 3, 1), 2500000));
+      await open(tester);
+      await tester.runAsync(
+        () => db.customStatement(
+          'CREATE TRIGGER no_moves BEFORE UPDATE ON ai_usage '
+          "BEGIN SELECT RAISE(ABORT, 'disk full (made up)'); END",
+        ),
+      );
+      await tester.ensureVisible(byKey('ai-future-move'));
+      await tester.tap(byKey('ai-future-move'));
+      await settleApp(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Move to today'));
+      await settleApp(tester);
+      expect(find.textContaining("Couldn't change the dates"), findsOneWidget);
+      expect(find.text(line), findsOneWidget);
+    });
   });
 
   testWidgets('a price can be corrected and reset', (tester) async {
@@ -536,7 +634,11 @@ void main() {
           'refused', (tester) async {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        await tester.runAsync(() => spend(DateTime(2027, 1, 10), 47000000));
+        await tester.runAsync(() async {
+          await spend(DateTime(2027, 1, 10), 47000000);
+          // Dated after today: the line under the meter shows too.
+          await spend(DateTime(2027, 2, 14), 1234567);
+        });
         await open(
           tester,
           size: size,
@@ -548,6 +650,7 @@ void main() {
         await tester.ensureVisible(byKey('ai-prices-toggle'));
         await tester.tap(byKey('ai-prices-toggle'));
         await settleApp(tester);
+        expect(byKey('ai-future-move'), findsOneWidget);
         await type(tester, 'ai-stop-at', '75');
         expect(tester.takeException(), isNull);
         await tester.ensureVisible(byKey('ai-prices-reset-${economy.id}'));

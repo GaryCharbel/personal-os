@@ -491,6 +491,35 @@ class AiSettingsActions {
     );
   }
 
+  /// Dates the spend recorded after today (the PC's clock was ahead) now,
+  /// so it still counts this month and stops counting from next month.
+  /// [amountMicros] is the amount the person saw, for the message. True
+  /// when the dates changed (or there was nothing left to move).
+  Future<bool> moveFutureSpendToToday(int amountMicros) async {
+    try {
+      final moved = await _container
+          .read(aiUsageRepositoryProvider)
+          .moveFutureRowsTo(_container.read(nowProvider));
+      Toast.successOn(
+        _messenger,
+        moved == 0
+            ? 'Nothing to move: no AI spend is dated after today any more.'
+            : 'Moved ${formatUsd(centsUp(amountMicros))} to today. It counts '
+                  'this month and stops counting from next month.',
+      );
+      return true;
+    } on Object catch (e, st) {
+      log.error('ai future spend move failed', e, st);
+      Toast.errorOn(
+        _messenger,
+        "Couldn't change the dates (${describeError(e)}). The amount still "
+        'counts this month. Try again; if it keeps failing, restart '
+        'Personal OS.',
+      );
+      return false;
+    }
+  }
+
   String _keyStoreMessage(Object error, KeyStoreAction action) =>
       keyStoreErrorMessage(
         error,

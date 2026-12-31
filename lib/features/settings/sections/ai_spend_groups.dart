@@ -29,6 +29,16 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
   /// Whether the Prices area is unfolded.
   bool _showPrices = false;
 
+  final _warnFocus = FocusNode(debugLabel: 'ai-warn-at');
+  final _pricesToggleFocus = FocusNode(debugLabel: 'ai-prices-toggle');
+
+  @override
+  void dispose() {
+    _warnFocus.dispose();
+    _pricesToggleFocus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(settingsProvider);
@@ -102,7 +112,13 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
           children: [
             SettingRow(
               label: 'This month so far',
-              control: _MonthSpendMeter(limits: limits),
+              control: _MonthSpendMeter(
+                limits: limits,
+                // The next control: Warn at, or (while AI is off and the
+                // fields wait) the Prices toggle.
+                onMoving: () =>
+                    (enabled ? _warnFocus : _pricesToggleFocus).requestFocus(),
+              ),
             ),
             SettingRow(
               label: 'Warn at',
@@ -111,6 +127,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
                   'amount. It must be below Stop at.',
               control: _CommitField<int>(
                 fieldKey: const Key('ai-warn-at'),
+                focusNode: _warnFocus,
                 label: 'Warn at',
                 enabled: enabled,
                 current: limits.warnAtCents,
@@ -202,6 +219,7 @@ class _AiSpendGroupsState extends ConsumerState<AiSpendGroups> {
               'price.',
           trailing: TextButton.icon(
             key: const Key('ai-prices-toggle'),
+            focusNode: _pricesToggleFocus,
             onPressed: () => setState(() => _showPrices = !_showPrices),
             icon: Icon(
               _showPrices
@@ -384,16 +402,26 @@ String _thousands(int n) {
 /// "$12.34 of $50.00" in bold over a meter that turns amber at the warn
 /// amount and red at the stop amount.
 class _MonthSpendMeter extends ConsumerWidget {
-  const _MonthSpendMeter({required this.limits});
+  const _MonthSpendMeter({required this.limits, required this.onMoving});
 
   final AiLimits limits;
+
+  /// See [_FutureSpendNote.onMoving].
+  final VoidCallback onMoving;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final g = context.glass;
     final spend = ref.watch(monthSpendProvider);
     return switch (spend) {
-      AsyncData(:final value) => _meter(context, value),
+      AsyncData(:final value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _meter(context, value),
+          _FutureSpendNote(onMoving: onMoving),
+        ],
+      ),
       AsyncError() => Row(
         key: const Key('ai-month-error'),
         mainAxisSize: MainAxisSize.min,
@@ -511,6 +539,105 @@ class _MonthSpendMeter extends ConsumerWidget {
                 minHeight: 8,
                 color: color,
                 backgroundColor: g.textSecondary.withValues(alpha: 0.18),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Under the meter, only when some of the spend is dated after today (the
+/// PC's clock was ahead): how much, and a button that dates it now after
+/// asking. While the amount loads or can't be read, nothing shows: the
+/// meter above already counts it either way.
+class _FutureSpendNote extends ConsumerStatefulWidget {
+  const _FutureSpendNote({required this.onMoving});
+
+  /// Gives the keyboard to the control after the button, which goes away
+  /// once the spend is moved.
+  final VoidCallback onMoving;
+
+  @override
+  ConsumerState<_FutureSpendNote> createState() => _FutureSpendNoteState();
+}
+
+class _FutureSpendNoteState extends ConsumerState<_FutureSpendNote> {
+  final _buttonFocus = FocusNode(debugLabel: 'ai-future-move');
+
+  @override
+  void dispose() {
+    _buttonFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _move(int micros) async {
+    final actions = AiSettingsActions.of(context);
+    final amount = formatUsd(centsUp(micros));
+    final ok = await confirmAction(
+      context,
+      title: 'Move this spend to today?',
+      message:
+          'The $amount recorded with a date after today gets today’s date. '
+          'It still counts this month and stops counting from next month.',
+      confirmLabel: 'Move to today',
+      destructive: false,
+    );
+    if (!ok || !mounted) return;
+    // The button goes once the dates change: the keyboard moves on to
+    // the next control in the group now, and comes back if the move fails.
+    widget.onMoving();
+    final moved = await actions.moveFutureSpendToToday(micros);
+    if (!moved && mounted) _buttonFocus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final micros = ref.watch(futureSpendProvider).value ?? 0;
+    if (micros <= 0) return const SizedBox.shrink();
+    final g = context.glass;
+    final warn = AppPalette.warningText(isDark: g.isDark);
+    return SizedBox(
+      width: MediaQuery.textScalerOf(context).scale(260),
+      child: Padding(
+        padding: const EdgeInsets.only(top: Insets.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(Icons.schedule_rounded, size: 16, color: warn),
+                ),
+                const SizedBox(width: Insets.xs),
+                Expanded(
+                  child: Text(
+                    'Includes ${formatUsd(centsUp(micros))} recorded with a '
+                    'date after today (the PC clock was ahead).',
+                    key: const Key('ai-future-spend'),
+                    style: context.text.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: g.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Tooltip(
+              message:
+                  'Gives that spend today’s date. It still counts this month '
+                  'and stops counting from next month, instead of counting '
+                  'in every month until the date it was recorded with.',
+              child: TextButton.icon(
+                key: const Key('ai-future-move'),
+                focusNode: _buttonFocus,
+                onPressed: () => _move(micros),
+                icon: const Icon(Icons.event_available_rounded, size: 18),
+                label: const Text('Move to today'),
               ),
             ),
           ],
@@ -683,12 +810,17 @@ class _CommitField<T> extends StatefulWidget {
     required this.parse,
     required this.error,
     required this.onCommit,
+    this.focusNode,
     this.prefix,
     this.suffix,
     this.width = 170,
   });
 
   final Key fieldKey;
+
+  /// The field's focus node, when the screen moves the keyboard to it;
+  /// otherwise the field has its own.
+  final FocusNode? focusNode;
 
   /// What a screen reader calls the field.
   final String label;
@@ -712,7 +844,7 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
   late final _controller = TextEditingController(
     text: widget.format(widget.current),
   );
-  final _focus = FocusNode();
+  late final FocusNode _focus = widget.focusNode ?? FocusNode();
   String? _error;
 
   /// The value last handed to onCommit, until [current] catches up: a
@@ -763,9 +895,8 @@ class _CommitFieldState<T> extends State<_CommitField<T>> {
 
   @override
   void dispose() {
-    _focus
-      ..removeListener(_focusChanged)
-      ..dispose();
+    _focus.removeListener(_focusChanged);
+    if (widget.focusNode == null) _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
